@@ -623,7 +623,9 @@
    action.type='button';action.title=completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
    action.disabled=!reportGroups.get(kind).finished||pendingReports.has(item.completionToken);action.addEventListener('click',()=>saveReport(kind,item));
    const info=node('div','','report-info'),category=node('span',categories[kind],'report-tag report-'+kind);
-   const link=node(item.href?'a':'strong',item.title,'report-subject');if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
+   const link=node('a',item.title,'report-subject');
+   if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
+   else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
    info.append(link,node('small',item.reopened?'Reopened for review':item.status));
    const date=node('time',item.date||'');
    if(/^\d{4}-\d{2}-\d{2}$/.test(item.date||'')){

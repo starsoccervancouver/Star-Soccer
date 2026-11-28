@@ -1,3 +1,4 @@
+import {coachReply} from './coach-reply.mjs';
 import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
@@ -302,6 +303,13 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       if(!report||(report.state==='ready'&&report.lastScheduledAt==null))return {enabled:true,state:'checking'};
       if(report.state!=='ready'||clock()-report.checkedAt>3900000)return {enabled:true,state:'unavailable'};
       return {enabled:true,...report};
+    }
+    if(op==='attention'&&payload.action==='coach-message'){
+      const context=await reportContext();
+      return coachReply({storage,ledger:context.ledger,labels:await readLabels(context.access),
+        read:(path,params)=>gmail(context.access,path,params),send:body=>fetchFn(new URL('messages/send',root),{
+          method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+          headers:{Authorization:'Bearer '+context.access,'Content-Type':'application/json'},body:JSON.stringify(body)})},payload);
     }
     if(op==='attention'){
       if(payload.mailbox){

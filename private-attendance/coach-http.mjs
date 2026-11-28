@@ -1,3 +1,4 @@
+import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
@@ -154,6 +155,27 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    return json(200,{profile:result.profile,csrfToken:result.csrf,...balanceOpening(request,result.profile)},{'Set-Cookie':'__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'});
   }
   if(!signed)deny('SIGN_IN_REQUIRED',401);const actor=signed.actor;
+  const inquiry=/^\/workspace\/api\/coach-inquiry\/([a-f0-9]{10,32})$/.exec(path);
+  if(inquiry&&['GET','POST'].includes(request.method)){
+   const mailbox=coachMailbox(actor);
+   if(!mailbox||!attention)deny();
+   const payload={action:'coach-message',mailbox,id:inquiry[1]};
+   if(request.method==='POST'){
+    const {text}=await body(request,['text']);
+    if(typeof text!=='string'||!text.trim()||text.length>12000)deny('INVALID_REQUEST',400);
+    try{return json(200,await attention({...payload,text}));}
+    catch(error){
+     const pending=['REPLY_PENDING','connection-failed'].includes(error.message);
+     return json(409,{message:pending?'Delivery is unconfirmed. Retry the same text to check before sending another reply.':'Gmail could not send this reply. Check the inquiry and sender connection.'});
+    }
+   }
+   let message;
+   try{message=await attention(payload);}catch{deny('NOT_FOUND',404);}
+   currentSession(raw,signed);
+   const nonce=random();
+   return new Response(inquiryHtml(message,signed.csrf,basePath,nonce),{headers:{...headers,'Content-Type':'text/html; charset=utf-8',
+    'Content-Security-Policy':"default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'"}});
+  }
   if(path==='/workspace/api/session-roster/options'||path==='/workspace/api/session-roster/add'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.owner(actor);if(!sessionRoster)deny('ROSTER_UNAVAILABLE',503);

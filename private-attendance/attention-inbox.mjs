@@ -67,6 +67,10 @@ function slicePage(items, cursor) {
   if (!Number.isSafeInteger(offset) || offset < 0) throw Error('INVALID_CURSOR');
   return {items:items.slice(offset,offset+pageSize),next:items.length>offset+pageSize?String(offset+pageSize):null};
 }
+export async function isOpenCoachInquiry(ledger,labels,message){
+  if(!live(message)||sent(message)||inboxPolicy(labels).administrative(message))return false;
+  return (await ledger.list('intake',intakeFields)).some(({fields:f})=>sourceId(f)===message.id&&f.Kind==='Question'&&!ignored(f)&&!noReply(f));
+}
 // Search only this recipient and independently verify the To header before returning any text.
 export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {
   const params=[['q','to:'+mailbox+' -in:sent -in:drafts -in:spam -in:trash'],['maxResults',String(pageSize)]];

@@ -399,3 +399,23 @@ test('each coach login gets only its addressed inquiry, while owner gets both',a
  }
  assert.deepEqual((await (await request(owner,path,{})).json()).items.map(x=>x.title),subjects);
 });
+test('an inquiry link opens its exact message and only accepts reply text for the signed-in coach',async t=>{
+ const calls=[];
+ const {coaches,owner,request}=await setup(t,{attention:async payload=>{
+  calls.push(payload);
+  return payload.text?{sent:true}:{ready:true,mailbox:payload.mailbox,from:'Parent',recipient:'parent@example.test',subject:'Friday class',body:'Exact email'};
+ }});
+ const id='1a223cdb58c89023',path='coach-inquiry/'+id;
+ for(const [email,alias] of [['evan.lycos@gmail.com','evan'],['vdinglis@gmail.com','valentinos']]){
+  coaches.saveUser(owner,{email,name:alias,role:'admin'});
+  const actor=coaches.actor(email);
+  const opened=await request(actor,path);
+  assert.equal(opened.status,200);
+  const html=await opened.text();
+  assert.match(html,/Exact email/);assert.ok(html.includes('Reply from '+alias+'@starsoccer.ca'));
+  assert.match(opened.headers.get('cache-control'),/no-store/);
+  assert.equal((await request(actor,path,{text:'Hello',mailbox:'other@example.test'})).status,400);
+  assert.equal((await request(actor,path,{text:'Hello'})).status,200);
+  assert.deepEqual(calls.at(-1),{action:'coach-message',mailbox:alias+'@starsoccer.ca',id,text:'Hello'});
+ }
+});

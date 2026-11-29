@@ -19,6 +19,35 @@ body.private-registration .quick-context {
   line-height: 1.5;
 }
 body.private-registration #private-inquiry { gap: 8px; }
+body.private-registration #private-time-preference { scroll-margin-top: 110px; }
+body.private-registration .private-first-lesson {
+  margin: 18px 0 10px;
+  padding-top: 16px;
+  border-top: 1px solid #45617a;
+}
+body.private-registration .private-first-lesson h2 {
+  margin: 0 0 8px;
+  font: 700 1.25rem/1.3 Manrope, system-ui, sans-serif;
+}
+body.private-registration .private-first-lesson p {
+  max-width: 60ch;
+  margin: 0;
+  color: #c3d4e2;
+  font-size: 1rem;
+  line-height: 1.5;
+}
+body.private-registration .private-lesson-coach {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+body.private-registration .private-lesson-coach img {
+  flex: none;
+  border-radius: 50%;
+}
+body.private-registration .private-lesson-coach p { font-size: .875rem; }
+body.private-registration .private-lesson-coach .flow-text-link { white-space: nowrap; }
 body.private-registration #private-form .quick-context .flow-text-link { white-space: nowrap; }
 body.private-registration .private-age-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 body.private-registration .private-age-range.is-single { grid-template-columns: minmax(0, 1fr); }

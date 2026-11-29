@@ -53,10 +53,24 @@ def hello_http(request):
             access = json.load(response)['access_token']
         body = dict(startDate=start.isoformat(), endDate=end.isoformat(), dimensions=['date'], type='web', aggregationType='byProperty', dataState='final')
         headers = {'Authorization': 'Bearer ' + access, 'Content-Type': 'application/json'}
-        with urlopen(Request(endpoint, data=json.dumps(body).encode(), headers=headers), timeout=20) as response:
-            result = json.load(response)
-        rows = [dict(date=r['keys'][0], clicks=r['clicks'], impressions=r['impressions'], ctr=r['ctr'], position=r['position']) for r in result.get('rows', [])]
-        return reply({'property': PROPERTY, 'rows': rows})
+        def search(params):
+            request = Request(endpoint, data=json.dumps(params).encode(), headers=headers)
+            with urlopen(request, timeout=20) as response:
+                return json.load(response).get('rows', [])
+
+        rows = [dict(date=r['keys'][0], clicks=r['clicks'], impressions=r['impressions'], ctr=r['ctr'], position=r['position']) for r in search(body)]
+        payload = {'property': PROPERTY, 'rows': rows}
+        if start == end and rows:
+            breakdowns = {}
+            for dimension, aggregation in [('page', 'byPage'), ('query', 'byProperty')]:
+                params = dict(body, dimensions=['date', dimension], aggregationType=aggregation, rowLimit=25000)
+                records = search(params)
+                breakdowns[dimension] = [
+                    {dimension: r['keys'][1], 'clicks': r['clicks'], 'impressions': r['impressions'], 'position': r['position']}
+                    for r in records if r['keys'][0] == start.isoformat()
+                ]
+            payload['breakdowns'] = breakdowns
+        return reply(payload)
     except HTTPError as exc:
         return reply({'error': 'Google rejected the read', 'upstreamStatus': exc.code}, 502)
     except (URLError, TimeoutError, KeyError, ValueError):

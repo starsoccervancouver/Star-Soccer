@@ -55,6 +55,15 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   return {
+    async familyLabels(ids) {
+      const labels = new Map();
+      if (ids.some(id => !recordId.test(id))) throw Error('INVALID_FAMILY');
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const rows = await read('families', ['Family', 'Guardian name'], ids.slice(offset, offset + 100));
+        for (const {id, fields} of rows) labels.set(id, fields['Guardian name'] || fields.Family || '');
+      }
+      return labels;
+    },
     async registeredPlayers() {
       const [players,leads]=await Promise.all([read('players',['Player','Family','Website Registrations']),
         read('Email Intake',['Family','Web client reference'],null,"{Source}='Accepted inquiry via Gmail'")]);

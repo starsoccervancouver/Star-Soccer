@@ -4,6 +4,7 @@ const mods=Promise.all([import('../private-attendance/coach-store.mjs'),import('
 const rid=n=>'rec'+String(n).padStart(14,'0');
 async function setup(t,contactFixture){
  const [{createCoachStore},{openStore},{createCoachAuth},{createCoachHandler}]=await mods,store=openStore();t.after(()=>store.close());
+ contactFixture?.beforeCoachStore?.(store);
  const coaches=createCoachStore({store,ownerEmail:'owner@example.test',ownerName:'Fictional Owner'}),owner=coaches.actor('owner@example.test');
  for(const [name,role]of [['one','coach'],['two','coach'],['admin','admin']])coaches.saveUser(owner,{name,email:name+'@example.test',role});
  const one=coaches.actor('one@example.test'),two=coaches.actor('two@example.test'),admin=coaches.actor('admin@example.test');
@@ -124,6 +125,103 @@ test('a removed access grant during a player lookup prevents profile removal',as
  await lookupStarted;coaches.saveUser(owner,{...account,role:'admin',expectedVersion:1});release();
  assert.equal((await pending).status,401);
  assert.equal(coaches.playerProfileRemoved(owner,playerId),false);
+});
+test('restoring a deleted profile returns the original player to their assigned directory and preserves the ledger',async t=>{
+ const rosterId=rid(31),registrationId=rid(32),activeId=rid(33),familyId=rid(91);
+ const registered=[
+  {id:registrationId,name:'Alex Sample',familyId},
+  {id:activeId,name:'Active Player',familyId}
+ ];
+ const attendance={playerId:rosterId,name:'Alex Sample',attendanceId:rid(50),age:11,actualAttendance:'Present'};
+ const roster={sessions:[{id:rid(1),label:'Friday training',date:'2026-11-27',players:[attendance]},{id:rid(2),players:[{playerId:activeId,name:'Active Player'}]}]};
+ const ledger={balance:40,bookings:[{id:rid(81)}],payments:[{id:rid(82)}]};
+ const legacyDate='2000-10-01T12:00:00.000Z';
+ const {coaches,owner,one,request}=await setup(t,{
+  overview:async()=>roster,ledger:{
+   registeredPlayers:async()=>registered,detail:async()=>ledger,
+   async familyLabels(ids){assert.deepEqual(ids,[familyId]);return new Map([[familyId,'Sample family']]);}
+  },
+  beforeCoachStore(store){
+   // Simulate a directory last opened on the original release, before restore existed.
+   store.run('CREATE TABLE removed_player_profiles(player_id TEXT PRIMARY KEY,removed_at TEXT NOT NULL,removed_by TEXT NOT NULL)');
+   store.run('INSERT INTO removed_player_profiles VALUES(?,?,?)',registrationId,legacyDate,'owner@example.test');
+  }
+ });
+ coaches.saveUser(owner,{name:'Elevated Coach',email:'elevated@example.test',role:'super_admin'});
+ const elevated=coaches.actor('elevated@example.test');
+ async function deleted(actor){
+  const response=await request(actor,'deleted-player-profiles');assert.equal(response.status,200);
+  return (await response.json()).players;
+ }
+ const restore=(actor,row)=>request(actor,'restore-player-profile',{playerId:row.id,removalKey:row.removalKey});
+ const audit=()=>coaches.audit(owner).filter(row=>row.action==='player-profile-restored');
+ assert.equal((await request(elevated,'delete-player-profile',{playerId:rosterId})).status,200);
+ const rows=await deleted(owner);assert.deepEqual(rows.map(row=>row.id),[rosterId,registrationId]);
+ assert.deepEqual(rows.map(row=>row.name),['Alex Sample','Alex Sample']);
+ assert.deepEqual(rows.map(row=>row.context),['Friday training','Sample family']);
+ assert.deepEqual(rows.map(row=>row.removedBy),[elevated.name,owner.name]);
+ assert.equal(rows[1].removedAt,legacyDate);assert(rows.every(row=>row.removalKey));
+ assert.deepEqual(await deleted(elevated),rows);
+ assert.equal((await (await request(one,'desk')).json()).sessions[0].players[0].profileRemoved,true);
+ // Two consoles restore the same deletion. Only one state transition should be audited.
+ const concurrent=await Promise.all([restore(elevated,rows[0]),restore(owner,rows[0])]);
+ for(const result of concurrent){assert.equal(result.status,200);assert.deepEqual(await result.json(),{playerId:rosterId});}
+ assert.deepEqual(audit().map(row=>row.target),[rosterId]);
+ assert.deepEqual((await deleted(owner)).map(row=>row.id),[registrationId]);
+ const desk=await (await request(one,'refresh',{})).json();assert.deepEqual(desk.sessions.map(row=>row.id),[rid(1)]);
+ const [player]=desk.sessions[0].players;assert.equal(player.profileRemoved,undefined);
+ assert.equal(player.playerId,rosterId);assert.equal(player.attendanceId,attendance.attendanceId);assert.equal(player.actualAttendance,'Present');
+ assert.deepEqual((await (await request(owner,'registered-players')).json()).players,[registered[1]]);
+ assert.equal((await restore(owner,rows[1])).status,200);
+ assert.deepEqual(await deleted(elevated),[]);
+ assert.deepEqual((await (await request(elevated,'registered-players')).json()).players,registered);
+ assert.deepEqual((await (await request(owner,'family',{familyId})).json()).family,ledger);
+ // A retry from an old screen must never reverse a newer deletion of the very same ID.
+ assert.equal((await request(owner,'delete-player-profile',{playerId:rosterId})).status,200);
+ const [again]=await deleted(owner);assert.notEqual(again.removalKey,rows[0].removalKey);
+ const stale=await restore(elevated,rows[0]);assert.equal(stale.status,409);assert.equal((await stale.json()).error,'PROFILE_DELETION_CHANGED');
+ assert.deepEqual(await deleted(owner),[again]);assert.equal(audit().length,2);
+ assert.equal((await restore(elevated,again)).status,200);assert.deepEqual(await deleted(owner),[]);
+});
+test('only owner and super admin can list and restore removed profiles',async t=>{
+ let reads=0;
+ const {coaches,owner,one,admin,auth,handler,request}=await setup(t,{
+  overview:async()=>{reads++;return {sessions:[]};},ledger:{registeredPlayers:async()=>{reads++;return [];}}
+ });
+ const listing='deleted-player-profiles',restoring='restore-player-profile',playerId=rid(61);
+ assert.deepEqual(await (await request(owner,listing)).json(),{players:[]});
+ assert.equal(reads,0,'an empty list needs no roster or family ledger lookups');
+ coaches.removePlayerProfile(owner,playerId);
+ for(const actor of [one,admin]){
+  assert.equal((await request(actor,listing)).status,403);
+  assert.equal((await request(actor,restoring,{playerId,removalKey:'untrusted'})).status,403);
+ }
+ assert.equal(reads,0,'denied list and restore cannot read families or rosters');
+ assert.equal((await request(owner,listing,{})).status,405);
+ assert.equal((await request(owner,restoring)).status,405);
+ const {players}=await (await request(owner,listing)).json(),{removalKey}=players[0];
+ const ticket=auth.createVerifiedSession(owner.email),origin='https://attendance.starsoccer.ca';
+ for(const path of [listing,restoring])assert.equal((await handler(new Request(origin+'/workspace/api/'+path))).status,401);
+ const missingCsrf=await handler(new Request(origin+'/workspace/api/'+restoring,{method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+ticket.token},body:JSON.stringify({playerId,removalKey})}));
+ assert.equal(missingCsrf.status,403);
+ for(const input of [{playerId},{playerId:'bad',removalKey},{playerId,removalKey,role:'owner'}])assert.equal((await request(owner,restoring,input)).status,400);
+ assert.equal((await request(owner,restoring,{playerId:rid(62),removalKey})).status,404);
+ assert(coaches.playerProfileRemoved(owner,playerId));
+ assert.equal(coaches.audit(owner).filter(row=>row.action==='player-profile-restored').length,0);
+});
+test('resolving historic deleted names rechecks the staff account before returning them',async t=>{
+ const account={name:'Elevated Coach',email:'elevated@example.test'},playerId=rid(92);
+ let demote;
+ const {store,coaches,owner,request}=await setup(t,{
+  overview:async()=>{demote();return {sessions:[{id:rid(1),players:[{playerId,name:'Protected Player'}]}]};},
+  ledger:{registeredPlayers:async()=>{demote();return [];}}
+ });
+ coaches.saveUser(owner,{...account,role:'super_admin'});
+ store.run('INSERT INTO removed_player_profiles(player_id,removed_at,removed_by) VALUES(?,?,?)',playerId,'2000-01-01T00:00:00.000Z',owner.email);
+ demote=()=>{coaches.saveUser(owner,{...account,role:'admin',expectedVersion:1});demote=()=>{};};
+ const response=await request(coaches.actor(account.email),'deleted-player-profiles');
+ assert.equal(response.status,401);assert(!(await response.text()).includes('Protected Player'));
+ assert(coaches.playerProfileRemoved(owner,playerId));
 });
 test('family access is owner-granted, checked before reads, and immediately revocable',async t=>{
  const {coaches,owner,admin,one,auth,handler,request,ledgerCalls}=await setup(t);

@@ -41,7 +41,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE TABLE IF NOT EXISTS coach_drills(id TEXT PRIMARY KEY,author_email TEXT NOT NULL REFERENCES coach_users(email),request_id TEXT NOT NULL,title TEXT NOT NULL,skill TEXT NOT NULL,minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 120),target TEXT NOT NULL CHECK(target IN('warmup','technical','game')),setup TEXT NOT NULL,coaching TEXT NOT NULL,progression TEXT NOT NULL,equipment TEXT NOT NULL,diagram TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL REFERENCES coach_users(email),version INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,UNIQUE(author_email,request_id));
  CREATE INDEX IF NOT EXISTS coach_drills_author ON coach_drills(author_email,archived,updated_at);
  CREATE TABLE IF NOT EXISTS coach_review_snoozes(review_key TEXT PRIMARY KEY,snoozed_at TEXT NOT NULL,actor_email TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS removed_player_profiles(player_id TEXT PRIMARY KEY,removed_at TEXT NOT NULL,removed_by TEXT NOT NULL REFERENCES coach_users(email));
+ CREATE TABLE IF NOT EXISTS removed_player_profiles(player_id TEXT PRIMARY KEY,removed_at TEXT NOT NULL,removed_by TEXT NOT NULL REFERENCES coach_users(email),recovery TEXT);
  CREATE TABLE IF NOT EXISTS books_review_decisions(review_key TEXT PRIMARY KEY,decision TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer));
  CREATE TABLE IF NOT EXISTS coach_tasks(id TEXT PRIMARY KEY,author_email TEXT NOT NULL,session_id TEXT,title TEXT NOT NULL,due_date TEXT,status TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
@@ -52,6 +52,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  // Presentation only: canonical email continues to own every record and permission.
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='display_email'))store.run('ALTER TABLE coach_users ADD COLUMN display_email TEXT');
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='family_access'))store.run('ALTER TABLE coach_users ADD COLUMN family_access INTEGER NOT NULL DEFAULT 0 CHECK(family_access IN (0,1))');
+ if(!store.all('PRAGMA table_info(removed_player_profiles)').some(column=>column.name==='recovery'))store.run('ALTER TABLE removed_player_profiles ADD COLUMN recovery TEXT');
  const stamp=()=>clock().toISOString(),audit=(actor,action,target,detail)=>store.run('INSERT INTO coach_audit VALUES(?,?,?,?,?,?)',token('audit_'),actor.email,action,target,stamp(),JSON.stringify(detail));
  const removedProfileIds=()=>new Set(store.all('SELECT player_id FROM removed_player_profiles').map(row=>row.player_id));
  function userProfile(row){
@@ -85,11 +86,36 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    api.requireFamilyAccess(actor);
    return !!store.get('SELECT player_id FROM removed_player_profiles WHERE player_id=?',rid(playerId));
   },
-  removePlayerProfile(actor,playerId){
+  removePlayerProfile(actor,playerId,profile){
    return store.transaction(()=>{
     if(!api.playerProfileRemoved(actor,playerId)){
-     store.run('INSERT INTO removed_player_profiles(player_id,removed_at,removed_by) VALUES(?,?,?)',playerId,stamp(),actor.email);
+     const recovery=JSON.stringify({...profile,removalKey:token('removal_')});
+     store.run('INSERT INTO removed_player_profiles(player_id,removed_at,removed_by,recovery) VALUES(?,?,?,?)',playerId,stamp(),actor.email,recovery);
      audit(actor,'player-profile-removed',playerId,{});
+    }
+    return {playerId};
+   });
+  },
+  deletedPlayerProfiles(actor){
+   api.requireFamilyAccess(actor);
+   return store.all(`SELECT d.player_id AS id,d.removed_at AS removedAt,u.name AS removedBy,d.recovery
+    FROM removed_player_profiles d JOIN coach_users u ON u.email=d.removed_by
+    ORDER BY d.removed_at DESC,d.player_id`).map(({recovery,...row})=>({
+     ...row,removalKey:row.removedAt,...JSON.parse(recovery||'{}')
+    }));
+  },
+  restorePlayerProfile(actor,playerId,removalKey){
+   return store.transaction(()=>{
+    api.requireFamilyAccess(actor);rid(playerId);
+    if(typeof removalKey!=='string'||!removalKey.trim()||removalKey.length>100)deny('INVALID_REQUEST',400);
+    const row=store.get("SELECT COALESCE(json_extract(recovery,'$.removalKey'),removed_at) AS removalKey FROM removed_player_profiles WHERE player_id=?",playerId);
+    if(!row){
+     const restored=store.get("SELECT 1 AS found FROM coach_audit WHERE action='player-profile-restored' AND target=? AND json_extract(detail,'$.removalKey')=? LIMIT 1",playerId,removalKey);
+     if(!restored)deny('DELETED_PROFILE_NOT_FOUND',404);
+    }else{
+     if(row.removalKey!==removalKey)deny('PROFILE_DELETION_CHANGED',409);
+     store.run('DELETE FROM removed_player_profiles WHERE player_id=?',playerId);
+     audit(actor,'player-profile-restored',playerId,{removalKey});
     }
     return {playerId};
    });

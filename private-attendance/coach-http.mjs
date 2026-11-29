@@ -15,6 +15,19 @@ function bookReviewKey(row){
  return createHash('sha256').update(JSON.stringify([row.scope,row.bookingId,row.attendanceId,row.paymentId,row.familyId,
   row.playerId,row.reviewReason,row.reviewBalance,row.amountUnapplied,row.attendanceStatus,row.reviewEvidence])).digest('hex');
 }
+function rosterProfileLabels(sessions,wanted){
+ const labels=new Map();
+ const newest=[...sessions].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.time||'').localeCompare(a.time||''));
+ for(const session of newest)for(const player of session.players||[]){
+  if(!wanted.has(player.playerId))continue;
+  const previous=labels.get(player.playerId);
+  labels.set(player.playerId,{
+   name:previous?.name||player.name||'',
+   context:previous?.context||player.guardianName||session.label||session.location||''
+  });
+ }
+ return labels;
+}
 const random=()=>randomBytes(32).toString('base64url');
 const same=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
@@ -29,6 +42,36 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   const fresh=auth.session(raw);
   if(!fresh || fresh.actor.email!==initial.actor.email || fresh.actor.sessionVersion!==initial.actor.sessionVersion)deny('SIGN_IN_REQUIRED',401);
   return fresh;
+ }
+ async function deletedProfiles(raw,signed){
+  const actor=()=>currentSession(raw,signed).actor;
+  const rows=coaches.deletedPlayerProfiles(actor());
+  const missing=new Set(rows.filter(row=>!row.name).map(row=>row.id));
+  if(missing.size){
+   const {sessions}=await overview({});
+   const labels=rosterProfileLabels(sessions,missing);
+   if([...missing].some(id=>!labels.get(id)?.name)){
+    coaches.requireFamilyAccess(actor());
+    for(const player of await familyLedger.registeredPlayers()){
+     if(missing.has(player.id)&&!labels.get(player.id)?.name)labels.set(player.id,{name:player.name,familyId:player.familyId});
+    }
+   }
+   for(const row of rows)Object.assign(row,labels.get(row.id));
+  }
+  const families=[...new Set(rows.filter(row=>row.familyId&&!row.context).map(row=>row.familyId))];
+  if(families.length&&familyLedger?.familyLabels){
+   coaches.requireFamilyAccess(actor());
+   // Family names supplement the player name; keep recovery available during a ledger outage.
+   const labels=await familyLedger.familyLabels(families).catch(()=>new Map());
+   for(const row of rows)if(!row.context)row.context=labels.get(row.familyId);
+  }
+  // A second staff member may have restored or deleted a profile while labels were loading.
+  const enriched=new Map(rows.map(row=>[row.id,row]));
+  const current=missing.size||families.length?coaches.deletedPlayerProfiles(actor()):rows;
+  return current.map(row=>{
+   const previous=enriched.get(row.id),label=previous?.removalKey===row.removalKey?previous:row;
+   return {id:row.id,name:label.name||'',context:label.context||'',removedBy:row.removedBy,removedAt:row.removedAt,removalKey:row.removalKey};
+  });
  }
  async function readDesk(raw,initial,{refresh=false,full=true}={}){
   let roster,session;
@@ -394,21 +437,32 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const players=await familyLedger.registeredPlayers();
    return json(200,{players:coaches.activeRegisteredPlayers(currentSession(raw,signed).actor,players)});
   }
+  if(path==='/workspace/api/deleted-player-profiles'){
+   if(request.method!=='GET')deny('METHOD_NOT_ALLOWED',405);
+   return json(200,{players:await deletedProfiles(raw,signed)});
+  }
+  if(path==='/workspace/api/restore-player-profile'){
+   if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
+   coaches.requireFamilyAccess(actor);
+   const {playerId,removalKey}=await body(request,['playerId','removalKey']);
+   return json(200,coaches.restorePlayerProfile(currentSession(raw,signed).actor,playerId,removalKey));
+  }
   if(path==='/workspace/api/delete-player-profile'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.requireFamilyAccess(actor);
    const {playerId}=await body(request,['playerId']);
    if(coaches.playerProfileRemoved(currentSession(raw,signed).actor,playerId))return json(200,{playerId});
    const {sessions}=await overview({});
-   let found=sessions.some(session=>session.players?.some(player=>player.playerId===playerId));
-   if(!found){
+   let profile=rosterProfileLabels(sessions,new Set([playerId])).get(playerId);
+   if(!profile){
     coaches.requireFamilyAccess(currentSession(raw,signed).actor);
     const players=await familyLedger.registeredPlayers();
-    found=players.some(player=>player.id===playerId);
+    const player=players.find(player=>player.id===playerId);
+    if(player)profile={name:player.name,familyId:player.familyId};
    }
    const fresh=currentSession(raw,signed).actor;
-   if(!found)deny('ROSTER_PLAYER_UNAVAILABLE',404);
-   return json(200,coaches.removePlayerProfile(fresh,playerId));
+   if(!profile)deny('ROSTER_PLAYER_UNAVAILABLE',404);
+   return json(200,coaches.removePlayerProfile(fresh,playerId,profile));
   }
   if(path==='/workspace/api/families'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);
@@ -493,5 +547,5 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const v=await body(request,['commandId','sessionId','attendanceId','playerId','status','expectedStatus']);coaches.requireSession(actor,v.sessionId);attendance.assertWritable?.();const data=await overview({}),s=data.sessions.find(s=>s.id===v.sessionId);let result;try{result=await attendance.save(actor,v,s);}finally{sessionBooks?.invalidate?.();}updateAttendance({attendanceId:v.attendanceId,status:result.status});return json(200,result);
   }
   deny('NOT_FOUND',404);
- }catch(e){const {code,status,retryable}=logFailure(e,id);return json(status,{error:code,requestId:id,retryable,message:({INVALID_PAYMENT:'Enter a valid payment amount, method and received date. E-transfers also need the bank reference.',PAYMENT_ALREADY_EXISTS:'This transfer reference already exists in Airtable. Check the existing receipt.',PAYMENT_LEDGER_CHANGED:'The booking balance or family link changed. Refresh and review the ledger.',PAYMENT_PENDING:'The payment could not be confirmed. Use Finish recording to check the same payment again.',PAYMENT_CONFLICT:'This receipt request has changed. Refresh the balance before continuing.',PAYMENT_DISABLED:'Payment recording is unavailable.',SIGN_IN_REQUIRED:'Sign in to open your coach workspace.',ACCESS_DENIED:'Your account does not have permission for this record.',OWNER_ONLY:'Only the owner can manage account access.',ROSTER_UNAVAILABLE:'Adding players is temporarily unavailable. Please try again.',INVALID_ROSTER_PLAYER:'Choose a player, attendance type and valid session price.',ROSTER_SESSION_UNAVAILABLE:'This session is unavailable or cancelled.',ROSTER_RATE_CHANGED:'The session price changed. Refresh the roster and try again.',ROSTER_RATE_REVIEW:'This session already has attendance. Set its rate and review the existing bookings in Airtable first.',ROSTER_PLAYER_UNAVAILABLE:'This player is unavailable. Refresh and try again.',ROSTER_FAMILY_CONFLICT:'Check the player’s family link before adding them.',ROSTER_CONFLICT:'This player already has a roster record that needs review.',ROSTER_BOOKING_CONFLICT:'This player has overlapping bookings. Review them before adding another.',ROSTER_ENROLLMENT_CONFLICT:'This player has overlapping recurring enrollments. Review them first.',ROSTER_NOT_RECURRING:'Permanent enrollment is available for repeating weekly sessions.',ROSTER_REQUEST_REUSED:'This request changed while saving. Refresh and try again.',INVALID_GOAL:'Check the goal status, success measure and practice evidence.',INVALID_GOAL_DRILL:'Choose an available drill from your archive.',NOTE_CHANGED:'This note changed. Reload it before saving.',PLAN_CHANGED:'Another coach updated this plan. Reload before saving.',DIAGRAM_CHANGED:'Another coach updated this diagram. Reload it before saving.',DIAGRAM_ARCHIVED:'This diagram was archived. Reload the session diagrams.',DIAGRAM_LIMIT:'This session already has 20 diagrams. Archive an unused diagram before adding another.',INVALID_DIAGRAM:'Check the diagram title, pieces and phases before saving.',INVALID_RESOURCE_URL:'Use a full HTTPS link without a username or password.',INVALID_RESOURCE:'Check the title, link and resource details.',RESOURCE_CHANGED:'This link changed. Refresh before editing.',RESOURCE_ARCHIVED:'This link was archived. Refresh your collection.',RESOURCE_REQUEST_REUSED:'This save could not be repeated. Refresh to review the saved link.',RESOURCE_URL_EXISTS:'You already saved this link. Find it in your collection to edit it.',RESOURCE_LIMIT:'Your collection has 300 links. Archive an unused link first.',DRILL_CHANGED:'This saved drill changed. Reload your archive before saving.',DRILL_ARCHIVED:'This drill was archived. Reload your archive.',DRILL_REQUEST_REUSED:'This save reference was already used for a different drill draft. Reload the archive before continuing.',DRILL_LIMIT:'Your archive has 200 active drills. Archive an unused drill before adding another.',INVALID_DRILL:'Check the title, setup, stage and a whole-number duration from 1 to 120 minutes.',ATTENDANCE_WRITES_DISABLED:'Attendance saving is currently paused. You can still view the roster.',ATTENDANCE_CHANGED:'Attendance changed. Refresh the roster before marking it again.',ATTENDANCE_SYNC_PENDING:'The attendance update is pending verification. Refresh before retrying.',INVITE_EXPIRED:'This setup link has expired or was already used. Ask the owner for a new link.',SESSION_NOT_STARTED:'Actual attendance can be marked on the session day.',SIGN_IN_FAILED:'Sign-in could not be verified. Use your registered passkey and approved email.',PASSKEY_VERIFICATION_FAILED:'Your device did not verify the passkey. Try again.',ACCOUNT_ALREADY_ENROLLED:'This account already has a passkey. Please sign in.'})[code]||'We could not complete that action. Refresh and try again.'});}};
+ }catch(e){const {code,status,retryable}=logFailure(e,id);return json(status,{error:code,requestId:id,retryable,message:({INVALID_PAYMENT:'Enter a valid payment amount, method and received date. E-transfers also need the bank reference.',PAYMENT_ALREADY_EXISTS:'This transfer reference already exists in Airtable. Check the existing receipt.',PAYMENT_LEDGER_CHANGED:'The booking balance or family link changed. Refresh and review the ledger.',PAYMENT_PENDING:'The payment could not be confirmed. Use Finish recording to check the same payment again.',PAYMENT_CONFLICT:'This receipt request has changed. Refresh the balance before continuing.',PAYMENT_DISABLED:'Payment recording is unavailable.',SIGN_IN_REQUIRED:'Sign in to open your coach workspace.',ACCESS_DENIED:'Your account does not have permission for this record.',OWNER_ONLY:'Only the owner can manage account access.',ROSTER_UNAVAILABLE:'Adding players is temporarily unavailable. Please try again.',INVALID_ROSTER_PLAYER:'Choose a player, attendance type and valid session price.',ROSTER_SESSION_UNAVAILABLE:'This session is unavailable or cancelled.',ROSTER_RATE_CHANGED:'The session price changed. Refresh the roster and try again.',ROSTER_RATE_REVIEW:'This session already has attendance. Set its rate and review the existing bookings in Airtable first.',DELETED_PROFILE_NOT_FOUND:'This profile is no longer in Deleted profiles. Open the list again.',PROFILE_DELETION_CHANGED:'This player was deleted again. Open Deleted profiles to review the latest deletion.',ROSTER_PLAYER_UNAVAILABLE:'This player is unavailable. Refresh and try again.',ROSTER_FAMILY_CONFLICT:'Check the player’s family link before adding them.',ROSTER_CONFLICT:'This player already has a roster record that needs review.',ROSTER_BOOKING_CONFLICT:'This player has overlapping bookings. Review them before adding another.',ROSTER_ENROLLMENT_CONFLICT:'This player has overlapping recurring enrollments. Review them first.',ROSTER_NOT_RECURRING:'Permanent enrollment is available for repeating weekly sessions.',ROSTER_REQUEST_REUSED:'This request changed while saving. Refresh and try again.',INVALID_GOAL:'Check the goal status, success measure and practice evidence.',INVALID_GOAL_DRILL:'Choose an available drill from your archive.',NOTE_CHANGED:'This note changed. Reload it before saving.',PLAN_CHANGED:'Another coach updated this plan. Reload before saving.',DIAGRAM_CHANGED:'Another coach updated this diagram. Reload it before saving.',DIAGRAM_ARCHIVED:'This diagram was archived. Reload the session diagrams.',DIAGRAM_LIMIT:'This session already has 20 diagrams. Archive an unused diagram before adding another.',INVALID_DIAGRAM:'Check the diagram title, pieces and phases before saving.',INVALID_RESOURCE_URL:'Use a full HTTPS link without a username or password.',INVALID_RESOURCE:'Check the title, link and resource details.',RESOURCE_CHANGED:'This link changed. Refresh before editing.',RESOURCE_ARCHIVED:'This link was archived. Refresh your collection.',RESOURCE_REQUEST_REUSED:'This save could not be repeated. Refresh to review the saved link.',RESOURCE_URL_EXISTS:'You already saved this link. Find it in your collection to edit it.',RESOURCE_LIMIT:'Your collection has 300 links. Archive an unused link first.',DRILL_CHANGED:'This saved drill changed. Reload your archive before saving.',DRILL_ARCHIVED:'This drill was archived. Reload your archive.',DRILL_REQUEST_REUSED:'This save reference was already used for a different drill draft. Reload the archive before continuing.',DRILL_LIMIT:'Your archive has 200 active drills. Archive an unused drill before adding another.',INVALID_DRILL:'Check the title, setup, stage and a whole-number duration from 1 to 120 minutes.',ATTENDANCE_WRITES_DISABLED:'Attendance saving is currently paused. You can still view the roster.',ATTENDANCE_CHANGED:'Attendance changed. Refresh the roster before marking it again.',ATTENDANCE_SYNC_PENDING:'The attendance update is pending verification. Refresh before retrying.',INVITE_EXPIRED:'This setup link has expired or was already used. Ask the owner for a new link.',SESSION_NOT_STARTED:'Actual attendance can be marked on the session day.',SIGN_IN_FAILED:'Sign-in could not be verified. Use your registered passkey and approved email.',PASSKEY_VERIFICATION_FAILED:'Your device did not verify the passkey. Try again.',ACCOUNT_ALREADY_ENROLLED:'This account already has a passkey. Please sign in.'})[code]||'We could not complete that action. Refresh and try again.'});}};
 }

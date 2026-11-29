@@ -202,6 +202,31 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await shared.page.locator('#payment-amount').inputValue(),'31.50');
     assert.deepEqual(shared.errors,[]);
   } finally { await shared.context.close(); }
+  const account=await fixture({...emptyHome,hash:'#view=books',books:[due,siblingPackage,review],paymentRecording:true});
+  const checked=Promise.withResolvers();
+  try{
+    const {page}=account,group=page.locator('#books-list > .books-group').filter({hasText:due.familyName});
+    const pay=group.getByRole('button',{name:'Record a payment for '+due.familyName});
+    await pay.waitFor();
+    assert.equal(await group.locator('details[open]').count(),0);
+    assert.equal(await group.getByRole('group',{name:'Due now $31.50',exact:true}).count(),1);
+    assert.equal(await group.getByRole('group',{name:'Upcoming $95.25',exact:true}).count(),1);
+    await account.context.route('**/workspace/api/session-books',async route=>{
+      if(!route.request().headers()['x-coach-balance'])return route.fallback();
+      await checked.promise;await route.fulfill({json:{rows:[due]}});
+    });
+    await pay.click();
+    assert.equal(await page.locator('#payment-amount').inputValue(),'31.50','A family payment includes only collectible charges');
+    assert(await page.locator('#payment-amount').isVisible(),'The form opens directly from the ledger while Books verifies it');
+    checked.resolve();await page.waitForLoadState('networkidle');
+    await page.locator('#unpaid-bookings .books-return').click();
+    await selectMode(page,'list');
+    const record=page.locator('#books-list > .books-record').filter({hasText:due.playerName});
+    await record.locator('summary').first().click();
+    await record.getByRole('button',{name:'Record a payment for '+due.playerName}).click();
+    assert.match(new URL(page.url()).hash,new RegExp('balance=booking-'+due.bookingId+'$'));
+    assert.deepEqual(account.errors,[]);
+  }finally{checked.resolve();await account.context.close();}
   for (const warm of [true,false]) {
     let openRoster,openBooks;
     const deskGate=new Promise(resolve=>{openRoster=resolve;}),booksGate=new Promise(resolve=>{openBooks=resolve;});
@@ -480,11 +505,24 @@ module.exports = async function checkBooks(fixture) {
   try {
     const {page}=grouped,list=page.locator('#books-list'),filter=page.locator('#books-filter'),search=page.locator('#books-search');
     await list.locator('.books-group').first().waitFor();
-    await page.getByRole('heading',{name:'Needs attention',exact:true}).waitFor();
+    await page.getByRole('heading',{name:'Balances',exact:true}).waitFor();
     assert.equal(await list.getAttribute('data-mode'),'family');
     assert.equal(await filter.inputValue(),'attention');
     await checkWholeLedger(page);
+    for(const [shortcut,value] of [['Upcoming','upcoming'],['Due now','due'],['Needs review','review'],['Total outstanding','outstanding']]){
+      const tile=page.locator('#books-summary').getByRole('button',{name:new RegExp(shortcut)});
+      await tile.click();
+      assert.equal(await filter.inputValue(),value);
+      assert.equal(await tile.getAttribute('aria-pressed'),'true');
+      assert.equal(await page.locator('#books-summary [aria-pressed="true"]').count(),1);
+      assert.equal(await list.getAttribute('data-mode'),'family');
+      await checkWholeLedger(page);
+    }
+    await filter.selectOption('attention');
     assert.equal(await list.locator('.books-group').count(),5,'Two verified families and three independently unlinked players stay distinct');
+    await filter.selectOption('paid');
+    assert.match(await list.innerText(),/\$42\.00 applied/);
+    await filter.selectOption('attention');
     assert.equal(await list.locator('details[open]').count(),0,'The parent list starts compact');
     for(const width of [320,390,1365]) await checkCompactLayout(page,'family',width);
     const firstSummary=list.locator('summary').first();

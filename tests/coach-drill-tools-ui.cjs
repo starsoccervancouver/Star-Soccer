@@ -94,7 +94,35 @@ const { chromium } = require('playwright');
     assert.deepEqual(await draft(),settled,'Swiping empty grass scrolls without moving the selected piece');
     await phoneInput.detach();
     for(let step=0;step<4;step++)await page.locator('#tactics-undo').click();
-    assert.equal(await draft(),null);await page.setViewportSize({width:1440,height:1000});
+    assert.equal(await draft(),null);
+    await page.setViewportSize({width:320,height:700});
+    const addOns = page.getByRole('group',{name:'Player add-ons',exact:true});
+    assert(await addOns.isHidden(),'Empty pitch has no player add-ons');
+    await page.locator('#tactics-add-player').click(); await page.locator('[data-player-color="blue"]').click();
+    await page.locator('#tactics-item').selectOption('');
+    assert(await addOns.isHidden(),'Deselecting a player hides their controls');
+    await phoneBoard.locator('[data-tactics-item]').first().tap();
+    for (const name of ['Body shape','Cover shadow','Field of view']) {
+      const choice = addOns.getByRole('checkbox',{name,exact:true});
+      assert(await choice.evaluate(input=>{
+        const label=input.labels[0], r=label.getBoundingClientRect(), hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+        return r.height>=44 && r.top>=0 && r.bottom<=innerHeight && label.contains(hit);
+      }), name+' is immediately within reach on a phone after tapping a player');
+    }
+    await addOns.getByText('Body shape',{exact:true}).tap();
+    await addOns.getByText('Cover shadow',{exact:true}).tap();
+    assert.equal((await draft()).frames[0].positions[0].facing,0);
+    assert.deepEqual((await draft()).frames[0].positions[0].shadow,{length:25,width:20});
+    for (const label of ['Body shape','Cover shadow']) {
+      const name = addOns.getByText(label,{exact:true}), choice = addOns.getByRole('checkbox',{name:label,exact:true});
+      await name.tap(); assert.equal(await choice.isChecked(),false);
+      await name.tap(); assert.equal(await choice.isChecked(),true);
+    }
+    await page.locator('#tactics-add-cone').tap(); assert(await addOns.isHidden(),'Equipment has no player add-ons');
+    for(let step=0;step<8;step++) await page.locator('#tactics-undo').click();
+    assert.equal(await draft(),null);
+    await page.setViewportSize({width:1440,height:1000});
+    await page.locator('#library-cancel').click(); await page.locator('#library-new').click();
 
     await page.evaluate(() => {
       window.pieceDragPreviews=[];const native=DataTransfer.prototype.setDragImage;

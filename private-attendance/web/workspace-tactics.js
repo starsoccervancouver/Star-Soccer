@@ -156,7 +156,7 @@
     if(editMode==='arrow')editMode='place';
     const target = destination && record.content.items.filter(i=>['home','away'].includes(i.kind)).map(i=>({id:i.id,distance:routeDistance(destination,positionIn(currentFrame(),i.id))})).filter(i=>i.distance<=5).sort((a,b)=>a.distance-b.distance)[0];
     if (target) { mutate(()=>{selectPiece(target.id);const p=currentFrame().positions.find(p=>p.id===target.id);if(!Number.isFinite(p.facing))p.facing=0;if(tool==='shadow')p.shadow={length:25,width:20};},'Player tool attached for this phase. It moves with the player.'); }
-    else tell('Select an existing player, then use Body direction or Cover shadow in the player settings.');
+    else tell('Select a player on the field, then choose Body shape or Cover shadow under Player add-ons.');
   }
   topActions.append(addGroup, viewOptions);
   const arrange = el('details', '', 'tactics-arrange'); arrange.append(el('summary','Arrange'));
@@ -254,15 +254,38 @@
   const turnRight = button('↷ 15°', 'tactics-turn-right', () => turnSelected(15, true));
   turnLeft.setAttribute('aria-label', 'Rotate left 15 degrees'); turnRight.setAttribute('aria-label', 'Rotate right 15 degrees');
   turnTools.append(field('Rotation this phase (°)', rotation), turnLeft, turnRight); side.append(turnTools);
-  const bodyTools = el('details', '', 'tactics-body-tools'); bodyTools.id = 'tactics-player-tools'; bodyTools.append(el('summary', 'Player overlays'));
-  const bodyEnabled = input('tactics-body-direction', 'checkbox'), bodyLabel = field('Show body direction', bodyEnabled); bodyLabel.className = 'tactics-check';
+  const bodyTools = el('div', '', 'tactics-body-tools'), addOnContext = el('span'), addOnHint = el('p');
+  bodyTools.id = 'tactics-player-tools'; bodyTools.setAttribute('role', 'group'); bodyTools.setAttribute('aria-label', 'Player add-ons');
+  addOnContext.id = 'tactics-addon-player'; bodyTools.setAttribute('aria-describedby', addOnContext.id);
+  const addOnHeading = el('div', '', 'tactics-addon-heading'); addOnHeading.append(el('strong', 'Player add-ons'), addOnContext);
+  const bodyEnabled = input('tactics-body-direction', 'checkbox'), bodyLabel = field('Body shape', bodyEnabled); bodyLabel.className = 'tactics-check';
   const playerPosition = () => currentFrame().positions.find(p => p.id === selectedItem);
   bodyEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (bodyEnabled.checked) p.facing = p.facing || 0; else delete p.facing; }));
-  const shadowEnabled = input('tactics-cover-shadow', 'checkbox'), shadowLabel = field('Show cover shadow', shadowEnabled); shadowLabel.className = 'tactics-check';
+  const shadowEnabled = input('tactics-cover-shadow', 'checkbox'), shadowLabel = field('Cover shadow', shadowEnabled); shadowLabel.className = 'tactics-check';
   shadowEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (shadowEnabled.checked) p.shadow = { length: 25, width: 20 }; else delete p.shadow; }));
-  const visionEnabled = input('tactics-vision', 'checkbox'), visionLabel = field('Show field of view', visionEnabled); visionLabel.className = 'tactics-check';
+  const visionEnabled = input('tactics-vision', 'checkbox'), visionLabel = field('Field of view', visionEnabled); visionLabel.className = 'tactics-check';
   visionEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (!p) return; if (visionEnabled.checked) { p.facing ??= 0; p.vision = { angle: 150, length: 20 }; } else delete p.vision; }));
-  bodyTools.append(bodyLabel, visionLabel, shadowLabel, el('p', 'Turn the player with the round handle on the field. Drag the diamond handles to resize view distance or cover shadow. Field of view starts at 150°.', 'small')); pieceActions.before(bodyTools);
+  bodyTools.append(addOnHeading, bodyLabel, shadowLabel, visionLabel, addOnHint);
+  // Redrawing a touched SVG player can suppress the browser's next synthetic click.
+  // Activate a stationary finger tap directly; swipes and other inputs keep their native behavior.
+  let addOnTouch = null;
+  bodyTools.addEventListener('touchstart', event => {
+    const control = event.target.closest('label')?.control;
+    const touch = event.touches[0];
+    addOnTouch = event.touches.length === 1 && control && !control.disabled
+      ? { control, x:touch.clientX, y:touch.clientY } : null;
+  }, {passive:true});
+  bodyTools.addEventListener('touchmove', event => {
+    const touch = event.touches[0];
+    if (addOnTouch && Math.hypot(touch.clientX - addOnTouch.x, touch.clientY - addOnTouch.y) > 8) addOnTouch = null;
+  }, {passive:true});
+  bodyTools.addEventListener('touchcancel', () => { addOnTouch = null; });
+  bodyTools.addEventListener('touchend', event => {
+    const control = addOnTouch?.control;
+    addOnTouch = null;
+    if (!control || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
+    event.preventDefault(); control.focus({preventScroll:true}); control.click();
+  }, {passive:false});
   canvasWrap.append(pathCaption); boardLayout.append(canvasWrap, side);
   const phases = el('section', '', 'tactics-phases'); phases.setAttribute('aria-label', 'Movement phases');
   const phaseHeading = el('div', '', 'tactics-phase-heading'); phaseHeading.append(el('h3', 'Movement sequence'), el('span', '', 'small')); phaseHeading.lastChild.id = 'tactics-sequence-summary';
@@ -356,7 +379,7 @@
   topActions.replaceChildren(paletteHeading, addGroup, selectionCount);
   side.append(arrange);
   editTools.append(modeHint);
-  fieldColumn.append(canvasWrap);
+  fieldColumn.append(canvasWrap, bodyTools);
   inspector.append(side);
   const written = el('section', '', 'tactics-written'); written.append(field('Activity type', purpose), extras);
   boardLayout.replaceChildren(fieldColumn, editTools, topActions, sequenceActions, inspector, written);
@@ -809,6 +832,7 @@
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
     const play = button('Play', 'presentation-play', toggle);
+    const loop = button('Loop step', 'presentation-loop-step', toggleLoop);
     const next = button(session ? 'Next step' : 'Next', 'presentation-next', () => step(1));
     const drillControls = el('div', '', 'presentation-drill-controls');
     drillControls.setAttribute('role', 'group'); drillControls.setAttribute('aria-label', 'Session drills');
@@ -817,13 +841,16 @@
     heading.tabIndex = -1;
     stepCopy.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
-    stepCopy.append(phaseTitle,notes); phase.append(stepChoice,stepCopy); controls.append(previous,play,next);
+    stepCopy.append(phaseTitle,notes); phase.append(stepChoice,stepCopy); controls.append(previous,play,loop,next);
     drillControls.append(back,advance); footer.append(phase,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const supportsOpenPicker = CSS.supports('selector(select:open)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
+    // Keep the loop's step on pause so resizing the pitch preserves the pose and its notes.
+    let loopIndex = null;
+    const endHoldSeconds = .25;
     const observer = new ResizeObserver(() => paint());
     function renderDrill() {
       const drill = drills[drillIndex];
@@ -856,28 +883,41 @@
     }
     function goToDrill(target, focusTarget = heading) {
       if (!session || target === drillIndex || !drills[target]) return;
-      pauseShow(); drillIndex = target; time = 0; index = -1; loadDrill(); renderDrill();
+      pauseShow(); loopIndex = null; drillIndex = target; time = 0; index = -1; loadDrill(); renderDrill();
       origin = session.onNavigate?.(drills[drillIndex].sourceIndex) || origin;
       focusTarget.focus({preventScroll:true});
     }
     function updatePlay() {
-      play.textContent = raf ? 'Pause' : time >= total ? 'Replay' : 'Play';
+      const looping = !!raf && loopIndex !== null;
+      let label = time >= total && loopIndex === null ? 'Replay' : 'Play';
+      if (raf) label = looping ? 'Play drill' : 'Pause';
+      if (play.textContent !== label) play.textContent = label;
+      if (loop.getAttribute('aria-pressed') !== String(looping)) {
+        loop.setAttribute('aria-pressed', String(looping));
+        loop.textContent = looping ? 'Stop loop' : 'Loop step';
+      }
     }
     function pauseShow() {
       cancelAnimationFrame(raf); raf = 0; updatePlay();
     }
     function paint() {
       if (!dialog.open || !starts) return;
-      const activeIndex = starts.findLastIndex(start => start <= time);
+      const activeIndex = loopIndex ?? starts.findLastIndex(start => start <= time);
       const {width, height} = geometry, w = stage.clientWidth, h = stage.clientHeight;
       const rotated = Math.min(w / height,h / width) > Math.min(w / width,h / height);
       const scale = Math.min(w / (rotated ? height : width), h / (rotated ? width : height));
       const display = {rotated, labelScale:Math.min(2.4, Math.max(1, 12 / (14 * scale)))};
       try {
-        const image = reduced() || time === starts[activeIndex]
-          ? previewFrame(frames[activeIndex], diagram.items, diagram.pitch, true, display)
-          : previewAt(diagram, time, display).image;
-        stage.replaceChildren(image);
+        const frame = frames[activeIndex], destination = frames[activeIndex + 1];
+        const progress = (time - starts[activeIndex]) / frame.duration;
+        const reduceMotion = reduced();
+        let positions = frame.positions;
+        if (destination && loopIndex !== null && (time >= starts[activeIndex + 1] || reduceMotion && pastLoopMidpoint(time))) {
+          positions = destination.positions;
+        } else if (destination && !reduceMotion && progress > 0) {
+          positions = motionPositions(frame, destination, progress, diagram.pitch);
+        }
+        stage.replaceChildren(previewFrame({...frame, positions}, diagram.items, diagram.pitch, true, display));
       } catch {
         pauseShow();
         stage.replaceChildren(el('p', 'This step’s diagram could not be shown.'));
@@ -891,34 +931,58 @@
         stepCopy.scrollTop = 0;
         stage.setAttribute('aria-label', heading.textContent + ', ' + frames[index].title);
         previous.disabled = index === 0; next.disabled = index === frames.length - 1;
+        loop.disabled = next.disabled;
+        loop.title = loop.disabled ? 'This is the finishing position.' : 'Repeat the movement from this step to the next.';
       }
       updatePlay();
     }
     function goToStep(target) {
       if (frames.length < 2 || target < 0 || target >= frames.length) return;
       const focus = document.activeElement;
-      pauseShow(); time = starts[target]; paint();
+      pauseShow(); loopIndex = null; time = starts[target]; paint();
       if (focus === next && next.disabled) previous.focus({preventScroll:true});
       if (focus === previous && previous.disabled) next.focus({preventScroll:true});
     }
     function step(delta) {
       goToStep(Math.max(0, Math.min(frames.length - 1, index + delta)));
     }
+    function pastLoopMidpoint(seconds) {
+      return seconds >= starts[loopIndex] + frames[loopIndex].duration / 2;
+    }
     function tick(now) {
       // Keep the selected option steady while the coach reads the open step list.
       if (document.activeElement === stepPicker && supportsOpenPicker && stepPicker.matches(':open')) {
         started = now - time * 1000; raf = requestAnimationFrame(tick); return;
       }
-      time = Math.min(total, (now - started) / 1000);
-      if (time >= total) { pauseShow(); paint(); return; }
-      // Limit SVG work on phones. Reduced-motion playback changes only at phase boundaries.
-      if (reduced() ? time >= starts[index + 1] : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
+      const previousTime = time, elapsed = Math.max(0, (now - started) / 1000);
+      if (loopIndex === null) {
+        time = Math.min(total, elapsed);
+        if (time >= total) { pauseShow(); paint(); return; }
+      } else {
+        const start = starts[loopIndex], period = frames[loopIndex].duration + endHoldSeconds;
+        const offset = Math.max(0, elapsed - start) % period;
+        time = Math.min(start + offset, starts[loopIndex + 1]);
+      }
+      // Reduced motion shows discrete poses. Continuous playback draws at most 30 frames per second.
+      const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
+      if (reduced() ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
       if (raf) raf = requestAnimationFrame(tick);
     }
     function toggle() {
-      if (raf) { pauseShow(); return; }
+      if (raf && loopIndex === null) { pauseShow(); return; }
       if (!total || document.hidden) return;
-      if (time >= total) time = 0;
+      if (time >= total) time = loopIndex === null ? 0 : starts[loopIndex];
+      loopIndex = null;
+      startPlayback();
+    }
+    function toggleLoop() {
+      if (raf && loopIndex !== null) { pauseShow(); return; }
+      if (!frames[index + 1] || document.hidden) return;
+      loopIndex = index; time = starts[index];
+      startPlayback();
+    }
+    function startPlayback() {
+      cancelAnimationFrame(raf);
       started = performance.now() - time * 1000; lastPaint = -Infinity;
       raf = requestAnimationFrame(tick); paint();
     }
@@ -1018,14 +1082,20 @@
     if (!record.content.items.some(i => i.id === selectedItem)) selectedItem = '';
     itemSelect.value = selectedItem; labelInput.value = record.content.items.find(i => i.id === selectedItem)?.label || '';
     const position = currentFrame().positions.find(p => p.id === selectedItem);
-    const selectedKind = record.content.items.find(i => i.id === selectedItem)?.kind;
+    const piece = record.content.items.find(i => i.id === selectedItem), selectedKind = piece?.kind;
     editSelected.hidden = !selectedItem;
     pieceLabel.firstChild.textContent = ['home', 'away'].includes(selectedKind) ? 'Shirt label' : 'Piece label';
     turnTools.hidden = !selectedKind || selection().length !== 1; rotation.value = String(position?.[angleKey(selectedKind)] || 0);
-    bodyTools.hidden = !['home', 'away'].includes(selectedKind);
+    bodyTools.hidden = !['home', 'away'].includes(selectedKind) || selection().length !== 1;
     visionEnabled.checked = !!position?.vision;
     bodyEnabled.checked = Number.isFinite(position?.facing);
     shadowEnabled.checked = !!position?.shadow;
+    if (!bodyTools.hidden) {
+      addOnContext.textContent = [pieceName(piece), piece.label].filter(Boolean).join(' ') + ' · Step ' + (frameIndex + 1);
+      addOnHint.textContent = [bodyEnabled.checked && 'Turn the player with the round handle.',
+        (shadowEnabled.checked || visionEnabled.checked) && 'Drag a diamond to resize.'].filter(Boolean).join(' ');
+      addOnHint.hidden = !addOnHint.textContent;
+    }
     carrier.replaceChildren(); const free = el('option', 'Free ball'); free.value = ''; carrier.append(free);
     for (const player of record.content.items.filter(i => ['home', 'away'].includes(i.kind))) { const option = el('option', pieceName(player) + ' ' + player.label); option.value = player.id; carrier.append(option); }
     carrier.value = position?.attachedTo || ''; carrierField.hidden = selectedKind !== 'ball';
@@ -1113,6 +1183,7 @@
     const scrollContainer = board.closest('#library-form') || board.closest('.planner-drawer-content');
     const fieldTop = canvasWrap.getBoundingClientRect().top + (scrollContainer?.scrollTop || window.scrollY);
     const footerHeight = innerWidth >= 1000 ? 0 : sequenceActions.getBoundingClientRect().height || 44;
+    fieldColumn.style.setProperty('--sequence-height', footerHeight + 'px');
     const fieldHeight = Math.max(180, innerHeight - (innerWidth >= 1000 ? fieldTop : 150) - footerHeight - 20);
     boardLayout.style.setProperty('--pitch-max-width', fieldHeight * geometry.width / geometry.height + 'px');
     fieldColumn.style.setProperty('--pitch-max-width', fieldHeight * geometry.width / geometry.height + 'px');

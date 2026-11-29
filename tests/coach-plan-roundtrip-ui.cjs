@@ -7,6 +7,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const previousDrill = screen.getByRole('button', {name:'Previous drill', exact:true});
  const picker = screen.getByRole('combobox', {name:'Choose a drill', exact:true});
  const stepPicker = screen.getByRole('combobox', {name:'Choose a step', exact:true});
+ const loopStep = screen.locator('#presentation-loop-step');
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -40,7 +41,11 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const stillPresenting = () => sameScreen.evaluate(el => el.open && el === document.querySelector('#tactics-presentation'));
  const phase = screen.locator('.presentation-phase'), nextStep = screen.getByRole('button', {name:'Next step', exact:true});
  assert.deepEqual(await picker.locator('option').allTextContents(), ['1. Receive and turn','2. Water and regroup','3. Finish at the far post']);
+ await loopStep.tap();
+ assert.equal(await loopStep.getAttribute('aria-pressed'),'true');
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'),'true');
  await nextStep.tap();
+ assert.equal(await loopStep.getAttribute('aria-pressed'),'false');
  assert.equal(await title.innerText(), 'Receive and turn');
  assert.match(await phase.innerText(), /Step 2 of 2/);
  assert.equal(await stepPicker.inputValue(), '1', 'Manual stepping updates the step picker');
@@ -102,12 +107,14 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.equal(await page.locator('#field-timer-output').textContent(), '07:00');
  await stepPicker.selectOption('0');
  assert.equal(await ball.getAttribute('transform'), startingBall);
+ await loopStep.tap();
  await picker.selectOption('1');
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Water and regroup');
  assert.match(await screen.innerText(), /Meet at the centre circle for water/);
  assert(await nextStep.isHidden());
  assert(await stepPicker.isHidden(), 'Written activities have no step picker');
+ assert(await loopStep.isHidden(), 'Changing to a written drill removes the loop control');
  assert(await screen.locator('#presentation-play').isHidden());
  assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
  assert.equal(await page.locator('#field-timer-output').textContent(), '03:00');
@@ -125,6 +132,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Finish at the far post');
  assert.match(await phase.innerText(), /Step 1 of 3/);
+ assert.equal(await loopStep.getAttribute('aria-pressed'),'false','Returning to a drill starts with its loop off');
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
  assert(await nextDrill.isHidden() || await nextDrill.isDisabled(), 'The last drill cannot advance past the end of the session');
  await screen.getByRole('button', {name:'Play', exact:true}).tap();

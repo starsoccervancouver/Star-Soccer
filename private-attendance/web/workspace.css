@@ -2615,7 +2615,7 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .family-balance-list { list-style:none; display:grid; gap:0; padding:0; margin:0; }
 .family-balance-list:not(:empty) { margin-bottom:10px; padding:2px 4px; background:var(--desk-field); border:1px solid var(--desk-line); border-radius:10px; }
 .family-balance-list li + li { border-top:1px solid var(--desk-line); }
-#home-attention .family-balance-list a {
+#home-attention .family-balance-list a, .family-balance-list .payment-saving-row {
   display:grid; grid-template-columns:minmax(0,1fr) auto 8px; align-items:center; gap:10px;
   box-sizing:border-box; width:100%; min-height:44px; padding:6px 12px;
   border:1px solid transparent; border-radius:7px; background:transparent;
@@ -2629,6 +2629,11 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
   content:''; width:6px; height:6px; border-block-start:1.5px solid var(--desk-muted);
   border-inline-end:1.5px solid var(--desk-muted); transform:rotate(45deg);
 }
+.family-balance-list .payment-saving-row { grid-template-columns:minmax(0,1fr) auto; }
+.payment-saving-row > span { font-weight:600; overflow-wrap:anywhere; }
+.payment-saving-row > strong { color:var(--desk-accent); font-size:.82rem; }
+.payment-saving-row > button { min-height:36px; padding:4px 10px; }
+.payment-saving-row:focus-visible { outline:2px solid var(--desk-accent); }
 @media (hover:hover) {
   #home-attention .family-balance-list a:hover { background:var(--desk-option-hover); border-color:var(--desk-option-hover-border); }
 }
@@ -2786,7 +2791,6 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 @media (max-width:600px) {
   #payment-entry > summary, #payment-submit { width:100%; }
 }
-#pending-booking-payments button { display:block; margin-block:4px; }
 
 @media screen {
   body :is(button, a.button):focus-visible {

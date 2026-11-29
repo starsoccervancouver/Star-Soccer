@@ -121,3 +121,34 @@ test('family directory separates Pro-D events from regular Fridays and winter we
  assert.match(rosters[1].label,/Pro-D Camp.*Nov 20/);
  assert.match(rosters[2].label,/Pro-D Camp.*Dec 23/);
 });
+
+test('manual accepted Pro-D drop-ins are camps and do not request weekly email preferences',async()=>{
+ const {buildOwnerOverview,rosterReviewKey}=await import('../private-attendance/owner-overview.mjs');
+ const row=(n,fields)=>({id:rid(n),fields});
+ const tables={sessions:[row(1,{Session:'School holiday',Date:'2026-11-20',Time:'12:00 PM',Capacity:20,'Source session ID':'SS-20261120-KITS-PROD'})],
+ players:[row(2,{Player:'Fixture',Family:[rid(3)],'Player status':'Active'})],families:[row(3,{Email:'family@example.test','Roster verified email':'family@example.test'})],
+ bookings:[row(4,{'Booking type':'Drop-in','Booking status':'Accepted'})],enrollments:[],registrations:[],
+ attendance:[row(5,{Player:[rid(2)],Session:[rid(1)],Booking:[rid(4)],'Coverage state':'Active'})]};
+ const session=buildOwnerOverview(tables,'2026-11-20T18:00:00Z').sessions[0];
+ assert.equal(session.players[0].kind,'camp');
+ assert.deepEqual(session.issues,[]);
+ const issue={reason:'Names and contact details pending',player:'4 players'};
+ assert.equal(rosterReviewKey({...session,programId:rid(10)},issue),rosterReviewKey({...session,id:rid(9),programId:rid(10)},{...issue,player:'5 players'}));
+ assert.notEqual(rosterReviewKey(session,{reason:'Parent email missing',player:'A'}),rosterReviewKey(session,{reason:'Parent email needs verification',player:'A'}));
+ const contactIssue={reason:'Parent email needs verification',player:'Fixture',action:{href:'https://airtable.com/family'},reviewRevision:'old-address'};
+ assert.notEqual(rosterReviewKey(session,contactIssue),rosterReviewKey(session,{...contactIssue,reviewRevision:'changed-address'}));
+ tables.attendance[0].fields['Coverage state']='Void';
+ assert.equal(buildOwnerOverview(tables,'2026-11-20T18:00:00Z').sessions[0].players.length,0);
+});
+
+test('skipped unsent Calendar reminders remain audited without a legacy workflow flag',async()=>{
+ const {buildOwnerOverview}=await import('../private-attendance/owner-overview.mjs'),row=(n,fields)=>({id:rid(n),fields});
+ const tables={sessions:[row(1,{Session:'Friday',Date:'2026-11-20',Time:'3:45 PM',Capacity:20})],players:[row(2,{Player:'Fixture'})],families:[],
+ bookings:[row(3,{'Booking type':'Drop-in','Booking status':'Accepted'})],enrollments:[],registrations:[],
+ attendance:[row(4,{Player:[rid(2)],Session:[rid(1)],Booking:[rid(3)],'Coverage state':'Active','RSVP Reminders':[rid(5)]})],
+ reminders:[row(5,{'Send status':'Skipped'})]};
+ const reasons=()=>buildOwnerOverview(tables,'2026-11-20T18:00:00Z').sessions[0].issues.map(i=>i.reason);
+ assert(!reasons().includes('Legacy Calendar workflow'));
+ tables.reminders[0].fields['Google Calendar event ID']='existing-event';
+ assert(reasons().includes('Legacy Calendar workflow'));
+});

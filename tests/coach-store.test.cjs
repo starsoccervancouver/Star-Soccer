@@ -90,3 +90,33 @@ test('signed bootstrap and refresh can return the full authorized desk in one re
   assert.equal((await call(route,expiring)).status,401);
  }
 });
+
+test('review snoozes are durable, reversible, owner-only and do not modify attendance',async t=>{
+ const {coaches,owner,admin,one,store}=await setup(t),key='a'.repeat(64);
+ assert.throws(()=>coaches.snoozeReviews(admin,[key],true),/OWNER_ONLY/);
+ assert.throws(()=>coaches.reviewSnoozes(one),/OWNER_ONLY/);
+ assert.throws(()=>coaches.snoozeReviews(owner,['invalid'],true),/INVALID_REQUEST/);
+ coaches.snoozeReviews(owner,[key,key],true);
+ coaches.snoozeReviews(owner,[key],true);
+ const {createCoachStore}=await import('../private-attendance/coach-store.mjs');
+ const reopened=createCoachStore({store});
+ assert.deepEqual(reopened.reviewSnoozes(owner),[key]);
+ assert.deepEqual(reopened.snoozeReviews(owner,[key],false).reviewSnoozes,[]);
+});
+
+test('review snooze HTTP writes require owner, current issue keys and CSRF',async t=>{
+ const {coaches,auth,owner,admin}=await setup(t);
+ const {createCoachHandler}=await import('../private-attendance/coach-http.mjs');
+ const {rosterReviewKey}=await import('../private-attendance/owner-overview.mjs');
+ const session={id:rid(1),players:[],issues:[{reason:'Parent email missing',player:'Fixture'}]},key=rosterReviewKey(session,session.issues[0]);
+ const handler=createCoachHandler({coaches,auth,overview:async()=>({sessions:[session]}),assets:{},cookieKey:'fixture'});
+ const call=(actor,keys,csrf=true)=>{
+  const ticket=auth.createVerifiedSession(actor.email);
+  return handler(new Request('https://attendance.starsoccer.ca/workspace/api/roster-review/snooze',{method:'POST',headers:{cookie:'__Host-ss_staff='+ticket.token,origin:'https://attendance.starsoccer.ca','content-type':'application/json','x-csrf-token':csrf?ticket.csrf:'bad'},body:JSON.stringify({keys,snoozed:true})}));
+ };
+ assert.equal((await call(admin,[key])).status,403);
+ assert.equal((await call(owner,[key],false)).status,403);
+ assert.equal((await call(owner,['f'.repeat(64)])).status,409);
+ const response=await call(owner,[key]);assert.equal(response.status,200);
+ assert.deepEqual((await response.json()).reviewSnoozes,[key]);
+});

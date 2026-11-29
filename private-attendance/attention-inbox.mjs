@@ -55,6 +55,54 @@ export async function filterReportItems(page,kind,{read,labels},known=new Map())
   }
   return {...page,items};
 }
+const address = value => value.match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+/i)?.[0]?.toLowerCase();
+const linkIds = values => (values||[]).map(value=>typeof value==='string'?value:value.id);
+function replyText(message){
+ return messageText(message.payload).split(/\n(?:On [^\n]*wrote:|>)/)[0].trim();
+}
+export function inquiryDisposition(message,previousSent){
+ const text=replyText(message);
+ const advertising=/\b(?:your ad|advertising (?:space|opportunit(?:y|ies))|ad rates|sponsorship opportunity)\b/i.test(text)
+  && /\b(?:brochure|publication|circulation|circulate|media kit)\b/i.test(text);
+ if(advertising)return {category:'advertising'};
+ if(!previousSent||address(header(message,'From'))!==address(header(previousSent,'To')))return {};
+ const reaction=text.replace(/<https:\/\/www\.google\.com\/gmail\/about\/[^>]+>/g,'').trim();
+ if(/^👍\s+[\p{L} .'-]{1,100} reacted via Gmail$/u.test(reaction))return {automaticCompletion:'Acknowledgment after a sent reply'};
+ const lines=text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const sender=header(message,'From').replace(/<[^>]+>/g,'').replace(/["']/g,'').trim().toLowerCase();
+ if(/^(?:hi|hello)[,.!]?$/i.test(lines[0]||''))lines.shift();
+ if(/^(?:password|e-transfer password|security answer):\s*\S{1,100}$/i.test(lines[0]||'')&&lines.slice(1).every(line=>/^(?:thank you|thanks|best regards|regards)[,.!]?$/i.test(line)||line.toLowerCase()===sender))return {paymentPassword:true};
+ return {};
+}
+async function paymentReplyHandled(ledger,message,threadMessages){
+ const sender=address(header(message,'From'));
+ const sentIds=new Set(threadMessages.filter(sent).map(message=>message.id));
+ const regs=await ledger.list('registrations',['Parent email','Confirmation Gmail ID','Booking']);
+ const matching=regs.filter(({fields})=>
+  fields['Parent email']?.toLowerCase()===sender
+  && sentIds.has(fields['Confirmation Gmail ID'])
+  && linkIds(fields.Booking).length===1);
+ if(matching.length!==1)return false;
+
+ const bookingId=linkIds(matching[0].fields.Booking)[0];
+ const bookings=await ledger.list('bookings',['Booking status','Charge CAD','Family']);
+ const booking=bookings.find(row=>row.id===bookingId)?.fields;
+ if(!booking||booking['Booking status']!=='Accepted'
+  || !(booking['Charge CAD']>0)||linkIds(booking.Family).length!==1)return false;
+
+ const familyId=linkIds(booking.Family)[0];
+ const receipts=await ledger.list('payments',['Verification','Direction','Method','Family']);
+ const verified=new Set(receipts.filter(({fields})=>
+  fields.Verification==='Verified'&&fields.Direction==='Incoming'&&fields.Method==='E-transfer'
+  && linkIds(fields.Family).length===1&&linkIds(fields.Family)[0]===familyId).map(row=>row.id));
+ const allocations=await ledger.list('allocations',['Booking','Payment','Applied CAD','Review status']);
+ const matchedAllocations=allocations.filter(({fields})=>
+  linkIds(fields.Booking).length===1&&linkIds(fields.Booking)[0]===bookingId
+  && linkIds(fields.Payment).length===1&&verified.has(linkIds(fields.Payment)[0])
+  && fields['Review status']==='Verified allocation'&&fields['Applied CAD']>0);
+ const applied=matchedAllocations.reduce((sum,row)=>sum+Math.round(row.fields['Applied CAD']*100),0);
+ return applied>=Math.round(booking['Charge CAD']*100);
+}
 const day = time => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(time));
 const intakeFields = ['Message ID','Gmail thread ID','Kind','Review','Reply workflow','Lead stage','Subject','Received date'];
 const regFields = ['Source Gmail ID','Confirmation Gmail ID','Reference','Received at','Status','Next session date','Parent email'];
@@ -98,7 +146,7 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
   async function thread(id) {
     if(!mailId(id))return null;
     try{
-      const value=await read('threads/'+id,metadata);
+      const value=await read('threads/'+id,[...metadata,['metadataHeaders','To']]);
       for(const m of value.messages||[])known.set(m.id,m);
       return value;
     }
@@ -158,7 +206,15 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
       if(value&&!msgs.length||msgs[0]&&sent(msgs[0]))continue;
       const latest=msgs[0], id=latest?.id||sourceId(f);
       if(noReply(f)&&(!latest||id===sourceId(f)))continue;
-      add(key,header(latest,'subject')||f.Subject||'Parent inquiry',latest?'Awaiting reply':'Check reply in Gmail',id,latest?day(Number(latest.internalDate)):f['Received date']);
+      let disposition={};
+      if(latest){
+        const full=await read('messages/'+id,[['format','full']]);
+        const previousSent=msgs.find(m=>sent(m)&&Number(m.internalDate)<Number(latest.internalDate));
+        disposition=inquiryDisposition(full,previousSent);
+        if(disposition.paymentPassword&&await paymentReplyHandled(ledger,full,msgs))disposition={automaticCompletion:'Payment reply matched to a verified, fully allocated transfer'};
+      }
+      add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion|| (latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
+      Object.assign(result.items[result.items.length-1],disposition.category?{category:disposition.category}:disposition.automaticCompletion?{automaticCompletion:disposition.automaticCompletion}:{});
     }
   }else if(kind==='payments'){
     const depositLabels=[labels.Deposited,labels['Payments - Incoming/Deposited']].filter(Boolean);

@@ -224,3 +224,48 @@ test('saved rows can be found and reopened after leaving the live report; legacy
  assert.equal(page.items.length,50);assert.equal(next.items.length,2);assert.equal(next.next,null);
  assert.equal(new Set([...page.items,...next.items].map(i=>i.completionToken)).size,52);
 });
+
+test('acknowledgment and advertising classification preserve new questions and unmatched senders',async()=>{
+ const {inquiryDisposition}=await import('../private-attendance/attention-inbox.mjs');
+ const sent=message(1,['SENT'],'Confirmation');sent.payload.headers.push({name:'To',value:'Parent <parent@example.test>'});
+ const incoming=text=>({payload:{mimeType:'text/plain',headers:[{name:'From',value:'Parent <parent@example.test>'}],body:{data:Buffer.from(text).toString('base64url')}}});
+ assert(inquiryDisposition(incoming('👍\n\nParent reacted via Gmail'),sent).automaticCompletion);
+ assert.deepEqual(inquiryDisposition(incoming('👍 Thanks. Can we change the date?'),sent),{});
+ assert.deepEqual(inquiryDisposition(incoming('👍\n\nParent reacted via Gmail'),null),{});
+ assert.equal(inquiryDisposition(incoming('Our publication offers your ad. Would you like a brochure?')).category,'advertising');
+ assert.deepEqual(inquiryDisposition(incoming('Could you send a brochure about camp?')),{});
+ assert.equal(inquiryDisposition(incoming('Hello,\nPassword: FICTIONAL\nThank you\nBest Regards\nParent'),sent).paymentPassword,true);
+ assert.deepEqual(inquiryDisposition(incoming('Password: FICTIONAL\nCan we change the day?'),sent),{});
+});
+
+test('payment passwords close only against the exact confirmed booking and verified full allocation',async()=>{
+ const source=message(1,[],'Registration'),confirm=message(2,['SENT'],'Confirmed'),reply=message(3,[],'Re: Confirmed');
+ confirm.payload.headers.push({name:'To',value:'parent@example.test'});
+ reply.payload.headers.push({name:'From',value:'Parent <parent@example.test>'});
+ reply.payload.mimeType='text/plain';reply.payload.body={data:Buffer.from('Password: FICTIONAL').toString('base64url')};
+ const tables={intake:[{'Message ID':id(1),'Gmail thread ID':id(1),Kind:'Question'}],
+ registrations:[{'Parent email':'parent@example.test','Confirmation Gmail ID':id(2),Booking:['booking']}],
+ bookings:[{'Booking status':'Accepted','Charge CAD':30,Family:['family']}],
+ payments:[{Verification:'Verified',Direction:'Incoming',Method:'E-transfer',Family:['family']}],
+ allocations:[{Booking:['booking'],Payment:['payment'],'Applied CAD':30,'Review status':'Verified allocation'}]};
+ const context=fixture({tables,threads:{[id(1)]:[source,confirm,reply]}});
+ context.ledger.list=async name=>(tables[name]||[]).map(fields=>({fields,id:{bookings:'booking',payments:'payment'}[name]||id(100)}));
+ const {attentionPage}=await import('../private-attendance/attention-inbox.mjs');
+ assert((await attentionPage(context,'inquiries')).items[0].automaticCompletion);
+ tables.allocations[0]['Applied CAD']=20;
+ assert.equal((await attentionPage(context,'inquiries')).items[0].automaticCompletion,undefined);
+ tables.allocations[0]['Applied CAD']=30;tables.payments[0].Verification='Unverified';
+ assert.equal((await attentionPage(context,'inquiries')).items[0].automaticCompletion,undefined);
+});
+
+test('automatic completion preserves its audit and an explicit reopen survives retries',async()=>{
+ const {reportCompletions}=await import('../private-attendance/report-completions.mjs'),marks=new Map();
+ const storage={get:async keys=>Array.isArray(keys)?new Map(keys.filter(k=>marks.has(k)).map(k=>[k,marks.get(k)])):marks.get(keys),put:async(k,v)=>marks.set(k,v)};
+ const reports=()=>reportCompletions(storage,'fixture'),item={key:'thread',messageId:'1',title:'Reply',automaticCompletion:'Acknowledgment after a sent reply'};
+ const row=async value=>(await reports().include('inquiries',{items:[value]})).items[0];
+ const completed=await row(item);assert.equal(completed.completed,true);
+ assert.equal((await row(item)).completedAt,completed.completedAt);
+ await reports().set('inquiries',completed.completionToken,false,completed.receipt);
+ assert.equal((await row(item)).completed,false);
+ assert.equal((await row({key:'thread',messageId:'2',title:'New question'})).completed,false);
+});

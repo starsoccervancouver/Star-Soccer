@@ -38,6 +38,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE INDEX IF NOT EXISTS coach_diagrams_session ON coach_diagrams(session_id,archived);
  CREATE TABLE IF NOT EXISTS coach_drills(id TEXT PRIMARY KEY,author_email TEXT NOT NULL REFERENCES coach_users(email),request_id TEXT NOT NULL,title TEXT NOT NULL,skill TEXT NOT NULL,minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 120),target TEXT NOT NULL CHECK(target IN('warmup','technical','game')),setup TEXT NOT NULL,coaching TEXT NOT NULL,progression TEXT NOT NULL,equipment TEXT NOT NULL,diagram TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL REFERENCES coach_users(email),version INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,UNIQUE(author_email,request_id));
  CREATE INDEX IF NOT EXISTS coach_drills_author ON coach_drills(author_email,archived,updated_at);
+ CREATE TABLE IF NOT EXISTS coach_review_snoozes(review_key TEXT PRIMARY KEY,snoozed_at TEXT NOT NULL,actor_email TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS books_review_decisions(review_key TEXT PRIMARY KEY,decision TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer));
  CREATE TABLE IF NOT EXISTS coach_tasks(id TEXT PRIMARY KEY,author_email TEXT NOT NULL,session_id TEXT,title TEXT NOT NULL,due_date TEXT,status TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
@@ -55,6 +56,19 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  store.run('INSERT OR IGNORE INTO coach_users(email,name,role,created_at) VALUES(?,?,?,?)',ownerEmail,ownerName,'owner',stamp());
  const api={
   ownerEmail,
+  reviewSnoozes(actor){api.owner(actor);return store.all('SELECT review_key FROM coach_review_snoozes').map(row=>row.review_key);},
+  snoozeReviews(actor,keys,snoozed){
+   api.owner(actor);
+   if(!Array.isArray(keys)||!keys.length||keys.length>256||keys.some(key=>typeof key!=='string'||!/^([a-f0-9]{64})$/.test(key))||typeof snoozed!=='boolean')deny('INVALID_REQUEST',400);
+   return store.transaction(()=>{
+    for(const key of new Set(keys)){
+     if(snoozed)store.run('INSERT OR IGNORE INTO coach_review_snoozes VALUES(?,?,?)',key,stamp(),actor.email);
+     else store.run('DELETE FROM coach_review_snoozes WHERE review_key=?',key);
+     audit(actor,snoozed?'review-snoozed':'review-restored',key,{});
+    }
+    return {reviewSnoozes:api.reviewSnoozes(actor)};
+   });
+  },
   actor(address){const r=store.get('SELECT * FROM coach_users WHERE email=?',email(address));if(!r||!r.active)deny('ACCOUNT_NOT_ACTIVE');return {email:r.email,name:r.name,role:r.role,...(r.role==='owner'||r.role==='admin'&&r.family_access?{familyAccess:true}:{}),sessionVersion:r.session_version,...(r.display_email?{displayEmail:r.display_email}:{})};},
   full(actor){return ['owner','admin'].includes(api.actor(actor.email).role);},
   owner(actor){if(api.actor(actor.email).role!=='owner')deny('OWNER_ONLY');},

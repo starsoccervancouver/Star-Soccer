@@ -5,6 +5,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const screen = page.locator('#tactics-presentation'), title = screen.locator('h2');
  const nextDrill = screen.getByRole('button', {name:'Next drill', exact:true});
  const previousDrill = screen.getByRole('button', {name:'Previous drill', exact:true});
+ const picker = screen.getByRole('combobox', {name:'Choose a drill', exact:true});
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -15,9 +16,15 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await page.getByRole('button', {name:'Move up activity 3', exact:true}).click();
  await showInPlan(1).click();
  assert.equal(await title.innerText(), 'Finish at the far post');
+ assert.deepEqual(await picker.locator('option').allTextContents(), ['1. Receive and turn','2. Finish at the far post','3. Water and regroup']);
+ assert.equal(await picker.inputValue(), '1');
  await previousDrill.click();
  assert.equal(await title.innerText(), 'Receive and turn');
  assert(await previousDrill.isHidden() || await previousDrill.isDisabled(), 'The first drill cannot go back past the beginning');
+ assert.equal(await picker.inputValue(), '0');
+ await picker.selectOption('2');
+ assert.equal(await title.innerText(), 'Water and regroup');
+ await picker.selectOption('0');
  await screen.getByRole('button', {name:'Done', exact:true}).click();
  assert(await focused(showInPlan(0)));
  assert(await page.evaluate(() => CoachPlanBlocks.isDirty()));
@@ -31,12 +38,34 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const sameScreen = await screen.elementHandle();
  const stillPresenting = () => sameScreen.evaluate(el => el.open && el === document.querySelector('#tactics-presentation'));
  const phase = screen.locator('.presentation-phase'), nextStep = screen.getByRole('button', {name:'Next step', exact:true});
+ assert.deepEqual(await picker.locator('option').allTextContents(), ['1. Receive and turn','2. Water and regroup','3. Finish at the far post']);
  await nextStep.tap();
  assert.equal(await title.innerText(), 'Receive and turn');
  assert.match(await phase.innerText(), /Step 2 of 2/);
+ await picker.selectOption('0');
+ await picker.press('ArrowLeft');
+ await picker.tap();
+ assert(await picker.evaluate(select => select.matches(':open')), 'Tapping the drill count opens the picker');
+ await page.keyboard.press('Escape');
+ await picker.press('Alt+ArrowDown');
+ await page.keyboard.press('Escape');
+ assert(await stillPresenting(), 'Dismissing the drill picker keeps player view open');
+ assert.equal(await picker.inputValue(), '0');
+ assert.match(await phase.innerText(), /Step 2 of 2/, 'Choosing the current drill or cancelling preserves the phase');
  await screen.getByRole('button', {name:'Replay', exact:true}).click();
  assert(await screen.getByRole('button', {name:'Pause', exact:true}).isVisible());
- await nextDrill.tap();
+ await picker.tap();
+ await page.waitForFunction(() => document.querySelector('#presentation-drill-picker').matches(':open'));
+ await page.keyboard.press('End');
+ await page.keyboard.press('Enter');
+ assert(await stillPresenting());
+ assert.equal(await title.innerText(), 'Finish at the far post');
+ assert(await screen.getByText('Drill 3 of 3', {exact:true}).isVisible());
+ assert.match(await phase.innerText(), /Step 1 of 2/, 'A nonadjacent jump opens on the first phase');
+ assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
+ assert.equal(await page.locator('#field-timer-output').textContent(), '07:00');
+ await picker.selectOption('1');
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Water and regroup');
  assert.match(await screen.innerText(), /Meet at the centre circle for water/);
@@ -47,10 +76,10 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');
  for (const [width, height] of [[320,568],[568,320],[844,390]]) {
   await page.setViewportSize({width,height});
-  for (const control of [previousDrill, nextDrill]) {
+  for (const control of [picker, previousDrill, nextDrill]) {
    const bounds = await control.boundingBox();
    assert(bounds && bounds.height >= 44 && bounds.width >= 44 && bounds.x >= 0 && bounds.y >= 0 &&
-    bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1, 'Both drill controls stay within reach in portrait and landscape');
+    bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1, 'The drill picker and both navigation buttons stay within reach in portrait and landscape');
   }
  }
 
@@ -73,7 +102,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible(), 'Revisiting an illustrated drill starts it paused at the first step');
  assert.equal(await page.locator('#field-timer-output').innerText(), '08:00');
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');
- await nextDrill.tap();
+ await picker.selectOption('1');
  await screen.getByRole('button', {name:'Done', exact:true}).click();
  assert.equal(await screen.count(), 0);
  assert(await page.locator('#session-field-view').isVisible());
@@ -96,7 +125,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
 (async()=>{
  const [{createCoachStore,OWNER_EMAIL},{openStore}]=await Promise.all([import('../private-attendance/coach-store.mjs'),import('../private-attendance/sqlite-store.mjs')]);
  const store=openStore(),coaches=createCoachStore({store}),profile=coaches.actor(OWNER_EMAIL),rid=n=>'rec'+String(n).padStart(14,'0'),origin='https://fixture.test';
- const sessions=[1,2,3,4].map(n=>({id:rid(n),programId:rid(900),date:'2026-11-0'+n,time:'4–5 PM',location:'Fixture field',status:n===3?'Cancelled':'Planned',capacity:20,capacityUsed:0,expected:0,registered:0,issues:[],counts:{yes:0,no:0,confirmed:0,awaiting:0},players:[]}));
+ const sessions=[1,2,3,4,5].map(n=>({id:rid(n),programId:rid(900),date:'2026-11-0'+n,time:'4–5 PM',location:'Fixture field',status:n===3?'Cancelled':'Planned',capacity:20,capacityUsed:0,expected:0,registered:0,issues:[],counts:{yes:0,no:0,confirmed:0,awaiting:0},players:[]}));
  coaches.savePlan(profile,{sessionId:rid(1),expectedVersion:0,content:{focus:'Legacy focus',warmup:'Original warmup',technical:'Original technical',game:'',equipment:'Original kit',reflection:'Original reflection'}});
  const assets={}; for(const [url,file,type]of [['/workspace','workspace.html','text/html'],['/workspace/assets/workspace.css','workspace.css','text/css'],['/workspace/assets/workspace.js','workspace.js','text/javascript'],['/assets/app.css','app.css','text/css'],['/assets/logo.svg','logo.svg','image/svg+xml'],['/workspace/assets/blocks.js','workspace-blocks.js','text/javascript'],['/workspace/assets/blocks.css','workspace-blocks.css','text/css']])assets[url]={body:fs.readFileSync('private-attendance/web/'+file,'utf8'),type};
  assets['/workspace/assets/passkeys.js']={body:fs.readFileSync('node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js','utf8'),type:'text/javascript'}; require('./coach-fixture-fonts.cjs')(assets);
@@ -119,6 +148,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await page.locator('#planner-open-run').click();await page.locator('#open-field-view').click();
  await page.locator('#field-show-players').click();
  const legacyScreen=page.locator('#tactics-presentation'), legacyNext=legacyScreen.getByRole('button',{name:'Next drill',exact:true});
+ assert.equal(await legacyScreen.getByRole('combobox',{name:'Choose a drill',exact:true}).locator('option').count(),2,'The picker lists only the two populated legacy stages');
  assert.match(await legacyScreen.innerText(),/Original warmup/);
  await legacyNext.tap();
  assert.match(await legacyScreen.innerText(),/Original technical/);
@@ -179,6 +209,12 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await checkSessionPresentation(page,sessions,rid(4));
  assert.equal(posts,2,'Presenting the draft and saved session never writes a plan');
  assert.deepEqual(coaches.plan(profile,rid(4)).content.activities,savedSession.activities);
+ coaches.savePlan(profile,{sessionId:rid(5),expectedVersion:0,content:{activities:[savedSession.activities[0]]}});
+ await openSession(page,sessions,rid(5),'plan');
+ await page.locator('.plan-block-show').click();
+ const singlePresentation=page.locator('#tactics-presentation');
+ assert(await singlePresentation.getByRole('combobox',{name:'Choose a drill',exact:true}).isHidden(),'Single-drill sessions have no picker');
+ await singlePresentation.getByRole('button',{name:'Done',exact:true}).click();
  await openSession(page,sessions,rid(3),'plan',{ready:false});await page.waitForFunction(()=>document.getElementById('plan-load-status').textContent.includes('read-only'));assert.equal(await page.locator('#plan-add-activity').isDisabled(),true);
  await page.locator('#planner-home').click();await page.locator('#logout').click();await page.locator('#login').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>CoachPlanBlocks.content()),undefined);assert.equal(await page.locator('.plan-block').count(),0);assert.deepEqual(errors,[]);
  console.log('PASS: real workspace legacy/block save+reload, copy, dirty navigation, uncertain-save single POST, session presentation across written and drawn drills, cancelled read-only, logout cleanup');

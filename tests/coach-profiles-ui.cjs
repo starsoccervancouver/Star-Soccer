@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
-const { leaveGroup, openDestination } = require('./coach-fixture-navigation.cjs');
+const { leaveGroup, openDestination, openSession } = require('./coach-fixture-navigation.cjs');
 const origin = 'https://attendance.starsoccer.ca', now = '2026-10-30T18:00:00Z';
 const rid = n => 'rec' + String(n).padStart(14, '0');
 const profile = { email: 'coach@example.test', name: 'Preview Coach', role: 'coach', sessionVersion: 1 };
@@ -18,6 +18,7 @@ const sessions = [
   session(7, '2026-11-05', 801, [player(101, 'Preview Maya')]),
   session(8, '2026-11-11', 800, [player(101, 'Preview Maya')], 'Cancelled'),
   session(9, '2026-11-06', 802, [player(103, 'Preview Maya')]),
+  session(10, '2026-11-18', 800, [player(101, 'Preview Maya'), player(102, 'Preview Noah')]),
 ];
 const note = (id, sessionId, playerId, body, category = 'General', author = profile.email) => ({ id, session_id: rid(sessionId), player_id: playerId ? rid(playerId) : null, body, category, author_email: author, updated_at: now, version: 1 });
 const notes = [note('goal', 1, 101, 'Look up before receiving.', 'Goal'), note('own', 3, 101, 'Improved passing angles.'), note('other-group', 5, 101, 'Thursday finishing focus.'), note('other-player', 1, 102, 'Other player private note.'), note('foreign', 1, 101, 'Another coach private note.', 'General', 'other@example.test'), note('group', 1, null, 'Group-only observation.'), note('inaccessible', 999, 101, 'Outside assigned roster.')];
@@ -29,15 +30,25 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
     await context.addInitScript(now => { const Base = Date; window.Date = class extends Base { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return Base.parse(now); } }; }, now);
-    const requests = [], errors = []; let signedIn = true;
+    const requests = [], errors = [], deletedProfiles = new Set();
+    let signedIn = true, failDeletion = false;
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url()), payload = request.postData() ? request.postDataJSON() : null;
       if (url.origin !== origin) { errors.push('Unexpected external request'); return route.abort(); }
       if (assets[url.pathname]) return route.fulfill({ status: 200, contentType: assets[url.pathname].type, body: assets[url.pathname].body });
       requests.push({ path: url.pathname, payload }); let value;
       if (url.pathname.endsWith('/bootstrap')) value = { profile: signedIn ? profile : null, csrfToken: 'preview', googleEnabled: true };
-      else if (url.pathname.endsWith('/desk')) value = { profile, sessions, notes, tasks: [], observedAt: now };
-      else if (url.pathname.endsWith('/registered-players') && profile.familyAccess) value = {players:[{id:rid(104), name:'Preview Ellis', familyId:rid(901)}]};
+      else if (url.pathname.endsWith('/desk')) {
+        const roster = sessions.map(session=>({...session,players:session.players.map(player=>
+          deletedProfiles.has(player.playerId) ? {...player,profileRemoved:true} : player
+        )}));
+        value = {profile,sessions:roster,notes,tasks:[],observedAt:now};
+      }
+      else if (url.pathname.endsWith('/registered-players') && profile.familyAccess) value = {players:[{id:rid(104), name:'Preview Ellis', familyId:rid(901)}].filter(player=>!deletedProfiles.has(player.id))};
+      else if (url.pathname.endsWith('/delete-player-profile')) {
+        if (failDeletion) return route.fulfill({status:503,json:{error:'TEMPORARILY_UNAVAILABLE',message:'Please try again.'}});
+        deletedProfiles.add(payload.playerId); value = {playerId:payload.playerId};
+      }
       else if (url.pathname.endsWith('/parent-contact')) value={contact:{phone:'604-555-0123',...(profile.role==='owner'?{email:'parent@example.test'}:{})}};
       else if (url.pathname.endsWith('/session')) value = { plan: { version: 0, content: {} } };
       else if (url.pathname.endsWith('/logout')) { signedIn = false; value = { signedOut: true }; }
@@ -64,15 +75,46 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     const mayaCard = page.locator('[data-profile-id="' + rid(101) + '"]');
     await mayaCard.focus(); await page.keyboard.press('Enter');
     assert(await page.locator('#player-profile-detail h2').evaluate(el=>el===document.activeElement));
+    const deleteButton = page.getByRole('button',{name:'Delete player profile',exact:true});
+    assert.equal(await deleteButton.count(),0,'An assigned coach cannot delete a player profile');
     const registrations = page.locator('#profile-registered-sessions');
     assert.equal(await registrations.evaluate(el=>el.open),false);
     await registrations.locator('summary').click();
-    assert.equal(await registrations.locator('li').count(),2);
+    assert.equal(await registrations.locator('li').count(),3);
     const schedule = await registrations.innerText();
     assert.match(schedule, /Nov 4, 2026/); assert.match(schedule, /Nov 5, 2026/);
     assert.match(schedule, /4:00–5:00 PM/); assert.match(schedule, /Preview field/);
     assert.doesNotMatch(schedule, /Nov 6, 2026|Nov 11, 2026/, 'Other players and cancelled sessions are excluded');
-    await registrations.locator('summary').click();
+    for (const target of [
+      {width:1440, date:'Nov 18, 2026', id:10, hasNoah:true},
+      {width:390, date:'Nov 5, 2026', id:7, hasNoah:false},
+    ]) {
+      await page.setViewportSize({width:target.width, height:900});
+      if (!await registrations.evaluate(el=>el.open)) await registrations.locator('summary').click();
+      const row = registrations.getByRole('link').filter({hasText:target.date});
+      assert.equal(await row.count(),1,'Each session date has one roster shortcut');
+      assert.equal(await row.getAttribute('href'),'#view=plan&session='+rid(target.id)+'&section=attendance');
+      if (target.width === 1440) {
+        await page.locator('#profile-add-note').click();
+        await page.locator('#profile-note-body').fill('Unsaved observation');
+        page.once('dialog', dialog=>dialog.dismiss());
+        await row.click();
+        assert.equal(await page.locator('#profile-note-body').inputValue(),'Unsaved observation','Declining to leave preserves the player note');
+        page.once('dialog', dialog=>dialog.accept());
+        await row.focus(); await page.keyboard.press('Enter');
+      } else await row.click();
+      await page.locator('#panel-attendance #roster').waitFor({state:'visible'});
+      assert.equal(await page.locator('#session').inputValue(),rid(target.id),'Opens the selected date directly, including later dates in a recurring group');
+      assert.equal(await page.locator('#session-workspace-tabs [data-session-view="attendance"]').getAttribute('aria-pressed'),'true');
+      const roster = await page.locator('#roster').innerText();
+      assert.match(roster,/Preview Maya/);
+      assert.equal(roster.includes('Preview Noah'),target.hasNoah,'Displays players on the selected date');
+      await page.goBack();
+      await page.locator('#panel-profiles').waitFor({state:'visible'});
+      assert.equal(await page.locator('#player-profile-detail h2').innerText(),'Preview Maya','Back returns to the same player profile');
+      await registrations.waitFor();
+    }
+    await page.setViewportSize({width:1440, height:1000});
     await page.getByRole('button',{name:'Show parent contact'}).click();
     await page.getByRole('link',{name:'604-555-0123'}).waitFor();
     assert.equal(await page.locator('#player-profile-detail a[href^="mailto:"]').count(),0);
@@ -105,6 +147,9 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     assert.equal(await page.locator('.player-directory-card').count(),3);
     assert(await page.locator('#profiles-search').evaluate(el=>el===document.activeElement));
     await page.locator('#profiles-filter').selectOption(firstGroup); assert.equal(await page.locator('.player-directory-card').count(), 2);
+    profile.role = 'admin'; profile.familyAccess = false;
+    await page.reload(); await openDestination(page,'profiles'); await mayaCard.click();
+    assert.equal(await deleteButton.count(),0,'A regular admin cannot delete player profiles');
     profile.role = 'owner'; profile.familyAccess = true;
     await page.reload(); await openDestination(page,'profiles');
     const noRosterCard = page.locator('[data-profile-id="' + rid(104) + '"]');
@@ -117,6 +162,37 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     await page.getByRole('button',{name:'Show parent contact'}).click();
     await page.getByRole('link',{name:'parent@example.test'}).waitFor();
     text = await page.locator('#player-profile-detail').innerText(); assert.match(text, /Another coach private/); assert.doesNotMatch(text, /Outside assigned|Other player private/);
+    const deletes = () => requests.filter(request=>request.path.endsWith('/delete-player-profile'));
+    const confirmDelete = page.getByRole('button',{name:'Delete profile',exact:true});
+    const cancelDelete = page.getByRole('button',{name:'Cancel',exact:true});
+    await deleteButton.click();
+    assert(await page.getByRole('heading',{name:'Delete the profile for Preview Maya?'}).isVisible());
+    assert(await confirmDelete.isVisible()); assert(await cancelDelete.isVisible());
+    await cancelDelete.click();
+    assert.equal(deletes().length,0,'Cancelling sends no deletion request');
+    assert.equal(await page.locator('#player-profile-detail h2').innerText(),'Preview Maya');
+    failDeletion = true;
+    await deleteButton.click(); await confirmDelete.click();
+    await page.getByText('Please try again.',{exact:false}).first().waitFor();
+    assert.deepEqual(deletes().map(r=>r.payload.playerId),[rid(101)]);
+    await page.reload(); await openDestination(page,'profiles'); await mayaCard.click();
+    assert.equal(await page.locator('#player-profile-detail h2').innerText(),'Preview Maya','The profile is still available after a failed deletion');
+    failDeletion = false;
+    await deleteButton.click(); await confirmDelete.click();
+    await page.locator('#profiles-list').waitFor({state:'visible'});
+    const otherMaya = page.locator('[data-profile-id="'+rid(103)+'"]');
+    await otherMaya.waitFor();
+    assert.equal(await mayaCard.count(),0,'The chosen profile disappears immediately after success');
+    assert.deepEqual(deletes().map(r=>r.payload.playerId),[rid(101),rid(101)]);
+    profile.role = 'admin'; profile.familyAccess = true; // Stored representation of a super admin.
+    await page.reload(); await openDestination(page,'profiles'); await noRosterCard.waitFor();
+    assert.deepEqual((await page.locator('#profiles-list [data-profile-id]').evaluateAll(cards=>cards.map(card=>card.dataset.profileId))).sort(),[rid(102),rid(103),rid(104)],'Reload keeps only the chosen profile out of the directory');
+    await noRosterCard.click(); await deleteButton.click();
+    assert(await confirmDelete.isVisible(),'A super admin can manage even a profile without roster dates');
+    await cancelDelete.click(); assert.equal(deletes().length,2);
+    await openSession(page,sessions,rid(1));
+    assert.match(await page.locator('#roster').innerText(),/Preview Maya/,'Removing a profile keeps recorded attendance in the original roster');
+    await leaveGroup(page);
     await page.locator('#logout').click(); await page.locator('#login').waitFor({ state: 'visible' });
     const signedOutRoute=page.url();
     await page.getByRole('link',{name:'Skip to sign-in'}).focus(); await page.keyboard.press('Enter');
@@ -125,6 +201,6 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     assert.equal(await page.locator('#profiles-list').textContent(), ''); assert.equal(await page.locator('#player-profile-detail').textContent(), '');
     assert.equal(requests.some(r => /\/(save|archive|mark|refresh)$/.test(r.path)), false, 'Profile browsing never writes business data');
     assert.deepEqual(errors, []); await context.close();
-    console.log('Player profiles: directory, scoped notes/goals, attendance, exact navigation, roles, mobile, logout and no-write checks passed. Mock data only.');
+    console.log('Player profiles: directory, notes and goals, attendance, roster links, profile deletion, permissions, mobile and logout checks passed. Fictional data only.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

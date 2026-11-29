@@ -2482,6 +2482,15 @@
   if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));
   api('registered-players').then(result=>resolve(result.players),reject);
  });
+ window.addEventListener('coach:delete-player-profile',async event=>{
+  const {playerId,resolve,reject}=event.detail;
+  if(!profile?.familyAccess||tab!=='profiles'||saveBusy||loadingDesk)return reject(Error('Profile deletion is unavailable right now.'));
+  try{
+   const result=await api('delete-player-profile',{playerId});
+   if(result.playerId!==playerId)throw Error('Deletion could not be confirmed. Try again.');
+   notice('Player profile deleted.');resolve();
+  }catch(error){reject(error);}
+ });
  async function loadTeam(){if(profile.role!=='owner')return;try{const r=await api('users');users=r.users;renderUsers(r.credentials);}catch(e){notice(e.message,true);}}
  function renderUsers(credentials=[]){
   $('team-signin-help').textContent=googleEnabled?'Approved coaches use Continue with Google. Copy the sign-in link to share; no temporary setup link is needed. New coaches also need to be enabled for Google sign-in before their first visit. No email is sent automatically.':'New accounts receive no email automatically. Copy a private setup link to share yourself.';

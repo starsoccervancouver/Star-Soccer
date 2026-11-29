@@ -34,9 +34,24 @@
 #player-profile-detail #profile-back { width:auto; justify-self:start; }
 #player-profile-detail :is(.profile-history,.profile-registrations) summary { min-height:44px; align-content:center; font-weight:700; cursor:pointer; }
 .profile-session-list { display:grid; list-style:none; padding:0; margin:0; }
-.profile-session-list li { display:grid; gap:3px; padding:9px 0; border-top:1px solid var(--desk-line); overflow-wrap:anywhere; }
-.profile-session-list li:last-child { padding-bottom:0; }
+.profile-session-list li { border-top:1px solid var(--desk-line); }
+.profile-session-link {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:12px;
+  min-height:44px; padding:8px; border-radius:8px; color:var(--desk-ink); text-decoration:none;
+}
+.profile-session-link[href]:is(:hover,:focus-visible) { background:var(--desk-option-hover); }
+.profile-session-link[aria-disabled="true"] { opacity:.65; }
+.profile-session-description { display:grid; gap:3px; overflow-wrap:anywhere; }
+.profile-session-action { display:inline-flex; align-items:center; gap:6px; color:var(--desk-accent); font-size:.85rem; font-weight:650; }
+.profile-session-action::after { content:""; width:6px; height:6px; border:solid currentColor; border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
 .profile-session-list .small { color:var(--desk-muted); }
+.profile-delete-area { display:grid; justify-items:start; gap:8px; padding-top:12px; border-top:1px solid var(--desk-line); }
+.profile-delete-area :is(h3,p) { margin:0; }
+.profile-delete-buttons { display:flex; gap:8px; flex-wrap:wrap; }
+#app #player-profile-detail .profile-delete-area button { min-height:44px; }
+#app #player-profile-detail .profile-delete-action { color:var(--desk-red); border:1px solid var(--desk-control-line); background:transparent; }
+#app #player-profile-detail .profile-delete-action:hover:not(:disabled),
+#app #player-profile-detail #profile-delete-confirm { border-color:var(--desk-red); background:var(--desk-danger-soft); }
 .desk-main:has(#panel-profiles:not([hidden]) #player-profile-detail:not([hidden])) > .page-heading :is(#page-eyebrow, #page-copy) { display:none; }
 @media (max-width:650px) {
   .desk-main:has(#panel-profiles:not([hidden]) #player-profile-detail:not([hidden])) > .page-heading {

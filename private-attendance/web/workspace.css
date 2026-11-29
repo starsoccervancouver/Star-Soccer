@@ -2976,15 +2976,22 @@ details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted);
 }
 
 @media screen {
-  body #app .desk-main :is(#payment-submit,#plan-save,#library-new,#planner-add-drill) {
+  #payment-submit, body #app .desk-main :is(#plan-save,#library-new,#planner-add-drill) {
     background:var(--desk-gold);
     border-color:var(--desk-gold);
     color:var(--desk-navy);
   }
-  body #app .desk-main :is(#payment-submit,#plan-save,#library-new,#planner-add-drill):hover:not(:disabled) {
-    background:var(--desk-accent-soft);
-    border-color:var(--desk-accent);
-    color:var(--desk-ink);
+  #payment-submit:hover:not(:disabled), body #app .desk-main :is(#plan-save,#library-new,#planner-add-drill):hover:not(:disabled) {
+    background:var(--desk-accent-hover);
+    border-color:var(--desk-accent-hover);
+    color:var(--desk-navy);
+  }
+  #payment-submit { transition-property:border-color; }
+  #payment-submit:disabled {
+    background:var(--desk-inset);
+    border-color:var(--desk-control-line);
+    color:var(--desk-muted);
+    opacity:1;
   }
 }
 

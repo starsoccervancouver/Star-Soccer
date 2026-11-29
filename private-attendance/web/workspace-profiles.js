@@ -240,7 +240,7 @@
     if (!next?.profile) { detail.hidden = true; return; }
     if (next.tab !== 'profiles') {
       if (leavingProfiles) { cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; }
-      if (rosterSource && rosterSource !== next.sessions) {
+      if (leavingProfiles || (rosterSource && rosterSource !== next.sessions)) {
         directory=[]; scopeBySession.clear(); rosterSource=null; filter.replaceChildren();
       }
       return;

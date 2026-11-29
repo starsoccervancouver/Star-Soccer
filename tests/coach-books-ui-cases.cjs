@@ -619,6 +619,46 @@ module.exports = async function checkBooks(fixture) {
     assert.deepEqual(f.errors,[]);
   } finally { await f.context.close(); }
 
+  for(const start of ['home','books']){
+    const rows=[due,siblingPackage,paid,otherParent],receipt={familyId:due.familyId,method:'Cash',date:'2026-10-15',amount:40};
+    const f=await fixture({...emptyHome,hash:'#view='+start,books:rows,receipts:[
+      {...receipt,id:recordId(901),unapplied:0,allocations:[{bookingId:due.bookingId,amount:10.5},{bookingId:siblingPackage.bookingId,amount:29.5}]},
+      {...receipt,id:recordId(902),unapplied:4,allocations:[{bookingId:paid.bookingId,amount:36}]},
+      {...receipt,id:recordId(903),unapplied:40,allocations:[]},
+      {...receipt,id:recordId(904),familyId:otherParent.familyId,unapplied:0,allocations:[{bookingId:otherParent.bookingId,amount:40}]}
+    ]});
+    try{
+      const {page}=f;await page.setViewportSize({width:start==='home'?320:1365,height:900});
+      if(start==='home')await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
+      else await page.locator('[data-account="family:'+due.familyId+'"] > details > summary').click();
+      const receipts=page.locator('.statement-receipts:visible'),items=receipts.locator(':scope > li > details');
+      await items.first().waitFor();
+      assert.equal(await items.count(),3);
+      const before=reads(f).length;
+      await items.nth(0).locator('summary').press('Enter');
+      const first=items.nth(0).locator('.receipt-allocations li');
+      await first.first().waitFor();
+      assert.equal(await first.count(),2);
+      assert.match(await first.nth(0).innerText(),/Friday after-school training[\s\S]*Taylor Fictional[\s\S]*10\.50/);
+      assert.match(await first.nth(1).innerText(),/Winter camp[\s\S]*Jordan Fictional[\s\S]*29\.50/i);
+      assert(!(await items.nth(0).innerText()).includes('$30.00'),'Shows this receipt’s allocation, not the booking lifetime total');
+      if(start==='books'){
+        await page.locator('#books-refresh').click();
+        await page.waitForFunction(()=>!document.querySelector('#books-refresh').disabled);
+        await first.first().waitFor();
+        assert(await items.nth(0).evaluate(el=>el.open),'Refresh preserves the exact receipt');
+        assert(!await items.nth(1).evaluate(el=>el.open));
+      }
+      await items.nth(1).locator('summary').click();
+      assert.match(await items.nth(1).locator('.receipt-breakdown').innerText(),/Robin Fictional[\s\S]*36\.00[\s\S]*Awaiting allocation[\s\S]*4\.00/);
+      await items.nth(2).locator('summary').click();
+      await items.nth(2).locator('.receipt-unapplied').waitFor();
+      assert.equal(await items.nth(2).locator('.receipt-allocations li').count(),0);
+      assert.equal(reads(f).length,before+(start==='books'?1:0),'Tapping a receipt never rereads the ledger');
+      assert(await receipts.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
   const grouped=await fixture({hash:'#view=books',books:allBooks,receipts:[
     {familyId:due.familyId,method:'E-transfer',date:'2026-10-15',amount:82.50,unapplied:0},
     {familyId:otherParent.familyId,method:'Cash',date:null,amount:20.25,unapplied:19.75}

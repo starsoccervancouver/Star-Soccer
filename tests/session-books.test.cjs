@@ -215,7 +215,7 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
     t.payments.push({id,fields:{...receipt.fields,...overrides}});
     if(id!=='unlinked')t.families[0].fields.Payments.push(id);
   }
-  assert.deepEqual(buildSessionBooks(t,today).receipts,[{familyId:'f',playerId:null,date:'2026-11-18',method:'Cash',amount:55,unapplied:35}]);
+  assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:'f',playerId:null,date:'2026-11-18',method:'Cash',amount:55,unapplied:35,allocations:[{bookingId:'b',amount:20}]}]);
   assert.equal(rows.length,2);
   const unmatched=rows.find(row=>row.scope==='family'),held=rows.find(row=>row.scope==='session');
   assert.deepEqual([unmatched.familyId,unmatched.amountUnapplied,unmatched.amountOutstanding,unmatched.reviewBalance],['f',35,null,null]);
@@ -229,6 +229,26 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
   assert.equal(settled[0].amountOutstanding,25,'gift and other non-training funds do not mask legitimate debts');
   const unlinked=await project(t=>{prepare(t);delete t.payments[0].fields.Family;});
   assert.ok(unlinked.some(r=>r.paymentId==='receipt' && r.familyId===null && r.contact===null && r.amountUnapplied===null));
+});
+
+test('each receipt carries its own verified booking split, including historical bookings and unassigned money',async()=>{
+ const {buildSessionBooks}=await books,t=fixture();
+ t.families[0].fields.Payments=['first','second','third'];
+ t.families[0].fields.Bookings.push('camp');
+ t.families[0].fields.Players.push('sibling');
+ t.players.push({id:'sibling',fields:{Player:'Sibling',Family:['f'],Bookings:['camp']}});
+ t.bookings.push({id:'camp',fields:{Player:['sibling'],Family:['f'],'Booking type':'Winter package','Booking status':'Cancelled',
+  'Start date':'2026-12-21','Covered dates':'2026-12-21, 2026-12-22, 2026-12-23'}});
+ t.payments=t.families[0].fields.Payments.map(id=>({id,fields:{Family:['f'],Verification:'Verified',Direction:'Incoming',Method:'Cash','Payment date':today,'Amount CAD':50}}));
+ t.allocations=[['first','b',15.25],['first','camp',30],['first','b',4.75],['second','b',12.25],['first','camp',5,'Pending']].map(([p,b,amount,status],i)=>
+  ({id:'line'+i,fields:{Payment:[p],Booking:[b],'Review status':status||'Verified allocation','Applied CAD':amount}}));
+ const receipts=buildSessionBooks(t,today).receipts;
+ assert.deepEqual(receipts.map(r=>[r.id,r.unapplied,r.allocations.map(a=>[a.bookingId,a.amount])]),[
+  ['first',0,[['b',20],['camp',30]]],['second',37.75,[['b',12.25]]],['third',50,[]]]);
+ assert.deepEqual(receipts[0].allocations[1].booking,{scope:'booking',playerName:'Sibling',bookingType:'Winter package',
+  sessionLabel:null,date:'2026-12-21',coveredDates:['2026-12-21','2026-12-22','2026-12-23'],time:null});
+ t.players[1].fields.Family=['someone-else'];
+ assert.equal(buildSessionBooks(t,today).receipts[0].allocations[1].booking,undefined);
 });
 
 test('uses verified family identities and the existing recurring, Pro-D and winter-session groups',async()=>{
@@ -326,7 +346,7 @@ test('a player-linked receipt fully allocated to that player clears the receipt 
  t.allocations=[{id:'allocation',fields:{Payment:['receipt'],Booking:['b'],'Applied CAD':20,'Review status':'Verified allocation'}}];
  const reviews=()=>buildSessionBooks(t,today).rows.filter(r=>r.scope==='family');
  assert.equal(reviews().length,0);
- assert.deepEqual(buildSessionBooks(t,today).receipts,[{familyId:null,playerId:'child',date:null,method:'Cash',amount:20,unapplied:0}]);
+ assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:null,playerId:'child',date:null,method:'Cash',amount:20,unapplied:0,allocations:[{bookingId:'b',amount:20}]}]);
  t.allocations[0].fields['Applied CAD']=10;assert.equal(reviews().length,1);
  assert.deepEqual(buildSessionBooks(t,today).receipts,[]);
  assert.equal(buildSessionBooks(t,today).rows.find(r=>r.scope==='session').status,'review');

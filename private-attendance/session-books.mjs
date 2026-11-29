@@ -104,8 +104,16 @@ function receiptReviews(tables, families, bookings) {
     }
     const remainder = training - entries.reduce((sum,a)=>sum+a.amount,0);
     if (gross !== null && training > 0 && remainder >= 0) {
-      history.push({familyId:linked, playerId:linked?null:player, date:validDate(p['Payment date'])?p['Payment date']:null,
-        method:p.Method, amount:training/100, unapplied:remainder/100});
+      const perBooking=new Map();
+      for(const entry of entries){
+        if(!entry.amount)continue;
+        const bookingId=single(entry.fields.Booking);
+        const key=playerReceipt&&links(bookings.get(bookingId)?.Family).length?null:bookingId;
+        perBooking.set(key,(perBooking.get(key)||0)+entry.amount);
+      }
+      history.push({id,familyId:linked, playerId:linked?null:player, date:validDate(p['Payment date'])?p['Payment date']:null,
+        method:p.Method, amount:training/100, unapplied:remainder/100,
+        allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100}))});
     }
     if(remainder>=0 && gross!==null && (linked||playerReceipt)){
       for(const a of entries)verifiedAllocations.set(a.id,a.fields);
@@ -375,6 +383,20 @@ export function buildSessionBooks(tables, today, source = {}) {
     if(source.outcomes && identity && !linked.length && validDate(date) && date>today && !cancelled && booking['Booking status']==='Accepted' && !links(booking['Payment Allocations']).length && !(booking['Verified applied CAD']||0))row.canCancel=true;
     if (row.status === 'review') review(row, booking, reason);
     rows.push(row);
+  }
+  // Archived bookings can disappear from the register while their verified receipt allocations remain.
+  const inRegister=new Set(rows.map(row=>row.bookingId));
+  for(const receipt of receipts.history)for(const line of receipt.allocations){
+    if(!line.bookingId||inRegister.has(line.bookingId))continue;
+    const booking=bookings.get(line.bookingId),playerId=single(booking?.Player),player=players.get(playerId);
+    if(!player||!links(player.Bookings).includes(line.bookingId))continue;
+    const identity=familyForBooking(line.bookingId,booking,playerId,player,families);
+    if(!identity.consistent||(receipt.familyId?single(player.Family)!==receipt.familyId:playerId!==receipt.playerId||links(player.Family).length))continue;
+    const date=validDate(booking['Start date'])?booking['Start date']:null,dates=coveredDates(booking);
+    const first=sessions.get(single(booking['First session']));
+    const session=date&&first?.Date===date?first:null;
+    line.booking={scope:'booking',bookingType:booking['Booking type']||null,sessionLabel:session?.Session||null,
+      playerName:player.Player||null,date,coveredDates:dates,time:dates.length<=1?session?.Time||null:null};
   }
   return {asOf:today,receipts:receipts.history,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
     String(a.sessionLabel || '').localeCompare(String(b.sessionLabel || '')) || String(a.playerName || '').localeCompare(String(b.playerName || '')))};

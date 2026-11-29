@@ -1119,6 +1119,36 @@
   return [...groups.values()].map(group=>({...group,totals:bookTotals(group.rows)})).sort((a,b)=>
    b.totals.due-a.totals.due||b.totals.outstanding-a.totals.outstanding||a.label.localeCompare(b.label));
  }
+ function statementReceipt(receipt,bookings){
+  const item=node('li'),details=node('details','','statement-receipt'),summary=node('summary'),label=node('span','','book-label');
+  if(receipt.id)details.dataset.record='receipt:'+receipt.id;
+  label.append(node('strong',receipt.method),node('small',familyDate(receipt.date)||'Date unrecorded'));
+  if(receipt.unapplied>0)label.append(node('small',familyMoney(receipt.unapplied)+' awaiting allocation'));
+  summary.append(label,node('span',familyMoney(receipt.amount),'book-amount'));
+  details.append(summary);item.append(details);
+  details.addEventListener('toggle',()=>{
+   if(!details.open||details.children.length>1)return;
+   const body=node('div','','receipt-breakdown'),lines=node('ul','','receipt-allocations');
+   for(const allocation of receipt.allocations||[]){
+    const row=bookings.get(allocation.bookingId)||allocation.booking;
+    const session=row?bookSessionDescription(row):{name:'Session details unavailable'};
+    const when=row?.coveredDates?.length>2?row.coveredDates.map(familyDate).join(', '):session.when;
+    const entry=node('li','','statement-line'),description=node('span','','book-label');
+    description.append(node('strong',session.name));
+    const subtitle=[row?.playerName,when].filter(Boolean).join(' · ');
+    if(subtitle)description.append(node('small',subtitle));
+    entry.append(description,node('span',familyMoney(allocation.amount),'book-amount'));lines.append(entry);
+   }
+   if(lines.childElementCount)body.append(node('h5','Sessions covered'),lines);
+   else if(receipt.amount>(receipt.unapplied||0))body.append(node('p','Session breakdown unavailable for this receipt.','statement-empty'));
+   if(receipt.unapplied>0){
+    const balance=node('div','','receipt-unapplied');
+    balance.append(node('span','Awaiting allocation'),node('strong',familyMoney(receipt.unapplied)));body.append(balance);
+   }
+   details.append(body);
+  });
+  return item;
+ }
  function familyStatement(rows,receipts,asOf=booksAsOf,complete=true){
   const panel=node('div','','book-statement'),seen=new Set();
   const nextDate=row=>[row.date,...(Array.isArray(row.coveredDates)?row.coveredDates:[])]
@@ -1161,15 +1191,10 @@
   const history=section('Already paid',paid,'amountPaid',receipts.length?null:'No verified payments to show.',row=>
    familyMoney(row.amountPaid)+' applied');
   if(receipts.length){
-   history.append(node('h4','Payment receipts'));
-   const list=node('ul','','statement-receipts');
-   for(const receipt of receipts){
-    const item=node('li','','statement-line'),label=node('span','','book-label');
-    label.append(node('strong',receipt.method),node('small',familyDate(receipt.date)||'Date unrecorded'));
-    if(receipt.unapplied>0)label.append(node('small',familyMoney(receipt.unapplied)+' awaiting allocation'));
-    item.append(label,node('span',familyMoney(receipt.amount),'book-amount'));list.append(item);
-   }
-   history.append(list);
+   const bookings=new Map(rows.filter(row=>row.bookingId).map(row=>[row.bookingId,row]));
+   const list=node('ul','','statement-receipts');list.append(...receipts.map(receipt=>statementReceipt(receipt,bookings)));
+   history.firstElementChild.after(node('h4','Payment receipts'),list);
+   if(paid.length)list.after(node('h4','Applied to bookings'));
   }
   const review=rows.filter(row=>row.status==='review'&&!seen.has(row));
   if(review.length){
@@ -1212,7 +1237,11 @@
   details.addEventListener('toggle',()=>{
    if(!details.open||details.children.length>1)return;
    if(mode==='family'){
-    details.append(familyStatement(accounts.get(group.key),booksReceipts.get(group.key)||[]));
+    const statement=familyStatement(accounts.get(group.key),booksReceipts.get(group.key)||[]);
+    for(const receipt of statement.querySelectorAll('.statement-receipt[data-record]')){
+     if(openKeys?.get(group.key)?.has(receipt.dataset.record))receipt.open=true;
+    }
+    details.append(statement);
     return;
    }
    const list=node('ul','','book-members');
@@ -1245,7 +1274,9 @@
   const shown=items.slice(0,booksLimit);
   const canPay=booksMode==='family'&&canRecordPayment();
   const accounts=booksMode==='family'?indexBookAccounts(booksRows):null;
-  const openKeys=keepAccounts===true?new Set(Array.from($('books-list').querySelectorAll('[data-account] > details[open]'),el=>el.parentElement.dataset.account)):null;
+  const openKeys=keepAccounts===true?new Map(Array.from($('books-list').querySelectorAll('[data-account] > details[open]'),el=>[
+   el.parentElement.dataset.account,new Set(Array.from(el.querySelectorAll('.statement-receipt[open][data-record]'),receipt=>receipt.dataset.record))
+  ])):null;
   const payers=canPay?new Map(unpaidByFamily(booksRows,true).map(family=>[payerOf(family),family])):null;
   $('books-register').dataset.payments=String(canPay);
   $('books-columns').hidden=!grouped||!shown.length;

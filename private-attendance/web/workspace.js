@@ -861,7 +861,13 @@
   const select=$('roster-review-type');
   select.replaceChildren(...reviewTypes().map(([key,label])=>new Option(label,key)));select.value=reviewFilter;
   const list=$('roster-review-list');list.replaceChildren();
-  const {attendance,due,details}=rosterReviews($('roster-show-snoozed').checked),show=type=>reviewFilter==='all'||reviewFilter===type;
+  const {attendance,due,details:allDetails}=rosterReviews(true),show=type=>reviewFilter==='all'||reviewFilter===type;
+  const activeDetails=allDetails.filter(item=>!item.snoozed),snoozedCount=allDetails.length-activeDetails.length;
+  const toggle=$('roster-show-snoozed');
+  if(!snoozedCount)toggle.checked=false;
+  $('roster-snooze-toggle').hidden=!snoozedCount;
+  $('roster-snoozed-count').textContent=String(snoozedCount);
+  const details=toggle.checked?allDetails:activeDetails;
   const section=label=>{const el=node('section','','roster-review-section');el.append(node('h3',label));list.append(el);return el;};
   const sessionLabel=s=>[day(s.date),s.time,s.location].filter(Boolean).join(' · ');
   if(show('attendance')&&attendance.length){
@@ -907,8 +913,8 @@
     block.append(row);
    }
   }
-  $('roster-snooze-tools').hidden=profile.role!=='owner'||!show('details');
-  const visibleKeys=details.filter(item=>!item.snoozed).flatMap(item=>[...item.keys]);
+  const visibleKeys=activeDetails.flatMap(item=>[...item.keys]);
+  $('roster-snooze-tools').hidden=profile.role!=='owner'||!show('details')||(!snoozedCount&&!visibleKeys.length);
   $('roster-snooze-visible').hidden=!visibleKeys.length;
   $('roster-snooze-visible').onclick=()=>snoozeReviews(visibleKeys,true);
   const registrations=show('registrations')&&profile.role==='owner'&&data.familyFollowupsAvailable;

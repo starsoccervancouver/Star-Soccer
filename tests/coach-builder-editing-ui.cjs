@@ -339,6 +339,8 @@ const { chromium } = require('playwright');
     await page.locator('#tactics-cover-shadow').uncheck();
     await phaseClick('#tactics-frame-1');
     const allSteps = page.getByRole('combobox', {name:'All steps',exact:true});
+    const thisStep = page.getByRole('combobox', {name:'This step',exact:true});
+    assert(await thisStep.isHidden(), 'A single player has direct controls for the current step');
     await page.locator('#tactics-vision').check();
     await addPlayer('green');
     const otherPlayer = await page.locator('#tactics-item').inputValue();
@@ -358,29 +360,32 @@ const { chromium } = require('playwright');
     for (const selector of ['#tactics-body-direction','#tactics-cover-shadow','#tactics-vision']) {
       assert(await page.locator(selector).isHidden(), 'Single-player step controls are hidden for a group');
     }
-    for (const action of ['body','shadow','both','remove-body','remove-shadow','remove-both']) {
-      const expected = structuredClone(beforeAll);
-      const remove = action.startsWith('remove-'), setting = action.replace('remove-', '');
-      for (const frame of expected.frames) {
-        for (const pose of frame.positions.filter(p => p.id === home || p.id === away)) {
-          if (setting !== 'shadow') {
-            if (remove) delete pose.facing;
-            else pose.facing ??= pose.id === home ? sourcePose.facing : 0;
-          }
-          if (setting !== 'body') {
-            if (remove) delete pose.shadow;
-            else pose.shadow ??= pose.id === home ? structuredClone(sourcePose.shadow) : {length:25,width:20};
+    for (const control of [thisStep, allSteps]) {
+      for (const action of ['body','shadow','both','remove-body','remove-shadow','remove-both']) {
+        const expected = structuredClone(beforeAll);
+        const remove = action.startsWith('remove-'), setting = action.replace('remove-', '');
+        const frames = control === thisStep ? [expected.frames[1]] : expected.frames;
+        for (const frame of frames) {
+          for (const pose of frame.positions.filter(p => p.id === home || p.id === away)) {
+            if (setting !== 'shadow') {
+              if (remove) delete pose.facing;
+              else pose.facing ??= pose.id === home ? sourcePose.facing : 0;
+            }
+            if (setting !== 'body') {
+              if (remove) delete pose.shadow;
+              else pose.shadow ??= pose.id === home ? structuredClone(sourcePose.shadow) : {length:25,width:20};
+            }
           }
         }
+        await control.selectOption(action);
+        assert.deepEqual(await draft(), expected, action+' affects only the selected players and steps');
+        await control.selectOption(action);
+        await page.locator('#tactics-undo').click();
+        assert.deepEqual(await draft(), beforeAll, 'A repeated group action adds no undo step');
+        await page.locator('#tactics-redo').click();
+        assert.deepEqual(await draft(), expected, 'One redo reapplies the entire group action');
+        await page.locator('#tactics-undo').click();
       }
-      await allSteps.selectOption(action);
-      assert.deepEqual(await draft(), expected, action+' updates only the selected players, preserving each custom pose and unrelated data');
-      await allSteps.selectOption(action);
-      await page.locator('#tactics-undo').click();
-      assert.deepEqual(await draft(), beforeAll, 'A repeated group action adds no undo step');
-      await page.locator('#tactics-redo').click();
-      assert.deepEqual(await draft(), expected, 'One redo reapplies the entire group action');
-      await page.locator('#tactics-undo').click();
     }
     await page.locator('#tactics-item').selectOption(home);
     for (const option of ['remove-body','remove-shadow','remove-both']) {
@@ -498,6 +503,29 @@ const { chromium } = require('playwright');
       assert.equal(await pitchView.locator('[data-preview-piece="'+id+'"] [data-body-direction], [data-cover-shadow="'+id+'"]').count(),0);
     }
     assert.equal(await pitchView.locator('[data-cover-shadow="'+otherPlayer+'"]').count(),1,'The unselected player retains their shadow in player view');
+    await page.locator('#presentation-done').click();
+    await page.locator('#tactics-item').selectOption(home);
+    await extendSelection(away);
+    await phaseClick('#tactics-frame-2');
+    await thisStep.selectOption('both');
+    const enabledStep = await save();
+    const expectedStep = structuredClone(cleared.diagram);
+    for (const pose of expectedStep.frames[2].positions.filter(p => p.id === home || p.id === away)) {
+      pose.facing = 0;
+      pose.shadow = {length:25,width:20};
+    }
+    assert.deepEqual(enabledStep.diagram, expectedStep, 'Changing steps before applying uses the newly selected step');
+    await page.locator('#library-cancel').click();
+    await page.locator('#library-list').getByRole('button',{name:'Edit team pattern',exact:true}).click();
+    assert.deepEqual(await draft(), expectedStep, 'Current-step group settings survive saving and reopening');
+    await page.locator('#tactics-show-players').click();
+    for (const step of [2, 1]) {
+      await page.locator('#presentation-step-picker').selectOption(String(step));
+      for (const id of [home,away]) {
+        assert.equal(await pitchView.locator('[data-preview-piece="'+id+'"] [data-body-direction]').count(),step === 2 ? 1 : 0);
+        assert.equal(await pitchView.locator('[data-cover-shadow="'+id+'"]').count(),step === 2 ? 1 : 0);
+      }
+    }
     await page.locator('#presentation-done').click();
     // Choosing a saved drill must wait for the selected session and never write a session automatically.
     await publish({ ...standalone, sessions: [session, { ...session, id: 'cancelled-session', status: 'Cancelled' }] });

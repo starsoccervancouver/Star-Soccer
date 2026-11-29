@@ -244,7 +244,11 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio .tactics-addon-heading { grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,10.5rem); gap:0 8px; }
 #tactics-board-tools.tactics-studio .tactics-addon-heading strong { grid-column:1; align-self:end; font-size:13px; }
 #tactics-board-tools.tactics-studio .tactics-addon-heading span { grid-column:1; align-self:start; overflow-wrap:anywhere; }
-#tactics-board-tools.tactics-studio #tactics-addons-all-steps { grid-column:2; grid-row:1 / span 2; align-self:center; gap:4px; margin:0; padding:6px 7px; color:var(--desk-accent); white-space:nowrap; box-shadow:none; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading select { grid-column:2; grid-row:1 / span 2; align-self:center; margin:0; padding:6px 32px 6px 8px; color:var(--desk-accent); white-space:nowrap; box-shadow:none; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] { grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px 8px; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] strong { align-self:center; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] span { grid-column:2; align-self:center; text-align:right; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] select { grid-column:auto; grid-row:2; }
 #tactics-board-tools.tactics-studio .tactics-addon-heading span,
 #tactics-board-tools.tactics-studio .tactics-body-tools p { margin:0; color:var(--studio-muted); font-size:12px; line-height:1.35; }
 #tactics-board-tools.tactics-studio .tactics-body-tools p { grid-column:1/-1; }

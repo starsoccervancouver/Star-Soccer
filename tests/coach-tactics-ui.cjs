@@ -271,7 +271,7 @@ const { chromium } = require('playwright');
     const rendered = id => page.locator('[data-tactics-item="'+id+'"]').evaluate(n => { const m=n.transform.baseVal.getItem(0).matrix; return {x:m.e/10,y:m.f/6.5}; });
     const dragRouteHandle = async (x, y) => {
       const handle = page.locator('[data-route-handle="0"]');
-      await handle.scrollIntoViewIfNeeded();
+      await page.locator('#tactics-pitch-board').scrollIntoViewIfNeeded();
       const start = await handle.evaluate(n => { const p = n.ownerSVGElement.createSVGPoint(); p.x = n.cx.baseVal.value; p.y = n.cy.baseVal.value; const s = p.matrixTransform(n.getScreenCTM()); return {x:s.x,y:s.y}; });
       const end = await page.locator('[data-camera-scene]').evaluate((n, point) => { const p = n.ownerSVGElement.createSVGPoint(); p.x = point.x * 10; p.y = point.y * 6.5; const s = p.matrixTransform(n.getScreenCTM()); return {x:s.x,y:s.y}; }, {x,y});
       await page.mouse.move(start.x,start.y); await page.mouse.down(); await page.mouse.move(end.x,end.y,{steps:8}); await page.mouse.up();

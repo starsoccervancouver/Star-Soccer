@@ -1589,7 +1589,17 @@
   familyFields(familySection('Contact information'),[['Guardian',family.guardian],['Email',family.email],['Phone',family.phone]]);
   const records=familySection('Family records');
   familyList(records,'Registrations',family.registrations,r=>[r.child,r.program,r.weekday,r.date,r.status,r.reference],'No linked registrations.');
-  familyList(records,'Bookings',family.bookings,b=>[(b.players||[]).join(', '),b.type,b.dates,b.status,'Applied: '+familyMoney(b.applied),'Balance: '+familyMoney(b.balance),b.reference],'No linked bookings.');
+  familyList(records,'Bookings',family.bookings,b=>{
+   const parts=[(b.players||[]).join(', '),b.type,b.dates,b.status];
+   const u=b.upcoming;
+   if(u){
+    parts.push(u.status,'Fee '+familyMoney(u.fee),'Paid '+familyMoney(b.applied),'Remaining '+familyMoney(u.remaining),'Due today '+familyMoney(u.dueToday));
+    if(u.credit>0)parts.push('Credit '+familyMoney(u.credit));
+   }else{
+    parts.push('Applied: '+familyMoney(b.applied),b.balance<0?'Credit '+familyMoney(-b.balance):'Balance: '+familyMoney(b.balance));
+   }
+   return [...parts,b.reference];
+  },'No linked bookings.');
   const payments=familySection('Payments');
   familyFields(payments,[['Verified receipts',familyMoney(family.verifiedReceipts)],['Balance',familyMoney(family.balance)],['Due now',familyMoney(family.dueNow)]]);
   if(family.balanceStatus)payments.append(node('p',family.balanceStatus));

@@ -6,7 +6,7 @@ const familyFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players', 'W
 const linkedFields = {
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
-  bookings: ['Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Payment attention', 'Player'],
+  bookings: ['Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player'],
   payments: ['Payment Allocations','Evidence reference','Payment reference', 'Payment date', 'Method', 'Direction', 'Verification', 'Amount CAD']
 };
 const money = value => Number.isFinite(value) ? value : null;
@@ -14,17 +14,24 @@ const balanceFields = ['Balance CAD','Due now total CAD','Verified family receip
 const balancesOf = fields => ({
   balance:money(fields[balanceFields[0]]),dueNow:money(fields[balanceFields[1]]),verifiedReceipts:money(fields[balanceFields[2]])
 });
-function bookingBalance(b, today) {
-  const balance = money(b['Balance CAD']);
+function bookingAmounts(b, today) {
   const applied = money(b['Verified applied CAD']);
-  const fee = money(b['Charge CAD']);
-  if (balance === null || balance >= 0 || b['Booking status'] !== 'Accepted' ||
-      b['Billing basis'] !== 'Attendance' || b['Charge review'] !== 'Agreed' ||
-      applied === null || applied <= 0 || fee === null || fee < 0) return balance;
+  const balance = money(b['Balance CAD']);
+  const amounts = {applied, balance};
   const dates = String(b['Covered dates'] || b['Start date'] || '').match(/\b\d{4}-\d{2}-\d{2}\b/g) || [];
-  if (!dates.some(date => date >= today)) return balance;
-  // Advance payments cover the agreed fee. Show any excess as a real credit.
-  return Math.min(0, Math.max(balance, (Math.round(fee * 100) - Math.round(applied * 100)) / 100));
+  if (b['Booking status'] !== 'Accepted' || !dates.some(date => date >= today)) return amounts;
+
+  const fee = b['Charge review'] === 'Agreed' ? money(b['Charge CAD']) : null;
+  const dueToday = money(b['Due now CAD']);
+  const difference = fee !== null && fee >= 0 && applied !== null && applied >= 0
+    ? (Math.round(fee * 100) - Math.round(applied * 100)) / 100 : null;
+  const remaining = difference === null ? null : Math.max(0, difference);
+  const credit = difference === null ? null : Math.max(0, -difference);
+  const status = difference !== null && applied > 0 ? (remaining > 0 ? 'Partially prepaid' : 'Prepaid') : null;
+  if (balance !== null && balance < 0 && applied > 0 && difference !== null && b['Billing basis'] === 'Attendance') {
+    amounts.balance = Math.min(0, Math.max(balance, difference));
+  }
+  return {...amounts, upcoming: {status, fee, remaining, dueToday, credit}};
 }
 function familyName(fields, players) {
   const guardian = fields['Guardian name']?.trim();
@@ -153,7 +160,7 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
         players: playerProfiles.map(player => player.name), playerProfiles, ...balancesOf(f), balanceStatus: f['Balance status'], unpricedBookings: f['Unpriced bookings'],
         registrations: registrations.map(({fields: r}) => ({reference: r.Reference, child: r.Child, program: r['Requested option'] || r['Registration kind'], weekday: r.Weekday, date: r['Next session date'], status: r.Status==='Processing'&&r['Processing notes']?.startsWith('Pending owner confirmation.')?'Pending confirmation':r.Status})),
         bookings: bookings.map(({fields: b}) => ({reference: b['Booking reference'], players: (b.Player || []).map(id => names.get(id)?.Player).filter(Boolean),
-          type: b['Booking type'], status: b['Booking status'], dates: b['Covered dates'] || b['Start date'], balance: bookingBalance(b, today), applied: money(b['Verified applied CAD'])})),
+          type: b['Booking type'], status: b['Booking status'], dates: b['Covered dates'] || b['Start date'], ...bookingAmounts(b, today)})),
         payments: payments.map(({fields: p}) => ({reference: p['Payment reference'], date: p['Payment date'], method: p.Method, direction: p.Direction, verification: p.Verification, amount: money(p['Amount CAD'])}))
       };
     }

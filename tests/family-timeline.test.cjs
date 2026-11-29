@@ -19,11 +19,15 @@ test('a family receipt identifies sibling bookings and the exact source message'
 test('the family booking row distinguishes advance payment from excess credit',async()=>{
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
  const family='rec00000000000001',booking='rec00000000000002';
- const base={'Booking status':'Accepted','Billing basis':'Attendance','Charge review':'Agreed','Charge CAD':30,'Start date':'2026-11-29','Verified applied CAD':30,'Balance CAD':-30};
+ const base={'Booking status':'Accepted','Due now CAD':0,'Billing basis':'Attendance','Charge review':'Agreed','Charge CAD':30,'Start date':'2026-11-29','Verified applied CAD':30,'Balance CAD':-30};
  for(const [changes,expected] of [[{},0],[{'Verified applied CAD':15,'Balance CAD':-15},0],[{'Verified applied CAD':40,'Balance CAD':-40},-10],[{'Start date':'2026-11-20'},-30],[{'Charge CAD':null},-30],[{'Booking status':'Cancelled'},-30],[{'Balance CAD':null},null],[{'Balance CAD':15},15]]){
   const fields={...base,...changes,Family:[family]};
   const ledger=createFamilyLedger(async table=>table==='families'?[{id:family,fields:{Bookings:[booking]}}]:[{id:booking,fields}],{clock:()=>Date.parse('2026-11-29T04:00:00Z')});
   const [row]=(await ledger.detail(family)).bookings;
+  if(!Object.keys(changes).length)assert.deepEqual(row.upcoming,{status:'Prepaid',fee:30,remaining:0,dueToday:0,credit:0});
+  if(fields['Verified applied CAD']===15)assert.deepEqual(row.upcoming,{status:'Partially prepaid',fee:30,remaining:15,dueToday:0,credit:0});
+  if(fields['Verified applied CAD']===40)assert.equal(row.upcoming.credit,10);
+  if(fields['Charge CAD']===null)assert.equal(row.upcoming.remaining,null);
   assert.equal(row.balance,expected);assert.equal(row.applied,fields['Verified applied CAD']);
  }
 });

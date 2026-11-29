@@ -151,6 +151,23 @@ test('a booking that changes after the fresh Books read stops the entire payment
  assert.equal(service.pending().length,0);
 });
 
+test('a family-selected split posts one receipt across current and future bookings and resumes the same allocations',async t=>{
+ const {input,tables,save,fail}=await fixture(t,[32.5,0,28],new Map([[1,{fee:95.25,earned:95.25}]]));
+ const payment={...input,method:'E-transfer',reference:'FAMILY123',items:[
+  {bookingId:rid(10),dueCents:3250,applyCents:2000},
+  {bookingId:rid(11),dueCents:9525,applyCents:3000,timing:'advance'}
+ ]};
+ await assert.rejects(save({...payment,items:[payment.items[0],{...payment.items[1],dueCents:9000}]}),/PAYMENT_LEDGER_CHANGED/);
+ assert.equal(tables.payments.length,0);
+ fail();await assert.rejects(save(payment),/response lost/);
+ const result=await save({id:payment.id});assert.equal(result.saved,true);
+ assert.equal((await save(payment)).alreadySaved,true);
+ assert.deepEqual(tables.payments.map(p=>p.fields['Amount CAD']),[50]);
+ assert.deepEqual(tables.allocations.map(a=>[a.fields.Booking[0],a.fields['Applied CAD']]),[[rid(10),20],[rid(11),30]]);
+ assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[12.5,0,28]);
+ assert.equal(tables.bookings[1].fields['Balance CAD'],65.25);
+});
+
 test('advance payments verify the remaining agreed fee or booking balance without collecting other sessions',async t=>{
  for(const earned of [0,40]){
   const {tables,input,save,fail}=await fixture(t,[32.5,0],new Map([[1,{fee:40,earned}]]));

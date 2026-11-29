@@ -228,6 +228,82 @@ module.exports = async function checkBooks(fixture) {
     for(const width of [320,390,1365])await checkLayout(page,page.locator('#unpaid-booking-list > .books-entry').first(),width);
     assert.deepEqual(account.errors,[]);
   }finally{checked.resolve();await account.context.close();}
+  {
+    const third={...due,bookingId:recordId(210),playerName:'Another sibling'};
+    const f=await fixture({...emptyHome,books:[due,siblingPackage,third,otherParent,paid],paymentRecording:true,viewport:{width:390,height:844}});
+    try{
+      const {page}=f;let submitted;
+      await f.context.route('**/workspace/api/booking-payment',route=>{
+        assert.equal(submitted,undefined);
+        submitted=route.request().postDataJSON();
+        return route.fulfill({json:{saved:true,balanceSnapshot:{rows:[{...due,amountDue:11.5},third,otherParent],checkedAt:Date.now()}}});
+      });
+      await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
+      await page.locator('#unpaid-booking-list').getByRole('heading',{name:'Upcoming bookings'}).waitFor();
+      await page.locator('#payment-entry summary').click();
+      await page.getByRole('combobox',{name:'Apply to',exact:true}).selectOption({label:'Choose sessions'});
+      const choices=page.locator('#payment-allocations'),total=page.locator('#payment-amount'),save=page.locator('#payment-submit');
+      const line=id=>choices.locator('.payment-allocation').filter({has:page.locator('input[value="'+id+'"]')});
+      assert.equal(await choices.getByRole('checkbox').count(),3);
+      assert(await save.isDisabled());
+      await line(due.bookingId).getByRole('checkbox').check();
+      assert.equal(await total.inputValue(),'31.50');
+      await line(due.bookingId).getByRole('spinbutton').fill('20');
+      assert.equal(await total.inputValue(),'20.00');
+      await total.fill('50');
+      assert.match(await page.locator('#payment-split').innerText(),/30\.00 left to assign/);
+      await line(siblingPackage.bookingId).getByRole('checkbox').check();
+      const future=line(siblingPackage.bookingId).getByRole('spinbutton');
+      assert.equal(await future.inputValue(),'30.00');
+      await future.fill('100');assert(await save.isDisabled());
+      await future.fill('30.01');assert.match(await page.locator('#payment-split').innerText(),/0\.01 more/);
+      await future.fill('30');assert(await save.isEnabled());
+      await line(third.bookingId).getByRole('checkbox').check();assert(await save.isDisabled());
+      await line(third.bookingId).getByRole('checkbox').uncheck();assert(await save.isEnabled());
+      assert.match(await page.locator('#payment-split').innerText(),/50\.00 across 2 sessions/);
+      assert(await choices.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await page.getByRole('radio',{name:'E-transfer'}).check();await page.locator('#payment-reference').fill('family123');
+      await save.click();await page.waitForLoadState('networkidle');
+      assert.equal(submitted.familyId,due.familyId);assert.equal(submitted.reference,'FAMILY123');
+      assert.deepEqual(submitted.items,[{bookingId:due.bookingId,dueCents:3150,applyCents:2000},{bookingId:siblingPackage.bookingId,dueCents:9525,applyCents:3000,timing:'advance'}]);
+      assert.equal(new URL(page.url()).hash,'#view=home');assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
+  {
+    const sibling={...due,bookingId:recordId(211),playerName:'Sibling with an older balance'};
+    const verified=Promise.withResolvers();
+    const f=await fixture({...emptyHome,books:[due,sibling],paymentRecording:true});
+    try{
+      const {page}=f;
+      await f.context.route('**/workspace/api/session-books',async route=>{
+        if(route.request().postDataJSON().view!=='statement')return route.fallback();
+        await verified.promise;await route.fulfill({json:{rows:[{...due,amountDue:7},siblingPackage]}});
+      });
+      await page.locator('#home-unpaid-list a').click();
+      await page.locator('#payment-entry summary').click();
+      await page.locator('#payment-target').selectOption({label:'Choose sessions'});
+      const choices=page.locator('#payment-allocations'),total=page.locator('#payment-amount');
+      await choices.getByRole('checkbox').nth(0).check();
+      await choices.getByRole('spinbutton').first().fill('10');
+      await choices.getByRole('checkbox').nth(1).check();
+      await choices.getByRole('spinbutton').nth(1).fill('5');
+      await page.getByRole('radio',{name:'Cash'}).check();
+      assert.equal(await total.inputValue(),'15.00');
+      verified.resolve();
+      await choices.getByText(siblingPackage.playerName,{exact:true}).waitFor();
+      assert.equal(await total.inputValue(),'15.00','A removed booking cannot silently change the receipt total');
+      assert.equal(await choices.getByRole('spinbutton').inputValue(),'10');
+      assert.equal(await choices.getByRole('spinbutton').getAttribute('max'),'7.00');
+      assert(await page.locator('#payment-submit').isDisabled());
+      assert(await page.getByRole('radio',{name:'Cash'}).isChecked());
+      await choices.getByRole('spinbutton').fill('7');
+      assert.match(await page.locator('#payment-split').innerText(),/8\.00 left to assign/);
+      await choices.getByRole('checkbox',{name:new RegExp(siblingPackage.playerName)}).check();
+      assert.equal(await choices.getByRole('spinbutton').nth(1).inputValue(),'8.00');
+      assert(await page.locator('#payment-submit').isEnabled());
+      assert.deepEqual(f.errors,[]);
+    }finally{verified.resolve();await f.context.close();}
+  }
   for(const start of ['home','books']){
     const camp={...siblingPackage},ledger=start==='home'?[due,camp,paid]:[camp];
     const f=await fixture({...emptyHome,hash:'#view='+start,books:ledger,paymentRecording:true});

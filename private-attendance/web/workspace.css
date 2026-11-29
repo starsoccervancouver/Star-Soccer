@@ -2847,6 +2847,23 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 #booking-payment-form label { display:grid; gap:5px; min-width:0; margin:0; }
 #booking-payment-form :is(input,select) { width:100%; min-width:0; }
 .payment-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:12px; }
+#payment-allocations { min-width:0; padding:.65rem .8rem; margin:0; border:1px solid var(--desk-line); border-radius:8px; }
+#payment-allocations legend { padding:0 .35rem; font-weight:700; }
+#payment-allocations p { margin:0 0 .45rem; color:var(--desk-muted); }
+#payment-lines { container:payment-choices / inline-size; }
+.payment-allocation { display:grid; grid-template-columns:minmax(0,1fr) minmax(5.4rem,7rem); align-items:center; gap:.5rem; padding:.45rem 0; }
+.payment-allocation + .payment-allocation { border-top:1px solid var(--desk-line); }
+#booking-payment-form .payment-allocation label { display:flex; align-items:center; gap:.65rem; min-height:44px; cursor:pointer; }
+#booking-payment-form .payment-allocation input[type="checkbox"] { width:1.15rem; height:1.15rem; margin:0; flex:none; accent-color:var(--desk-accent); }
+.payment-allocation label span { min-width:0; overflow-wrap:anywhere; }
+.payment-allocation small { display:block; color:var(--desk-muted); }
+.payment-allocation input[type="number"] { text-align:end; font-variant-numeric:tabular-nums; }
+.payment-allocation:has(input:checked) strong { color:var(--desk-accent); }
+.payment-allocation:not(:has(input:checked)) label { grid-column:1 / -1; }
+@container payment-choices (max-width:17rem) {
+  .payment-allocation { grid-template-columns:minmax(0,1fr); gap:.2rem; }
+  #booking-payment-form .payment-allocation input[type="number"] { width:min(9rem,calc(100% - 1.8rem)); margin-inline-start:1.8rem; }
+}
 #booking-payment-form #payment-method { min-width:0; margin:0; padding:0; border:0; }
 #payment-method legend { padding:0; margin-bottom:5px; }
 #payment-method .payment-method-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }

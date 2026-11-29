@@ -145,7 +145,7 @@ require('./coach-fixture-fonts.cjs')(assets);
     for (const role of ['owner', 'admin', 'coach']) {
       const f = await fixture({ role }); await clickSettings(f);
       assert.equal(await f.page.locator('#panel-settings').isVisible(), true);
-      assert.deepEqual(await f.page.locator('#navigation button[data-tab]').evaluateAll(buttons=>buttons.map(button=>button.dataset.tab)), ['home','plan','books','profiles','library','coaches','families','attention','settings'], 'Main navigation contains only active coaching sections');
+      assert.deepEqual(await f.page.locator('#navigation button[data-tab]').evaluateAll(buttons=>buttons.map(button=>button.dataset.tab)), ['home','plan','books','profiles','library','families','attention','settings','coaches'], 'Coaching team is the last workspace destination');
       assert.equal(await f.page.locator('#navigation [data-tab="coaches"]').isVisible(), role !== 'coach', 'Coaching team is restricted to full-access roles');
       assert.equal(await f.page.locator('#navigation [data-tab="team"],#navigation [data-tab="activity"],#navigation [data-tab="legacy"]').count(), 0);
       assert.equal(await f.page.locator('#profile-name').innerText(), 'Fictional ' + role);

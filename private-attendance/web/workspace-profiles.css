@@ -1,15 +1,25 @@
 .profiles-toolbar{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem}.profiles-toolbar label,.profile-detail>label{display:grid;gap:.5rem;font-weight:650;min-width:0}.profiles-toolbar input,.profiles-toolbar select,.profile-detail select{width:100%;min-width:0;border-radius:14px}.profiles-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:1rem}.player-directory-card{display:flex;align-items:center;gap:1rem;text-align:left;padding:1.25rem;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-surface);color:var(--desk-ink);min-width:0;transition:transform .15s,border-color .15s}.player-directory-card:hover:not(:disabled) { transform: translateY(-2px); border-color: var(--desk-option-hover-border); background: var(--desk-option-hover); color: var(--desk-ink); }.profile-avatar{display:grid;place-items:center;width:50px;height:50px;flex-shrink:0;border-radius:17px;background:var(--desk-inset);color:var(--desk-ink);font-weight:750}.player-directory-card-text{display:grid;gap:.4rem;min-width:0;overflow-wrap:anywhere}.player-directory-card-link{font-size:.8rem;font-weight:650;margin-top:.3rem}.profile-detail{display:grid;gap:1.2rem}.profile-detail>button{justify-self:start;min-height:44px;border-radius:999px}.profile-heading h2{font-size:clamp(1.6rem,4vw,2.4rem);margin:0}.profile-heading p{margin:.4rem 0 0}.profile-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}.profile-stats>div{display:grid;gap:.4rem;background:var(--desk-surface);border:1px solid var(--desk-line);border-radius:18px;padding:1rem}.profile-stats strong{font-size:1.7rem}.profile-stats span{font-size:.85rem}.profile-columns{display:grid;grid-template-columns:1fr 1fr;gap:1rem}.profile-section,.profile-history{min-width:0;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-surface);padding:1.2rem}.profile-section h3{margin:0 0 1rem}.profile-observation{border-top:1px solid var(--desk-line);padding:.8rem 0;overflow-wrap:anywhere;white-space:pre-wrap}.profile-observation p{margin:.4rem 0}.profile-history summary{cursor:pointer;min-height:30px;font-weight:700}.profile-history-row{display:flex;justify-content:space-between;gap:1rem;padding:1rem 0;border-top:1px solid var(--desk-line);font-size:.9rem}.profile-history-row:first-of-type{margin-top:.6rem}#player-profiles [hidden]{display:none!important}#player-profiles :focus-visible{outline:3px solid #9e7b4f;outline-offset:3px}@media(max-width:650px){.profiles-toolbar,.profile-columns{grid-template-columns:1fr}.profile-stats{gap:.5rem}.profile-stats>div{padding:.8rem .6rem}.profile-history-row{flex-direction:column;gap:.3rem}.profile-detail>button{width:100%}.player-directory-card{padding:1rem}.profile-section,.profile-history{padding:1rem}}@media(prefers-reduced-motion:reduce){.player-directory-card{transition:none}}
 
+#profiles-list {
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,14rem),1fr));
+  gap:6px 10px;
+}
 #app #player-profiles .player-directory-card {
-  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px;
-  padding:12px 14px; border-radius:12px; white-space:normal; box-shadow:none;
+  display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px;
+  min-height:44px; padding:5px 10px; border-radius:9px; white-space:normal; box-shadow:none;
+}
+.player-directory-card-text {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:0 8px; line-height:1.35;
+}
+.player-directory-card-text .small {
+  margin:0; white-space:nowrap; color:var(--desk-muted);
 }
 .player-directory-card::after {
-  content:""; width:7px; height:7px; margin-inline:3px; border:solid var(--desk-accent);
+  content:""; width:6px; height:6px; margin-inline:2px; border:solid var(--desk-accent);
   border-width:1.5px 1.5px 0 0; transform:rotate(45deg);
 }
 .player-directory-card .profile-avatar {
-  width:40px; height:40px; border:0; border-radius:10px; background:var(--desk-accent-soft); color:var(--desk-accent); font-size:14px;
+  width:28px; height:28px; border:0; border-radius:8px; background:var(--desk-accent-soft); color:var(--desk-accent); font-size:12px;
 }
 .profile-directory-empty { grid-column:1 / -1; }
 .profile-directory-empty p { margin:0; }
@@ -22,7 +32,11 @@
 #app #player-profile-detail #profile-add-note:not(:disabled) { color:var(--desk-field); background:var(--desk-accent); border-color:var(--desk-accent); }
 #app #player-profile-detail #profile-add-note:hover:not(:disabled) { background:var(--desk-accent-hover); }
 #player-profile-detail #profile-back { width:auto; justify-self:start; }
-#player-profile-detail .profile-history summary { min-height:44px; align-content:center; }
+#player-profile-detail :is(.profile-history,.profile-registrations) summary { min-height:44px; align-content:center; font-weight:700; cursor:pointer; }
+.profile-session-list { display:grid; list-style:none; padding:0; margin:0; }
+.profile-session-list li { display:grid; gap:3px; padding:9px 0; border-top:1px solid var(--desk-line); overflow-wrap:anywhere; }
+.profile-session-list li:last-child { padding-bottom:0; }
+.profile-session-list .small { color:var(--desk-muted); }
 .desk-main:has(#panel-profiles:not([hidden]) #player-profile-detail:not([hidden])) > .page-heading :is(#page-eyebrow, #page-copy) { display:none; }
 @media (max-width:650px) {
   .desk-main:has(#panel-profiles:not([hidden]) #player-profile-detail:not([hidden])) > .page-heading {

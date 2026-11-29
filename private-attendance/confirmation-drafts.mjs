@@ -8,6 +8,53 @@ const mailId = id => /^[a-f0-9]{10,32}$/i.test(id||'');
 const safeEmail = value => /^[\w.%+'-]+@[\w.-]+\.[a-z]{2,}$/i.test(value||'');
 const registrations = ['Received at','Reference','Parent email','Child','Family','Player','Booking','Source Gmail ID','Confirmation Gmail ID','Status','Registration kind','Next session date','Camp session keys','Pass dates'];
 
+export const confirmationSourceReview = 'Romeo: verify a new Formspree registration for this exact booking or explicitly request its confirmation.';
+export function possiblePriorConfirmation(subject,reference,marker,dates,exactBookingHit=false) {
+  const text=String(subject||'').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
+  if (/\b(?:payment receipt|payment received|pass renewal)\b/i.test(text) && !/\b(?:registration|booking|camp|training|pass) confirm/i.test(text)) return false;
+  if (exactBookingHit) return true;
+  const refs=(text.toUpperCase().match(/\bSS-[A-Z0-9-]{4,100}\b/g)||[]).filter(ref=>!/^SS-\d{8}-/.test(ref));
+  if (refs.includes(reference.toUpperCase())) return true;
+  const tags=text.toLowerCase().match(/\bssmail-[a-f0-9]{22}\b/g)||[];
+  if (marker && tags.includes(marker.toLowerCase())) return true;
+  if (refs.length || (marker && tags.length)) return false;
+  const stamped=text.match(/\b\d{4}-\d{2}-\d{2}\b/g);
+  return !stamped || !dates?.length || stamped.some(date=>dates.includes(date));
+}
+const dayNames = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+const sameMembers = (a,b) => a.length===b.length && new Set(a).size===a.length && new Set(b).size===b.length && a.every(value=>b.includes(value));
+export function matchesFormspreeBooking(source,registration,slots,activatedAt) {
+  if (!source || source.sender!=='noreply@formspree.io' || source.type!=='registration' || source.form!==true ||
+      source.labelIds?.some(label=>['SENT','DRAFT','SPAM','TRASH'].includes(label)) ||
+      source.id!==registration['Source Gmail ID'] || !mailId(source.id) || source.reference!==registration.Reference ||
+      !/^SS-[A-Z0-9-]{4,100}$/i.test(source.reference||'') || !safeEmail(source.contact) ||
+      source.contact.toLowerCase()!==registration['Parent email']?.trim().toLowerCase() ||
+      !source.child?.trim() || source.child.trim().toLowerCase()!==registration.Child?.trim().toLowerCase() ||
+      source.version!==registration['Registration kind']) return false;
+  const received=Date.parse(source.received);
+  if (!Number.isFinite(received) || Math.floor(received/1000)!==Math.floor(Date.parse(registration['Received at'])/1000) ||
+      (activatedAt && received<Date.parse(activatedAt))) return false;
+  const dates=(source.dates||'').split(',').map(date=>date.trim());
+  if (!slots.length || !dates.every(date=>/^\d{4}-\d{2}-\d{2}$/.test(date)) ||
+      !sameMembers(dates,[...new Set(slots.map(slot=>slot.Date))])) return false;
+  const booked=slots.map(slot=>slot['Source session ID']);
+  switch (source.version) {
+    case 'SS-WEEKLY-V2':
+    case 'SS-PASS-V1': {
+      const weekday=dayNames.indexOf(source.sessionId);
+      if (weekday<0 || dates.length!==(source.version==='SS-PASS-V1'?4:1) ||
+          dates.some(date=>new Date(date+'T12:00:00Z').getUTCDay()!==weekday)) return false;
+      return sameMembers(booked,dates.map(date=>'SS-'+date.replaceAll('-','')+'-'+source.sessionId.slice(0,2).toUpperCase()));
+    }
+    case 'SS-CAMP-V2':
+    case 'SS-CAMP-DROPIN-V1':
+      return !!source.campKeys && sameMembers(booked,source.campKeys.split(';').map(key=>key.trim()));
+    case 'SS-DAY-CAMP-V1':
+      return source.campId==='pro-d-2026-11-20' && sameMembers(booked,['SS-20261120-KITS-PROD']) && dates[0]==='2026-11-20';
+    default: return false;
+  }
+}
+
 export function confirmationCandidate(r,b,today) {
   return b && !r['Confirmation Gmail ID'] && ['Confirmed','Expected'].includes(r.Status) &&
     b['Booking status']==='Accepted' && b['Start date']>=today && single(r.Family) && single(r.Family)===single(b.Family) &&
@@ -52,7 +99,6 @@ export async function checkConfirmationDrafts({db,storage,search,read,create,now
     const source=await read(r['Source Gmail ID']);
     const linked=intake.filter(x=>x.fields['Message ID']===r['Source Gmail ID']);
     if(linked.some(x=>x.fields['Gmail draft ID']||['Ignore','Duplicate'].includes(x.fields.Review)||['Sent - confirmed','No reply needed'].includes(x.fields['Reply workflow']))){await review('Review the existing intake decision or linked draft before preparing mail.');continue;}
-    if(source?.id!==r['Source Gmail ID']||source.reference!==r.Reference||source.contact?.toLowerCase()!==r['Parent email'].toLowerCase()||source.labelIds?.some(l=>['SPAM','TRASH','DRAFT','SENT'].includes(l))){await review('Check the original registration in Gmail.');continue;}
     const book=bookings.find(b=>b.id===bid).fields, rows=roster.filter(a=>a.fields.Booking?.includes(bid)&&a.fields['Coverage state']!=='Void');
     const slots=rows.map(a=>sessions.find(s=>s.id===single(a.fields.Session))?.fields);
     const dates=new Set((book['Covered dates']||book['Start date']).match(/\d{4}-\d{2}-\d{2}/g)||[]);
@@ -62,11 +108,21 @@ export async function checkConfirmationDrafts({db,storage,search,read,create,now
        (requested.length&&(requested.length!==slots.length||requested.some(k=>!slots.some(s=>s['Source session ID']===k))))){
       await review('Match the player and every requested date to a dated session.');continue;
     }
-    const exact=await search('in:anywhere {in:drafts in:sent} to:'+r['Parent email']+' "'+r.Reference+'"');
-    if(exact.length){await review('Check the existing Gmail correspondence before preparing a confirmation.');continue;}
+    if((book['Booking reference'] && book['Booking reference']!==r.Reference) || bookings.some(row=>row.id!==bid&&row.fields['Booking reference']===r.Reference) ||
+       all.some(row=>row.id!==id&&(row.fields.Reference===r.Reference||row.fields['Source Gmail ID']===r['Source Gmail ID'])) ||
+       !matchesFormspreeBooking(source,r,slots)){await review(confirmationSourceReview);continue;}
+    const earlier=async (hits,exactBookingHit=false)=>{
+      for(const hit of hits){
+        const subject=hit.subject||(await read(hit.id))?.subject;
+        if(possiblePriorConfirmation(subject,r.Reference,'',[...dates],exactBookingHit))return true;
+      }
+      return false;
+    };
+    const exact=await search('in:anywhere {in:drafts in:sent} "'+r.Reference+'"');
+    if(await earlier(exact,true)){await review('Check the existing Gmail correspondence before preparing a confirmation.');continue;}
     const since=(r['Received at']||'').slice(0,10).replaceAll('-','/');
     const other=await search('{in:drafts in:sent} to:'+r['Parent email']+(since?' after:'+since:'')+' {subject:confirm subject:registration} "'+r.Child.replace(/[^\p{L}\p{N} -]/gu,' ')+'"');
-    if(other.length){await review('Check earlier confirmation mail for this family before drafting.');continue;}
+    if(await earlier(other)){await review('Check earlier confirmation mail for this booking before drafting.');continue;}
     const master=templates.filter(t=>t.fields.Template==='Camp Email Master'&&/^REVIEW05\b/.test(t.fields.Version));
     if(master.length!==1){await review('Select the approved Review 05 master.');continue;}
     let raw;try{raw=renderConfirmation(master[0].fields.HTML,r,slots.sort((a,b)=>a.Date.localeCompare(b.Date)||a.Time.localeCompare(b.Time)));}catch(e){await review(e.message);continue;}

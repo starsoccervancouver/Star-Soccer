@@ -41,18 +41,18 @@ test('a present visit uses the dated session rate rather than an older player ag
   assert.equal(rows.bookings[0].fields['Charge CAD'],25);
 });
 
-test('valid pass, lapsed pass, historical date and duplicate roster entries do not create visit fees',async()=>{
+test('valid pass, uncertain pass, historical date and duplicate roster entries do not create visit fees',async()=>{
   const {prepareAttendedVisit}=await import('../private-attendance/attendance-billing.mjs');
-  for (const scenario of ['pass','expired','historical','duplicate']) {
+  for (const scenario of ['pass','uncertain','historical','duplicate']) {
     const {input,session,rows,db}=fixture();
     if(scenario==='historical') session.date='2026-11-20';
     if(scenario==='duplicate') session.players.push({playerId:id(1)});
-    if(['pass','expired'].includes(scenario)) Object.assign(rows.enrollments[0].fields,
-      {'Billing schedule':'Four-session prepaid','Prepaid covered from':'2026-11-01','Prepaid covered until':scenario==='pass'?'2026-12-01':'2026-11-10'});
+    if(['pass','uncertain'].includes(scenario)) Object.assign(rows.enrollments[0].fields,
+      {'Billing schedule':'Four-session prepaid','Prepaid covered from':'2026-11-01','Prepaid covered until':scenario==='pass'?'2026-12-01':undefined});
     await prepareAttendedVisit(db,input,session);
     assert.equal(rows.bookings.length,0);
     if(scenario==='pass') assert.equal(rows.attendance[0].fields['Billing review'],'Approved coverage');
-    if(['expired','duplicate'].includes(scenario)) assert.equal(rows.attendance[0].fields['Billing review'],'Needs reconciliation');
+    if(['uncertain','duplicate'].includes(scenario)) assert.equal(rows.attendance[0].fields['Billing review'],'Needs reconciliation');
   }
 });
 
@@ -169,5 +169,23 @@ test('present unpriced drop-ins get one default $30 charge unless covered by a p
   await prepareAttendedVisit(db,input,session);await prepareAttendedVisit(db,input,session);
   assert.equal(rows.bookings.length,mode==='pass'?0:1,mode);
   assert.equal(rows.bookings[0]?.fields['Charge CAD'],{pass:undefined,invalid:undefined,agreed:20,enrollment:18}[mode]??(['pass','invalid'].includes(mode)?undefined:30),mode);
+ }
+});
+test('a known expiry bills once unless replacement coverage includes the visit',async()=>{
+ const {prepareAttendedVisit}=await import('../private-attendance/attendance-billing.mjs');
+ for(const replacement of [false,true]){
+  const {input,session,rows,db}=fixture();
+  rows.sessions[0].fields['Session rate CAD']=30;
+  const expired=rows.enrollments[0];
+  Object.assign(expired.fields,{'Billing schedule':'Four-session prepaid','Prepaid covered from':'2026-11-01','Prepaid covered until':'2026-11-26'});
+  Object.assign(rows.attendance[0].fields,{'Billing schedule at date':'Four-session prepaid','Coverage approved':true});
+  if(replacement){
+   rows.enrollments.push({id:id(9),fields:{...expired.fields,'Prepaid covered from':session.date,'Prepaid covered until':'2026-12-20'}});
+   rows.players[0].fields['Recurring Enrollments'].push(id(9));
+  }
+  await prepareAttendedVisit(db,input,session);await prepareAttendedVisit(db,input,session);
+  assert.equal(rows.bookings.length,replacement?0:1);
+  if(replacement)assert.equal(rows.attendance[0].fields['Billing review'],'Approved coverage');
+  else assert.equal(rows.bookings[0].fields['Charge CAD'],30);
  }
 });

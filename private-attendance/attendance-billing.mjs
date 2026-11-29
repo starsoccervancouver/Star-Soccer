@@ -104,8 +104,9 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
   }
   const enrollments = await byId(db,'enrollments',player.fields['Recurring Enrollments'],
     ['Player','Family','Weekly program','Enrollment status','Effective from','Effective until','Billing schedule','Billing approval','Agreed per-session CAD','Prepaid covered from','Prepaid covered until']);
-  const active = enrollments.filter(({fields:e}) => one(e.Player,playerId) && (family.length ? one(e.Family,family[0]) : !e.Family?.length) &&
-    one(e['Weekly program'],session.programId) && e['Enrollment status'] === 'Active' &&
+  const related = enrollments.filter(({fields:e}) => one(e.Player,playerId) && (family.length ? one(e.Family,family[0]) : !e.Family?.length) &&
+    one(e['Weekly program'],session.programId));
+  const active = related.filter(({fields:e}) => e['Enrollment status'] === 'Active' &&
     e['Effective from'] <= session.date && (!e['Effective until'] || e['Effective until'] >= session.date));
   const pass = active.some(({fields:e}) => e['Billing schedule'] === 'Four-session prepaid' && e['Billing approval'] === 'Approved' &&
     e['Prepaid covered from'] <= session.date && e['Prepaid covered until'] >= session.date);
@@ -116,16 +117,26 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     }
     return;
   }
-  if (a['Billing schedule at date'] === 'Four-session prepaid' || a['Preparation registration kind']?.includes('SS-PASS-V1') ||
-      active.some(({fields:e}) => e['Billing schedule'] === 'Four-session prepaid') || a.Enrollment?.length && !active.some(e=>one(a.Enrollment,e.id))) return review();
-  const e = active.length === 1 ? active[0].fields : null;
+  // Coverage ends after the last prepaid day, even if the enrollment stays active.
+  const expired = new Set(related.filter(({fields:e}) => {
+    const start=e['Prepaid covered from'], end=e['Prepaid covered until'];
+    return e['Billing schedule']==='Four-session prepaid' && e['Billing approval']==='Approved' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start<=end && end<session.date;
+  }).map(r=>r.id));
+  const linkedExpired = a.Enrollment?.length===1 && expired.has(a.Enrollment[0]);
+  const current = active.filter(r=>!expired.has(r.id));
+  if (a['Preparation registration kind']?.includes('SS-PASS-V1') ||
+      a['Billing schedule at date']==='Four-session prepaid' && !linkedExpired ||
+      current.some(({fields:e})=>e['Billing schedule']==='Four-session prepaid') ||
+      a.Enrollment?.length && !linkedExpired && !active.some(e=>one(a.Enrollment,e.id))) return review();
+  const e = current.length === 1 ? current[0].fields : null;
   const enrollmentRateApproved = e?.['Billing approval'] === 'Approved' && e['Billing schedule'] === 'Per session' &&
     price(e['Agreed per-session CAD']) && (a['Expected per-session CAD'] == null || a['Expected per-session CAD'] === e['Agreed per-session CAD']);
   const rowRateApproved = !active.length && !a.Enrollment?.length && a['Billing schedule at date'] === 'Per session' &&
     a['Billing review'] === 'Approved coverage' && price(a['Expected per-session CAD']);
   if (defaultEligible) {
-    if (active.length>1 || active.length && !enrollmentRateApproved ||
-        a['Expected per-session CAD']!=null && !enrollmentRateApproved && !rowRateApproved) return review();
+    if (current.length>1 || current.length && !enrollmentRateApproved ||
+        !linkedExpired && a['Expected per-session CAD']!=null && !enrollmentRateApproved && !rowRateApproved) return review();
     rate = enrollmentRateApproved ? e['Agreed per-session CAD'] : rowRateApproved ? a['Expected per-session CAD'] : 30;
     if (linkedBooking) {
       const f=linkedBooking.fields;
@@ -142,6 +153,10 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
   // it through an upsert would overwrite the owner's correction.
   const previous = await db.list('bookings',['Source booking ID'],"{Source booking ID}='" + key + "'");
   if (previous.length) return review();
+  if(linkedExpired && validSessionRate(rate) &&
+      (a['Coverage approved'] || a['Billing schedule at date']==='Four-session prepaid' || a['Billing review']==='Needs reconciliation')){
+    await db.save('attendance',{'Billing schedule at date':'Per session','Coverage approved':false,'Billing review':'Unassessed'},{id:attendanceId});
+  }
   await db.save('bookings',{
     'Source booking ID':key,'Booking reference':key, Player:[playerId],...(family.length?{Family:family}:{}),
     'Player reference':player.fields['Source player ID'],'Family reference':player.fields['Family reference'],

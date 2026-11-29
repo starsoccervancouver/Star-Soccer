@@ -1,15 +1,90 @@
 /* Real workspace + in-memory production plan store; every request is intercepted. */
 const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=require('playwright'),{openSession}=require('./coach-fixture-navigation.cjs');
+
+async function checkSessionPresentation(page, sessions, sessionId) {
+ const screen = page.locator('#tactics-presentation'), title = screen.locator('h2');
+ const nextDrill = screen.getByRole('button', {name:'Next drill', exact:true});
+ const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
+ const focused = locator => locator.evaluate(el => el === document.activeElement);
+ await openSession(page, sessions, sessionId, 'plan');
+
+ // Preview an unsaved reordering on desktop. Closing returns to the drill just presented.
+ await page.setViewportSize({width:1365, height:768});
+ await page.locator('#plan-block-2-summary').click();
+ await page.getByRole('button', {name:'Move up activity 3', exact:true}).click();
+ await showInPlan(0).click();
+ assert.equal(await title.innerText(), 'Receive and turn');
+ await nextDrill.click();
+ assert.equal(await title.innerText(), 'Finish at the far post');
+ await screen.getByRole('button', {name:'Done', exact:true}).click();
+ assert(await focused(showInPlan(1)));
+ assert(await page.evaluate(() => CoachPlanBlocks.isDirty()));
+
+ // The field runner uses the saved sequence, even while the draft order is different.
+ await page.setViewportSize({width:320, height:568});
+ await page.locator('#planner-open-run').click();
+ await page.locator('#open-field-view').click();
+ await page.locator('#field-timer-toggle').click();
+ await page.locator('#field-show-players').click();
+ const sameScreen = await screen.elementHandle();
+ const stillPresenting = () => sameScreen.evaluate(el => el.open && el === document.querySelector('#tactics-presentation'));
+ const phase = screen.locator('.presentation-phase'), nextStep = screen.getByRole('button', {name:'Next step', exact:true});
+ await nextStep.tap();
+ assert.equal(await title.innerText(), 'Receive and turn');
+ assert.match(await phase.innerText(), /Step 2 of 2/);
+ await screen.getByRole('button', {name:'Replay', exact:true}).click();
+ assert(await screen.getByRole('button', {name:'Pause', exact:true}).isVisible());
+ for (const [width, height] of [[320,568],[844,390]]) {
+  await page.setViewportSize({width,height});
+  const bounds = await nextDrill.boundingBox();
+  assert(bounds && bounds.height >= 44 && bounds.width >= 44 && bounds.x >= 0 && bounds.y >= 0 &&
+   bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1, 'Next drill stays within reach in both phone orientations');
+ }
+ await nextDrill.tap();
+ assert(await stillPresenting());
+ assert.equal(await title.innerText(), 'Water and regroup');
+ assert.match(await screen.innerText(), /Meet at the centre circle for water/);
+ assert(await nextStep.isHidden());
+ assert(await screen.locator('#presentation-play').isHidden());
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
+ assert.equal(await page.locator('#field-timer-output').textContent(), '03:00');
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');
+
+ await nextDrill.tap();
+ assert(await stillPresenting());
+ assert.equal(await title.innerText(), 'Finish at the far post');
+ assert.match(await phase.innerText(), /Step 1 of 2/);
+ assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
+ assert(await nextDrill.isHidden() || await nextDrill.isDisabled(), 'The last drill cannot advance past the end of the session');
+ await screen.getByRole('button', {name:'Done', exact:true}).click();
+ assert.equal(await screen.count(), 0);
+ assert(await page.locator('#session-field-view').isVisible());
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
+ assert.equal(await page.locator('#field-timer-output').innerText(), '07:00');
+ assert(await focused(page.locator('#field-show-players')));
+ await page.locator('#close-field-view').click();
+ await page.locator('#planner-close-drawer').click();
+
+ // A written activity is also a valid entry point, including when it is last in the draft.
+ if (!await showInPlan(2).isVisible()) await page.locator('#plan-block-2-summary').click();
+ await showInPlan(2).click();
+ assert.equal(await title.innerText(), 'Water and regroup');
+ assert(await nextDrill.isHidden() || await nextDrill.isDisabled());
+ await screen.getByRole('button', {name:'Done', exact:true}).click();
+ assert(await focused(showInPlan(2)));
+ await page.evaluate(()=>{CoachPlanBlocks.discard();document.querySelector('#plan-focus').dispatchEvent(new Event('input',{bubbles:true}));});
+}
+
 (async()=>{
  const [{createCoachStore,OWNER_EMAIL},{openStore}]=await Promise.all([import('../private-attendance/coach-store.mjs'),import('../private-attendance/sqlite-store.mjs')]);
  const store=openStore(),coaches=createCoachStore({store}),profile=coaches.actor(OWNER_EMAIL),rid=n=>'rec'+String(n).padStart(14,'0'),origin='https://fixture.test';
- const sessions=[1,2,3].map(n=>({id:rid(n),programId:rid(900),date:'2026-11-0'+n,time:'4–5 PM',location:'Fixture field',status:n===3?'Cancelled':'Planned',capacity:20,capacityUsed:0,expected:0,registered:0,issues:[],counts:{yes:0,no:0,confirmed:0,awaiting:0},players:[]}));
- coaches.savePlan(profile,{sessionId:rid(1),expectedVersion:0,content:{focus:'Legacy focus',warmup:'Original warmup',technical:'Original technical',game:'Original game',equipment:'Original kit',reflection:'Original reflection'}});
+ const sessions=[1,2,3,4].map(n=>({id:rid(n),programId:rid(900),date:'2026-11-0'+n,time:'4–5 PM',location:'Fixture field',status:n===3?'Cancelled':'Planned',capacity:20,capacityUsed:0,expected:0,registered:0,issues:[],counts:{yes:0,no:0,confirmed:0,awaiting:0},players:[]}));
+ coaches.savePlan(profile,{sessionId:rid(1),expectedVersion:0,content:{focus:'Legacy focus',warmup:'Original warmup',technical:'Original technical',game:'',equipment:'Original kit',reflection:'Original reflection'}});
  const assets={}; for(const [url,file,type]of [['/workspace','workspace.html','text/html'],['/workspace/assets/workspace.css','workspace.css','text/css'],['/workspace/assets/workspace.js','workspace.js','text/javascript'],['/assets/app.css','app.css','text/css'],['/assets/logo.svg','logo.svg','image/svg+xml'],['/workspace/assets/blocks.js','workspace-blocks.js','text/javascript'],['/workspace/assets/blocks.css','workspace-blocks.css','text/css']])assets[url]={body:fs.readFileSync('private-attendance/web/'+file,'utf8'),type};
  assets['/workspace/assets/passkeys.js']={body:fs.readFileSync('node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js','utf8'),type:'text/javascript'}; require('./coach-fixture-fonts.cjs')(assets);
  const browser=await chromium.launch();let signedIn=true,posts=0,loseResponse=true;
  try{
- const page=await browser.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const page=await browser.newPage({hasTouch:true});page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',error=>errors.push(error.message));
  await page.addInitScript(()=>{window.confirm=()=>false;});
  await page.route('**/*',async route=>{const req=route.request(),url=new URL(req.url());assert.equal(url.origin,origin);if(assets[url.pathname])return route.fulfill({contentType:assets[url.pathname].type,body:assets[url.pathname].body});const payload=req.postData()?req.postDataJSON():{};let value;
  if(url.pathname.endsWith('/bootstrap'))value={profile:signedIn?profile:null,csrfToken:'fixture-token'};
@@ -23,6 +98,16 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=requ
  });
  await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});await openSession(page,sessions,rid(1),'plan');
  assert.equal(await page.evaluate(()=>CoachPlanBlocks.content()),undefined);
+ await page.locator('#planner-open-run').click();await page.locator('#open-field-view').click();
+ await page.locator('#field-show-players').click();
+ const legacyScreen=page.locator('#tactics-presentation'), legacyNext=legacyScreen.getByRole('button',{name:'Next drill',exact:true});
+ assert.match(await legacyScreen.innerText(),/Original warmup/);
+ await legacyNext.tap();
+ assert.match(await legacyScreen.innerText(),/Original technical/);
+ assert.doesNotMatch(await legacyScreen.innerText(),/Original reflection/);
+ assert(await legacyNext.isHidden() || await legacyNext.isDisabled(),'An empty legacy stage does not become a drill');
+ await legacyScreen.getByRole('button',{name:'Done',exact:true}).click();
+ await page.locator('#close-field-view').click();await page.locator('#planner-close-drawer').click();
  await page.getByRole('button',{name:'First-touch starter',exact:true}).click();assert.equal(posts,0);assert.equal(await page.locator('#plan-state').isVisible(),true);
  const positions=[{id:'ball',x:35,y:40,rotation:85},{id:'player',x:40,y:50,facing:70,vision:{angle:125,length:25},shadow:{length:18,width:16}},{id:'goal',x:95,y:50,rotation:90},{id:'triangle',x:20,y:20,rotation:35},{id:'diamond',x:75,y:25,rotation:15},{id:'cone',x:30,y:70,rotation:120}];
  const diagram={schemaVersion:1,purpose:'drill',pitch:'full',items:[
@@ -43,8 +128,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=requ
  assert.deepEqual(coaches.plan(profile,rid(2)).content.activities[4].diagram,coaches.plan(profile,rid(1)).content.activities[4].diagram,'Plan copy retains the snapshot');
  await page.evaluate(()=>{window.print=()=>{window.printedDiagramCount=document.querySelectorAll('#session-print-sheet .plan-block-diagram-preview > svg').length;};});
  await page.setViewportSize({width:390,height:844});
- await page.locator('.plan-block-show').click();assert.equal(await page.locator('#tactics-presentation-title').innerText(),'Diagram activity');await page.locator('#presentation-done').click();
- assert(await page.locator('.plan-block-show').evaluate(el=>el===document.activeElement));
+ const showDiagramActivity=page.locator('.plan-block[data-block-index="4"] .plan-block-show');
+ await showDiagramActivity.click();assert.equal(await page.locator('#tactics-presentation-title').innerText(),'Diagram activity');await page.locator('#presentation-done').click();
+ assert(await showDiagramActivity.evaluate(el=>el===document.activeElement));
  if(process.env.COACH_PLAN_SNAPSHOT_SCREENSHOT_DIR){const dir=process.env.COACH_PLAN_SNAPSHOT_SCREENSHOT_DIR;fs.mkdirSync(dir,{recursive:true});await page.evaluate(()=>{document.getElementById('notice').hidden=true;});await page.locator('#plan-block-4-summary').click();await page.locator('[data-block-index="4"] .plan-block-diagram').scrollIntoViewIfNeeded();await page.locator('[data-block-index="4"] .plan-block-diagram').screenshot({path:require('node:path').join(dir,'activity-diagram-phone.png')});}
  await page.locator('#planner-open-run').click();await page.locator('#open-field-view').click();await page.locator('#field-stage-select').selectOption('4');assert.equal(await page.locator('#field-stage-diagram .plan-block-diagram-preview > svg').count(),1);
  await page.locator('#field-show-players').click();assert.equal(await page.locator('#tactics-presentation-title').innerText(),'Diagram activity');
@@ -64,8 +150,17 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=requ
  assert(await page.locator('#plan-block-5-summary').evaluate(el=>el===document.activeElement));
  assert.equal(posts,2,'Adding a library drill returns to the sequence without saving the plan');
  await page.evaluate(()=>{CoachPlanBlocks.discard();document.querySelector('#plan-focus').dispatchEvent(new Event('input',{bubbles:true}));});
+ const savedSession = {activities:[
+  {title:'Receive and turn',duration:8,stage:'technical',instructions:'Receive on the back foot.',equipment:'Balls',diagram},
+  {title:'Water and regroup',duration:3,stage:'other',instructions:'Meet at the centre circle for water.',equipment:''},
+  {title:'Finish at the far post',duration:7,stage:'game',instructions:'Finish beyond the goalkeeper.',equipment:'Goals',diagram}
+ ]};
+ coaches.savePlan(profile,{sessionId:rid(4),expectedVersion:0,content:savedSession});
+ await checkSessionPresentation(page,sessions,rid(4));
+ assert.equal(posts,2,'Presenting the draft and saved session never writes a plan');
+ assert.deepEqual(coaches.plan(profile,rid(4)).content.activities,savedSession.activities);
  await openSession(page,sessions,rid(3),'plan',{ready:false});await page.waitForFunction(()=>document.getElementById('plan-load-status').textContent.includes('read-only'));assert.equal(await page.locator('#plan-add-activity').isDisabled(),true);
  await page.locator('#planner-home').click();await page.locator('#logout').click();await page.locator('#login').waitFor({state:'visible'});assert.equal(await page.evaluate(()=>CoachPlanBlocks.content()),undefined);assert.equal(await page.locator('.plan-block').count(),0);assert.deepEqual(errors,[]);
- console.log('PASS: real workspace legacy/block save+reload, copy, dirty navigation, uncertain-save single POST, cancelled read-only, logout cleanup');
+ console.log('PASS: real workspace legacy/block save+reload, copy, dirty navigation, uncertain-save single POST, session presentation across written and drawn drills, cancelled read-only, logout cleanup');
  }finally{await browser.close();store.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

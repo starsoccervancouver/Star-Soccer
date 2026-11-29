@@ -35,7 +35,9 @@
   const active = () => !!context?.profile && !!context.session && context.selected === context.session.id && context.tab === 'plan' && context.planReady && !context.busy && String(context.session.status).toLowerCase() !== 'cancelled';
   const content = () => context?.plan?.content || {};
   const hasActivities = () => Array.isArray(content().activities) && content().activities.length > 0;
-  const savedStages = () => hasActivities() ? content().activities.map((block, index) => ({ key: 'activity-' + index, title: block.title, minutes: block.duration, instructions: block.instructions, equipment: block.equipment, stage: block.stage, diagram: block.diagram })) : legacyStages;
+  const savedStages = () => hasActivities()
+    ? content().activities.map((block, index) => ({ key: 'activity-' + index, title: block.title, minutes: block.duration, instructions: block.instructions, equipment: block.equipment, stage: block.stage, diagram: block.diagram }))
+    : legacyStages.map(stage => ({ ...stage, instructions: String(content()[stage.key] || '').trim() }));
   function recordedMinutes() {
     const session = context?.session;
     if (!session) return null;
@@ -123,6 +125,14 @@
     renderTimer();
   }
 
+  function selectStage(index) {
+    if (!active() || !dialog.open || !stages[index] || stageIndex === index) return;
+    stageIndex = index;
+    $('field-stage-select').value = String(index);
+    resetTimer('New stage selected. Start the timer when ready.');
+    $('field-timer-minutes').value = durations[index];
+  }
+
   function closeField() {
     if (dialog.open) dialog.close();
     pause('Timer paused.');
@@ -160,20 +170,24 @@
     $('field-timer-minutes').disabled = running;
     $('field-stage-label').textContent = stages[stageIndex].title;
     const stage = stages[stageIndex];
-    $('field-stage-content').textContent = hasActivities() ? [stageLabels[stage.stage] + ' · ' + stage.minutes + ' minutes saved', stage.instructions || 'No instructions saved yet.', stage.equipment ? 'Equipment: ' + stage.equipment : ''].filter(Boolean).join('\n\n') : String(content()[stage.key] || '').trim() || 'No activity has been saved for this stage yet.';
+    $('field-stage-content').textContent = hasActivities() ? [stageLabels[stage.stage] + ' · ' + stage.minutes + ' minutes saved', stage.instructions || 'No instructions saved yet.', stage.equipment ? 'Equipment: ' + stage.equipment : ''].filter(Boolean).join('\n\n') : stage.instructions || 'No activity has been saved for this stage yet.';
     const diagram = $('field-stage-diagram');
     if (diagram && diagram.dataset.stageIndex !== String(stageIndex)) {
       const preview = window.CoachPlanBlocks?.previewDiagram(stage.diagram, stage.title);
-      diagram.replaceChildren(); diagram.hidden = !preview; diagram.dataset.stageIndex = String(stageIndex);
-      if (preview) {
-        if (window.CoachTactics?.canPresent?.(stage.diagram)) {
-          const show = makeButton('Show players', 'field-show-players', () => {
-            if (active()) window.CoachTactics.showDiagram(stage.diagram, stage.title, show);
+      diagram.replaceChildren(); diagram.dataset.stageIndex = String(stageIndex);
+      if (window.CoachTactics?.showSession && (hasActivities() || stage.instructions)) {
+        const show = makeButton('Show players', 'field-show-players', () => {
+          if (!active() || !dialog.open) return;
+          const activities = hasActivities() ? stages : stages.map(item => item.instructions ? item : { title: '', instructions: '' });
+          window.CoachTactics.showSession(activities, stageIndex, show, nextIndex => {
+            selectStage(nextIndex);
+            return $('field-show-players');
           });
-          diagram.append(show);
-        }
-        diagram.append(preview);
+        });
+        diagram.append(show);
       }
+      if (preview) diagram.append(preview);
+      diagram.hidden = !diagram.childElementCount;
     }
     $('field-timer-total').textContent = hasActivities() ? 'Timers start from saved activity durations. Adjustments here apply to this visit only.' : 'Adjust each stage for this visit. Timer choices do not change the saved plan.';
     renderBudgets();
@@ -218,12 +232,6 @@
     stageButtons.setAttribute('aria-label', 'Session stage');
     const pickerLabel = node('label', 'Current activity', 'field-stage-picker'), picker = node('select');
     picker.id = 'field-stage-select'; pickerLabel.htmlFor = picker.id; pickerLabel.append(picker);
-    const selectStage = index => {
-      if (!active() || !stages[index] || stageIndex === index) return;
-      stageIndex = index; picker.value = String(index);
-      resetTimer('New stage selected. Start the timer when ready.');
-      $('field-timer-minutes').value = durations[index];
-    };
     stages.forEach((stage, index) => {
       const label = (index + 1) + '. ' + stage.title;
       const button = makeButton(label, 'field-stage-' + stage.key, () => selectStage(index));

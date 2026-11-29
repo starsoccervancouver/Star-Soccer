@@ -113,6 +113,7 @@ const { chromium } = require('playwright');
     const show = page.getByRole('button', {name:'Show players', exact:true}), screenView = page.locator('#tactics-presentation');
     await page.locator('#tactics-item').selectOption('player');
     await show.click();
+    assert(await screenView.getByRole('button', {name:'Next drill', exact:true}).isHidden(), 'A standalone diagram only has step navigation');
     await screenView.getByRole('button', {name:'Next', exact:true}).click();
     await screenView.getByText('Step 2 of 2').waitFor();
     assert(await screenView.getByRole('button',{name:'Replay'}).isVisible());

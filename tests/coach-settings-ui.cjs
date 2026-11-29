@@ -239,7 +239,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         await openDestination(f.page,'attention');
         const done=f.page.getByRole('button',{name:'Mark complete: Session question'});
         await done.waitFor();
-        assert.equal(await f.page.locator('.report-filter').count(),role==='owner'?5:4);
+        assert.equal(await f.page.locator('.report-filter').count(),role==='owner'?6:4);
         await done.click();await f.page.getByText('Moved to completed.').waitFor();
         assert(await f.page.locator('#home-mail-summary').evaluate(button=>button.hidden));
         await f.page.locator('#attention-refresh').click();

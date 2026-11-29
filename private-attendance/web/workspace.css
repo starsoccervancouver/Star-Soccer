@@ -2757,6 +2757,19 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .book-detail, #books-list .books-contact { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .85rem; }
 #books-list .books-contact { color: var(--desk-muted); font-size: .84rem; }
 #books-list .book-members { margin: 0 0 .45rem .8rem; padding-left: .4rem; border-inline-start: 2px solid var(--desk-line); }
+.book-statement { margin:.15rem 0 .85rem; padding:clamp(.55rem,2vw,1rem); border:1px solid var(--desk-line); border-radius:10px; background:var(--desk-field); }
+.statement-section + .statement-section { border-top:1px solid var(--desk-line); padding-top:.8rem; margin-top:.75rem; }
+.statement-heading,.statement-line { display:flex; justify-content:space-between; align-items:baseline; gap:.45rem 1rem; flex-wrap:wrap; }
+.statement-heading { color:var(--desk-ink); margin-bottom:.35rem; }
+.statement-heading h3,.book-statement h4 { font-size:.92rem; margin:0; }
+.statement-heading > span { color:var(--desk-accent); font-size:.85rem; font-weight:650; font-variant-numeric:tabular-nums; }
+.book-statement h4 { font-size:.81rem; margin:.55rem 0 .25rem; }
+.statement-empty,.book-statement .books-contact { color:var(--desk-muted); font-size:.83rem; }
+.statement-empty { margin:.1rem 0; }
+#books-list .book-statement .book-members,.statement-receipts { margin:0; padding:0; border:0; list-style:none; }
+.statement-line { padding:.4rem; }
+.statement-line .book-label { flex:1 1 9rem; }
+.book-statement .books-contact { border-top:1px solid var(--desk-line); margin-top:.8rem; padding-top:.7rem; overflow-wrap:anywhere; }
 #books-list[data-mode="grid"] { grid-template-columns: repeat(auto-fill,minmax(min(100%,17rem),1fr)); gap: .55rem; }
 #books-list[data-mode="grid"] > li { border: 1px solid var(--desk-line); border-radius: 9px; }
 #books-list[data-mode="grid"] summary { padding: .65rem; }

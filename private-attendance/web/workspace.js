@@ -834,6 +834,7 @@
  const savingFor=payer=>Array.from(paymentSaves.values()).find(save=>save.payer===payer);
  const canRecordPayment=()=>canViewBooks()&&profile.role==='owner'&&(openingView?openingView.canRecord:data?.paymentRecordingAvailable)===true;
  let booksRequest=0,booksRows=null,booksDenied=false,booksLimit=booksPageSize,booksMode='family',homeUnpaidState='idle';
+ let booksAsOf='',booksReceipts=new Map();
  const hasFinanceRole=()=>profile?.role==='owner'||(profile?.role==='admin'&&profile.familyAccess===true);
  const canViewBooks=()=>!booksDenied&&(!!openingView||data?.booksAvailable===true)&&hasFinanceRole();
  const sessionDue=row=>(row.scope==='session'||row.scope==='booking'&&(row.pastBookingBalance===true||row.attendanceBilled===true))&&row.status==='due'&&Number.isFinite(row.amountDue)&&row.amountDue>0;
@@ -847,7 +848,7 @@
   paymentFamily=null;$('booking-payment-form').reset();$('payment-split').textContent='';$('payment-result').textContent='';$('payment-target').replaceChildren();$('payment-entry').hidden=true;
   unpaidFamilies=[];bookTarget='';expandPayment=false;$('unpaid-bookings').hidden=true;$('books-directory').hidden=false;$('selected-balance').textContent='';$('selected-balance-status').textContent='';$('selected-balance-retry').hidden=true;
   $('unpaid-booking-list').replaceChildren();$('unpaid-bookings-title').textContent='';
-  booksRequest++;booksRows=null;booksLimit=booksPageSize;homeUnpaidState='idle';
+  booksRequest++;booksRows=null;booksReceipts.clear();booksAsOf='';booksLimit=booksPageSize;homeUnpaidState='idle';
   $('home-unpaid').hidden=true;$('home-unpaid-label').textContent='Unpaid sessions';updateHomeAttention();
   $('books-search').value='';$('books-more').hidden=true;
   $('home-unpaid').open=true;$('books-filter').value='attention';$('books-refresh').disabled=false;
@@ -928,14 +929,18 @@
  function bookFamilyLabel(row){
   return row.familyId?(row.contact?.guardian||row.familyName||'Linked family'):'Parent not linked';
  }
- function bookSessionLabel(row){
-  if(row.scope==='family')return 'Family payment';
+ function bookSessionDescription(row){
+  if(row.scope==='family')return {name:'Family payment',when:''};
   const group=row.sessionGroupKey&&row.sessionGroupKey!=='whole-bookings'?row.sessionGroupLabel:null;
   const type=row.scope==='booking'?[group,row.bookingType,row.sessionLabel]:[row.sessionLabel||group];
   const covered=Array.isArray(row.coveredDates)?row.coveredDates:[];
   const dates=covered.length>2?familyDate(covered[0])+' – '+familyDate(covered[covered.length-1])+' ('+covered.length+' dates)':
    covered.length?covered.map(familyDate).join(', '):familyDate(row.date);
-  return [...new Set([...type,dates,row.time].filter(Boolean))].join(' · ')||'Session to confirm';
+  return {name:[...new Set(type.filter(Boolean))].join(' · ')||'Session to confirm',when:[dates,row.time].filter(Boolean).join(' · ')};
+ }
+ function bookSessionLabel(row){
+  const {name,when}=bookSessionDescription(row);
+  return [name,when].filter(Boolean).join(' · ');
  }
  function bookPaymentLabel(row){
   if(row.prepayment)return row.prepayment.status;
@@ -959,16 +964,18 @@
   action.onclick=()=>pending?go('home'):go('books',false,null,{bookTarget:target,expandPayment:true,bookPreview:{rows}});
   return action;
  }
- function bookRecord(row,groupMode){
+ function bookRecord(row,groupMode,caption=bookPaymentLabel(row),showActions=true){
   const li=node('li','','books-record'),details=node('details'),summary=node('summary');
   const title=node('span','','book-label'),player=row.playerName||'Player to confirm';
   if(row.scope==='family'){
    title.append(node('strong',groupMode==='family'?'Family payment':bookFamilyLabel(row)),node('small',row.reviewReason||'Payment to review'));
+  }else if(groupMode==='family'){
+   const session=bookSessionDescription(row);
+   title.append(node('strong',session.name),node('small',[player,session.when].filter(Boolean).join(' · ')));
   }else{
-   const name=groupMode==='family'?player:bookFamilyLabel(row)+' / '+player;
-   title.append(node('strong',name),node('small',bookSessionLabel(row)));
+   title.append(node('strong',bookFamilyLabel(row)+' / '+player),node('small',bookSessionLabel(row)));
   }
-  summary.append(title,node('span',bookPaymentLabel(row),'book-amount'));details.append(summary);li.append(details);
+  summary.append(title,node('span',caption,'book-amount'));details.append(summary);li.append(details);
   details.addEventListener('toggle',()=>{
    if(!details.open||details.children.length>1)return;
    const body=node('div','','book-detail'),amounts=[];
@@ -989,6 +996,7 @@
    }
    details.append(body);
   });
+  if(!showActions)return li;
   if(profile?.role==='owner' && (row.canCancel || row.absenceOptions?.length)){
    const controls=node('details','','book-review-actions'),label=node('summary','Resolve'),message=node('span');
    controls.append(label);message.setAttribute('role','status');
@@ -1019,7 +1027,7 @@
      if(flow!==generation||tab!=='books'||!booksRows)return;
      booksRows=decision==='Deleted'?booksRows.filter(item=>item.reviewKey!==row.reviewKey):
       booksRows.map(item=>item.reviewKey===row.reviewKey?{...item,status:'resolved',decision}:item);
-     showBookTotals(booksRows);renderBooks();
+     showBookTotals(booksRows);renderBooks(true);
      const status=$('books-status');
      status.textContent=decision==='Deleted'?'Review item deleted.':'Resolved · '+decision;
      if(decision==='Deleted'){
@@ -1037,31 +1045,100 @@
   }
   return li;
  }
+ const bookAccountKey=row=>row.familyId?'family:'+row.familyId:row.playerId?'player:'+row.playerId:row;
+ function indexBookAccounts(items){
+  const accounts=new Map();
+  for(const item of items){
+   const key=bookAccountKey(item);
+   if(!accounts.has(key))accounts.set(key,[]);
+   accounts.get(key).push(item);
+  }
+  return accounts;
+ }
  function groupBookRows(rows,mode){
   const groups=new Map();
   for(const row of rows){
    let key,label;
    if(mode==='family'){
-    key=row.familyId?'family:'+row.familyId:row.playerId?'player:'+row.playerId:row;
+    key=bookAccountKey(row);
     label=row.familyId?(row.familyName?.trim()||bookFamilyLabel(row)):(row.playerName||'Parent not linked');
    }else{
     key=row.sessionGroupKey||row.sessionId||(row.scope==='family'?'family-payments':'unplaced');
     label=row.sessionGroupLabel||row.sessionLabel||(row.scope==='family'?'Family payments':'No linked session');
     if(key==='unplaced')label='No linked session';
    }
-   if(!groups.has(key))groups.set(key,{label,rows:[]});
+   if(!groups.has(key))groups.set(key,{key,label,rows:[]});
    groups.get(key).rows.push(row);
   }
   return [...groups.values()].map(group=>({...group,totals:bookTotals(group.rows)})).sort((a,b)=>
    b.totals.due-a.totals.due||b.totals.outstanding-a.totals.outstanding||a.label.localeCompare(b.label));
  }
- function bookGroup(group,mode,payers){
+ function familyStatement(rows,receipts){
+  const panel=node('div','','book-statement'),seen=new Set();
+  const nextDate=row=>[row.date,...(Array.isArray(row.coveredDates)?row.coveredDates:[])]
+   .filter(date=>date&&booksAsOf&&date>booksAsOf).sort()[0];
+  const due=rows.filter(row=>row.amountDue>0);
+  const upcoming=rows.filter(row=>row.amountUpcoming>0||row.status==='upcoming'||
+   !['review','resolved'].includes(row.status)&&nextDate(row));
+  const paid=rows.filter(row=>row.amountPaid>0);
+  const byDate=(a,b)=>(a||'9999').localeCompare(b||'9999');
+  due.sort((a,b)=>byDate(a.date,b.date));
+  upcoming.sort((a,b)=>byDate(nextDate(a)||a.date,nextDate(b)||b.date));
+  function section(title,items,field,empty,caption){
+   const section=node('section','','statement-section'),heading=node('div','','statement-heading');
+   heading.append(node('h3',title));section.append(heading);
+   if(field&&items.some(row=>Number.isFinite(row[field]))){
+    const cents=items.reduce((sum,row)=>sum+Math.round((row[field]||0)*100),0);
+    heading.append(node('span',familyMoney(cents/100)+(field==='amountPaid'?' applied':'')));
+   }
+   if(!items.length){
+    if(empty)section.append(node('p',empty,'statement-empty'));
+   }else{
+    const list=node('ul','','book-members');
+    for(const row of items){
+     const amount=caption?caption(row):bookPaymentLabel(row);
+     list.append(bookRecord(row,'family',amount,!seen.has(row)));seen.add(row);
+    }
+    section.append(list);
+   }
+   panel.append(section);return section;
+  }
+  section('Sessions owing',due,'amountDue','No confirmed charges due.',row=>familyMoney(row.amountDue)+' due now');
+  section('Upcoming bookings',upcoming,'amountUpcoming','No upcoming bookings.',row=>
+   row.amountUpcoming>0?familyMoney(row.amountUpcoming)+' upcoming':row.prepayment?.status||
+   (row.amountPaid>0&&row.amountOutstanding===0?'Paid in full':row.status==='package'?'Package':'Scheduled'));
+  const history=section('Already paid',paid,'amountPaid',receipts.length?null:'No verified payments to show.',row=>
+   familyMoney(row.amountPaid)+' applied');
+  if(receipts.length){
+   history.append(node('h4','Payment receipts'));
+   const list=node('ul','','statement-receipts');
+   for(const receipt of receipts){
+    const item=node('li','','statement-line'),label=node('span','','book-label');
+    label.append(node('strong',receipt.method),node('small',familyDate(receipt.date)||'Date unrecorded'));
+    if(receipt.unapplied>0)label.append(node('small',familyMoney(receipt.unapplied)+' awaiting allocation'));
+    item.append(label,node('span',familyMoney(receipt.amount),'book-amount'));list.append(item);
+   }
+   history.append(list);
+  }
+  const review=rows.filter(row=>row.status==='review'&&!seen.has(row));
+  if(review.length){
+   const reviewSection=section('Needs review',review);
+   if($('books-filter').value==='review')panel.prepend(reviewSection);
+  }
+  const other=rows.filter(row=>!seen.has(row));
+  if(other.length)section('Other records',other);
+  panel.append(bookContact(rows.find(row=>row.familyId&&row.contact)?.contact));
+  return panel;
+ }
+ function bookGroup(group,mode,payers,accounts,openKeys){
   const li=node('li','','books-group'),details=node('details'),summary=node('summary'),label=node('span','','book-label');
   const {rows,totals}=group,count=rows.length+(rows.length===1?' record':' records');
-  if($('books-filter').value==='review')details.open=true;
+  if(mode==='family'&&typeof group.key==='string')li.dataset.account=group.key;
+  if($('books-filter').value==='review'||openKeys?.has(group.key))details.open=true;
   const players=[...new Set(rows.map(r=>r.playerName).filter(name=>name&&name!==group.label))];
   const preview=mode==='family'&&players.length?players.slice(0,2).join(', ')+(players.length>2?' +'+(players.length-2):'')+' · ':'';
-  label.append(node('strong',group.label),node('small',preview+count));
+  const filtered=mode==='family'&&accounts.get(group.key).length>rows.length;
+  label.append(node('strong',group.label),node('small',preview+(filtered?rows.length+' matching '+(rows.length===1?'record':'records'):count)));
   if($('books-filter').value==='paid'&&rows.every(row=>Number.isFinite(row.amountPaid))){
    const applied=rows.reduce((sum,row)=>sum+Math.round(row.amountPaid*100),0);
    label.append(node('small',familyMoney(applied/100)+' applied'));
@@ -1080,12 +1157,12 @@
   details.append(summary);li.append(details);
   const {familyId,playerId}=rows[0],payer=familyId||playerId;
   const family=payers?.get(payer);
-  if(payer&&family&&rows.some(sessionDue))li.append(bookPaymentAction((familyId?'family-':'player-')+payer,family.rows,group.label,'book-pay'));
+  if(payer&&family)li.append(bookPaymentAction((familyId?'family-':'player-')+payer,family.rows,group.label,'book-pay'));
   details.addEventListener('toggle',()=>{
    if(!details.open||details.children.length>1)return;
    if(mode==='family'){
-    const familyContact=rows.find(row=>row.familyId&&row.contact)?.contact;
-    details.append(bookContact(familyContact));
+    details.append(familyStatement(accounts.get(group.key),booksReceipts.get(group.key)||[]));
+    return;
    }
    const list=node('ul','','book-members');
    list.append(...rows.map(row=>bookRecord(row,mode)));details.append(list);
@@ -1105,7 +1182,7 @@
    default:return true;
   }
  }
- function renderBooks(){
+ function renderBooks(keepAccounts=false){
   if(!canViewBooks()||tab!=='books'||!booksRows)return;
   const filter=$('books-filter').value,query=$('books-search').value.trim().toLocaleLowerCase();
   const visible=booksRows.filter(row=>matchesBookFilter(row,filter)&&(!query||
@@ -1116,11 +1193,13 @@
   const items=grouped?groups:groups.flatMap(group=>group.rows);
   const shown=items.slice(0,booksLimit);
   const canPay=booksMode==='family'&&canRecordPayment();
+  const accounts=booksMode==='family'?indexBookAccounts(booksRows):null;
+  const openKeys=keepAccounts===true?new Set(Array.from($('books-list').querySelectorAll('[data-account] > details[open]'),el=>el.parentElement.dataset.account)):null;
   const payers=canPay?new Map(unpaidByFamily(booksRows).map(family=>[payerOf(family),family])):null;
   $('books-register').dataset.payments=String(canPay);
   $('books-columns').hidden=!grouped||!shown.length;
   for(const tile of $('books-summary').querySelectorAll('[data-book-filter]'))tile.setAttribute('aria-pressed',String(tile.dataset.bookFilter===filter));
-  $('books-list').replaceChildren(...shown.map(item=>grouped?bookGroup(item,booksMode,payers):bookRecord(item,booksMode)));
+  $('books-list').replaceChildren(...shown.map(item=>grouped?bookGroup(item,booksMode,payers,accounts,openKeys):bookRecord(item,booksMode)));
   $('books-more').hidden=items.length<=booksLimit;
   const displayed=grouped?shown.reduce((n,g)=>n+g.rows.length,0):shown.length;
   const groupedCount=booksMode==='family'?(items.length===1?' account':' accounts'):(items.length===1?' session group':' session groups');
@@ -1536,7 +1615,11 @@
    const result=response?response.result:await api('session-books',unpaid?{view:'unpaid'}:{},false,unpaid&&!!previous);
    if(ticket!==booksRequest||!canViewBooks())return;
    if(!Array.isArray(result.rows))throw Error('Books unavailable.');
-   if(!unpaid){booksRows=result.rows;showBookTotals(booksRows);renderBooks();return;}
+   if(!unpaid){
+    booksRows=result.rows;booksAsOf=result.asOf||'';
+    booksReceipts=indexBookAccounts(result.receipts||[]);
+    showBookTotals(booksRows);renderBooks(true);return;
+   }
    if(!openingRead)finishBalanceCheck(checking);
    showUnpaid(result);
   }catch(error){

@@ -12,7 +12,7 @@ const fields = {
   bookings: ['Source booking ID', 'Player', 'Family', 'Attendance', 'First session', 'Start date', 'Covered dates', 'Booking status', 'Booking type',
     'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', 'Fixed-price package'],
   families: ['Family', 'Players', 'Bookings', 'Guardian name', 'Email', 'Phone', 'Payments', 'Unverified payment claims CAD', 'Verified family receipts CAD', 'Verified applied CAD'],
-  payments: ['Family','Family reference','Players associated (not allocation)','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD'],
+  payments: ['Family','Family reference','Players associated (not allocation)','Payment date','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD'],
   allocations: ['Payment','Booking','Review status','Applied CAD']
 };
 
@@ -68,6 +68,7 @@ export const playerPaymentReference=id=>'player:'+id;
 // Surface both signals together; only verified training money has an amount.
 function receiptReviews(tables, families, bookings) {
   const verifiedAllocations = new Map();
+  const history = [];
   const applied = new Map(), reviews = new Map(), familyIssues = new Set(), playerIssues = new Set();
   for (const {id,fields:a} of tables.allocations) {
     const pid = single(a.Payment);
@@ -102,6 +103,10 @@ function receiptReviews(tables, families, bookings) {
       continue;
     }
     const remainder = training - entries.reduce((sum,a)=>sum+a.amount,0);
+    if (gross !== null && training > 0 && remainder >= 0) {
+      history.push({familyId:linked, playerId:linked?null:player, date:validDate(p['Payment date'])?p['Payment date']:null,
+        method:p.Method, amount:training/100, unapplied:remainder/100});
+    }
     if(remainder>=0 && gross!==null && linked){
       for(const a of entries)verifiedAllocations.set(a.id,a.fields);
     }
@@ -121,7 +126,8 @@ function receiptReviews(tables, families, bookings) {
       playerId:null, playerName:null, sessionId:null, sessionLabel:null, date:null, time:null, location:null,
       sessionGroupKey:'payment-review',sessionGroupLabel:'Family payment reviews'};
   });
-  return {rows, verifiedAllocations, familyIssues, playerIssues, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
+  history.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
+  return {rows, history, verifiedAllocations, familyIssues, playerIssues, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
 }
 
 function reconciledAmounts(booking, familyId, family, upcoming, receipts, advance) {
@@ -365,7 +371,7 @@ export function buildSessionBooks(tables, today, source = {}) {
     if (row.status === 'review') review(row, booking, reason);
     rows.push(row);
   }
-  return {rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+  return {asOf:today,receipts:receipts.history,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
     String(a.sessionLabel || '').localeCompare(String(b.sessionLabel || '')) || String(a.playerName || '').localeCompare(String(b.playerName || '')))};
 }
 

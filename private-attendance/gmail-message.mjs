@@ -1,6 +1,7 @@
 import {addressedToCoach} from './coach-mailboxes.mjs';
 import {Buffer} from 'node:buffer';
 import campaign from '../campaign-source.js';
+import {privateReference,confirmationTitle} from './private-booking.mjs';
 
 export const normalize = text => String(text || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const emailOf = text => String(text || '').match(/[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0]?.toLowerCase();
@@ -53,6 +54,14 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   const sender = emailOf(header('from')), subject = limit(header('subject'));
   const meta = {id:message.id,thread:message.threadId,received:new Date(Number(message.internalDate)).toISOString(),sender,subject};
   if(ids.has('SENT')){
+    const suffix=subject.split(' | ').at(-1);
+    if(privateReference.test(suffix) && subject.toLowerCase()===confirmationTitle(suffix).toLowerCase()){
+      const trusted=[ownerEmail,confirmationMailbox,'romeo@starsoccer.ca','valentinos@starsoccer.ca','evan@starsoccer.ca'].filter(Boolean).map(s=>s.toLowerCase());
+      const to=header('to'), contact=emailOf(to);
+      if(trusted.includes(sender) && contact && !/[;,]/.test(to) && to.split('@').length===2 && !header('cc') && !header('bcc'))
+        return {...meta,type:'private-confirmation',reference:suffix.toUpperCase(),contact};
+      return null;
+    }
     if(!confirmationMailbox || ![confirmationMailbox,ownerEmail].includes(sender)) return null;
     const campReference=/^Star Soccer camp registration confirmed\s*\|\s*(?:[^|]+\|\s*)?(SS-(?:CAMP|DAY)-[A-Z0-9-]{4,90})$/i.exec(subject)?.[1]?.toUpperCase();
     const reference=campReference||(trackConfirmation&&/^Star Soccer (?:registration|4-week pass|Pro-D camp registration) confirmed\s*\|.*?\b(SS-[A-Z0-9-]{4,100})$/i.exec(subject)?.[1]?.toUpperCase());
@@ -88,8 +97,10 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to')) && !/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(subject+' '+flat.slice(0,300)) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
   if (!sender) return null;
   const contact = isForm ? emailOf(fields['parent email'] || fields['guardian email'] || fields.email || header('reply-to')) : sender;
+  const privateForm=isForm && version==='SS-PRIVATE-V1' && privateReference.test(reference||'') &&
+    subject.toLowerCase()==='star soccer private coaching inquiry' && contact;
   const attribution = {};
-  if(isForm&&known){
+  if(isForm&&known || privateForm){
     if(campaign.visitPattern.test(fields['visit id']||''))attribution['Visit ID']=fields['visit id'];
     if(campaign.isLandingPath(fields['landing page path']))attribution['Landing page path']=fields['landing page path'];
     for(const [key,label] of Object.entries(campaign.fields)){
@@ -97,6 +108,9 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
       if(value)attribution[key]=value;
     }
   }
+  if(privateForm)return {...meta,type:'private-inquiry',form:true,reference:reference.toUpperCase(),contact,
+    guardian:fields['parent name'],option:fields.format,referral:fields['referral source'],excerpt:limit(fields.goals||'').slice(0,360),attribution,
+    originalSource:campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown'};
   return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,contact,guardian:fields['parent name']||fields['guardian name'],child,reference,
     version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,option:fields['requested option']||fields['booking type']||fields.camp||fields.training,
     sessionId:fields['session id'],quotedPrice:fields['price cad'],campId:fields['camp id'],campWeek:fields['camp week id'],campSlot:fields['camp slot'],campKeys:fields['camp session keys'],attribution,

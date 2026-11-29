@@ -1,0 +1,35 @@
+{
+  "tables": {
+    "Email Intake": {
+      "Private event time": {
+        "type": "dateTime",
+        "timeZone": "utc"
+      },
+      "Original traffic source": {
+        "type": "singleLineText"
+      },
+      "Original landing page": {
+        "type": "singleLineText"
+      },
+      "Original visit ID": {
+        "type": "singleLineText"
+      }
+    },
+    "Bookings": {
+      "Original private inquiry": {
+        "type": "multipleRecordLinks",
+        "linkedTable": "Email Intake",
+        "prefersSingleRecordLink": true
+      },
+      "Original traffic source": {
+        "type": "singleLineText"
+      },
+      "Original landing page": {
+        "type": "singleLineText"
+      },
+      "Original visit ID": {
+        "type": "singleLineText"
+      }
+    }
+  }
+}

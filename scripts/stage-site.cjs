@@ -17,12 +17,15 @@ const googleTag = `
 `;
 
 const cssVersion = require('node:crypto').createHash('sha256').update(fs.readFileSync('site.min.css')).digest('hex').slice(0,12);
-const trainingVersion = require('node:crypto').createHash('sha256').update(fs.readFileSync('training.js')).digest('hex').slice(0,12);
+const scriptVersions = Object.fromEntries(['training.js','booking.js','campaign-source.js'].map(name => [
+  name, require('node:crypto').createHash('sha256').update(fs.readFileSync(name)).digest('hex').slice(0,12)
+]));
 
 // Keep tracking off staff sign-in, booking receipts and legacy redirects.
 function stageHtml(name) {
   const html = fs.readFileSync(name, 'utf8').replace(/(href="(?:\/)?site\.min\.css)(?:\?v=[a-f0-9]+)?"/g, '$1?v='+cssVersion+'"')
-    .replace(/(src="(?:\/)?training\.js)(?:\?[^"]*)?"/g, '$1?v='+trainingVersion+'"');
+    .replace(/(src="(?:\/)?)(training\.js|booking\.js|campaign-source\.js)(?:\?[^"]*)?"/g,
+      (_,prefix,name)=>prefix+name+'?v='+scriptVersions[name]+'"');
   const destination = path.join('_site', name);
   if (['coach.html', 'registration-thank-you.html'].includes(name) || /<body\b[^>]*\bdata-redirect\s*=/i.test(html)) {
     fs.writeFileSync(destination, html);

@@ -246,8 +246,9 @@ async function payment(db,e,intake,existingIntake) {
     receipt=await db.save('payments',{Verification:'Verified',Method:'E-transfer','Verified by':depositedBy,
       'Evidence reference':[receipt.fields['Evidence reference'],'Gmail '+e.id+'; Interac '+e.ref].filter(Boolean).join('\n')},{id:receipt.id});
   }
+  const receivedDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(e.received));
   if(!receipt)receipt=await db.save('payments',{'Payment reference':source,'Source payment ID':source,'Amount CAD':e.amount,Direction:'Incoming',Method:'E-transfer',Verification:'Verified',
-    Family:[family.id],'Verified by':depositedBy,'Evidence reference':'Gmail '+e.id+'; Interac '+e.ref,'Payment date':e.received.slice(0,10),
+    Family:[family.id],'Verified by':depositedBy,'Evidence reference':'Gmail '+e.id+'; Interac '+e.ref,'Payment date':receivedDay,
     'Payment context':'Cloud Gmail intake. Sender: '+e.payer+'. Notice dated '+e.received.slice(0,10)+'. '+(e.memo||'')},{key:'Source payment ID'});
   const matched = () => intake('Payment claim','Matched','Verified receipt reconciled with its booking allocation.',{Family:[family.id],'Candidate amount CAD':e.amount});
   const existing=await db.list('allocations',['Payment','Applied CAD','Review status']);
@@ -256,22 +257,34 @@ async function payment(db,e,intake,existingIntake) {
     if(posted.length&&posted.every(a=>a.fields.Payment.length===1&&a.fields['Review status']==='Verified allocation')&&posted.reduce((total,a)=>total+(cents(a.fields['Applied CAD'])||0),0)===amount)return matched();
     return review('Verified receipt has existing allocations. Review the applied amounts before making changes.',family);
   }
-  const bookings=await db.list('bookings',['Booking reference','Family','Family reference','Payment Allocations','Player','Booking status','Charge review','Balance CAD','Covered dates','Start date','Accepted date']);
+  const bookings=await db.list('bookings',['Booking reference','Family','Family reference','Payment Allocations','Player','Booking status','Charge review','Balance CAD','Booking type','Charge CAD','Verified applied CAD','Covered dates','Start date','Accepted date']);
   const registrations=await db.list('registrations',['Family','Reference','Booking']);
   const linked=new Set(registrations.filter(r=>r.fields.Family?.includes(family.id)&&words(e.memo,r.fields.Reference)).flatMap(r=>r.fields.Booking||[]));
   const own=bookings.filter(b=>b.fields.Family?.length===1&&b.fields.Family[0]===family.id);
   const explicit=own.filter(b=>linked.has(b.id)||words(e.memo,b.fields['Booking reference']));
   const outstanding=own.filter(b=>b.fields['Booking status']==='Accepted'&&(b.fields['Charge review']!=='Agreed'||cents(b.fields['Balance CAD'])===null||cents(b.fields['Balance CAD'])>0));
   const named=namedChildren.length===1&&one(namedChildren[0].fields.Family,family.id)?namedChildren[0].id:null;
+  // A named, next-day drop-in can be prepaid before the attendance-based charge posts.
+  const tomorrow=/\btomorrow\b/i.test(e.memo||'');
+  const child=namedChildren.find(p=>p.id===named)?.fields.Player;
+  const childMemo=normalize(e.memo), normalizedChild=normalize(child);
+  const clearMemo=child && ['payment for ','this payment is for ','for ',''].some(prefix=>
+    [' s drop off tomorrow',' s drop in tomorrow',' drop off tomorrow',' drop in tomorrow',' tomorrow'].some(end=>childMemo===prefix+normalizedChild+end));
+  const nextDay=new Date(Date.parse(receivedDay+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+  const nextBookings=tomorrow&&clearMemo?own.filter(({fields:f})=>one(f.Player,named)&&f['Booking status']==='Accepted'&&f['Start date']===nextDay):[];
+  const next=nextBookings.length===1?nextBookings[0]:null;
+  const nf=next?.fields;
+  const prepaid=!!nf&&nf['Booking type']==='Drop-in'&&nf['Charge review']==='Agreed'&&nf['Accepted date']&&nf['Accepted date']<=receivedDay&&
+    (!nf['Covered dates']||nf['Covered dates']===nextDay)&&!nf['Payment Allocations']?.length&&cents(nf['Verified applied CAD'])===0&&cents(nf['Charge CAD'])===amount;
   const relevant=named?outstanding.filter(({fields})=>one(fields.Player,named)):outstanding;
   const only=relevant.length===1?relevant[0]:null;
   const uniqueExact=(!e.memo||named)&&only&&only.fields['Accepted date']&&only.fields['Accepted date']<=e.received.slice(0,10)&&cents(only.fields['Balance CAD'])===amount;
-  const b=explicit.length===1?explicit[0]:!explicit.length&&uniqueExact?only:null;
+  const b=tomorrow?(prepaid&&(!explicit.length||explicit.length===1&&explicit[0].id===next.id)?next:null):explicit.length===1?explicit[0]:!explicit.length&&uniqueExact?only:null;
   if(!b)return review('Verified family receipt. Select the booking or sibling split to apply the payment.',family);
   const allocationId=source+'-'+b.id;
   const allocations=await db.list('allocations',['Payment','Booking','Amount CAD','Applied CAD','Allocation ID'],exact('Allocation ID',allocationId));
   if(allocations.length===1&&allocations[0].fields.Payment?.[0]===receipt.id&&allocations[0].fields.Booking?.[0]===b.id&&cents(allocations[0].fields['Applied CAD'])===amount)return matched();
-  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||cents(b.fields['Balance CAD'])<amount)return review('Verified receipt. Review the charge, balance and existing allocations.',family);
+  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||(!prepaid&&cents(b.fields['Balance CAD'])<amount))return review('Verified receipt. Review the charge, balance and existing allocations.',family);
   // The Applied CAD formula compares the text references as well as using the linked records.
   const paymentFamily=receipt.fields['Family reference'];
   const bookingFamily=b.fields['Family reference'];

@@ -52,6 +52,30 @@ export function draftMailbox({read,fetchFn,access,owner}){
    }
    return false;
   },
+  async manualReceipt(c){
+   if(!c.manual||!owner)return null;
+   const page=await read('messages',[['q','{in:sent in:drafts} to:'+c.to+' subject:receipt after:'+Math.floor(Date.parse(c.paymentDate)/1000-86400)],['maxResults','10']]);
+   if(page.nextPageToken)return null;
+   const matches=[];
+   for(const hit of page.messages||[]){
+    const m=await read('messages/'+encodeURIComponent(hit.id),[['format','full']]);
+    if(m.labelIds?.includes('DRAFT'))return null;
+    if(!m.labelIds?.includes('SENT')||m.labelIds.includes('TRASH')||addr(m,'from')!==owner.toLowerCase()||
+       addr(m,'to')!==c.to||/[;,]/.test(header(m,'to'))||header(m,'cc')||header(m,'bcc')||
+       !/receipt/i.test(header(m,'subject'))||/^(re|fw|fwd):|SSMAIL-/i.test(header(m,'subject')))continue;
+    const plain=p=>p?.mimeType==='text/plain'&&!p.filename?[p.body?.data]:(p?.parts||[]).flatMap(plain);
+    const parts=plain(m.payload);if(parts.length!==1||!parts[0])continue;
+    const body=Buffer.from(parts[0],'base64url').toString('utf8').toLowerCase().replaceAll('\u2019',"'").replaceAll('*','').replace(/\r/g,'');
+    if(/^>|forwarded message|wrote:\s*$/im.test(body))continue;
+    const session=new Intl.DateTimeFormat('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(c.manual.session+'T12:00:00Z')).toLowerCase();
+    const [year,month,day]=c.paymentDate.split('-');
+    const lines=body.split('\n').map(s=>s.trim());
+    if(body.replace(/\s+/g,' ').includes("this receipt is for "+c.manual.child.toLowerCase()+"'s star soccer drop-in on "+session)&&
+       lines.includes('amount: $'+c.paymentAmount+' cad')&&lines.includes('payment method: interac e-transfer')&&
+       lines.includes('date received: '+Number(month)+'/'+Number(day)+'/'+year))matches.push(m);
+   }
+   return matches.length===1?matches[0]:null;
+  },
   async findSent(key,log){
    const to=log.Recipient;
    const valid=m=>m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&addr(m,'to')===to;

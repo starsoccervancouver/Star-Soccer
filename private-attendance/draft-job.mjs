@@ -179,7 +179,14 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
   const intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review'],"{Message ID}='"+String(c.legacySource).replace(/[^a-zA-Z0-9]/g,'')+"'");
   if(intake.some(x=>x.fields['Gmail draft ID']||['Ignore','Duplicate'].includes(x.fields.Review)||['Sent - confirmed','No reply needed'].includes(x.fields['Reply workflow'])))return save('Review','Check the existing intake draft or owner decision.');
  }
- if(await mail.prior(c))return save('Review','Related drafts or sent messages already exist. Check Gmail for the original.');
+ if(await mail.prior(c)){
+  const message=c.manual&&mail.manualReceipt?await mail.manualReceipt(c):null;
+  if(message){
+   const linked=await db.list('draftLog',['Email key','Sent Gmail ID'],"{Sent Gmail ID}='"+message.id+"'");
+   if(linked.every(r=>r.fields['Email key']===c.key))return save('Sent','Verified the existing receipt in Gmail Sent.',{'Sent Gmail ID':message.id,'Gmail thread ID':message.threadId,Recipient:c.to});
+  }
+  return save('Review','Related drafts or sent messages already exist. Check Gmail for the original.');
+ }
  const intent={to:c.to,signature:snapshot(c),phase:'prepared'};
  const acquired=resume || await storage.transaction(async tx=>{if(await tx.get(lock))return false;await tx.put(lock,intent);return true;});
  if(!acquired)return;

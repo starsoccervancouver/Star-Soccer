@@ -120,11 +120,15 @@ export function receipt(d,row,today){
    const booking=pick(d.sessions,single(b['First session']))?.Session||b['Booking reference'];
    lines.push(esc(name.Player)+' · '+esc(booking)+(dates?' · '+esc(dates):'')+' · '+money(part));
   }
+  const booking=entries.length===1&&complete&&lines.length===1&&target===amount?entries[0].b:null;
+  const unique=(d.payments||[]).filter(({fields:f})=>f.Family?.includes(fid)&&f['Payment date']===date&&cents(f['Amount CAD'])===amount);
+  const manual=booking&&booking['Booking type']==='Drop-in'&&dayPattern.test(booking['Start date'])&&unique.length===1&&unique[0].id===row.id&&p.Method==='E-transfer'
+    ?{child:player(d,single(booking.Player),fid),session:booking['Start date']}:null;
   const method=p.Method==='Cash'?'cash':'Interac e-transfer';
   const receiptAnchor='Thank you. Star Soccer received '+money(amount)+' by '+method+' on '+date+'.</p>';
   const allocationHtml=lines.length?'<ul>'+lines.sort().map(l=>'<li>'+l+'</li>').join('')+'</ul>':'';
   const html='<p>'+receiptAnchor+allocationHtml;
-  return {...content(key,to,'Star Soccer payment receipt | '+date,brandUpdate(approvedLayout(d),'Receipt',html)),receiptAnchor,allocationHtml,receiptFamily:fid,lookup:p['Payment reference'],paymentDate:date,paymentAmount:(amount/100).toFixed(2),detail:lines.length?'':'Amount-only receipt. Review the booking allocation.'};
+  return {...content(key,to,'Star Soccer payment receipt | '+date,brandUpdate(approvedLayout(d),'Receipt',html)),receiptAnchor,allocationHtml,manual,receiptFamily:fid,lookup:p['Payment reference'],paymentDate:date,paymentAmount:(amount/100).toFixed(2),detail:lines.length?'':'Amount-only receipt. Review the booking allocation.'};
  });
 }
 export function renewal(d,row,expiry,today){

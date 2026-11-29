@@ -494,3 +494,31 @@ test('first-time weekly signup with only a given name gets one family-linked sea
   assert.equal(db.tables.payments.length,0);
  }
 });
+test('next-day drop-in prepayment uses the agreed fee once, even across Vancouver midnight UTC',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ for(const mode of ['exact','two bookings','other memo','missing applied']){
+  const db=ledger(),b=db.tables.bookings[0];
+  db.tables.players.push({id:'kid',fields:{Player:'Child',Family:['familyA']}});
+  Object.assign(b.fields,{Player:['kid'],'Booking type':'Drop-in','Start date':'2026-11-29','Accepted date':'2026-11-28','Charge CAD':30,'Balance CAD':0,'Verified applied CAD':0});
+  if(mode==='two bookings')db.tables.bookings.push({id:'second',fields:{...b.fields}});
+  if(mode==='missing applied')delete b.fields['Verified applied CAD'];
+  const deposit={...e,received:'2026-11-29T04:00:00Z',amount:30,memo:mode==='other memo'?"Not for Child tomorrow":"This payment is for Child's drop-off tomorrow."};
+  await syncLedgerEvent(db,deposit);await syncLedgerEvent(db,deposit);
+  assert.equal(db.tables.payments.length,1);
+  assert.equal(db.tables.allocations.length,mode==='exact'?1:0,mode);
+ }
+});
+test('an existing itemized owner receipt is recognized only with unique, complete evidence',async()=>{
+ const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
+ const {processDraft}=await import('../private-attendance/draft-job.mjs');
+ const owner='owner@example.com',to='parent@example.com';
+ const c={kind:'Receipt',key:'Receipt:pay',source:'pay',to,paymentDate:'2026-11-28',paymentAmount:'30.00',manual:{child:'Child',session:'2026-11-29'}};
+ for(const scenario of ['one','two','wrong amount','draft','already linked']){
+  const body="This receipt is for Child's Star Soccer drop-in on Sunday, November 29, 2026.\nAmount: $"+(scenario==='wrong amount'?'60':'30')+".00 CAD\nPayment method: Interac e-Transfer\nDate received: 11/28/2026";
+  const gmail=draftMailbox({owner,read:async path=>path==='messages'?{messages:(scenario==='two'?['m','n']:['m']).map(id=>({id}))}:{id:path.slice(9),threadId:'thread',labelIds:[scenario==='draft'?'DRAFT':'SENT'],payload:{mimeType:'text/plain',body:{data:Buffer.from(body).toString('base64url')},headers:[{name:'From',value:owner},{name:'To',value:to},{name:'Subject',value:'Payment receipt'}]}}});
+  const mail={prior:async()=>true,manualReceipt:gmail.manualReceipt};
+  let log={};const db={list:async()=>scenario==='already linked'?[{fields:{'Email key':'other'}}]:[],save:async(_,v)=>{log=v;}};
+  for(let i=0;i<2;i++)await processDraft({c,old:log,storage:{get:async()=>null},db,mail});
+  assert.equal(log.Status,scenario==='one'?'Sent':'Review',scenario);
+ }
+});

@@ -73,6 +73,11 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   assert.equal(await page.getByText('Holiday advertising',{exact:true}).count(),1);
   assert.equal(await page.getByRole('button',{name:/^Registrations/}).count(),0);
   assert.equal(await page.getByRole('button',{name:/^Advertising/}).evaluate(el=>el===document.activeElement),true);
+  const reportSearch=page.locator('#report-search');
+  await reportSearch.fill('No matching subject');
+  await page.getByRole('button',{name:'Clear search',exact:true}).click();
+  assert(await reportSearch.evaluate(el=>el===document.activeElement));
+  assert.equal(await page.getByText('Holiday advertising',{exact:true}).count(),1,'Clearing the query keeps the chosen report category');
   for(const width of [320,390,1365]){
    await page.setViewportSize({width,height:900});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);

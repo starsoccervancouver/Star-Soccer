@@ -98,6 +98,7 @@ async function checkBookContrast(container,width,selector='a,strong,small,.book-
 
 async function checkLayout(page, row, width) {
   await page.setViewportSize({width,height:900});
+  await row.waitFor({state:'visible'});
   const layout = await row.evaluate(el=>{
     const blocks = Array.from(el.children, child=>{
       const rect = child.getBoundingClientRect();
@@ -345,6 +346,21 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await group.locator('details[open]').count(),0);
     assert.equal(await group.getByRole('group',{name:'Due now $31.50',exact:true}).count(),1);
     assert.equal(await group.getByRole('group',{name:'Upcoming $95.25',exact:true}).count(),1);
+    await page.setViewportSize({width:390,height:844});
+    const accountSummary=group.locator(':scope > details > summary');
+    for(let i=0;i<2;i++){
+      await accountSummary.click();
+      await group.locator('.book-statement').waitFor();
+      const openPay=group.locator(':scope > details[open] > .book-pay');
+      await openPay.waitFor();
+      const bounds=await openPay.evaluate(button=>{
+        const header=button.previousElementSibling.getBoundingClientRect(),action=button.getBoundingClientRect();
+        return {gap:action.top-header.bottom,height:action.height};
+      });
+      assert(bounds.gap>=-1 && bounds.gap<16,'Opening a family keeps payment immediately after its phone header');
+      assert(bounds.height>=44);
+      if(i===0){await accountSummary.click();await pay.waitFor();}
+    }
     await account.context.route('**/workspace/api/session-books',async route=>{
       if(!route.request().headers()['x-coach-balance'])return route.fallback();
       await checked.promise;await route.fulfill({json:{rows:[due]}});
@@ -359,6 +375,7 @@ module.exports = async function checkBooks(fixture) {
     await record.locator('summary').first().click();
     await record.getByRole('button',{name:'Record a payment for '+due.playerName}).click();
     assert.match(new URL(page.url()).hash,new RegExp('balance=booking-'+due.bookingId+'$'));
+    await page.waitForLoadState('networkidle');
     for(const width of [320,390,1365])await checkLayout(page,page.locator('#unpaid-booking-list > .books-entry').first(),width);
     assert.deepEqual(account.errors,[]);
   }finally{checked.resolve();await account.context.close();}
@@ -970,7 +987,9 @@ module.exports = async function checkBooks(fixture) {
       await search.fill('Jordan');assert.equal(await list.locator('.credit-account').count(),1);assert.match(await status.innerText(),/\$35\.00/);
       await search.fill('sam example');assert.equal(await list.locator('.credit-heading h3').innerText(),noParent.playerName);
       await search.fill('missing name');assert.equal(await status.innerText(),'No matching families or players.');
-      await search.fill('');assert.equal(reads(f).length,before,'Opening and searching reuse the Books read');
+      await page.getByRole('button',{name:'Clear search',exact:true}).click();
+      assert.equal(await search.inputValue(),'');assert(await search.evaluate(el=>el===document.activeElement));
+      assert.equal(reads(f).length,before,'Opening and searching reuse the Books read');
       if(role==='admin'){
         assert.equal(await list.getByRole('button').count(),0,'Read-only accounts can see the credit amounts');
       }else{
@@ -1027,9 +1046,13 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await list.getAttribute('data-mode'),'family');
     assert.equal(await filter.inputValue(),'attention');
     await checkWholeLedger(page);
+    await search.fill('No matching family');
+    await page.locator('#books-clear-search').waitFor();
     for(const [shortcut,value] of [['Upcoming','upcoming'],['Due now','due'],['Needs review','review'],['Total outstanding','outstanding']]){
       const tile=page.locator('#books-summary').getByRole('button',{name:new RegExp(shortcut)});
       await tile.click();
+      assert.equal(await search.inputValue(),'','The tile opens the full register behind its total');
+      assert(await list.locator('.books-group').count()>0);
       assert.equal(await filter.inputValue(),value);
       assert.equal(await tile.getAttribute('aria-pressed'),'true');
       assert.equal(await page.locator('#books-summary [aria-pressed="true"]').count(),1);

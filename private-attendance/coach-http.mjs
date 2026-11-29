@@ -398,11 +398,11 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      player.attendance=[];
     }
     for(const session of sessions){
-     if(!session.date||session.date>today)continue;
+     if(!session.date||session.date>today||session.status==='Cancelled')continue;
      for(const entry of session.players){
       const player=profiles.get(entry.playerId);
-      if(player && ['Present','Absent'].includes(entry.actualAttendance)){
-       player.attendance.push({date:session.date,time:session.time,location:session.location,label:session.label,status:entry.actualAttendance});
+      if(player && ['Present','Absent','Not marked'].includes(entry.actualAttendance||'Not marked')){
+       player.attendance.push({date:session.date,time:session.time,location:session.location,label:session.label,status:entry.actualAttendance||'Not marked'});
       }
      }
     }

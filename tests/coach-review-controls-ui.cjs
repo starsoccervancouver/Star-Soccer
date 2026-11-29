@@ -4,6 +4,12 @@ const origin='https://attendance.starsoccer.ca',rid=n=>'rec'+String(n).padStart(
 const profile={email:'owner@example.test',role:'owner',name:'Fixture Owner',familyAccess:true};
 const key='a'.repeat(64),issue={reviewKey:key,reason:'Parent email missing',player:'Fixture child'};
 const sessions=[{id:rid(1),programId:rid(2),label:'Sunday training',date:'2026-12-06',time:'9:00 AM–10:30 AM',location:'Fixture Field',status:'Scheduled',capacity:20,capacityUsed:0,expected:0,players:[],counts:{},issues:[issue]}];
+const player={playerId:rid(10),attendanceId:rid(20),name:issue.player,actualAttendance:'Not marked',kind:'dropin'};
+sessions[0].players=[player];
+sessions.push({...sessions[0],id:rid(3),date:'2026-12-13',players:[{...player,attendanceId:rid(21)}]},
+ {...sessions[0],id:rid(4),date:'2026-11-22',players:[{...player,name:'Missed training',actualAttendance:'Absent'}],issues:[{...issue,player:'Missed training',reviewKey:'b'.repeat(64)}]},
+ {...sessions[0],id:rid(5),date:'2026-11-15',players:[{...player,name:'Unconfirmed visit'}],issues:[{...issue,player:'Unconfirmed visit',reviewKey:'c'.repeat(64)}]},
+ {...sessions[0],id:rid(6),status:'Cancelled',issues:[{...issue,player:'Cancelled training',reviewKey:'d'.repeat(64)}]});
 const assets={};
 for(const [url,file,type] of [['/workspace','workspace.html','text/html'],['/workspace/assets/workspace.js','workspace.js','text/javascript'],['/workspace/assets/workspace.css','workspace.css','text/css'],['/assets/app.css','app.css','text/css'],['/assets/logo.svg','logo.svg','image/svg+xml']])assets[url]={body:fs.readFileSync('private-attendance/web/'+file,'utf8'),type};
 assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require('./coach-fixture-fonts.cjs')(assets);
@@ -12,6 +18,7 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
  try{
   const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[],writes=[];
   let snoozes=[];
+  await page.clock.setFixedTime(new Date('2026-11-29T19:00:00Z'));
   page.on('pageerror',error=>errors.push(error.message));page.setDefaultTimeout(10000);
   await page.route('**/*',async route=>{
    const request=route.request(),url=new URL(request.url()),path=url.pathname;
@@ -31,6 +38,7 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   await page.goto(origin+'/workspace#view=reports&section=roster');
   await page.locator('#report-roster-panel').waitFor({state:'visible'});
   assert.equal(await page.getByText('Parent email missing',{exact:true}).count(),1);
+  assert.doesNotMatch(await page.locator('#roster-review-list').innerText(),/Missed training|Unconfirmed visit|Cancelled training/);
   await page.getByRole('button',{name:'Snooze displayed items',exact:true}).click();
   await page.getByText('Snoozed until you restore these items.',{exact:true}).waitFor();
   assert.equal(await page.getByText('Parent email missing',{exact:true}).count(),0);

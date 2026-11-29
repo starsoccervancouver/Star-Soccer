@@ -47,7 +47,7 @@ export function buildOwnerOverview(tables,observedAt,verifiedContacts={},source=
     else if(reason==='Booking type missing'&&b)target=action('Review booking','bookings',bookingId);
     else if(reason==='Weekly check-in preference needs review'&&enrollmentId)target=action('Review enrollment','enrollments',enrollmentId);
     else target=action('Review attendance record','attendance',row.id);
-    issues.push({player:p.Player,reason,...target,...(reason.startsWith('Parent email')?{reviewRevision:createHash('sha256').update(f?.Email||'').digest('hex')}:{})});
+    issues.push({player:p.Player,playerId,reason,...target,...(reason.startsWith('Parent email')?{reviewRevision:createHash('sha256').update(f?.Email||'').digest('hex')}:{})});
    }
    roster.push({attendanceId:row.id,age:typeof p.Age==='number'?p.Age:null,playerId:ids(a.Player)[0],name:p.Player,guardianName:f?.['Guardian name']||null,kind,status,response,actualAttendance:a['Attendance status']||'Not marked',updatedAt:a['RSVP updated at']||null,issues:reasons,optedOut});
   }

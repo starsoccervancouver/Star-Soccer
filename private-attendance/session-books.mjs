@@ -413,6 +413,28 @@ export function buildSessionBooks(tables, today, source = {}) {
     if (row.status === 'review') review(row, booking, reason);
     rows.push(row);
   }
+  // Build review actions from dated, uniquely identified roster visits.
+  const historicalVisit = (status, date) => status === 'Absent' ||
+    ((!status || status === 'Not marked') && validDate(date) && date <= today);
+  for (const row of rows) {
+    if (row.scope === 'family') continue;
+    const booking = bookings.get(row.bookingId);
+    const visits = byBooking.get(row.bookingId) || bySeat.get([row.playerId,row.sessionId].join('/')) || [];
+    if(source.outcomes && row.playerId && (row.status==='review'||row.absenceOptions?.length)){
+      const editable=visits.filter(m=>m.valid && m.playerId===row.playerId && m.session.Date<=today &&
+        bySeat.get([m.playerId,m.sessionId].join('/')).length===1 && (!row.attendanceId||m.attendanceId===row.attendanceId));
+      if(editable.length)row.attendanceOptions=editable.map(m=>({id:m.attendanceId,sessionId:m.sessionId,date:m.session.Date,time:m.session.Time,status:m.a['Attendance status']||'Not marked'}));
+    }
+    if(source.outcomes && row.status==='review' && /^app[A-Za-z0-9]{14}$/.test(source.baseId) &&
+        /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(row.bookingId))
+      row.reviewUrl='https://airtable.com/'+source.baseId+'/'+source.bookings+'/'+row.bookingId;
+    if (row.status !== 'review' && !(row.status === 'upcoming' && row.attendanceStatus === 'Absent')) continue;
+    if (booking && (isPackage(booking) || booking['Billing basis'] === 'Pass or package' ||
+        links(booking['Payment Allocations']).length || ['Balance CAD','Verified applied CAD','Due now CAD','Upcoming booked CAD']
+          .some(field => Number.isFinite(booking[field]) && booking[field] !== 0))) continue;
+    if (visits?.length ? visits.every(m => historicalVisit(m.a['Attendance status'], m.session.Date)) :
+        historicalVisit(row.attendanceStatus, row.date)) row.historyOnly = true;
+  }
   // Archived bookings can disappear from the register while their verified receipt allocations remain.
   const inRegister=new Set(rows.map(row=>row.bookingId));
   for(const receipt of receipts.history)for(const line of receipt.allocations){

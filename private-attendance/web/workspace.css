@@ -2591,6 +2591,15 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 
 .roster-issue { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; padding:12px 0; border-top:1px solid var(--desk-line); }
 .roster-issue .small { margin:2px 0 0; }
+.review-choices { display:flex; flex-wrap:wrap; gap:.45rem; }
+.book-review-actions > strong { flex-basis:100%; font-size:.92rem; }
+.book-review-actions > select { max-width:100%; }
+details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted); padding:.4rem 0; }
+.account-history > summary { cursor:pointer; padding:.7rem 0; font-weight:650; color:var(--desk-accent); }
+.account-history > summary:focus-visible { outline:2px solid var(--desk-accent); outline-offset:2px; }
+#books-list > .books-group.books-review-group > details > summary { display:flex; align-items:center; gap:.75rem; }
+#books-list .books-review-group > details > summary .book-label { flex:1; min-width:0; }
+@media (max-width:700px) { #books-list > .books-group.books-review-group > details > summary { padding-inline-end:1.65rem; } }
 
 #home-unpaid {
   margin-block: 12px;

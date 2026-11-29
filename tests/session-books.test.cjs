@@ -37,6 +37,29 @@ function nextSeat(data) {
   data.bookings[0].fields['Covered dates'] += ', 2026-11-22';
 }
 
+test('quiet attendance history stays separate from disputed money, package fees and editable dated visits', async () => {
+  const {buildSessionBooks}=await books;
+  const data=fixture(),a=data.attendance[0].fields,b=data.bookings[0].fields;
+  const row=()=>buildSessionBooks(data,today,{outcomes:true}).rows.find(r=>r.bookingId==='b');
+  a['Attendance status']='Absent';
+  assert.equal(row().historyOnly,undefined);
+  assert.deepEqual(row().attendanceOptions,[{id:'a',sessionId:'friday',date:'2026-11-20',time:'3:45–4:45 pm',status:'Absent'}]);
+  Object.assign(b,{'Balance CAD':0,'Due now CAD':0,'Verified applied CAD':0,'Charge review':'Not agreed'});
+  assert.equal(row().historyOnly,true);
+  a['Attendance status']='Not marked';
+  assert.equal(row().historyOnly,true);
+  b['Payment Allocations']=['existing'];
+  assert.equal(row().historyOnly,undefined);
+  b['Payment Allocations']=[];
+  b['Billing basis']='Pass or package';
+  assert.equal(row().historyOnly,undefined);
+  b['Billing basis']='Attendance';nextSeat(data);
+  data.attendance[1].fields['Attendance status']='Present';
+  assert.equal(row().historyOnly,undefined,'A present sibling date keeps the shared booking visible');
+  const duplicate=structuredClone(data.attendance[0]);duplicate.id='duplicate';data.attendance.push(duplicate);
+  assert(!row().attendanceOptions?.some(v=>v.sessionId==='friday'),'Ambiguous dated places cannot be edited from Books');
+});
+
 test('attributes only the exact charge and its verified partial allocation to a single dated player visit', async () => {
   const [row] = await project();
   const {sessionGroupKey,sessionGroupLabel,...details} = row;

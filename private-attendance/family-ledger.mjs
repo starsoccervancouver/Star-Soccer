@@ -7,7 +7,7 @@ const familyFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players', 'W
 const linkedFields = {
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
-  bookings: ['Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player'],
+  bookings: ['Source booking ID', 'Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player'],
   payments: ['Payment Allocations','Evidence reference','Payment reference', 'Payment date', 'Method', 'Direction', 'Verification', 'Amount CAD']
 };
 const money = value => Number.isFinite(value) ? value : null;
@@ -118,7 +118,8 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
       }
       for(const {id:key,fields:b} of bookings){
         const regs=registrations.filter(({fields:r})=>r.Booking?.includes(key));
-        const players=(b.Player||[]).map(k=>names.get(k)?.Player).filter(Boolean).join(', ')||'Player not linked';
+        const players=(b.Player||[]).map(k=>names.get(k)?.Player).filter(Boolean).join(', ')||
+          (/^past-session-receipt:rec[A-Za-z0-9]{14}$/.test(b['Source booking ID']||'')?'Past Session':'Player not linked');
         const program=[...new Set(regs.map(({fields:r})=>r['Requested option']).filter(Boolean))].join(', ')||b['Booking type'];
         const title=[players,program,b['Booking reference']].filter(Boolean).join(' · ');
         byBooking.set(key,title);

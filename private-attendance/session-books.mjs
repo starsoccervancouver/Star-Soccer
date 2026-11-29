@@ -387,6 +387,34 @@ export function buildSessionBooks(tables, today, source = {}) {
       attendanceStatus: null, bookingId, bookingType: booking['Booking type'] || null, coveredDates: dates,
       ...household(single(player?.Family), identity ? family : null), ...(groups.get(single(first)) || wholeBookings),
       status: 'review', reviewReason:null, reviewBalance:null, ...emptyAmounts};
+    // Owner-classified historical receipts can belong to a household without a
+    // known child or session date. Keep the original receipt and allocation; a
+    // fully settled accounting record must never create attendance or a new due.
+    if (String(booking['Source booking ID'] || '').startsWith('past-session-receipt:')) {
+      const receiptId = /^past-session-receipt:(rec[A-Za-z0-9]{14})$/.exec(booking['Source booking ID'])?.[1];
+      const fid = single(booking.Family), owner = families.get(fid);
+      const receipt = receipts.history.find(p => p.id === receiptId && p.familyId === fid);
+      const ids = links(booking['Payment Allocations']);
+      const allocations = ids.map(id => receipts.verifiedAllocations.get(id));
+      const paid = cents(booking['Verified applied CAD']), charge = cents(booking['Charge CAD']);
+      Object.assign(row, household(fid, owner), {sessionLabel:'Past Session', sessionGroupKey:'past-sessions', sessionGroupLabel:'Past Session'});
+      const valid = receipt && owner && links(owner.Bookings).includes(bookingId) &&
+        [...bookings.values()].filter(b => b['Source booking ID'] === booking['Source booking ID']).length === 1 &&
+        !links(booking.Player).length && !linked.length && !first.length && !date && !booking['Covered dates'] &&
+        booking['Booking status'] === 'Completed' && booking['Billing basis'] === 'Historical' && !isPackage(booking) &&
+        booking['Charge review'] === 'Agreed' && booking['Unresolved price count'] === 0 && charge > 0 && paid === charge &&
+        cents(booking['Attendance-adjusted charge CAD']) === charge && cents(booking['Balance CAD']) === 0 &&
+        cents(booking['Due now CAD']) === 0 && cents(booking['Upcoming booked CAD']) === 0 &&
+        ids.length > 0 && new Set(ids).size === ids.length && allocations.every(a => a &&
+          single(a.Payment) === receiptId && single(a.Booking) === bookingId && cents(a['Applied CAD']) > 0) &&
+        allocations.reduce((sum,a) => sum + cents(a['Applied CAD']), 0) === paid &&
+        receipt.allocations.find(a => a.bookingId === bookingId)?.amount === paid / 100;
+      if (valid) Object.assign(row, {pastSessionReceipt:true, status:'paid', amountCharged:charge/100, amountPaid:paid/100,
+        amountOutstanding:0, amountDue:0, amountUpcoming:0});
+      else review(row, booking, 'Check the Past Session receipt, family and settled allocation.');
+      rows.push(row);
+      continue;
+    }
     let reason = 'Check the booking’s player and roster links.';
     const sourceMatch=/^past-booking-balance:(rec[A-Za-z0-9]{14})$/.exec(booking['Source booking ID']||'');
     const sourceBooking=sourceMatch&&bookings.get(sourceMatch[1]);

@@ -174,6 +174,19 @@ async function finishReadAfterExit({page,context}, exit) {
 }
 
 module.exports = async function checkBooks(fixture) {
+  const historical={...paid,scope:'booking',playerId:null,playerName:null,attendanceId:null,sessionId:null,date:null,
+    time:null,location:null,attendanceStatus:null,coveredDates:[],pastSessionReceipt:true,
+    sessionLabel:'Past Session',sessionGroupKey:'past-sessions',sessionGroupLabel:'Past Session'};
+  const history=await fixture({homeQueues:true,roster:[],openInquiry:false,hash:'#view=books',books:[historical]});
+  try{
+    await history.page.locator('#books-filter').selectOption('paid');
+    await selectMode(history.page,'list');
+    const record=history.page.locator('#books-list .books-record');
+    await record.getByText(/Past Session/).waitFor();
+    assert.match(await record.innerText(),/Family receipt/);
+    assert.doesNotMatch(await record.innerText(),/Player to confirm|Player not confirmed/);
+    assert.deepEqual(history.errors,[]);
+  }finally{await history.context.close();}
   const emptyHome = {homeQueues:true,roster:[],openInquiry:false};
   const item={...review,reviewKey:'a'.repeat(64)};
   const absent={...item,bookingId:recordId(998),playerName:'Past absence',historyOnly:true,attendanceStatus:'Absent'};

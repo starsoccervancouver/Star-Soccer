@@ -65,6 +65,64 @@ test('manual sending, edited drafts and deletion do not regenerate mail',async()
  const lost=s.d.draftLog.find(r=>r.fields['Email key']==='Receipt:transfer').fields;s.drafts.delete(lost['Gmail draft ID']);await s.run();await s.run();
  assert.equal(lost.Status,'Review');assert.equal(s.count,6);
 });
+test('normal sweeps keep removed confirmations and edited receipts in review, then prefer a verified sent copy',async()=>{
+ const s=await setup();await s.run();
+ const keys=['Confirmation:Unpaid','Receipt:siblings'];
+ const logs=keys.map(key=>s.d.draftLog.find(r=>r.fields['Email key']===key).fields);
+ const originals=logs.map(l=>s.drafts.get(l['Gmail draft ID']));
+ for(const d of originals){d.message.labelIds=['DRAFT','TRASH'];d.edited=true;}
+ s.d.bookings.find(r=>r.id==='Unpaid').fields['Charge CAD']=55;
+ s.d.allocations.pop();
+ s.mail.reviseReceipt=async()=>assert.fail('A trashed receipt must not be updated');
+ await s.run();await s.run();
+ for(const [i,log] of logs.entries()){
+  assert.equal(log.Status,'Review');assert.match(log['Review detail'],/moved to Trash/);
+  assert.equal(log['Gmail draft ID'],originals[i].id);assert.equal(log['Gmail thread ID'],originals[i].message.threadId);
+  assert.equal(s.map.get('mail-drafts:lock:'+keys[i]).draftId,originals[i].id);assert.equal(originals[i].withdrawn,undefined);
+ }
+ s.delivered.set(keys[0],'confirmed-sent');await s.run();await s.run();
+ assert.equal(logs[0].Status,'Sent');assert.equal(logs[0]['Sent Gmail ID'],'confirmed-sent');
+ assert.equal(logs[1].Status,'Review');assert.equal(s.count,6);
+});
+test('Gmail trash survives a missing draft wrapper and an unrelated sent same-thread email cannot settle it',async()=>{
+ const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
+ const {marker}=await import('../private-attendance/draft-rules.mjs');
+ const key='Confirmation:unpaid',to='owner@example.test',ref=marker(key);
+ const message=(id,labels,subject)=>({id,threadId:'thread',labelIds:labels,payload:{headers:[{name:'To',value:to},{name:'Subject',value:subject}]}});
+ const removed=message('old',['DRAFT','TRASH'],'Original '+ref), other=message('different',['SENT'],'Re: '+ref);
+ const sent=message('sent',['SENT'],'Star Soccer confirmed | '+ref);let verified=false;
+ const mail=draftMailbox({read:async(path,params)=>{
+  if(path==='drafts/wrapper')throw Error('GMAIL_404');
+  if(path==='threads/thread')return {messages:[removed,other]};
+  if(path==='messages')return {messages:verified?[{id:other.id},{id:sent.id}]:[{id:other.id}]};
+  if(path==='messages/sent')return sent;
+  if(path==='messages/different')return other;
+  throw Error('Unexpected read '+path);
+ },fetchFn:()=>assert.fail('Reconciliation attempted to write to Gmail')});
+ assert.equal((await mail.getDraft('wrapper',{threadId:'thread',key})).message.id,'old');
+ const log={Recipient:to,'Gmail thread ID':'thread'};
+ assert.equal(await mail.findSent(key,log,{exact:true}),null);
+ verified=true;assert.equal(await mail.findSent(key,log,{exact:true}),'sent');
+ // Editing the draft subject can remove the reference; a missing wrapper then
+ // remains held as missing, rather than adopting an unrelated item in Trash.
+ removed.payload.headers[1].value='Edited original';assert.equal(await mail.getDraft('wrapper',{threadId:'thread',key}),null);
+ verified=false;assert.equal(await mail.findSent(key,log),null);
+});
+test('the immutable Gmail message labels override a stale draft wrapper',async()=>{
+ const {draftMailbox,trashedDraft}=await import('../private-attendance/draft-mailbox.mjs');
+ const message={id:'message',threadId:'thread',labelIds:['DRAFT']};
+ const mailbox=draftMailbox({read:async path=>{
+  if(path==='drafts/wrapper')return {id:'wrapper',message};
+  assert.equal(path,'messages/message');return {...message,labelIds:['DRAFT','TRASH']};
+ }});
+ assert.equal(trashedDraft(await mailbox.getDraft('wrapper')),true);
+});
+test('a draft moved to Trash between metadata and raw reads is never rewritten or withdrawn',async()=>{
+ const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
+ const mail=draftMailbox({read:async()=>({message:{labelIds:['TRASH','DRAFT']}}),fetchFn:()=>assert.fail('Unexpected Gmail write')});
+ assert.equal(await mail.reviseReceipt('draft',{receiptAnchor:'anchor',allocationHtml:'list'}, {},()=>'',()=>assert.fail()),'trashed');
+ assert.equal(await mail.obsolete('draft','key','renewed'),'trashed');
+});
 test('a verified split revises the same Gmail draft, survives a lost response and preserves owner text',async()=>{
  const {draftMailbox,mime}=await import('../private-attendance/draft-mailbox.mjs');
  const s=await setup(),allocations=s.d.allocations.splice(0);

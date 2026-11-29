@@ -5,6 +5,12 @@ const quote=s=>'"'+String(s||'').replace(/["\\\r\n]/g,' ')+'"';
 const header=(m,n)=>m.payload?.headers?.find(h=>h.name.toLowerCase()===n)?.value||'';
 const addr=(m,n)=>header(m,n).trim().toLowerCase().replace(/^.*<([^>]+)>.*$/,'$1');
 const encoded=s=>'=?UTF-8?B?'+Buffer.from(s).toString('base64')+'?=';
+export const trashedDraft=draft=>draft?.message?.labelIds?.includes('TRASH')===true;
+function exactReference(message,reference){
+ const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
+ return header(message,'message-id').toLowerCase()==='<'+reference.toLowerCase()+'@starsoccer.ca>'||
+  !/^\s*(?:re|fw|fwd):/i.test(subject)&&subject.trim().endsWith(reference);
+}
 export function mime(c,to=c.to){
  const body=Buffer.from(c.html).toString('base64').match(/.{1,76}/g).join('\r\n');
  return Buffer.from(['To: '+to,'Subject: '+encoded(c.subject),'Message-ID: <'+marker(c.key)+'@starsoccer.ca>',
@@ -18,7 +24,24 @@ export function draftMailbox({read,fetchFn,access,owner}){
  }
  const info=async id=>read('messages/'+encodeURIComponent(id),[['format','metadata']]);
  const search=async q=>(await read('messages',[['q',q],['maxResults','10']])).messages||[];
- async function getDraft(id){try{return await read('drafts/'+encodeURIComponent(id),[['format','minimal']]);}catch(e){if(e.message==='GMAIL_404')return null;throw e;}}
+ async function currentLabels(draft){
+  if(!draft?.message?.id||trashedDraft(draft))return draft;
+  const current=await read('messages/'+encodeURIComponent(draft.message.id),[['format','minimal']]);
+  if(current.id!==draft.message.id||!Array.isArray(current.labelIds))throw Error('GMAIL_DRAFT_UNAVAILABLE');
+  return {...draft,message:{...draft.message,labelIds:current.labelIds}};
+ }
+ async function getDraft(id,{threadId,key}={}){
+  try{
+   // The message's current labels determine whether the owner moved it to Trash.
+   return await currentLabels(await read('drafts/'+encodeURIComponent(id),[['format','minimal']]));
+  }catch(e){if(e.message!=='GMAIL_404')throw e;}
+  if(!threadId||!key)return null;
+  // Gmail can remove the draft wrapper while retaining its trashed message.
+  let thread;try{thread=await read('threads/'+encodeURIComponent(threadId),[['format','metadata']]);}catch(e){if(e.message!=='GMAIL_404')throw e;}
+  const message=thread?.messages?.find(m=>m.labelIds?.includes('DRAFT')&&m.labelIds.includes('TRASH')&&
+   (m.id===threadId||exactReference(m,marker(key))));
+  return message?{id,message}:null;
+ }
  return {
   getDraft,
   async findManagedDraft(key,to){
@@ -76,16 +99,18 @@ export function draftMailbox({read,fetchFn,access,owner}){
    }
    return matches.length===1?matches[0]:null;
   },
-  async findSent(key,log){
+  async findSent(key,log,{exact=false}={}){
    const to=log.Recipient;
-   const valid=m=>m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&addr(m,'to')===to;
    const ref=marker(key);
+   const valid=m=>m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&addr(m,'to')===to;
    const results=await search('in:sent {rfc822msgid:'+ref+'@starsoccer.ca "'+ref+'"}');
-   const hits=[];for(const {id} of results){const m=await info(id);if(valid(m))hits.push(m.id);}
+   const hits=[];for(const {id} of results){const m=await info(id);if(valid(m)&&exactReference(m,ref))hits.push(m.id);}
    if(hits.length===1)return hits[0];
    if(!hits.length&&log['Gmail thread ID']){
     let t;try{t=await read('threads/'+encodeURIComponent(log['Gmail thread ID']),[['format','metadata']]);}catch(e){if(e.message!=='GMAIL_404')throw e;}
-    const sent=(t?.messages||[]).filter(valid);if(sent.length===1)return sent[0].id;
+    const messages=t?.messages||[];
+    const needReference=exact||messages.some(m=>m.labelIds?.includes('DRAFT')&&m.labelIds.includes('TRASH'));
+    const sent=messages.filter(m=>valid(m)&&(!needReference||exactReference(m,ref)));if(sent.length===1)return sent[0].id;
    }
    return null;
   },
@@ -96,7 +121,9 @@ export function draftMailbox({read,fetchFn,access,owner}){
    // Only allocation changes may update a receipt already addressed to a family.
    if(state.allocationHtml!==undefined && previousSignature(state.allocationHtml)!==state.signature)return 'changed';
    const path='drafts/'+encodeURIComponent(id);
-   const {message}=await read(path,[['format','raw']]);
+   const draft=await currentLabels(await read(path,[['format','raw']]));
+   if(trashedDraft(draft))return 'trashed';
+   const {message}=draft;
    if(!message?.raw)throw Error('GMAIL_DRAFT_UNAVAILABLE');
    const raw=Buffer.from(message.raw,'base64url').toString('latin1');
    const boundary=/\r?\n\r?\n/.exec(raw);
@@ -127,7 +154,8 @@ export function draftMailbox({read,fetchFn,access,owner}){
    return 'updated';
   },
   async obsolete(id,key,reason){
-   const path='drafts/'+encodeURIComponent(id),original=await read(path,[['format','raw']]);
+   const path='drafts/'+encodeURIComponent(id),original=await currentLabels(await read(path,[['format','raw']]));
+   if(trashedDraft(original))return 'trashed';
    if(!original.message?.raw)throw Error('GMAIL_DRAFT_UNAVAILABLE');
    const bytes=Buffer.from(original.message.raw,'base64url').toString('latin1');
    const split=/\r?\n\r?\n/.exec(bytes);

@@ -1,11 +1,13 @@
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {accepted,verified,localDay,coverageDay,confirmation,receipt,renewal,draftFields,marker} from './draft-rules.mjs';
+import {trashedDraft} from './draft-mailbox.mjs';
 const snapshot=c=>createHash('sha256').update(JSON.stringify([c.to,c.subject,c.html])).digest('hex');
 const previouslyVerified=p=>p.Verification==='Verified'&&p.Direction==='Incoming';
 const sourceKey='mail-drafts:baseline:v1';
 const mailKey=k=>'mail-drafts:lock:'+k;
 const actionable=new Set(['Draft','Creating','Review']);
+const trashReview='The Gmail draft was moved to Trash. No sent copy was verified. Review the original before taking action.';
 export async function runDraftJob({db,storage,mail,now}){
  const data={};
  // Airtable transport rate limits calls; read just trigger tables until there is work.
@@ -91,7 +93,9 @@ export async function observeDraftSend({message,db,storage,mail,owner}){
  if(!actionable.has(old.Status)||!old['Gmail draft ID']||!old.Recipient)return false;
  const intent=await storage.get(mailKey(key));
  if(intent?.draftId!==old['Gmail draft ID']||intent.to!==old.Recipient)return false;
- if(!await mail.sent(message.id,old.Recipient)||await mail.getDraft(intent.draftId))return false;
+ if(!await mail.sent(message.id,old.Recipient))return false;
+ const draft=await mail.getDraft(intent.draftId,{threadId:old['Gmail thread ID']||intent.thread,key});
+ if(draft&&(!trashedDraft(draft)||/^\s*(?:re|fw|fwd):/i.test(subject)||!subject.toLowerCase().trim().endsWith(reference)))return false;
  const c={key,kind:old['Email kind'],source:old['Source record']};
  if(key.startsWith('Confirmation:')){
   const booking=key.slice('Confirmation:'.length);
@@ -125,20 +129,26 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
   return save('Review','Check the existing Confirmation Gmail ID in Gmail Sent.');
  }
  if(draftId){
-  const extra={'Gmail draft ID':draftId,Recipient:old.Recipient||state.to};
-  const draft=await mail.getDraft(draftId);
-  if(!draft){
-   const found=observedSentId||await mail.findSent(c.key,{...old,...extra,'Gmail thread ID':old['Gmail thread ID']||state?.thread});
+  const extra={'Gmail draft ID':draftId,Recipient:old.Recipient||state?.to};
+  const threadId=old['Gmail thread ID']||state?.thread;
+  const draft=await mail.getDraft(draftId,{threadId,key:c.key});
+  if(draft?.message?.threadId)extra['Gmail thread ID']=draft.message.threadId;
+  if(!draft||trashedDraft(draft)){
+   const removed=trashedDraft(draft)||old['Review detail']===trashReview;
+   if(c.existingSent&&c.to===extra.Recipient){
+    try{if(await mail.sent(c.existingSent,c.to))return sent(c.existingSent);}catch(e){if(e.message!=='GMAIL_404')throw e;}
+   }
+   const found=observedSentId||await mail.findSent(c.key,{...old,'Gmail thread ID':threadId,...extra},{exact:removed});
    if(found)return sent(found);
-   return save('Review','Draft is missing and a sent copy could not be verified. Check Gmail before taking action.',extra);
+   return save('Review',removed?trashReview:'Draft is missing and a sent copy could not be verified. Check Gmail before taking action.',extra);
   }
-  if(draft.message?.threadId)extra['Gmail thread ID']=draft.message.threadId;
   if(c.kind==='Receipt' && c.receiptAnchor && state?.draftId===draftId && state.to===c.to &&
      (!state.receiptFamily || state.receiptFamily===c.receiptFamily) &&
      (state.pendingAllocationHtml!==undefined || state.signature!==snapshot(c))){
    const result=await mail.reviseReceipt(draftId,c,state,snapshot,async oldList=>{
     await storage.put(lock,{...state,allocationHtml:state.allocationHtml??oldList,pendingAllocationHtml:c.allocationHtml});
    });
+   if(result==='trashed')return save('Review',trashReview,extra);
    if(result==='review')return save('Review','The receipt draft was edited. Check its booking breakdown against the verified allocations before sending.',extra);
    if(result==='updated'){
     const revised={...state,signature:snapshot(c),allocationHtml:c.allocationHtml,receiptFamily:c.receiptFamily};
@@ -149,8 +159,9 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
   }
   const withdrawn=c.obsolete||c.review||(c.existingSent?'A sent confirmation already exists.':'')||(state?.signature&&c.html&&state.signature!==snapshot(c)?'Booking, payment or recipient details changed. Review before sending.':'');
   if(withdrawn){
-   await mail.obsolete(draftId,c.key,withdrawn);
+   const result=await mail.obsolete(draftId,c.key,withdrawn);
    if(c.existingSent&&await mail.sent(c.existingSent,c.to))return sent(c.existingSent);
+   if(result==='trashed')return save('Review',trashReview,extra);
    return save('Obsolete',withdrawn,extra);
   }
   return save('Draft',c.detail,extra);

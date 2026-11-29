@@ -373,22 +373,25 @@ export function unpaidSessionRows(report) {
 
 export function createBooksReader(load, clock = Date.now, summaryStore) {
   let recent = null;
-  function read({unpaid = false} = {}) {
-    if (unpaid && recent && clock() < recent.expires) return recent.result;
+  function read({unpaid = false,refresh = false} = {}) {
+    if (unpaid && recent && (recent.expires===Infinity || !refresh && clock()<recent.expires)) return recent.result;
     const entry = {expires: Infinity};
     recent = entry;
-    entry.result = Promise.resolve().then(() => load({unpaid})).then(report => {
+    entry.result = Promise.resolve().then(() => load({unpaid,refresh})).then(report => {
       const checkedAt=clock();
       entry.expires = checkedAt + 30_000;
       if (summaryStore && recent===entry) summaryStore.save({checkedAt,rows:unpaidSessionRows(report)});
-      return report;
+      return {...report,checkedAt};
     }).catch(error => {
       if (recent === entry) recent = null;
       throw error;
     });
     return entry.result;
   }
-  read.invalidate = () => { recent = null; summaryStore?.clear(); };
+  read.invalidate = ({keepLastChecked=false} = {}) => {
+    recent = null;
+    if (!keepLastChecked) summaryStore?.clear();
+  };
   read.lastUnpaid = () => summaryStore?.read();
   return read;
 }

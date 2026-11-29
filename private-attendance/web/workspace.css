@@ -2610,6 +2610,8 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 #home-unpaid > summary:hover { background: var(--desk-option-hover); }
 #home-unpaid > summary:focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 2px; }
 #home-unpaid-status:empty { display:none; }
+#home-unpaid-status { margin:0 0 8px; font-size:.8rem; line-height:1.4; }
+#home-unpaid-retry { margin:0 0 8px; }
 .family-balance-list { list-style:none; display:grid; gap:0; padding:0; margin:0; }
 .family-balance-list:not(:empty) { margin-bottom:10px; padding:2px 4px; background:var(--desk-field); border:1px solid var(--desk-line); border-radius:10px; }
 .family-balance-list li + li { border-top:1px solid var(--desk-line); }

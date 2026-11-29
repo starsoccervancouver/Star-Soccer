@@ -54,7 +54,27 @@ export default {async fetch(request,env){
 }};
 export class AttendanceCoordinator{
  constructor(ctx,env){this.ctx=ctx;this.env=env;this.tail=Promise.resolve();this.store=durableSqliteStore(ctx.storage);}
- fetch(request){const work=this.tail.catch(()=>{}).then(()=>this.handle(request)).catch(error=>{const id=requestId(),failure=logFailure(error,id,'coordinator');return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});});this.tail=work.then(()=>{});return work;}
+ schedule(action,displayRead=false){
+  // Consecutive Overview reads may overlap. The next write or alarm waits for all of them.
+  const ready=displayRead?(this.displayStart??=this.tail):this.tail;
+  if(!displayRead)this.displayStart=null;
+  const run=ready.then(action),done=run.then(()=>{},()=>{});
+  this.tail=displayRead?Promise.all([this.tail,done]).then(()=>{}):done;
+  return run;
+ }
+ fetch(request){
+  const url=new URL(request.url);
+  const base=url.origin===this.env.COACH_MAIN_ORIGIN?'/coachdesk':
+   url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)?'/workspace':null;
+  const displayRead=!!this.handler&&base!==null&&(
+   request.method==='GET'&&(url.pathname===base+'/api/desk'||
+    url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
+   request.method==='POST'&&url.pathname===base+'/api/session-books'&&request.headers.get('X-Coach-Refresh')==='unpaid');
+  return this.schedule(()=>this.handle(request),displayRead).catch(error=>{
+   const id=requestId(),failure=logFailure(error,id,'coordinator');
+   return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});
+  });
+ }
  mail(){return this.mailSync??=createCloudMail(this.ctx.storage,this.env);}
  roster(){
   if(!this.rosterManager){
@@ -68,7 +88,7 @@ export class AttendanceCoordinator{
  }
  alarm(){
   if(!active(this.env)||this.env.LIVE_AIRTABLE_WRITES!=='true')return;
-  const run=this.tail.catch(()=>{}).then(async()=>{
+  return this.schedule(async()=>{
    if(await this.ctx.storage.get('weekly-rsvp-scheduler')){
     await this.ctx.storage.setAlarm(Date.now()+3600000);
     if(!this.handler)await this.handle(new Request(STAR_SOCCER_ORIGIN+'/health'));
@@ -84,7 +104,7 @@ export class AttendanceCoordinator{
    const workspace=this.env.ATTENDANCE_COORDINATOR.get(this.env.ATTENDANCE_COORDINATOR.idFromName('single-private-writer-v1'));
    await workspace.fetch('https://'+gmailHost+'/coach-roster-invalidate',{method:'POST',
     body:JSON.stringify({changed:result.added>0,issues:result.issues||[]})});
-  });this.tail=run;return run;
+  });
  }
  async handle(request){
   if(!active(this.env))return disabled();
@@ -101,7 +121,7 @@ export class AttendanceCoordinator{
     this.store.run('CREATE TABLE IF NOT EXISTS runtime_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
     const previous=this.store.get("SELECT value FROM runtime_state WHERE key='coach-roster-issues'")?.value;
     if(previous!==next)this.store.run("INSERT OR REPLACE INTO runtime_state(key,value) VALUES('coach-roster-issues',?)",next);
-    if(update.changed||previous!==next)this.invalidateRoster?.();
+    if(update.changed||previous!==next)this.invalidateRoster?.({keepLastChecked:true});
     return Response.json({invalidated:true});
    }
    if(['coach-roster-options','coach-roster-add','coach-roster-sync'].includes(operation)){
@@ -156,7 +176,7 @@ export class AttendanceCoordinator{
    const refreshRoster=async(sessionId)=>{const revision=Number(this.store.get("SELECT value FROM runtime_state WHERE key='revision'")?.value||0)+1;const data=await reader.read(revision,sessionId);this.service.importRoster(data.snapshot);this.service.seedHistory(data.history);this.store.run("INSERT INTO runtime_state VALUES('revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",String(revision));this.store.run("INSERT INTO runtime_state VALUES('preferenceTargets',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify([...new Map([...JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]'),...data.preferences].map(t=>[t.enrollmentId,t])).values()]));return data.snapshot;};
    const flush=async()=>{await projectOutbox({service:this.service,adapter});const targets=JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]');for(const event of this.service.listPreferences()){try{if((await preference.deliver(event,targets)).delivered)this.service.markPreferenceDelivered(event.event_id);}catch{/* Durable preference remains pending for manual recovery. */}}return {pending:this.service.listOutbox().length+this.service.listPreferences().length};};
    const ownerAuth=createOwnerAuth({store:this.store});const overviewCache=createOverviewCache(()=>reader.overview());
-   this.invalidateRoster=()=>{overviewCache.invalidate();reader.sessionBooks.invalidate();reader.familyLedger.invalidateDirectory();};
+   this.invalidateRoster=options=>{overviewCache.invalidate();reader.sessionBooks.invalidate(options);reader.familyLedger.invalidateDirectory();};
    const ownerData=async({refresh=false}={})=>{
     const snapshot=await overviewCache.read({refresh});
     const issues=JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='coach-roster-issues'")?.value||'[]');

@@ -140,8 +140,8 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   return pending;
  }
  let recentRoster=null, rosterGeneration=0;
- const booksReader=createBooksReader(({unpaid})=>{
-  const snapshot=unpaid&&recentRoster&&clock().getTime()<recentRoster.expires?recentRoster:null;
+ const booksReader=createBooksReader(({unpaid,refresh})=>{
+  const snapshot=unpaid&&!refresh&&recentRoster&&clock().getTime()<recentRoster.expires?recentRoster:null;
   const readForBooks=(name,fields)=>{
    if(unpaid&&displayFields[name]&&fields.every(field=>displayFields[name].includes(field))){
     return snapshot?snapshot[name]:displayReads.get(name)||read(name,fields);
@@ -152,7 +152,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
  },()=>clock().getTime(),summaryStore);
  const sessionBooks=options=>booksReader(options);
  sessionBooks.lastUnpaid=booksReader.lastUnpaid;
- sessionBooks.invalidate=()=>{rosterGeneration++;recentRoster=null;displayReads.clear();booksReader.invalidate();};
+ sessionBooks.invalidate=options=>{rosterGeneration++;recentRoster=null;displayReads.clear();booksReader.invalidate(options);};
  async function collect(forOverview=false){
   const generation=rosterGeneration;
   const observedAt=clock().toISOString(),tables={};

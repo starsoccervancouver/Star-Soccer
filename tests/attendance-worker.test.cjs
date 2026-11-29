@@ -3,6 +3,32 @@ const {DatabaseSync}=require('node:sqlite');
 // Build once in the test command, before parallel workers import shared assets.
 const loaded=import('../private-attendance/cloudflare/production-worker.mjs');
 const fid=n=>'fld'+String(n).padStart(14,'0');
+test('a background balance check can finish during roster loading and writes retain their order',async()=>{
+ const {AttendanceCoordinator}=await loaded;
+ const storage={sql:{exec(){}},transactionSync(){}};
+ const main='https://starsoccer.ca',legacy='https://attendance.starsoccer.ca';
+ const worker=new AttendanceCoordinator({storage},{COACH_MAIN_ORIGIN:main,COACH_ORIGIN:legacy});
+ worker.handler=()=>{}; // The first request still initializes the real worker exclusively.
+ const releaseRoster=Promise.withResolvers(),releasePayment=Promise.withResolvers(),started=[];
+ worker.handle=async request=>{
+  const action=new URL(request.url).pathname.split('/').at(-1);started.push(action);
+  if(action==='desk')await releaseRoster.promise;
+  if(action==='booking-payment')await releasePayment.promise;
+  return new Response();
+ };
+ const roster=worker.fetch(new Request(main+'/coachdesk/api/desk'));
+ const balances=worker.fetch(new Request(main+'/coachdesk/api/session-books',{method:'POST',headers:{'X-Coach-Refresh':'unpaid'}}));
+ const payment=worker.fetch(new Request(main+'/coachdesk/api/booking-payment',{method:'POST'}));
+ const nextSignIn=worker.fetch(new Request(legacy+'/workspace/api/bootstrap',{headers:{'X-Coach-Start':'balances-first'}}));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(started,['desk','session-books']);
+ assert.equal((await balances).status,200);
+ releaseRoster.resolve();await roster;
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(started,['desk','session-books','booking-payment']);
+ releasePayment.resolve();await Promise.all([payment,nextSignIn]);
+ assert.equal(started.at(-1),'bootstrap');
+});
 test('production Worker remains closed without the complete approved configuration',async()=>{const {default:worker}=await loaded;let touched=false;const r=await worker.fetch(new Request('https://attendance.starsoccer.ca/respond'),{ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',ATTENDANCE_COORDINATOR:{idFromName(){touched=true;}}});assert.equal(r.status,503);assert.equal(touched,false);assert.equal((await r.json()).draftOnly,true);});
 test('Durable Object initializes shared SQL schema and exposes no public coach or admin roster',async t=>{
  const {AttendanceCoordinator}=await loaded,db=new DatabaseSync(':memory:');t.after(()=>db.close());const sql={exec(query,...args){let rows=[],written=0;if(!args.length&&query.includes(';'))db.exec(query);else{const stmt=db.prepare(query);if(stmt.columns().length)rows=stmt.all(...args);else written=Number(stmt.run(...args).changes);}return {toArray:()=>rows,rowsWritten:written};}};

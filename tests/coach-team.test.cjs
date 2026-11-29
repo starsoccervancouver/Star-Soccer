@@ -72,13 +72,14 @@ test('family access is owner-granted, checked before reads, and immediately revo
  assert.throws(()=>coaches.requireFamilyAccess(elevated),/ACCESS_DENIED/);
 });
 test('Books and Home unpaid require the stored finance grant and select exact-session dues',async t=>{
- let reads=0;
+ let reads=0,options;
+ const checkedAt=Date.UTC(2026,10,20);
  const contact={guardian:'Books-only guardian',email:'fictional@example.test',phone:'555-0100'};
  const due={scope:'session',status:'due',amountDue:25,contact};
  const rows=[due,{...due,scope:'booking'},{...due,status:'upcoming'},{...due,status:'review'},
   {...due,status:'paid',amountDue:0},{...due,amountDue:null},{...due,amountDue:'25'},{...due,amountDue:-25}];
  const {coaches,owner,admin,one,auth,handler,request}=await setup(t,{
-  sessionBooks:async()=>{reads++;return {rows,privateDiagnostic:'internal'};},overview:async()=>({sessions:[]})
+  sessionBooks:async input=>{reads++;options=input;return {rows,checkedAt,privateDiagnostic:'internal'};},overview:async()=>({sessions:[]})
  });
  const origin='https://attendance.starsoccer.ca',route=origin+'/workspace/api/session-books';
  assert.equal((await handler(new Request(route))).status,401);
@@ -106,9 +107,14 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
   assert.equal(full.headers.get('cache-control'),'no-store');
   assert.deepEqual(await full.json(),{rows});
   const home=await request(actor,'session-books',{view:'unpaid'});assert.equal(home.status,200);
-  assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}]});
+  assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}],checkedAt});
+  assert.deepEqual(options,{unpaid:true});
  }
  assert.equal(reads,4);
+ const refresh=await handler(new Request(route,{method:'POST',headers:{origin,cookie:'__Host-ss_staff='+ownerSession.token,
+  'X-CSRF-Token':ownerSession.csrf,'X-Coach-Refresh':'unpaid','Content-Type':'application/json'},body:JSON.stringify({view:'unpaid'})}));
+ assert.equal(refresh.status,200);
+ assert.deepEqual(options,{unpaid:true,refresh:true});
 });
 
 test('Books discard financial data when sign-in or grant changes during a read',async t=>{

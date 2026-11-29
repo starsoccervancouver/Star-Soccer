@@ -69,10 +69,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   async function balances(){
    const summary=sessionBooks.lastUnpaid?.();
    const [result,pendingPayments]=await Promise.all([
-    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),checkedAt:clock()})),
+    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),checkedAt:report.checkedAt??clock()})),
     actor.role==='owner'&&bookingPayments?bookingPayments('pending-booking-payments'):[]
    ]);
-   return {...result,pendingPayments,refresh:clock()-result.checkedAt>=30000};
+   return {...result,pendingPayments,refresh:!!summary};
   }
   const [desk,unpaid]=await Promise.all([readDesk(raw,signed),balances().catch(()=>null)]);
   const current=currentSession(raw,signed).actor;
@@ -184,7 +184,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    coaches.requireSession(currentSession(raw,signed).actor,input.sessionId);
    let result;
    try{result=await sessionRoster(add?'coach-roster-add':'coach-roster-options',{actor:actor.email,input});}
-   finally{if(add){sessionBooks?.invalidate?.();familyLedger?.invalidateDirectory?.();}}
+   finally{if(add){sessionBooks?.invalidate?.({keepLastChecked:true});familyLedger?.invalidateDirectory?.();}}
    const current=currentSession(raw,signed).actor;coaches.owner(current);coaches.requireSession(current,input.sessionId);
    if(add&&!result.duplicate)coaches.recordAudit(current,'session-player-added',input.sessionId,{playerId:result.playerId,mode:input.mode,added:result.added});
    return json(200,result);
@@ -232,7 +232,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    let report,pendingPayments;
    try{
     [report,pendingPayments]=await Promise.all([
-     sessionBooks({unpaid}),
+     sessionBooks({unpaid,...(unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid'?{refresh:true}:{})}),
      unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
     ]);
    }finally{
@@ -241,7 +241,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(!Array.isArray(report?.rows))deny('SESSION_BOOKS_UNAVAILABLE',503);
    if(unpaid){
     const rows=unpaidSessionRows(report);
-    checkAccess();return json(200,{rows,...(pendingPayments.length?{pendingPayments}:{})});
+    checkAccess();return json(200,{rows,checkedAt:report.checkedAt??clock(),...(pendingPayments.length?{pendingPayments}:{})});
    }
    const decisions=coaches.bookDecisions();
    const rows=report.rows.flatMap(row=>{
@@ -349,7 +349,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/logout'){await body(request,[]);auth.logout(raw);return json(200,{signedOut:true},{'Set-Cookie':'__Host-ss_staff=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'});}
   if(path==='/workspace/api/coaching-team/notes'){const v=await body(request,['email']);return json(200,{notes:coaches.coachingNotes(actor,v.email)});}
   if(path==='/workspace/api/refresh'){
-   await body(request,[]);familyLedger?.invalidateDirectory?.();sessionBooks?.invalidate?.();
+   await body(request,[]);familyLedger?.invalidateDirectory?.();sessionBooks?.invalidate?.({keepLastChecked:true});
    return json(200,await readDesk(raw,signed,{refresh:true,full:fullDesk}));
   }
   if(path==='/workspace/api/session'){const v=await body(request,['sessionId']);coaches.requireSession(actor,v.sessionId);return json(200,{plan:coaches.plan(actor,v.sessionId),notes:coaches.notes(actor,{sessionId:v.sessionId})});}

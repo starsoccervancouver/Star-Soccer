@@ -782,6 +782,18 @@
     if (!session && !starts) return false;
     const dialog = el('dialog'), header = el('header'), headingGroup = el('div', '', 'presentation-heading');
     const heading = el('h2'), drillCount = el('span', '', 'presentation-drill-count');
+    const picker = session && drills.length > 1 ? select('presentation-drill-picker', drills.map((drill, index) =>
+      [index, (index + 1) + '. ' + (drill.title || 'Drill')])) : null;
+    if (picker) {
+      const choice = el('label', '', 'presentation-drill-choice');
+      drillCount.id = 'presentation-drill-count';
+      picker.setAttribute('aria-label', 'Choose a drill');
+      picker.setAttribute('aria-describedby', drillCount.id);
+      picker.addEventListener('change', () => goToDrill(picker.selectedIndex, picker));
+      choice.append(drillCount, picker); headingGroup.append(choice);
+    } else {
+      headingGroup.append(drillCount);
+    }
     dialog.id = 'tactics-presentation'; heading.id = 'tactics-presentation-title';
     dialog.setAttribute('aria-labelledby', heading.id);
     const stage = el('div', '', 'presentation-stage'), footer = el('footer');
@@ -793,11 +805,11 @@
     const next = button(session ? 'Next step' : 'Next', 'presentation-next', () => step(1));
     const drillControls = el('div', '', 'presentation-drill-controls');
     drillControls.setAttribute('role', 'group'); drillControls.setAttribute('aria-label', 'Session drills');
-    const back = button('Previous drill', 'presentation-previous-drill', () => changeDrill(-1));
-    const advance = button('Next drill', 'presentation-next-drill', () => changeDrill(1));
+    const back = button('Previous drill', 'presentation-previous-drill', () => goToDrill(drillIndex - 1));
+    const advance = button('Next drill', 'presentation-next-drill', () => goToDrill(drillIndex + 1));
     heading.tabIndex = -1;
     phase.setAttribute('aria-live','polite');
-    headingGroup.append(drillCount, heading); header.append(headingGroup, done);
+    headingGroup.append(heading); header.append(headingGroup, done);
     phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
     drillControls.append(back,advance); footer.append(phase,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
@@ -810,6 +822,7 @@
       heading.textContent = drill.title || 'Drill';
       drillCount.hidden = !session;
       if (session) drillCount.textContent = 'Drill ' + (drillIndex + 1) + ' of ' + drills.length;
+      if (picker) picker.selectedIndex = drillIndex;
       drillControls.hidden = !session || drills.length < 2;
       back.hidden = drillIndex === 0;
       advance.hidden = drillIndex === drills.length - 1;
@@ -830,12 +843,11 @@
       }
       stage.scrollTop = phase.scrollTop = 0;
     }
-    function changeDrill(direction) {
-      const target = drillIndex + direction;
-      if (!session || target < 0 || target >= drills.length) return;
+    function goToDrill(target, focusTarget = heading) {
+      if (!session || target === drillIndex || !drills[target]) return;
       pauseShow(); drillIndex = target; time = 0; index = -1; loadDrill(); renderDrill();
       origin = session.onNavigate?.(drills[drillIndex].sourceIndex) || origin;
-      heading.focus({preventScroll:true});
+      focusTarget.focus({preventScroll:true});
     }
     function updatePlay() {
       play.textContent = raf ? 'Pause' : time >= total ? 'Replay' : 'Play';
@@ -898,6 +910,7 @@
     dialog.addEventListener('keydown', event => {
       // A planner drawer or another dialog can be open behind the presentation.
       event.stopPropagation();
+      if (event.target === picker) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });

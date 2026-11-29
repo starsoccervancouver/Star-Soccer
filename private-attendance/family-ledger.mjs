@@ -156,7 +156,7 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
         name: familyName(f, playerProfiles), guardian: f['Guardian name'], email: f.Email, phone: f.Phone,
         players: playerProfiles.map(player => player.name), playerProfiles, ...balancesOf(f), balanceStatus: f['Balance status'], unpricedBookings: f['Unpriced bookings'],
         registrations: registrations.map(({fields: r}) => ({reference: r.Reference, child: r.Child, program: r['Requested option'] || r['Registration kind'], weekday: r.Weekday, date: r['Next session date'], status: r.Status==='Processing'&&r['Processing notes']?.startsWith('Pending owner confirmation.')?'Pending confirmation':r.Status})),
-        bookings: bookings.map(({fields: b}) => ({reference: b['Booking reference'], players: (b.Player || []).map(id => names.get(id)?.Player).filter(Boolean),
+        bookings: bookings.map(({fields: b}) => ({reference: b['Booking reference'], playerIds: b.Player || [], players: (b.Player || []).map(id => names.get(id)?.Player).filter(Boolean),
           type: b['Booking type'], status: b['Booking status'], dates: b['Covered dates'] || b['Start date'], ...bookingAmounts(b, today)})),
         payments: payments.map(({fields: p}) => ({reference: p['Payment reference'], date: p['Payment date'], method: p.Method, direction: p.Direction, verification: p.Verification, amount: money(p['Amount CAD'])}))
       };

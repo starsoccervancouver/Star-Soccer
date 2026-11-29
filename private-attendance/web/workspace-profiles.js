@@ -48,6 +48,7 @@
     }
     for (const player of registered) {
       if (!players.has(player.id)) players.set(player.id,{...player,rows:[]});
+      else players.get(player.id).familyId = player.familyId;
     }
     directory = [...players.values()].filter(entry => !deletedProfiles.has(entry.id)).map(entry => {
       entry.rows.sort((a, b) => a.session.date.localeCompare(b.session.date) || a.session.time.localeCompare(b.session.time));
@@ -319,6 +320,27 @@
     }
     detail.append(area);
   }
+  function paidBookings(entry) {
+    const section = node('details', '', 'profile-history');
+    section.append(node('summary', 'Paid bookings'));
+    section.addEventListener('toggle', async () => {
+      if (!section.open || section.dataset.loaded) return;
+      section.dataset.loaded = 'true';
+      const content = node('div', 'Loading paid bookings…'); section.append(content);
+      try {
+        const bookings = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:paid-player-bookings',
+          {detail:{playerId:entry.id, familyId:entry.familyId, resolve, reject}})));
+        content.textContent = bookings.length ? '' : 'No paid bookings linked to this player.';
+        for (const b of bookings) {
+          content.append(node('p', [b.dates, b.type || 'Booking', '$' + b.applied.toFixed(2) + ' paid', b.reference].filter(Boolean).join(' · ')));
+        }
+      } catch {
+        content.textContent = 'Could not load paid bookings. Close and reopen to retry.';
+        section.addEventListener('toggle', () => {content.remove(); delete section.dataset.loaded;}, {once:true});
+      }
+    });
+    return section;
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
@@ -331,6 +353,7 @@
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
+    if (entry.familyId && context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       const family=node('a','Open family profile');
       family.href='#view=families&family='+encodeURIComponent(entry.familyId);

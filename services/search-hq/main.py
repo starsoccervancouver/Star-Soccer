@@ -35,7 +35,8 @@ def hello_http(request):
         return reply(*journey)
     data = request.get_json(silent=True)
     camp = isinstance(data, dict) and data.get('report') == 'winterCamp'
-    fields = {'startDate', 'endDate', 'report'} if camp else {'startDate', 'endDate'}
+    preliminary = isinstance(data, dict) and data.get('report') == 'preliminaryPages'
+    fields = {'startDate', 'endDate', 'report'} if camp or preliminary else {'startDate', 'endDate'}
     if not isinstance(data, dict) or set(data) != fields:
         return reply({'error': 'Send startDate and endDate only.'}, 400)
     try:
@@ -46,6 +47,8 @@ def hello_http(request):
         return reply({'error': 'Invalid date range. Select at most 93 days.'}, 400)
     if camp:
         return reply(winter_report(start.isoformat(), end.isoformat()))
+    if preliminary and start != end:
+        return reply({'error': 'Select one day for preliminary page measurements.'}, 400)
     metadata = 'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=' + quote(SCOPE, safe='')
     endpoint = 'https://www.googleapis.com/webmasters/v3/sites/' + quote(PROPERTY, safe='') + '/searchAnalytics/query'
     try:
@@ -58,6 +61,10 @@ def hello_http(request):
             with urlopen(request, timeout=20) as response:
                 return json.load(response).get('rows', [])
 
+        if preliminary:
+            params = dict(body, dataState='all', dimensions=['date', 'page'], aggregationType='byPage', rowLimit=25000)
+            pages = [{'page': r['keys'][1], 'clicks': r['clicks']} for r in search(params) if r['keys'][0] == start.isoformat()]
+            return reply({'property': PROPERTY, 'date': start.isoformat(), 'preliminary': True, 'pages': pages})
         rows = [dict(date=r['keys'][0], clicks=r['clicks'], impressions=r['impressions'], ctr=r['ctr'], position=r['position']) for r in search(body)]
         payload = {'property': PROPERTY, 'rows': rows}
         if start == end and rows:

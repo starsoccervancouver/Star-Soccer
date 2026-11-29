@@ -766,6 +766,14 @@
     const start = drills.findIndex(drill => drill.sourceIndex === startIndex);
     return openPresentation(drills, start, origin, {onNavigate});
   }
+  function presentationChoice(kind, count, picker) {
+    const choice = el('label', '', 'presentation-choice');
+    count.id = 'presentation-' + kind + '-count';
+    picker.setAttribute('aria-label', 'Choose a ' + kind);
+    picker.setAttribute('aria-describedby', count.id);
+    choice.append(count, picker);
+    return choice;
+  }
   function openPresentation(drills, drillIndex, origin, session) {
     if (!context?.profile || presentation || !drills[drillIndex]) return false;
     const startIndex = drillIndex, sourceDialog = session && origin?.closest('dialog');
@@ -785,12 +793,8 @@
     const picker = session && drills.length > 1 ? select('presentation-drill-picker', drills.map((drill, index) =>
       [index, (index + 1) + '. ' + (drill.title || 'Drill')])) : null;
     if (picker) {
-      const choice = el('label', '', 'presentation-drill-choice');
-      drillCount.id = 'presentation-drill-count';
-      picker.setAttribute('aria-label', 'Choose a drill');
-      picker.setAttribute('aria-describedby', drillCount.id);
       picker.addEventListener('change', () => goToDrill(picker.selectedIndex, picker));
-      choice.append(drillCount, picker); headingGroup.append(choice);
+      headingGroup.append(presentationChoice('drill', drillCount, picker));
     } else {
       headingGroup.append(drillCount);
     }
@@ -798,6 +802,9 @@
     dialog.setAttribute('aria-labelledby', heading.id);
     const stage = el('div', '', 'presentation-stage'), footer = el('footer');
     const phase = el('div', '', 'presentation-phase'), count = el('span'), phaseTitle = el('strong'), notes = el('p');
+    const stepPicker = select('presentation-step-picker', []);
+    const stepChoice = presentationChoice('step', count, stepPicker), stepCopy = el('div', '', 'presentation-step-copy');
+    stepPicker.addEventListener('change', () => goToStep(stepPicker.selectedIndex));
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
@@ -808,12 +815,13 @@
     const back = button('Previous drill', 'presentation-previous-drill', () => goToDrill(drillIndex - 1));
     const advance = button('Next drill', 'presentation-next-drill', () => goToDrill(drillIndex + 1));
     heading.tabIndex = -1;
-    phase.setAttribute('aria-live','polite');
+    stepCopy.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
-    phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
+    stepCopy.append(phaseTitle,notes); phase.append(stepChoice,stepCopy); controls.append(previous,play,next);
     drillControls.append(back,advance); footer.append(phase,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const supportsOpenPicker = CSS.supports('selector(select:open)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
     const observer = new ResizeObserver(() => paint());
@@ -827,6 +835,9 @@
       back.hidden = drillIndex === 0;
       advance.hidden = drillIndex === drills.length - 1;
       controls.hidden = frames.length < 2;
+      footer.classList.toggle('presentation-steps', frames.length > 1);
+      stepChoice.hidden = controls.hidden;
+      stepPicker.replaceChildren(...frames.map((frame, i) => new Option((i + 1) + '. ' + (frame.title || 'Step ' + (i + 1)), String(i))));
       phase.hidden = !starts;
       footer.hidden = !starts && drillControls.hidden;
       stage.classList.toggle('presentation-written', !starts);
@@ -841,7 +852,7 @@
         if (drill.instructions) copy.append(el('p', drill.instructions));
         stage.replaceChildren(copy);
       }
-      stage.scrollTop = phase.scrollTop = 0;
+      stage.scrollTop = stepCopy.scrollTop = 0;
     }
     function goToDrill(target, focusTarget = heading) {
       if (!session || target === drillIndex || !drills[target]) return;
@@ -863,7 +874,10 @@
       const scale = Math.min(w / (rotated ? height : width), h / (rotated ? width : height));
       const display = {rotated, labelScale:Math.min(2.4, Math.max(1, 12 / (14 * scale)))};
       try {
-        stage.replaceChildren(previewAt(diagram, reduced() ? starts[activeIndex] : time, display).image);
+        const image = reduced() || time === starts[activeIndex]
+          ? previewFrame(frames[activeIndex], diagram.items, diagram.pitch, true, display)
+          : previewAt(diagram, time, display).image;
+        stage.replaceChildren(image);
       } catch {
         pauseShow();
         stage.replaceChildren(el('p', 'This step’s diagram could not be shown.'));
@@ -871,21 +885,30 @@
       if (index !== activeIndex) {
         index = activeIndex;
         count.textContent = frames.length > 1 ? 'Step ' + (index + 1) + ' of ' + frames.length : '';
+        stepPicker.selectedIndex = index;
         phaseTitle.textContent = frames[index].title;
         notes.textContent = frames[index].notes || '';
+        stepCopy.scrollTop = 0;
         stage.setAttribute('aria-label', heading.textContent + ', ' + frames[index].title);
         previous.disabled = index === 0; next.disabled = index === frames.length - 1;
       }
       updatePlay();
     }
-    function step(delta) {
-      if (frames.length < 2) return;
+    function goToStep(target) {
+      if (frames.length < 2 || target < 0 || target >= frames.length) return;
       const focus = document.activeElement;
-      pauseShow(); time = starts[Math.max(0, Math.min(frames.length - 1, index + delta))]; paint();
+      pauseShow(); time = starts[target]; paint();
       if (focus === next && next.disabled) previous.focus({preventScroll:true});
       if (focus === previous && previous.disabled) next.focus({preventScroll:true});
     }
+    function step(delta) {
+      goToStep(Math.max(0, Math.min(frames.length - 1, index + delta)));
+    }
     function tick(now) {
+      // Keep the selected option steady while the coach reads the open step list.
+      if (document.activeElement === stepPicker && supportsOpenPicker && stepPicker.matches(':open')) {
+        started = now - time * 1000; raf = requestAnimationFrame(tick); return;
+      }
       time = Math.min(total, (now - started) / 1000);
       if (time >= total) { pauseShow(); paint(); return; }
       // Limit SVG work on phones. Reduced-motion playback changes only at phase boundaries.
@@ -910,7 +933,7 @@
     dialog.addEventListener('keydown', event => {
       // A planner drawer or another dialog can be open behind the presentation.
       event.stopPropagation();
-      if (event.target === picker) return;
+      if (event.target === picker || event.target === stepPicker) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });

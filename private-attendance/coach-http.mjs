@@ -202,10 +202,17 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(add&&!result.duplicate)coaches.recordAudit(current,'session-player-added',input.sessionId,{playerId:result.playerId,mode:input.mode,added:result.added});
    return json(200,result);
   }
+  if(path==='/workspace/api/receipt-allocation-options'&&request.method==='POST'){
+   coaches.owner(actor);if(!bookingPayments)deny('PAYMENT_DISABLED',403);
+   const input=await body(request,['familyId','receiptId']);
+   const current=currentSession(raw,signed).actor;coaches.owner(current);
+   try{return json(200,await bookingPayments('receipt-allocation-options',{actor:current.email,input}));}
+   finally{coaches.owner(currentSession(raw,signed).actor);}
+  }
   if(path==='/workspace/api/booking-payment'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.owner(actor);if(!bookingPayments)deny('PAYMENT_DISABLED',403);
-   const {payerName,...submitted}=await body(request,['id','familyId','playerId','date','method','reference','items','payerName']);
+   const {payerName,...submitted}=await body(request,['id','familyId','playerId','date','method','reference','items','payerName','receiptId','unappliedCents']);
    const current=currentSession(raw,signed).actor;coaches.owner(current);
    const resume=Object.keys(submitted).length===1&&typeof submitted.id==='string';
    const input=resume?submitted:{id:submitted.id,...validateBookingPayment(submitted,new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone}).format(new Date(clock())))};
@@ -216,7 +223,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     await paymentAccepted?.();
     coaches.owner(currentSession(raw,signed).actor);
     saved=await bookingPayments('record-booking-payment',{actor:current.email,input:original});
-    if(saved.alreadySaved){
+    if(saved.alreadySaved&&!saved.allocationSaved){
      const last=sessionBooks?.lastUnpaid?.();
      const balanceSnapshot=last&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
      saved={saved:true,balanceSnapshot};
@@ -226,8 +233,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     throw error;
    }finally{sessionBooks?.invalidate?.({balanceSnapshot:saved?.balanceSnapshot});}
    if(saved?.saved===true){
-    if(Array.isArray(saved.balanceSnapshot?.rows))coaches.forgetPayment(current,input.id);
+    if(saved.allocationSaved||Array.isArray(saved.balanceSnapshot?.rows))coaches.forgetPayment(current,input.id);
     else coaches.awaitPaymentBalance(current,input.id);
+    if(saved.allocationSaved)familyLedger?.invalidateDirectory?.();
    }
    coaches.owner(currentSession(raw,signed).actor);
    return json(200,saved);

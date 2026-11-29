@@ -1121,9 +1121,10 @@
  }
  function statementReceipt(receipt,bookings){
   const item=node('li'),details=node('details','','statement-receipt'),summary=node('summary'),label=node('span','','book-label');
+  const editable=receipt.unapplied>0&&receipt.id&&receipt.familyId&&canRecordPayment();
   if(receipt.id)details.dataset.record='receipt:'+receipt.id;
   label.append(node('strong',receipt.method),node('small',familyDate(receipt.date)||'Date unrecorded'));
-  if(receipt.unapplied>0)label.append(node('small',familyMoney(receipt.unapplied)+' awaiting allocation'));
+  if(receipt.unapplied>0&&!editable)label.append(node('small',familyMoney(receipt.unapplied)+' awaiting allocation'));
   summary.append(label,node('span',familyMoney(receipt.amount),'book-amount'));
   details.append(summary);item.append(details);
   details.addEventListener('toggle',()=>{
@@ -1141,13 +1142,95 @@
    }
    if(lines.childElementCount)body.append(node('h5','Sessions covered'),lines);
    else if(receipt.amount>(receipt.unapplied||0))body.append(node('p','Session breakdown unavailable for this receipt.','statement-empty'));
-   if(receipt.unapplied>0){
+   else if(editable)body.append(node('p','No sessions covered yet.','statement-empty'));
+   if(receipt.unapplied>0&&!editable){
     const balance=node('div','','receipt-unapplied');
     balance.append(node('span','Awaiting allocation'),node('strong',familyMoney(receipt.unapplied)));body.append(balance);
    }
    details.append(body);
   });
+  if(editable)attachReceiptAllocation(item,receipt,bookings.values().next().value?.familyName||'Family');
   return item;
+ }
+ function attachReceiptAllocation(item,receipt,familyName){
+  const toggle=node('button',familyMoney(receipt.unapplied)+' awaiting allocation','receipt-allocate secondary');
+  toggle.type='button';toggle.setAttribute('aria-expanded','false');item.append(toggle);
+  const form=node('form','','receipt-allocation-form'),choices=node('fieldset'),list=node('div','','receipt-choice-list');
+  const status=node('p','','receipt-allocation-status'),apply=node('button','Apply to sessions');
+  status.setAttribute('role','status');apply.type='submit';
+  choices.append(node('legend','Choose sessions'),list);form.append(choices,status,apply);form.hidden=true;item.append(form);
+  const flow=generation;
+  let available=0,command=null,busy=false,loading=false;
+  function update(){
+   const {items,sum,invalid}=readPaymentChoices(list),remaining=available-sum;
+   apply.disabled=busy||invalid||!items.length||remaining<0;
+   status.textContent=invalid?'Enter an amount within each session’s balance.':remaining<0?
+    'Reduce the amounts by '+familyMoney(-remaining/100)+'.':familyMoney(sum/100)+' to apply · '+familyMoney(remaining/100)+' left on this receipt';
+  }
+  async function loadChoices(){
+   if(loading)return;
+   loading=true;
+   available=0;list.replaceChildren();choices.hidden=apply.hidden=true;apply.disabled=true;
+   status.textContent='Checking this receipt and its bookings…';
+   try{
+    const options=await api('receipt-allocation-options',{familyId:receipt.familyId,receiptId:receipt.id});
+    if(!form.isConnected||flow!==generation)return;
+    available=options.unappliedCents;
+    toggle.textContent=familyMoney(available/100)+' awaiting allocation';
+    if(!options.rows.length){status.textContent='No eligible sessions for this family right now.';return;}
+    renderPaymentChoices(new Map(),list,{name:familyName,rows:options.rows});
+    choices.hidden=apply.hidden=false;update();
+   }catch(error){
+    if(flow!==generation)return;
+    status.textContent=error.code==='PAYMENT_LEDGER_CHANGED'?'This receipt has changed. Refresh Books to see its current balance.':error.message;
+   }finally{loading=false;}
+  }
+  toggle.addEventListener('click',()=>{
+   form.hidden=!form.hidden;toggle.setAttribute('aria-expanded',String(!form.hidden));
+   if(!form.hidden&&!command&&!list.childElementCount)loadChoices();
+  });
+  form.addEventListener('input',event=>{
+   if(event.target.type==='checkbox')togglePaymentChoice(event.target,list,available);
+   update();
+  });
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();if(busy||!canRecordPayment())return;
+   const pending=savingFor(receipt.familyId);
+   if(pending&&pending.command.id!==command?.id){status.textContent='Another save for this family is still being checked.';return;}
+   if(!command){
+    const {items,sum,invalid}=readPaymentChoices(list);
+    if(invalid||!items.length||sum>available)return;
+    command={id:crypto.randomUUID(),familyId:receipt.familyId,receiptId:receipt.id,unappliedCents:available,items};
+   }
+   busy=true;choices.disabled=apply.disabled=true;status.textContent='Applying to sessions…';
+   observedPayments.add(command.id);
+   const save={command,payer:receipt.familyId,name:familyName,state:'saving'};
+   paymentSaves.set(command.id,save);
+   try{
+    const result=await api('booking-payment',{...command,payerName:familyName});
+    if(flow!==generation||!canRecordPayment())return;
+    if(result?.allocationSaved!==true)throw Error('Allocation confirmation is unavailable.');
+    paymentSaves.delete(command.id);toggle.disabled=true;form.hidden=true;
+    notice('Allocation saved.');refreshReceiptBalances();
+   }catch(error){
+    if(flow!==generation)return;
+    busy=false;
+    if(!error.status||error.status>=500||error.status===429){
+     save.state='retry';apply.disabled=false;apply.textContent='Retry allocation';
+     status.textContent='Confirmation is pending. Retry to check this allocation.';return;
+    }
+    paymentSaves.delete(command.id);command=null;choices.disabled=false;apply.textContent='Apply to sessions';
+    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
+    await loadChoices();
+    if(list.childElementCount)status.textContent='Balances have been checked again. Review your selection.';
+    notice(error.message,true);
+   }
+  });
+ }
+ function refreshReceiptBalances(){
+  displayedUnpaid=null;homeUnpaidState='idle';resetFamilyRecords();
+  refreshPaymentBalances(null);
+  if(openingView?.target)loadBooks();
  }
  function familyStatement(rows,receipts,asOf=booksAsOf,complete=true){
   const panel=node('div','','book-statement'),seen=new Set();
@@ -1378,14 +1461,13 @@
   $('payment-date').max=today();if(!keepDraft)$('payment-date').value=today();
   updatePaymentForm(true);
  }
- function renderPaymentChoices(draft=new Map()){
-  const list=$('payment-lines');
-  for(const row of paymentFamily.rows){
+ function renderPaymentChoices(draft=new Map(),list=$('payment-lines'),family=paymentFamily){
+  for(const row of family.rows){
    const advance=advanceLimit(row),limit=advance||row.amountDue;
    const line=node('div','','payment-allocation'),label=node('label'),check=node('input'),name=node('span');
    const session=bookSessionLabel(row);
    const timing=advance?(row.amountDue>0?familyMoney(row.amountDue)+' due now · '+familyMoney(limit-row.amountDue)+' due later':'Pay ahead'):'Due now';
-   name.append(node('strong',row.playerName||paymentFamily.name),node('small',session),node('small',advance&&row.amountDue>0?timing:timing+' · '+familyMoney(limit)));
+   name.append(node('strong',row.playerName||family.name),node('small',session),node('small',advance&&row.amountDue>0?timing:timing+' · '+familyMoney(limit)));
    check.type='checkbox';check.value=row.bookingId;check.checked=draft.has(row.bookingId);label.append(check,name);
    const amount=node('input');amount.type='number';amount.inputMode='decimal';amount.min='0.01';amount.max=limit.toFixed(2);amount.step='0.01';
    amount.required=true;amount.disabled=!check.checked;amount.hidden=!check.checked;amount.value=draft.get(row.bookingId)||'';
@@ -1394,16 +1476,20 @@
    line.append(label,amount);list.append(line);
   }
  }
- function selectedPaymentItems(total){
-  if(!$('payment-lines').childElementCount)renderPaymentChoices();
+ function readPaymentChoices(list){
   const items=[];let sum=0,invalid=false;
-  for(const check of $('payment-lines').querySelectorAll('input:checked')){
+  for(const check of list.querySelectorAll('input:checked')){
    const line=check.closest('.payment-allocation'),amount=line.querySelector('input[type="number"]');
    if(!amount.validity.valid){invalid=true;continue;}
    const applyCents=Math.round(amount.valueAsNumber*100);
    sum+=applyCents;items.push({bookingId:check.value,applyCents,dueCents:Math.round(Number(amount.max)*100),
     ...(line.dataset.timing?{timing:line.dataset.timing}:{})});
   }
+  return {items,sum,invalid};
+ }
+ function selectedPaymentItems(total){
+  if(!$('payment-lines').childElementCount)renderPaymentChoices();
+  const {items,sum,invalid}=readPaymentChoices($('payment-lines'));
   total.removeAttribute('max');
   if(!paymentAmountEdited)total.value=sum?(sum/100).toFixed(2):'';
   const difference=Math.round(total.valueAsNumber*100)-sum;
@@ -1444,20 +1530,21 @@
   $('payment-split').textContent=items.length?'Apply to '+lines.join('; '):'Available balance: '+familyMoney(max/100);
   return items;
  }
- $('booking-payment-form').addEventListener('input',event=>{
-  if(event.target.matches('#payment-lines input[type="checkbox"]')){
-   const check=event.target,amount=check.closest('.payment-allocation').querySelector('input[type="number"]');
+ function togglePaymentChoice(check,list,limit){
+   const amount=check.closest('.payment-allocation').querySelector('input[type="number"]');
    amount.hidden=amount.disabled=!check.checked;
    if(check.checked&&!amount.value){
     let available=Number(amount.max);
-    if(paymentAmountEdited&&Number.isFinite($('payment-amount').valueAsNumber)){
-     let remaining=Math.round($('payment-amount').valueAsNumber*100);
-     for(const input of $('payment-lines').querySelectorAll('input[type="number"]:enabled'))if(input!==amount)remaining-=Math.round((input.valueAsNumber||0)*100);
+    if(Number.isFinite(limit)){
+     let remaining=limit;
+     for(const input of list.querySelectorAll('input[type="number"]:enabled'))if(input!==amount)remaining-=Math.round((input.valueAsNumber||0)*100);
      available=Math.min(available,remaining/100);
     }
     amount.value=available>0?available.toFixed(2):'';
    }
-  }
+ }
+ $('booking-payment-form').addEventListener('input',event=>{
+  if(event.target.matches('#payment-lines input[type="checkbox"]'))togglePaymentChoice(event.target,$('payment-lines'),paymentAmountEdited?Math.round($('payment-amount').valueAsNumber*100):null);
   if(event.target===$('payment-amount'))paymentAmountEdited=true;
   updatePaymentForm(event.target===$('payment-target'));
  });
@@ -1496,6 +1583,9 @@
    const receipt=await api('booking-payment',command.items?{...command,payerName:name}:command);
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(receipt?.saved!==true)throw Error('Payment confirmation is unavailable.');
+   if(receipt.allocationSaved){
+    paymentSaves.delete(command.id);notice('Allocation saved.');refreshReceiptBalances();return;
+   }
    const snapshot=Array.isArray(receipt.balanceSnapshot?.rows)?receipt.balanceSnapshot:null;
    if(snapshot)paymentSaves.delete(command.id);
    else save.state='checking';

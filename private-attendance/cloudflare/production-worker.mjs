@@ -161,7 +161,7 @@ export class AttendanceCoordinator{
      return Response.json(result);
     }catch(error){return Response.json({error:error instanceof CoachError?error.code:'ROSTER_UNAVAILABLE'},{status:error instanceof CoachError?error.status:503});}
    }
-   if(operation==='record-booking-payment'||operation==='pending-booking-payments'){
+   if(['record-booking-payment','pending-booking-payments','receipt-allocation-options'].includes(operation)){
     try{
      if(!this.bookingPayments){
       const config=JSON.parse(this.env.AIRTABLE_CONFIG),fetchFn=createAirtableTransport(),timeZone=clubConfig.timeZone;
@@ -171,6 +171,7 @@ export class AttendanceCoordinator{
      }
      if(operation==='pending-booking-payments')return Response.json(this.bookingPayments.pending());
      const {actor,input}=await request.json();
+     if(operation==='receipt-allocation-options')return Response.json(await this.bookingPayments.allocationOptions(input));
      return Response.json(await this.bookingPayments.save(actor,input));
     }catch(error){return Response.json({error:error instanceof CoachError?error.code:'PAYMENT_PENDING'},{status:error instanceof CoachError?error.status:503});}
    }

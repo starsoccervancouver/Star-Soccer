@@ -211,6 +211,15 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
   const rows=await project(prepare);
   const t=fixture();prepare(t);
   const {buildSessionBooks}=await books;
+  const allocate={receiptId:'receipt',familyId:'f'};
+  const eligible=change=>{
+    const data=structuredClone(t);if(change)change(data);
+    return buildSessionBooks(data,today,allocate).rows.find(row=>row.bookingId==='b');
+  };
+  assert.equal(eligible().amountDue,25);
+  assert.equal(eligible(data=>data.attendance[0].fields['Attendance status']='Absent').amountDue,null);
+  assert.equal(eligible(data=>data.bookings[0].fields['Charge review']='Pending').amountDue,null);
+  assert.equal(buildSessionBooks(t,today,{receiptId:'another',familyId:'f'}).rows.find(r=>r.bookingId==='b').amountDue,null);
   for(const [id,overrides] of [['unverified',{Verification:'Pending'}],['outgoing',{Direction:'Outgoing'}],['unlinked',{}]]){
     t.payments.push({id,fields:{...receipt.fields,...overrides}});
     if(id!=='unlinked')t.families[0].fields.Payments.push(id);

@@ -153,6 +153,7 @@ const { chromium } = require('playwright');
       }
     }
     await page.locator('#tactics-add-frame').click();
+    await page.locator('#tactics-add-frame').click();
     await page.locator('#tactics-item').selectOption('');
     const beforeGroup = await draft();
     const selectMultiple = page.getByRole('checkbox',{name:'Select multiple',exact:true});
@@ -188,10 +189,27 @@ const { chromium } = require('playwright');
     assert(await thisStep.evaluate(select=>select.matches(':open')),'A tap opens the current-step picker on the phone');
     await thisStep.getByRole('option',{name:'Turn on cover shadow',exact:true}).tap();
     const expectedStep = structuredClone(beforeGroup);
-    for (const pose of expectedStep.frames[1].positions.filter(p=>phonePlayers.slice(0,2).includes(p.id))) {
+    for (const pose of expectedStep.frames[2].positions.filter(p=>phonePlayers.slice(0,2).includes(p.id))) {
       pose.shadow = {length:25,width:20};
     }
     assert.deepEqual(await draft(),expectedStep,'A phone tap changes shadows on the selected step for both picked players');
+    await page.locator('#tactics-undo').tap();
+    assert.deepEqual(await draft(),beforeGroup);
+    await page.locator('#tactics-addons-choose-steps').tap();
+    const stepDialog = page.locator('#tactics-addons-step-dialog');
+    const chosenFrames = [0, 2];
+    const expectedSubset = structuredClone(beforeGroup);
+    for (const index of chosenFrames) {
+      const frame = expectedSubset.frames[index];
+      await stepDialog.locator('input[data-addon-step="'+frame.id+'"]').tap();
+      for (const pose of frame.positions.filter(p => phonePlayers.slice(0,2).includes(p.id))) pose.facing = 0;
+    }
+    const action = stepDialog.locator('#tactics-addons-step-action');
+    await action.tap();
+    await action.getByRole('option',{name:'Turn on body shape',exact:true}).tap();
+    await stepDialog.locator('#tactics-addons-apply').tap();
+    assert(await stepDialog.isHidden());
+    assert.deepEqual(await draft(),expectedSubset,'Phone taps change just the selected players in steps 1 and 3');
     await page.locator('#tactics-undo').tap();
     assert.deepEqual(await draft(),beforeGroup);
     await allSteps.tap();

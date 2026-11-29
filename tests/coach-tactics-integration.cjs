@@ -249,7 +249,13 @@ require('./coach-fixture-fonts.cjs')(assets);
   assert.equal(await h.page.locator('#tactics-title').count(),0);assert.deepEqual(h.errors,[]);checks++;
   await h.context.close();
 
-  const copy=await fixture();await enterPlan(copy);await openBoard(copy);
+  const copy=await fixture();
+  const start=copy.state.diagrams[0].content.frames[0];
+  copy.state.diagrams[0].content.frames.push(
+   {...structuredClone(start),id:'phase_2',title:'Receive'},
+   {...structuredClone(start),id:'phase_3',title:'Finish'}
+  );
+  await enterPlan(copy);await openBoard(copy);
   await copy.page.locator('#tactics-library').selectOption(saved().id);
   const beforeCopy=await copy.page.evaluate(()=>CoachTactics.getDraft());
   await copy.page.locator('#tactics-save-library').click();
@@ -261,6 +267,28 @@ require('./coach-fixture-fonts.cjs')(assets);
   assert.deepEqual(copy.state.drills[0].diagram,beforeCopy.diagram,'Session diagram saves to reusable library unchanged');
   assert.deepEqual(await copy.page.evaluate(()=>CoachTactics.getDraft()),beforeCopy,'Library copy leaves session draft untouched');
   assert.equal(count(copy,'/diagrams/save'),0,'Library copy does not write session diagrams');
+  assert.deepEqual(copy.errors,[]);checks++;
+
+  if(await copy.page.locator('#planner-drawer').isVisible())await copy.page.locator('#planner-close-drawer').click();
+  await openBoard(copy);
+  await copy.page.locator('#tactics-item').selectOption('home_1');
+  const chooseSteps=copy.page.locator('#tactics-addons-choose-steps');
+  const stepDialog=copy.page.locator('#tactics-addons-step-dialog');
+  await chooseSteps.click();
+  await stepDialog.locator('[data-addon-step="phase_3"]').check();
+  await copy.page.keyboard.press('Escape');
+  assert(await stepDialog.isHidden());
+  assert(await copy.page.locator('#planner-drawer').isVisible(),'Escape returns to the open session editor');
+  assert(await chooseSteps.evaluate(el=>el===document.activeElement));
+  assert.equal(await copy.page.evaluate(()=>CoachTactics.isDirty()),false);
+  await chooseSteps.click();
+  for(const id of ['phase_1','phase_3'])await stepDialog.locator('[data-addon-step="'+id+'"]').check();
+  await stepDialog.locator('#tactics-addons-step-action').selectOption('shadow');
+  await stepDialog.locator('#tactics-addons-apply').click();
+  await copy.page.locator('#tactics-save').click();
+  await copy.page.waitForFunction(()=>!CoachTactics.isBusy()&&!CoachTactics.isDirty());
+  assert.deepEqual(copy.state.diagrams[0].content.frames.map(frame=>!!frame.positions[0].shadow),[true,false,true]);
+  assert.equal(count(copy,'/diagrams/save'),1);
   assert.deepEqual(copy.errors,[]);checks++;await copy.context.close();
 
   console.log('Coach tactics integration: '+checks+' grouped checks passed. Fictional requests only.');

@@ -200,7 +200,7 @@ test('whole-booking balance includes the unpaid portion of an upcoming camp with
 });
 
 test('family receipt reviews sum unapplied training money once, exclude gifts and never count claims twice',async()=>{
-  const receipt={id:'receipt',fields:{Family:['f'],Verification:'Verified',Direction:'Incoming',Method:'Cash','Amount CAD':65,'Thank-you gift CAD':10}};
+  const receipt={id:'receipt',fields:{Family:['f'],Verification:'Verified',Direction:'Incoming',Method:'Cash','Payment date':'2026-11-18','Amount CAD':65,'Thank-you gift CAD':10}};
   const allocation={id:'allocation',fields:{Payment:['receipt'],Booking:['b'],'Review status':'Verified allocation','Applied CAD':20}};
   const prepare=t=>{
     t.families[0].fields.Payments=['receipt'];
@@ -209,6 +209,13 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
     t.allocations.push(structuredClone(allocation));
   };
   const rows=await project(prepare);
+  const t=fixture();prepare(t);
+  const {buildSessionBooks}=await books;
+  for(const [id,overrides] of [['unverified',{Verification:'Pending'}],['outgoing',{Direction:'Outgoing'}],['unlinked',{}]]){
+    t.payments.push({id,fields:{...receipt.fields,...overrides}});
+    if(id!=='unlinked')t.families[0].fields.Payments.push(id);
+  }
+  assert.deepEqual(buildSessionBooks(t,today).receipts,[{familyId:'f',playerId:null,date:'2026-11-18',method:'Cash',amount:55,unapplied:35}]);
   assert.equal(rows.length,2);
   const unmatched=rows.find(row=>row.scope==='family'),held=rows.find(row=>row.scope==='session');
   assert.deepEqual([unmatched.familyId,unmatched.amountUnapplied,unmatched.amountOutstanding,unmatched.reviewBalance],['f',35,null,null]);
@@ -319,7 +326,9 @@ test('a player-linked receipt fully allocated to that player clears the receipt 
  t.allocations=[{id:'allocation',fields:{Payment:['receipt'],Booking:['b'],'Applied CAD':20,'Review status':'Verified allocation'}}];
  const reviews=()=>buildSessionBooks(t,today).rows.filter(r=>r.scope==='family');
  assert.equal(reviews().length,0);
+ assert.deepEqual(buildSessionBooks(t,today).receipts,[{familyId:null,playerId:'child',date:null,method:'Cash',amount:20,unapplied:0}]);
  t.allocations[0].fields['Applied CAD']=10;assert.equal(reviews().length,1);
+ assert.deepEqual(buildSessionBooks(t,today).receipts,[]);
  assert.equal(buildSessionBooks(t,today).rows.find(r=>r.scope==='session').status,'review');
  t.allocations[0].fields['Applied CAD']=20;t.bookings[0].fields.Player=['different child'];assert.equal(reviews().length,1);
 });

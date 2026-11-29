@@ -292,7 +292,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     if(decision==='Deleted')return [];
     return [{...row,reviewKey,...(decision?{status:'resolved',decision}:{})}];
    });
-   return json(200,{rows});
+   return json(200,{rows,...(report.asOf?{asOf:report.asOf}:{}),...(report.receipts?{receipts:report.receipts}:{})});
   }
   if(path==='/workspace/api/automation-history'&&request.method==='POST'){
    coaches.owner(actor);if(!automationHistory)deny('NOT_FOUND',404);

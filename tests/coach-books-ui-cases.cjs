@@ -501,7 +501,10 @@ module.exports = async function checkBooks(fixture) {
     assert.deepEqual(f.errors,[]);
   } finally { await f.context.close(); }
 
-  const grouped=await fixture({hash:'#view=books',books:allBooks});
+  const grouped=await fixture({hash:'#view=books',books:allBooks,receipts:[
+    {familyId:due.familyId,method:'E-transfer',date:'2026-10-15',amount:82.50,unapplied:0},
+    {familyId:otherParent.familyId,method:'Cash',date:null,amount:20.25,unapplied:19.75}
+  ]});
   try {
     const {page}=grouped,list=page.locator('#books-list'),filter=page.locator('#books-filter'),search=page.locator('#books-search');
     await list.locator('.books-group').first().waitFor();
@@ -540,7 +543,25 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await firstFamily.getByRole('link',{name:due.contact.email}).count(),1,'Parent contact is shown once for siblings');
     for(const width of [320,390]) await checkCompactLayout(page,'family',width);
     assert.equal(await list.locator('.books-group').filter({hasText:noParent.playerName}).count(),2,'Unlinked same-name children stay separate');
-    assert(!(await list.innerText()).includes(paid.playerName),'A settled sibling is omitted from the attention queue');
+    assert(household.includes(paid.playerName),'Opening an attention item includes the settled sibling');
+    await filter.selectOption('due');
+    await search.fill(due.playerName);
+    assert.equal(await list.locator('.books-group').count(),1);
+    const before=reads(grouped).length;
+    await list.locator('.books-group > details > summary').click();
+    const statement=list.locator('.book-statement');
+    const section=title=>statement.locator('section').filter({has:page.getByRole('heading',{name:title,exact:true})});
+    assert.match(await section('Sessions owing').innerText(),/Taylor Fictional[\s\S]*31\.50 due now/);
+    assert.match(await section('Upcoming bookings').innerText(),/Jordan Fictional[\s\S]*95\.25 upcoming/);
+    const history=await section('Already paid').innerText();
+    for(const value of [paid.playerName,'$42.00 applied','$10.50 applied','$30.00 applied','E-transfer','2026'])assert(history.includes(value));
+    assert.equal(await section('Already paid').locator('.statement-receipts li').count(),1,'A shared receipt appears once for this account');
+    assert(!history.includes('Cash')&&!history.includes('19.75'),'A namesake family’s receipt stays private to their account');
+    assert.equal(reads(grouped).length,before,'Opening a complete family statement reuses the Books read');
+    await page.locator('#books-refresh').click();
+    await page.waitForFunction(()=>!document.querySelector('#books-refresh').disabled);
+    assert(await section('Sessions owing').isVisible(),'Refreshing preserves the open account');
+    await search.fill('');
     await filter.selectOption('all');
     await expandAllGroups(list);
     assert((await list.innerText()).includes(paid.playerName),'All records includes the settled sibling');
@@ -585,7 +606,7 @@ module.exports = async function checkBooks(fixture) {
       assert(!/\$19\.75 (outstanding|due|owing)|Player to confirm|Session to confirm/i.test(await receipt.innerText()),'An unapplied receipt is never presented as a debt, player or session');
       await filter.selectOption('all');
     }
-    assert.deepEqual(reads(grouped).map(r=>r.payload),[{}],'All layouts, totals, groups and filters share the single full ledger read');
+    assert.deepEqual(reads(grouped).map(r=>r.payload),[{},{}],'Only the initial load and the explicit refresh read the ledger');
     assert.deepEqual(grouped.errors,[]);
   } finally { await grouped.context.close(); }
 

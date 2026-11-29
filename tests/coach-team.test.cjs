@@ -76,10 +76,11 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
  const checkedAt=Date.UTC(2026,10,20);
  const contact={guardian:'Books-only guardian',email:'fictional@example.test',phone:'555-0100'};
  const due={scope:'session',status:'due',amountDue:25,contact};
+ const receipts=[{familyId:rid(20),playerId:null,method:'Cash',amount:10,date:'2026-11-18',unapplied:0}],asOf='2026-11-20';
  const rows=[due,{...due,scope:'booking'},{...due,status:'upcoming'},{...due,status:'review'},
   {...due,status:'paid',amountDue:0},{...due,amountDue:null},{...due,amountDue:'25'},{...due,amountDue:-25}];
  const {coaches,owner,admin,one,auth,handler,request}=await setup(t,{
-  sessionBooks:async input=>{reads++;options=input;return {rows,checkedAt,privateDiagnostic:'internal'};},overview:async()=>({sessions:[]})
+  sessionBooks:async input=>{reads++;options=input;return {rows,asOf,receipts,checkedAt,privateDiagnostic:'internal'};},overview:async()=>({sessions:[]})
  });
  const origin='https://attendance.starsoccer.ca',route=origin+'/workspace/api/session-books';
  assert.equal((await handler(new Request(route))).status,401);
@@ -105,7 +106,7 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
  for(const actor of [owner,admin]){
   const full=await request(actor,'session-books',{});assert.equal(full.status,200);
   assert.equal(full.headers.get('cache-control'),'no-store');
-  assert.deepEqual(await full.json(),{rows});
+  assert.deepEqual(await full.json(),{rows,asOf,receipts});
   const home=await request(actor,'session-books',{view:'unpaid'});assert.equal(home.status,200);
   assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}],checkedAt});
   assert.deepEqual(options,{unpaid:true});

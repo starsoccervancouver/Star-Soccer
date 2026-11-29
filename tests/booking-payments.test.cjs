@@ -2,22 +2,37 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const rid=n=>'rec'+String(n).padStart(14,'0');
-async function fixture(t){
+async function fixture(t,original=[32.5,28]){
  const {openStore}=await import('../private-attendance/sqlite-store.mjs'),{createBookingPayments}=await import('../private-attendance/booking-payments.mjs');
+ const {readPaymentBooks}=await import('../private-attendance/session-books.mjs');
  const store=openStore();t.after(()=>store.close());
- const familyId=rid(1),tables={bookings:[],allocations:[],payments:[]},original=[32.5,28];
+ const familyId=rid(1),tables={bookings:[],allocations:[],payments:[]};
  for(const [i,value] of original.entries())tables.bookings.push({id:rid(10+i),fields:{Family:[familyId],Player:[rid(20+i)],'Family reference':'household','Booking status':'Accepted','Charge review':'Agreed','Due now CAD':value}});
  let fault=false,seq=50;
+ const calls=[];
  const db={async list(table,fields,formula){
-  let rows=tables[table];
+  calls.push({operation:'read',table,formula});
+  let rows=tables[table]||[];
   if(formula){
    const value=formula.split("'")[1];
-   if(formula.startsWith('RECORD_ID'))rows=rows.filter(r=>r.id===value);
+   if(formula.includes('RECORD_ID()')){
+    const ids=new Set(Array.from(formula.matchAll(/RECORD_ID\(\)='([^']+)'/g),match=>match[1]));
+    rows=rows.filter(r=>ids.has(r.id));
+   }
+   else if(formula.startsWith('FIND'))rows=rows.filter(row=>fields.some(field=>String(row.fields[field]||'').toUpperCase().includes(value)));
    else if(formula.startsWith('LEFT'))rows=rows.filter(r=>r.fields['Allocation ID'].startsWith(value));
    else{const key=formula.match(/\{(.*?)\}/)[1];rows=rows.filter(r=>r.fields[key]===value);}
   }
-  return structuredClone(rows);
+  return structuredClone(rows.map(({id,fields:values})=>({id,fields:Object.fromEntries(fields.filter(key=>key in values).map(key=>[key,values[key]]))})));
  },async save(table,fields,options){
+  calls.push({operation:'write',table,count:1});
+  return write(table,fields,options);
+ },async saveMany(table,records,options){
+  calls.push({operation:'write',table,count:records.length});
+  assert.ok(records.length<=10);
+  return records.map(fields=>write(table,fields,options));
+ }};
+ function write(table,fields,options){
   let r=tables[table].find(r=>options.id?r.id===options.id:r.fields[options.key]===fields[options.key]);
   if(!r){r={id:rid(seq++),fields:{}};tables[table].push(r);}
   Object.assign(r.fields,fields);
@@ -29,11 +44,14 @@ async function fixture(t){
    if(fault){fault=false;throw Error('response lost');}
   }
   return structuredClone(r);
- }};
- const books=async()=>({rows:tables.bookings.map((b,i)=>({status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountPaid:original[i]-b.fields['Due now CAD'],amountDue:b.fields['Due now CAD']}))});
+ }
+ const books=async payment=>{
+  const report=await readPaymentBooks(db.list,new Date('2026-11-22'),'UTC',payment);
+  return {...report,rows:tables.bookings.map((b,i)=>({status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountPaid:original[i]-b.fields['Due now CAD'],amountDue:b.fields['Due now CAD']}))};
+ };
  const service=createBookingPayments({store,db,books,today:()=>'2026-11-22'});
  const input={id:randomUUID(),familyId,date:'2026-11-21',method:'Cash',reference:'',items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:2800,applyCents:750}]};
- return {service,tables,input,fail:()=>{fault=true;},save:v=>service.save('owner@example.test',v)};
+ return {service,tables,input,calls,db,fail:()=>{fault=true;},save:v=>service.save('owner@example.test',v)};
 }
 test('one actual receipt reduces two exact bookings, supports partials and verifies a retry',async t=>{
  const {service,tables,input,fail,save}=await fixture(t);fail();
@@ -87,4 +105,76 @@ test('a player-only receipt applies across the exact player’s bookings and res
  assert.deepEqual(receipt.fields['Players associated (not allocation)'],[playerId]);
  assert.equal(receipt.fields.Family,undefined);assert.equal(receipt.fields['Family reference'],'player:'+playerId);
  assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[0,20.5]);
+});
+
+test('one or two bookings share the same number of Airtable trips including final balance verification',async t=>{
+ for(const count of [1,2]){
+  const {input,save,calls}=await fixture(t);
+  await save({...input,items:input.items.slice(0,count)});
+  assert.equal(calls.length,13);
+  assert.deepEqual(calls.filter(c=>c.operation==='write').map(c=>[c.table,c.count]),[['payments',1],['allocations',count]]);
+  assert.deepEqual(calls.slice(-3).map(c=>[c.operation,c.table]),[['read','payments'],['read','allocations'],['read','bookings']]);
+ }
+});
+
+test('bulk payments stay within Airtable limits and verify every booking across chunks',async t=>{
+ const {input,tables,save,calls}=await fixture(t,Array(101).fill(1));
+ const items=tables.bookings.map(b=>({bookingId:b.id,dueCents:100,applyCents:100}));
+ const result=await save({...input,items});
+ assert.equal(result.saved,true);
+ assert.deepEqual(result.balanceSnapshot.rows,[]);
+ assert.deepEqual(calls.filter(c=>c.table==='allocations'&&c.operation==='write').map(c=>c.count),[...Array(10).fill(10),1]);
+ assert.equal(calls.filter(c=>c.table==='bookings'&&c.formula).length,4);
+});
+
+test('a booking that changes after the fresh Books read stops the entire payment before writing',async t=>{
+ const {input,db,tables,service,save}=await fixture(t);
+ const list=db.list;
+ db.list=(table,fields,formula)=>{
+  if(table==='bookings'&&formula)tables.bookings[1].fields['Due now CAD']=2;
+  return list(table,fields,formula);
+ };
+ await assert.rejects(save(input),/PAYMENT_LEDGER_CHANGED/);
+ assert.equal(tables.payments.length,0);
+ assert.equal(service.pending().length,0);
+});
+
+test('receipts and allocations already bearing the new command’s keys are checked before any write',async t=>{
+ const {input,tables,save,calls}=await fixture(t);
+ const source='COACH-'+input.id;
+ tables.payments.push({id:rid(810),fields:{'Source payment ID':source,'Payment context':'Another receipt'}});
+ await assert.rejects(save(input),/PAYMENT_LEDGER_CHANGED/);
+ tables.payments.pop();
+ tables.allocations.push({id:rid(811),fields:{'Allocation ID':source+'-'+rid(999)}});
+ await assert.rejects(save(input),/PAYMENT_LEDGER_CHANGED/);
+ assert.equal(calls.filter(c=>c.operation==='write').length,0);
+});
+
+test('a missing applied amount keeps the receipt pending until the same payment can be confirmed',async t=>{
+ const {input,db,tables,service,save}=await fixture(t);
+ const list=db.list;
+ db.list=async(table,fields,formula)=>{
+  const rows=await list(table,fields,formula);
+  if(table==='allocations'&&formula&&rows.length)delete rows[0].fields['Applied CAD'];
+  return rows;
+ };
+ await assert.rejects(save(input),/PAYMENT_PENDING/);
+ assert.equal(service.pending().length,1);
+ db.list=list;
+ assert.equal((await save({id:input.id})).saved,true);
+ assert.equal(tables.payments.length,1);
+ assert.equal(tables.allocations.length,2);
+});
+
+test('transfer lookup rejects legacy references while allowing a different transfer with a similar reference',async t=>{
+ const {input,tables,save,calls}=await fixture(t);
+ const wire={...input,method:'E-transfer',reference:'ABC123456'};
+ for(const fields of [{'Payment reference':'  abc123456 '},{'Source payment ID':'interac-abc123456'},{'Evidence reference':'Interac: abc123456.'}]){
+  tables.payments.push({id:rid(804),fields});
+  await assert.rejects(save(wire),/PAYMENT_ALREADY_EXISTS/);
+  tables.payments.pop();
+ }
+ tables.payments.push({id:rid(805),fields:{'Evidence reference':'Interac ABC1234567'}});
+ assert.equal((await save(wire)).saved,true);
+ assert.equal(calls.filter(c=>c.table==='payments'&&c.formula?.startsWith('FIND(')).length,4);
 });

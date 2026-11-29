@@ -24,6 +24,10 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   assert(await page.locator('#navigation [data-tab="plan"]').isVisible());assert(await page.locator('#navigation [data-tab="library"]').isHidden());
   await page.locator('.desk-nav-more').click();for(const tab of ['profiles','library','settings'])assert(await page.locator('#navigation [data-tab="'+tab+'"]').isVisible());
   await page.keyboard.press('Escape');assert(await page.locator('#navigation [data-tab="library"]').isHidden());
+  const more=page.getByRole('button',{name:'More',exact:true});
+  assert(await more.evaluate(el=>el===document.activeElement));
+  await more.click();await page.locator('#navigation [data-tab="home"]').click();
+  assert.equal(await more.getAttribute('aria-expanded'),'false','Choosing a main destination dismisses More');
   await page.locator('.desk-nav-more').click();await page.locator('#navigation [data-tab="settings"]').click();assert(await page.locator('#panel-settings').isVisible());assert.equal(await page.locator('.desk-nav-more').getAttribute('aria-expanded'),'false');
   await page.locator('#navigation [data-tab="home"]').click();await page.evaluate(()=>scrollTo(0,0));
   if(process.env.COACH_MOBILE_SCREENSHOT_DIR){fs.mkdirSync(process.env.COACH_MOBILE_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.COACH_MOBILE_SCREENSHOT_DIR,'overview-'+width+'.png'),fullPage:true});}

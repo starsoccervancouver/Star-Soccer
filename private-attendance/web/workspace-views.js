@@ -15,14 +15,20 @@
   const startMinute = session => { const text=String(session.time||''),first=text.split(/[–—-]/)[0],match=first.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);if(!match)return 1440;const suffix=(match[3]||text.match(/am|pm/gi)?.at(-1)||'').toLowerCase(),hour=Number(match[1]);return (suffix?hour%12+(suffix==='pm'?12:0):hour)*60+Number(match[2]||0); };
   function mountNavigation() {
     const nav = document.getElementById('navigation'); if (!nav || nav.querySelector('.desk-nav-more')) return;
-    const toggle = make('button', 'More ▾', 'desk-nav-more'), items = make('div', '', 'desk-nav-more-items'), media = matchMedia('(max-width: 900px)');
+    const toggle = make('button', 'More', 'desk-nav-more'), items = make('div', '', 'desk-nav-more-items'), media = matchMedia('(max-width: 900px)');
     toggle.type = 'button'; toggle.setAttribute('aria-expanded', 'false'); toggle.setAttribute('aria-controls', 'desk-nav-more-items'); items.id = 'desk-nav-more-items';
-    for (const button of nav.querySelectorAll('button[data-tab]')) if (!['home', 'plan'].includes(button.dataset.tab)) items.append(button);
+    for (const button of nav.querySelectorAll('button[data-tab]')) if (!['home', 'plan', 'books'].includes(button.dataset.tab)) items.append(button);
     nav.append(toggle, items);
     const close = () => { toggle.setAttribute('aria-expanded', 'false'); items.hidden = media.matches; };
     const sync = () => { toggle.hidden = !media.matches; close(); };
     toggle.addEventListener('click', () => { const open = toggle.getAttribute('aria-expanded') !== 'true'; toggle.setAttribute('aria-expanded', String(open)); items.hidden = !open; });
-    items.addEventListener('click', event => { if (event.target.closest('button[data-tab]') && media.matches) { close(); toggle.focus({preventScroll:true}); } });
+    nav.addEventListener('click', event => {
+      const destination = event.target.closest('button[data-tab]');
+      if (!destination || !media.matches || items.hidden) return;
+      close();
+      if (items.contains(destination)) toggle.focus({preventScroll:true});
+    });
+    nav.addEventListener('focusout', event => { if (event.relatedTarget && !nav.contains(event.relatedTarget)) close(); });
     nav.addEventListener('keydown', event => { if (event.key === 'Escape' && !items.hidden && media.matches) { close(); toggle.focus(); } });
     document.addEventListener('click', event => { if (!nav.contains(event.target)) close(); });
     new MutationObserver(() => toggle.classList.toggle('nav-active', !!items.querySelector('[aria-current="page"]'))).observe(items, {subtree:true, attributes:true, attributeFilter:['aria-current']});

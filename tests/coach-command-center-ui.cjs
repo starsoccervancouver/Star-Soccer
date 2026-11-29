@@ -49,7 +49,7 @@ const { openSession, openView, openFolder, leaveGroup, openDestination } = requi
     await page.addInitScript(()=>localStorage.setItem('coach-desk-display-v1',JSON.stringify({start:'tasks',density:'comfortable',reduceMotion:false})));
     await page.goto(origin + '/workspace'); await page.locator('#app').waitFor({ state: 'visible' });
     assert.match(await page.locator('#home-priorities').innerText(), /1 expected player to mark/);
-    assert.match(await page.locator('#home-priorities').innerText(), /1 note with a review date due/);
+    assert.match(await page.locator('#home-priorities').innerText(), /1 note due/);
     assert.equal(await page.locator('#home-stats .desk-stat').first().innerText(), 'Sessions · next 7 days\n3'); checks++;
     await page.getByRole('button', { name: /Finish attendance/ }).click();
     await page.locator('#report-roster-panel').waitFor();
@@ -107,7 +107,7 @@ const { openSession, openView, openFolder, leaveGroup, openDestination } = requi
     } checks++;
     assert.equal(requests.filter(r => /attendance$|save$|archive$|invite$|assign$/.test(r.path)).length, 0, 'Review/navigation tools never mutate records');
     assert.deepEqual(errors, []); checks++;
-    profile.role='owner'; tasks.forEach(t=>t.status='done'); notes.forEach(n=>n.review_date='2027-01-01'); sessions.forEach(s=>s.players.forEach(p=>p.actualAttendance='Present')); sessions[0].issues=[{reason:'Parent email missing',player:'Preview Maya'}]; await page.reload(); await page.locator('#app').waitFor({state:'visible'}); await leaveGroup(page); await openDestination(page, 'home'); await page.getByRole('button',{name:/Roster details to review/}).click();
+    profile.role='owner'; tasks.forEach(t=>t.status='done'); notes.forEach(n=>n.review_date='2027-01-01'); sessions.forEach(s=>s.players.forEach(p=>p.actualAttendance='Present')); sessions[0].issues=[{reason:'Parent email missing',player:'Preview Maya'}]; await page.reload(); await page.locator('#app').waitFor({state:'visible'}); await leaveGroup(page); await openDestination(page, 'home'); await page.getByRole('button',{name:/Review roster details.*Parent email missing/}).click();
     assert.equal(new URL(page.url()).hash,'#view=reports&section=roster&filter=details');
     assert.match(await page.locator('#roster-review-list').innerText(),/Parent email missing/);
     assert.match(await page.locator('#roster-review-list').innerText(),/Preview Maya/);

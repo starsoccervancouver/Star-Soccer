@@ -53,22 +53,21 @@
 <div class="signin-layout">
 <section class="signin-story">
 <img data-club-logo src="/assets/logo.svg" alt="Star Soccer Vancouver">
-<p class="eyebrow">For the people on the touchline</p>
-<h1>Ready for a<br>great session.</h1>
-<p>Your players, session plans and coaching notes in one private workspace.</p>
-<div class="signin-promises">
-<span>Assigned sessions</span>
-<span>Private coach notes</span>
-<span>Simple attendance</span>
-</div>
+<p class="signin-intro">Player attendance, session plans and coaching notes for <span data-club-name>Star Soccer</span>.</p>
 </section>
 <section class="card signin-card">
 <p class="desk-wordmark"><img src="/workspace/assets/coach-desk-mark.svg" width="32" height="32" alt="">Coach Desk</p>
-<h2 id="signin-title">Sign in to your workspace</h2>
+<h1 id="signin-title">Sign in to your workspace</h1>
 <p id="signin-copy">Use the email approved by Star Soccer and your device’s passkey.</p>
 <div id="google-signin" hidden>
-<button id="google-signin-button" class="google-signin-button" type="button">Continue with Google</button>
-<p class="small">Use the Google account approved by <span data-club-name>Star Soccer</span>. This verifies your email only; it does not give Coach Desk access to your inbox or calendar.</p>
+<button id="google-signin-button" class="google-signin-button" type="button">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 48 48">
+<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+</svg>Continue with Google</button>
+<p class="small">Google verifies your email. Inbox and calendar permissions are separate from sign-in.</p>
 </div>
 <details id="passkey-options" open>
 <summary id="passkey-summary" hidden>Use an existing passkey instead</summary>
@@ -98,8 +97,9 @@
 <img data-club-logo src="/assets/logo.svg" alt="Star Soccer Vancouver">
 </a>
 <div>
-<button id="open-profile" class="profile-entry" type="button" aria-label="Open profile and settings">
 <strong class="desk-wordmark"><img src="/workspace/assets/coach-desk-mark.svg" width="26" height="26" alt="">Coach Desk</strong>
+<button id="open-profile" class="profile-entry" type="button" aria-label="Open profile and settings" title="Open profile and settings">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.5-4 3.1-6 7.5-6s7 2 7.5 6"/></svg>
 <span id="identity">
 </span>
 </button>
@@ -109,7 +109,7 @@
 <div class="desk-layout">
 <aside class="desk-nav">
 <p class="nav-section">WORKSPACE</p>
-<nav id="navigation">
+<nav id="navigation" aria-label="Workspace">
 <button data-tab="home" class="nav-active"><svg class="desk-nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Overview</span></button>
 <button data-tab="profiles"><svg class="desk-nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg><span>Player profiles</span></button>
 <button data-tab="plan"><svg class="desk-nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18M8 15h3M8 18h7"/></svg><span>Training groups</span></button>
@@ -269,12 +269,6 @@
 <header><h2 id="unpaid-bookings-title" tabindex="-1">Outstanding sessions</h2><strong id="selected-balance"></strong></header>
 <details id="payment-entry" hidden><summary>Record a payment</summary>
 <form id="booking-payment-form">
-<label id="payment-target-label"><span id="payment-target-caption">Apply to</span><select id="payment-target" aria-labelledby="payment-target-caption"></select></label>
-<fieldset id="payment-allocations" hidden disabled>
-<legend>Sessions to cover</legend>
-<p class="small">Select the sessions and enter how much of this payment goes to each.</p>
-<div id="payment-lines"></div>
-</fieldset>
 <div class="payment-fields">
 <label>Amount received (CAD)<input id="payment-amount" type="number" step="0.01" min="0.01" inputmode="decimal" required></label>
 <label>Date received<input id="payment-date" type="date" required></label>
@@ -287,8 +281,14 @@
 </fieldset>
 <label id="payment-ref-label" hidden>Interac reference<input id="payment-reference" maxlength="24" pattern="[A-Za-z0-9]{6,24}" autocomplete="off"></label>
 </div>
+<label id="payment-target-label"><span id="payment-target-caption">Apply payment to</span><select id="payment-target" aria-labelledby="payment-target-caption"></select></label>
+<fieldset id="payment-allocations" hidden disabled>
+<legend>Sessions to cover</legend>
+<p class="small">Select the sessions and enter how much of this payment goes to each.</p>
+<div id="payment-lines"></div>
+</fieldset>
 <p id="payment-split" class="small" role="status"></p>
-<button type="submit" id="payment-submit" class="button">Record payment</button>
+<button type="submit" id="payment-submit" class="button">Save payment</button>
 <p id="payment-result" role="status"></p>
 </form></details>
 <p class="small" id="selected-balance-status" role="status"></p>
@@ -308,6 +308,7 @@
 </section>
 <section id="books-register" class="card" aria-labelledby="books-register-title">
 <div class="books-section-heading books-register-heading"><h2 id="books-register-title">Family accounts</h2>
+<label class="books-view-picker">View<select id="books-view-select" aria-label="Books view"></select></label>
 <div id="books-modes" role="group" aria-label="Books view">
 <button type="button" data-books-mode="family" aria-pressed="true">By family</button>
 <button type="button" data-books-mode="session" aria-pressed="false">By session</button>
@@ -315,10 +316,10 @@
 <button type="button" data-books-mode="grid" aria-pressed="false">Grid</button>
 <button type="button" data-books-mode="unapplied" aria-pressed="false">Awaiting allocation</button>
 </div>
-<button id="books-refresh" class="secondary" type="button">Refresh books</button>
+<button id="books-refresh" class="secondary" type="button" aria-label="Refresh books">Refresh</button>
 </div>
 <div class="books-tools">
-<label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name or session"></label>
+<label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name, session"></label>
 <label>Status <select id="books-filter"><option value="attention">Open items</option><option value="all">All records</option><option value="outstanding">All outstanding</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="review">Needs review</option><option value="resolved">Resolved</option><option value="paid">Paid</option><option value="booking">Whole bookings</option></select></label>
 </div>
 <p id="books-status" role="status" tabindex="-1"></p>
@@ -337,7 +338,7 @@
 <div class="report-views" role="group" aria-label="Report view">
 <button id="report-open" aria-pressed="true" type="button">Inbox</button>
 <button id="report-roster" aria-pressed="false" type="button">Roster review</button>
-<button id="report-completed" aria-pressed="false" type="button">Show completed</button>
+<button id="report-completed" aria-pressed="false" type="button">Completed</button>
 </div>
 <div id="report-mail">
 <div class="report-tools">
@@ -351,7 +352,7 @@
 <section id="report-roster-panel" aria-label="Roster review" hidden>
 <div class="roster-review-tools">
 <label>Review type <select id="roster-review-type"></select></label>
-<button id="roster-review-refresh" class="secondary" type="button">Refresh roster</button>
+<button id="roster-review-refresh" class="secondary" type="button" aria-label="Refresh roster">Refresh</button>
 </div>
 <div id="roster-snooze-tools" hidden>
 <label id="roster-snooze-toggle" class="snooze-toggle" hidden><input id="roster-show-snoozed" type="checkbox" aria-controls="roster-review-list"><span class="snooze-switch" aria-hidden="true"></span><span>Show snoozed (<span id="roster-snoozed-count"></span>)</span></label>
@@ -383,7 +384,7 @@
 </section>
 <section id="panel-plan" class="tab-panel" hidden>
 <header id="planner-focus-bar" class="planner-focus-bar" hidden>
-<nav class="planner-focus-exits" aria-label="Leave session workspace"><button id="planner-back" class="secondary" type="button"><span aria-hidden="true">←</span> Back to groups</button><button id="planner-home" class="secondary" type="button">Home</button></nav>
+<nav class="planner-focus-exits" aria-label="Leave session workspace"><button id="planner-back" class="secondary" type="button"><span aria-hidden="true">←</span> Back to groups</button><button id="planner-home" class="secondary" type="button">Overview</button></nav>
 <div class="planner-focus-heading"><div><p class="eyebrow">Training group</p><h1 id="planner-focus-title" tabindex="-1"></h1><p id="planner-focus-detail" class="small"></p></div><div class="planner-focus-controls"><button id="planner-focus-date" class="secondary" type="button" aria-expanded="false" aria-controls="planner-drawer">View other sessions</button><button id="planner-save" type="submit" form="plan-form" disabled>Save plan</button></div></div>
 </header>
 <section id="planner-session-browser" class="planner-session-browser" aria-label="Choose a planning session">
@@ -393,7 +394,7 @@
 </section>
 
 <div id="planner-workspace" class="planner-workspace" hidden>
-<nav id="session-workspace-tabs" class="session-workspace-tabs" aria-label="This session"><button type="button" data-session-view="attendance">Attendance</button><button type="button" data-session-view="plan">Session plan</button><button type="button" data-session-view="notes">Player &amp; group notes</button></nav>
+<nav id="session-workspace-tabs" class="session-workspace-tabs" aria-label="This session"><button type="button" data-session-view="attendance">Attendance</button><button type="button" data-session-view="plan">Session plan</button><button type="button" data-session-view="notes">Notes</button></nav>
 <details id="session-add-player" class="session-add-player" hidden>
 <summary>Add player</summary>
 <form id="session-add-player-form">
@@ -454,23 +455,18 @@
 </div>
 </div>
 </section>
-<div class="desk-stats" id="attendance-stats">
-</div>
 <section class="card">
-<div class="section-heading">
-<div>
+<div class="section-heading roster-heading">
 <h2 id="roster-title">Session roster</h2>
-<p id="roster-details">
-</p>
-</div>
-<div class="roster-heading-actions">
-<span class="privacy-pill">Coach-marked attendance</span>
 <button class="secondary" id="print-roster" type="button">Print roster</button>
 </div>
-</div>
-<p class="small" id="marking-help">Parent replies help you prepare. Mark Present or Absent only after checking the player is there.</p>
+<details id="attendance-summary" hidden>
+<summary>Attendance summary<span id="attendance-progress"></span></summary>
+<div class="desk-stats" id="attendance-stats"></div>
+</details>
+<p class="small" id="marking-help" hidden></p>
 <div class="roster-tools">
-<label>Find a player<input id="roster-search" type="search" autocomplete="off" placeholder="Player name">
+<label>Find a player<input id="roster-search" type="search" autocomplete="off" placeholder="Name">
 </label>
 <label class="roster-status-filter">Show attendance<select id="roster-status-filter" aria-label="Show attendance">
 <option value="all">All players</option>
@@ -553,7 +549,7 @@
 
 <div id="session-plan-section">
 <div class="planner-workspace-actions" role="group" aria-label="Session planning tools">
-<button id="planner-open-notes" class="secondary planner-folder-button" type="button" aria-controls="planner-drawer" aria-expanded="false"><span class="planner-tool-icon" aria-hidden="true">▤</span><span>Group &amp; player notes</span></button>
+<button id="planner-open-notes" class="secondary planner-folder-button" type="button" aria-controls="planner-drawer" aria-expanded="false"><span class="planner-tool-icon" aria-hidden="true">▤</span><span>Quick notes</span></button>
 <button id="planner-open-tools" class="secondary" type="button" aria-controls="planner-drawer" aria-expanded="false"><span class="planner-tool-icon" aria-hidden="true">↗</span><span>Drills &amp; tactics</span></button>
 <button id="planner-open-run" class="secondary" type="button" aria-controls="planner-drawer" aria-expanded="false"><span class="planner-tool-icon" aria-hidden="true">▷</span><span>Run session</span></button>
 </div>

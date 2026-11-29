@@ -99,6 +99,11 @@ const { chromium } = require('playwright');
     const rows = page.locator('#roster .roster-row');
     assert.equal(await rows.count(), 3);
     assert.deepEqual(await rows.locator('.attendance-status').allTextContents(), ['Not marked', 'Present', 'Absent']);
+    const summary=page.locator('#attendance-summary');
+    assert.equal(await summary.evaluate(el=>el.open),false);
+    assert.equal(await page.locator('#attendance-progress').innerText(),'2 of 3 marked');
+    await summary.locator('summary').focus();await page.keyboard.press('Enter');
+    assert(await page.locator('#attendance-stats').isVisible());
     assert.deepEqual(await rows.locator('button.current').allTextContents(), ['Not marked', 'Present', 'Absent']);
     assert.equal(await page.getByRole('button', { name: 'Reset', exact: true }).count(), 0);
     for (const row of await rows.all()) {
@@ -126,6 +131,7 @@ const { chromium } = require('playwright');
     assert.equal(await rows.locator('strong').innerText(), 'Fictional Maya Chen');
     assert.equal(await page.locator('#roster-search-count').innerText(), '1 of 3 players shown');
     assert.equal(await page.locator('#attendance-stats').innerText(), originalStats, 'Search must not change session totals');
+    assert.equal(await page.locator('#attendance-progress').innerText(),'2 of 3 marked','The summary counts the full roster while searching');
     checks++;
 
     await search.fill('No fictional match');

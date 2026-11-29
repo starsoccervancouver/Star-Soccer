@@ -50,7 +50,10 @@ async function checkWholeLedger(page) {
 const bookMode=(page,mode)=>page.locator('#books-modes [data-books-mode="'+mode+'"]');
 async function selectMode(page,mode) {
   const button=bookMode(page,mode);
-  await button.click();
+  const picker=page.getByRole('combobox',{name:'Books view',exact:true});
+  if(await picker.isVisible()) await picker.selectOption(mode);
+  else await button.click();
+  assert.equal(await page.locator('#books-view-select').inputValue(),mode);
   assert.equal(await button.getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#books-list').getAttribute('data-mode'),mode);
 }
@@ -63,8 +66,8 @@ async function expandAllGroups(list) {
   }
 }
 
-async function checkBookContrast(container,width) {
-  const failures = await container.evaluate(list=>{
+async function checkBookContrast(container,width,selector='a,strong,small,.book-amount,.books-amount,.books-date,.books-venue') {
+  const failures = await container.evaluate((list,selector)=>{
     const rgba=css=>{
       if(!/^rgba?\(/.test(css))throw Error('Unexpected computed colour: '+css);
       const [r,g,b,a=1]=css.match(/[\d.]+/g).map(Number);
@@ -88,9 +91,9 @@ async function checkBookContrast(container,width) {
       const ratio=(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
       return {element:el.tagName,foreground,background:surface.map(Math.round),paints,ratio};
     };
-    return Array.from(list.querySelectorAll('a,strong,small,.book-amount,.books-amount,.books-date,.books-venue')).filter(el=>el.getClientRects().length).map(contrast).filter(result=>result.ratio<4.5);
-  });
-  assert.deepEqual(failures,[],'Names, session details, balances and contacts have readable text contrast at '+width+'px');
+    return Array.from(list.querySelectorAll(selector)).filter(el=>el.getClientRects().length).map(contrast).filter(result=>result.ratio<4.5);
+  },selector);
+  assert.deepEqual(failures,[],'Books text has readable contrast at '+width+'px for '+selector);
 }
 
 async function checkLayout(page, row, width) {
@@ -359,12 +362,22 @@ module.exports = async function checkBooks(fixture) {
       await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
       await page.locator('#unpaid-booking-list').getByRole('heading',{name:'Upcoming bookings'}).waitFor();
       await page.locator('#payment-entry summary').click();
-      await page.getByRole('combobox',{name:'Apply to',exact:true}).selectOption({label:'Choose sessions'});
+      await page.getByRole('combobox',{name:'Apply payment to',exact:true}).selectOption({label:'Choose sessions'});
       const choices=page.locator('#payment-allocations'),total=page.locator('#payment-amount'),save=page.locator('#payment-submit');
       const line=id=>choices.locator('.payment-allocation').filter({has:page.locator('input[value="'+id+'"]')});
       assert.equal(await choices.getByRole('checkbox').count(),3);
       assert(await save.isDisabled());
+      const checkSaveContrast=()=>checkBookContrast(page.locator('#booking-payment-form'),390,'#payment-submit');
+      assert.equal(await save.evaluate(el=>getComputedStyle(el).opacity),'1');
+      await checkSaveContrast();
       await line(due.bookingId).getByRole('checkbox').check();
+      assert(await save.isEnabled());
+      await checkSaveContrast();
+      await save.hover();await checkSaveContrast();
+      await page.mouse.move(0,0);
+      await save.focus();await page.keyboard.press('Shift+Tab');await page.keyboard.press('Tab');
+      assert(await save.evaluate(el=>el.matches(':focus-visible')));
+      await checkSaveContrast();
       assert.equal(await total.inputValue(),'31.50');
       await line(due.bookingId).getByRole('spinbutton').fill('20');
       assert.equal(await total.inputValue(),'20.00');
@@ -930,7 +943,15 @@ module.exports = async function checkBooks(fixture) {
       for(const width of [320,1280]){
         await page.setViewportSize({width,height:900});
         assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-        assert(await page.locator('#books-modes').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        const picker=page.getByRole('combobox',{name:'Books view',exact:true});
+        if(width===320){
+          await page.locator('#navigation > .desk-nav-more[aria-expanded="false"]').waitFor();
+          assert(await page.locator('#navigation > #nav-books').isVisible(),'Books is directly accessible with More closed');
+          assert(await picker.isVisible() && await page.locator('#books-modes').isHidden());
+          await selectMode(page,'family');await selectMode(page,'unapplied');
+        }else{
+          assert(await picker.isHidden() && await bookMode(page,'unapplied').isVisible());
+        }
         await checkBookContrast(list,width);
       }
       await search.fill('Jordan');assert.equal(await list.locator('.credit-account').count(),1);assert.match(await status.innerText(),/\$35\.00/);

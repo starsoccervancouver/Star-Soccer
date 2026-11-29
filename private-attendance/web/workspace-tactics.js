@@ -1263,6 +1263,7 @@
     fieldColumn.style.setProperty('--pitch-max-width', fieldHeight * geometry.width / geometry.height + 'px');
     board.closest('#library-form')?.style.setProperty('--pitch-max-width', fieldHeight * geometry.width / geometry.height + 'px');
     boardLayout.dataset.upright = String(geometry.height > geometry.width); board.closest('#library-form')?.setAttribute('data-upright', String(geometry.height > geometry.width)); board.dataset.camera = cameraMode; board.style.setProperty('--field-height', fieldHeight + 'px'); board.style.setProperty('--field-ratio', geometry.width + ' / ' + geometry.height); board.dataset.orientation = geometry.height > geometry.width ? 'tall' : 'wide';
+    const focusedPieceId = board.contains(document.activeElement) ? document.activeElement?.getAttribute('data-tactics-item') : null;
     board.replaceChildren();
     scene = svg('g', { 'data-camera-scene': '', transform: 'rotate(' + geometry.angle + ' ' + width / 2 + ' ' + height / 2 + ')' });
     board.append(scene); scene.append(fieldArtwork(record.content.pitch));
@@ -1372,6 +1373,7 @@
       const handle = svg('g', { 'data-size-control': sizedItem.id });
       handle.append(svg('circle', { cx: x, cy: y, r: 22 / scale, fill: 'transparent', ...attributes }), svg('rect', { x: x - 7 / scale, y: y - 7 / scale, width: 14 / scale, height: 14 / scale, rx: 2 / scale, fill: '#fffdf7', stroke: '#355d79', 'stroke-width': 2 / scale, ...attributes, tabindex: 0, role: 'button', 'aria-label': label + ' Current size: ' + value + '. Shift changes size faster.' })); scene.append(handle);
     }
+    if (focusedPieceId) board.querySelector('[data-tactics-item="' + CSS.escape(focusedPieceId) + '"]')?.focus({ preventScroll: true });
   }
   const clamp = v => Math.max(4, Math.min(96, Math.round(v * 10) / 10));
   function moveSelected(dx, dy) { mutate(() => { const ids = selection(), before = capture(); if (editMode === 'place') shiftLayout(ids, dx, dy, before); else for (const id of ids) { const p = positionIn(currentFrame(), id); if (currentFrame().positions.find(p => p.id === id).attachedTo && ids.includes(currentFrame().positions.find(p => p.id === id).attachedTo)) continue; placePiece(currentFrame(), id, { x: clamp(p.x + dx), y: clamp(p.y + dy) }); } }); }
@@ -1461,7 +1463,7 @@
       }
       board.setPointerCapture(event.pointerId); event.preventDefault();
       renderPointerSelection(event);
-    } else if (selectedItem) {
+    } else if (selectedItem && !multiSelect.checked) {
       pointer = { id: event.pointerId, tapTarget: selectedItem, clientX: event.clientX, clientY: event.clientY, moved: false };
       board.setPointerCapture(event.pointerId);
     }

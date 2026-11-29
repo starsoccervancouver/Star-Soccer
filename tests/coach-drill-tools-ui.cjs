@@ -163,6 +163,15 @@ const { chromium } = require('playwright');
     await phonePlayer(0).tap();
     await phonePlayer(1).tap();
     assert(await addOns.getByText('2 players selected',{exact:true}).isVisible());
+    await phoneBoard.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const emptyGrass = await screen({x:60,y:75});
+    assert(await page.evaluate(({x,y})=>{
+      const hit=document.elementFromPoint(x,y);
+      return !!hit?.closest('#tactics-pitch-board') && !hit.closest('[data-tactics-item]');
+    },emptyGrass), 'The touch lands on empty grass');
+    await page.touchscreen.tap(emptyGrass.x,emptyGrass.y);
+    assert.deepEqual(await draft(),beforeGroup,'Tapping empty grass while selecting players preserves the layout');
+    assert(await addOns.getByText('2 players selected',{exact:true}).isVisible());
     await phonePlayer(0).tap();
     assert(await addOns.getByRole('checkbox',{name:'Body shape',exact:true}).isVisible(),'Tapping a selected player removes them from the group');
     await phonePlayer(0).tap();

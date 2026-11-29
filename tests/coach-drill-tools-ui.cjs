@@ -110,17 +110,25 @@ const { chromium } = require('playwright');
         return r.height>=44 && r.top>=0 && r.bottom<=innerHeight && label.contains(hit);
       }), name+' is immediately within reach on a phone after tapping a player');
     }
-    const allSteps = addOns.getByRole('combobox',{name:'Enable on all steps',exact:true});
+    const allSteps = addOns.getByRole('combobox',{name:'All steps',exact:true});
     await allSteps.tap();
     assert(await allSteps.evaluate(select=>select.matches(':open')),'The whole-drill picker opens with a tap');
     await page.keyboard.press('Escape');
     await allSteps.tap();
-    await allSteps.getByRole('option',{name:'Body shape & cover shadow',exact:true}).tap();
+    await allSteps.getByRole('option',{name:'Turn on both',exact:true}).tap();
     for (const frame of (await draft()).frames) {
       assert.equal(frame.positions[0].facing,0,'A player without a body angle starts facing forward on each step');
       assert.deepEqual(frame.positions[0].shadow,{length:25,width:20},'Each step receives the standard cover shadow');
       assert.equal(frame.positions[0].vision,undefined);
     }
+    const enabled = await draft();
+    await allSteps.tap();
+    await allSteps.getByRole('option',{name:'Turn off cover shadow',exact:true}).tap();
+    for (const frame of (await draft()).frames) {
+      assert.equal(frame.positions[0].facing,0);
+      assert(!Object.hasOwn(frame.positions[0],'shadow'),'A single phone action clears cover shadow across the drill');
+    }
+    await page.locator('#tactics-undo').click(); assert.deepEqual(await draft(),enabled);
     await page.locator('#tactics-undo').click();
     await page.locator('#tactics-undo').click();
     assert.equal((await draft()).frames.length,1);

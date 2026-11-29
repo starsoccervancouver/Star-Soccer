@@ -338,10 +338,30 @@ const { chromium } = require('playwright');
     await page.locator('#tactics-body-direction').uncheck();
     await page.locator('#tactics-cover-shadow').uncheck();
     await phaseClick('#tactics-frame-1');
-    const allSteps = page.getByRole('combobox', {name:'Enable on all steps',exact:true});
+    const allSteps = page.getByRole('combobox', {name:'All steps',exact:true});
+    await page.locator('#tactics-vision').check();
+    await page.locator('#tactics-item').selectOption(away);
+    await allSteps.selectOption('both');
+    await page.locator('#tactics-item').selectOption(home);
     const beforeAll = await draft(), sourcePose = await at(home,1);
     assert.notEqual((await at(home,0)).facing, sourcePose.facing);
     assert.notDeepEqual((await at(home,0)).shadow, sourcePose.shadow);
+    for (const option of ['remove-body','remove-shadow','remove-both']) {
+      const expected = structuredClone(beforeAll);
+      for (const frame of expected.frames) {
+        const pose = frame.positions.find(p => p.id === home);
+        if (option !== 'remove-shadow') delete pose.facing;
+        if (option !== 'remove-body') delete pose.shadow;
+      }
+      await allSteps.selectOption(option);
+      assert.deepEqual(await draft(), expected, option + ' preserves every other player, visual aid and recorded movement');
+      await allSteps.selectOption(option);
+      await page.locator('#tactics-undo').click();
+      assert.deepEqual(await draft(), beforeAll, 'One undo restores the original custom settings and leaves missing ones absent');
+      await page.locator('#tactics-redo').click();
+      assert.deepEqual(await draft(), expected);
+      await page.locator('#tactics-undo').click();
+    }
     for (const option of ['body','shadow','both']) {
       const expected = structuredClone(beforeAll);
       const missing = expected.frames[2].positions.find(p => p.id === home);
@@ -413,6 +433,22 @@ const { chromium } = require('playwright');
     await page.locator('#presentation-step-picker').selectOption('3');
     assert.equal(await pitchView.locator('[data-preview-piece="'+home+'"] [data-facing]').getAttribute('data-facing'),String(sourcePose.facing));
     assert.equal(await pitchView.locator('[data-cover-shadow="'+home+'"]').count(),1,'The copied step shows both saved add-ons in player view');
+    await page.locator('#presentation-done').click();
+    await page.locator('#tactics-item').selectOption(home);
+    await allSteps.selectOption('remove-both');
+    await page.locator('#tactics-add-frame').click();
+    const cleared = await save();
+    for (const frame of cleared.diagram.frames) {
+      const pose = frame.positions.find(p => p.id === home);
+      assert(!Object.hasOwn(pose,'facing') && !Object.hasOwn(pose,'shadow'), 'Cleared steps and new steps save with both add-ons off');
+    }
+    await page.locator('#library-cancel').click();
+    await page.locator('#library-list').getByRole('button',{name:'Edit team pattern',exact:true}).click();
+    assert.deepEqual(await draft(), cleared.diagram);
+    await page.locator('#tactics-show-players').click();
+    await page.locator('#presentation-step-picker').selectOption('2');
+    assert.equal(await pitchView.locator('[data-preview-piece="'+home+'"] [data-body-direction], [data-cover-shadow="'+home+'"]').count(),0);
+    assert.equal(await pitchView.locator('[data-cover-shadow="'+away+'"]').count(),1);
     await page.locator('#presentation-done').click();
     // Choosing a saved drill must wait for the selected session and never write a session automatically.
     await publish({ ...standalone, sessions: [session, { ...session, id: 'cancelled-session', status: 'Cancelled' }] });

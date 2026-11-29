@@ -110,7 +110,12 @@ const { chromium } = require('playwright');
       assert.equal(await page.locator('body').evaluate(n => n.classList.contains('drill-creator-focus')), false, 'Back restores the library');
       await page.locator('#library-new').click();
       assert(await page.locator('#tactics-pitch-board').evaluate(n => n.getBoundingClientRect().top < 600), 'New drill shows the field near the top at ' + width + 'px');
+      if (width <= 600) {
+        assert(await page.getByLabel('Field view', { exact: true }).isHidden());
+        await page.locator('#tactics-view-menu > summary').click();
+      }
       assert(await page.getByLabel('Field view', { exact: true }).isVisible());
+      if (width <= 600) await page.locator('#tactics-view-menu > summary').click();
       assert(await page.locator('#tactics-add-frame').isVisible(), 'Next phase remains available for a blank drill');
       const header = await page.evaluate(() => { const back = document.getElementById('library-cancel').getBoundingClientRect(), save = document.getElementById('library-save').getBoundingClientRect(); return { back:back.x, save:save.x }; });
       assert(header.back < header.save, 'Back is left of Save at ' + width + 'px');

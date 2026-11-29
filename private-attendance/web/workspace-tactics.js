@@ -73,7 +73,7 @@
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt,
+    previewAt, showDiagram, canPresent,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -360,15 +360,17 @@
   inspector.append(side);
   const written = el('section', '', 'tactics-written'); written.append(field('Activity type', purpose), extras);
   boardLayout.replaceChildren(fieldColumn, editTools, topActions, sequenceActions, inspector, written);
-  const mobileLinks = el('div', '', 'tactics-mobile-links');
   function focusInspector(control) { setPanelHidden(false); control.scrollIntoView({ block: 'center', behavior: 'instant' }); control.focus({ preventScroll: true }); }
-  mobileLinks.append(button('Selected piece', 'tactics-jump-piece', () => focusInspector(itemSelect)), button('Phase notes', 'tactics-jump-notes', () => { notesMenu.open = true; placeNotesMenu(); phaseNotes.focus({ preventScroll: true }); }));
-  sequenceActions.append(mobileLinks);
+  const editSelected = button('Edit selected piece', 'tactics-jump-piece', () => focusInspector(itemSelect));
+  fieldColumn.append(editSelected);
   const backField = button('Back to field ↑', 'tactics-back-field', () => { editTools.scrollIntoView({ block: 'start', behavior: 'instant' }); board.focus({ preventScroll: true }); }); backField.className = 'secondary tactics-back-field'; inspector.prepend(backField);
   const camera = select('tactics-camera', [['full','Full field'],['left-half','Left half · side'],['right-half','Right half · side'],['facing-goal','Half · facing goal'],['away-from-goal','Half · away from goal']]);
   camera.setAttribute('aria-label', 'Camera view'); camera.title = 'Change your view without moving players or changing the drill';
   camera.addEventListener('change', () => { cameraMode = record.content.pitch === 'full' ? camera.value : 'full'; zoom = 1; const g = cameraGeometry(); viewCenter = { x: g.x + g.width / 2, y: g.y + g.height / 2 }; draw(); });
-  const focusField = button('Focus field', 'tactics-focus-field', () => setPanelHidden(!panelHidden));
+  const focusField = button('Focus field', 'tactics-focus-field', () => {
+    setPanelHidden(!panelHidden);
+    if(viewMenu.contains(focusField)){viewMenu.open=false;viewSummary.focus({preventScroll:true});}
+  });
   focusField.setAttribute('aria-controls', inspector.id); focusField.setAttribute('aria-expanded','true');
   function setPanelHidden(hidden) { panelHidden = hidden; inspector.hidden = topActions.hidden = hidden; document.body.classList.toggle('tactics-field-focus', hidden); focusField.textContent = hidden ? 'Show tools' : 'Focus field'; focusField.setAttribute('aria-expanded', String(!hidden)); requestAnimationFrame(() => { if (active()) draw(); }); }
   const gridControl = button('Thirds', 'tactics-grid', () => { showGrid = !showGrid; draw(); });
@@ -382,6 +384,9 @@
   const viewSummary = el('summary', 'View'); viewSummary.setAttribute('aria-label', 'View settings'); viewSummary.title = 'Focus area, guides and movement paths';
   viewMenuBody.append(cameraField, guides, pathLabel); viewMenu.append(viewSummary, viewMenuBody);
   viewMenu.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); viewMenu.open = false; viewMenu.querySelector('summary').focus(); } });
+  document.addEventListener('pointerdown', event => {
+    if (innerWidth <= 600 && viewMenu.open && !viewMenu.contains(event.target)) viewMenu.open = false;
+  });
   const notesMenu = el('details', '', 'tactics-notes-menu'); notesMenu.id = 'tactics-notes-menu';
   const notesSummary = el('summary', 'Phase notes');
   notesMenu.append(notesSummary, phaseEditor);
@@ -402,10 +407,14 @@
   document.addEventListener('pointerdown', event => { if (notesMenu.open && !notesMenu.contains(event.target)) notesMenu.open = false; });
   document.addEventListener('scroll', placeNotesMenu, true);
   window.addEventListener('resize', placeNotesMenu);
-  cameraTools.append(viewMenu, notesMenu, focusField);
+  const presentDrill = button('Show players', 'tactics-show-players', () => {
+    if (showDiagram(record.content, record.title, presentDrill)) pause();
+  });
+  cameraTools.append(viewMenu, notesMenu, focusField, presentDrill);
   const deviceControl = select('tactics-device-view', [['auto', 'Fit my device'], ['wide', 'Wide field'], ['tall', 'Upright field']]);
   deviceControl.setAttribute('aria-label', 'Preferred field orientation');
-  deviceControl.addEventListener('change', () => { deviceView = deviceControl.value; zoom = 1; draw(); }); cameraTools.prepend(field('Orientation', deviceControl));
+  const orientationField = field('Orientation', deviceControl);
+  deviceControl.addEventListener('change', () => { deviceView = deviceControl.value; zoom = 1; draw(); }); cameraTools.prepend(orientationField);
   const viewControls = el('div', '', 'tactics-view-controls'); viewControls.setAttribute('aria-label', 'Field view');
   const panControls = el('div', '', 'tactics-pan-controls'); panControls.setAttribute('role', 'group'); panControls.setAttribute('aria-label', 'Move zoomed view');
   const zoomValue = el('output', '100%', 'tactics-zoom-value'); zoomValue.id = 'tactics-zoom-value'; zoomValue.setAttribute('aria-label', 'Field zoom');
@@ -452,9 +461,15 @@
   const fieldDock = el('div', '', 'tactics-field-dock'); fieldDock.append(cameraTools, viewControls); fieldColumn.append(fieldDock);
   function placeFieldDock() {
     if (fieldDock.parentElement !== editor || fieldDock.nextElementSibling !== boardLayout) editor.insertBefore(fieldDock, boardLayout);
-    if (viewOptions.parentElement !== fieldDock) fieldDock.prepend(viewOptions);
+    if (innerWidth <= 600) {
+      if (viewOptions.parentElement !== viewMenuBody) {
+        viewMenuBody.prepend(viewOptions, orientationField);
+        viewMenuBody.append(viewControls, focusField);
+      }
+    } else if (viewOptions.parentElement !== fieldDock) {
+      fieldDock.prepend(viewOptions); cameraTools.prepend(orientationField); fieldDock.append(viewControls); cameraTools.append(focusField);
+    }
     if (topActions.parentElement !== boardLayout) fieldColumn.after(topActions);
-    if (focusField.parentElement !== cameraTools) cameraTools.append(focusField);
     fieldColumn.dataset.dock = 'top';
   }
   new ResizeObserver(() => { if (active() && loaded) draw(); }).observe(fieldColumn);
@@ -681,36 +696,149 @@
     render();
   }
   // Pure playback renderer for the library viewer; never changes the active editor.
-  function previewAt(content, seconds = 0) {
+  function previewAt(content, seconds = 0, display) {
     if (!content?.frames?.length || !Array.isArray(content.items)) return null;
     const total = content.frames.slice(0, -1).reduce((sum, frame) => sum + frame.duration, 0);
     let remaining = Math.max(0, Math.min(total, Number(seconds) || 0)), index = 0;
     while (index < content.frames.length - 1 && remaining >= content.frames[index].duration) remaining -= content.frames[index++].duration;
     const frame = content.frames[index], next = content.frames[index + 1];
     const positions = next && remaining > 0 ? motionPositions(frame, next, remaining / frame.duration, content.pitch) : frame.positions;
-    return { image: previewFrame({ ...frame, positions }, content.items, content.pitch, true), index, total };
+    return { image: previewFrame({ ...frame, positions }, content.items, content.pitch, true, display), index, total };
   }
-  function previewFrame(frame, items = record.content.items, view = record.content.pitch, labelled = false) {
-    const { width, height, unitX, unitY } = pitchGeometry(view), thumbnail = svg('svg', { viewBox: '0 0 ' + width + ' ' + height, 'aria-hidden': 'true' });
-    thumbnail.append(fieldArtwork(view));
-    for (const item of items) { const shadow = shadowArtwork(item, frame, items, view); if (shadow) thumbnail.append(shadow); const vision = visionArtwork(item, frame, view); if (vision) thumbnail.append(vision); }
+  function previewFrame(frame, items = record.content.items, view = record.content.pitch, labelled = false, display) {
+    const { width, height, unitX, unitY } = pitchGeometry(view);
+    const rotated = display?.rotated, viewWidth = rotated ? height : width, viewHeight = rotated ? width : height;
+    const thumbnail = svg('svg', { viewBox: '0 0 ' + viewWidth + ' ' + viewHeight, 'aria-hidden': 'true' });
+    const scene = rotated ? svg('g', {transform:'translate(' + height + ' 0) rotate(90)'}) : thumbnail;
+    if (rotated) thumbnail.append(scene);
+    scene.append(fieldArtwork(view));
+    for (const item of items) { const shadow = shadowArtwork(item, frame, items, view); if (shadow) scene.append(shadow); const vision = visionArtwork(item, frame, view); if (vision) scene.append(vision); }
     for (const item of [...items].sort((a, b) => pieceLayer(a) - pieceLayer(b))) {
       const p = positionIn(frame, item.id), settings = frame.positions.find(v => v.id === item.id);
-      if (item.kind === 'zone') {
-        thumbnail.append(zoneArtwork(item, settings, true, view));
-        continue;
-      }
       const x = p.x * unitX, y = p.y * unitY;
-      const symbol = svg('g', { transform:'translate(' + x + ' ' + y + ') scale(1)', 'data-preview-piece':item.id });
-      symbol.append(orientedArtwork(item, settings));
-      if (labelled && item.label && angleKey(item.kind) === 'facing') {
-        const half = Math.max(9, (item.label.length * 8 + 7) / 2);
-        symbol.append(playerCaption(item, Math.max(half - x, Math.min(0, width - half - x)), y + 50 <= height ? 40 : -40));
+      const zone = item.kind === 'zone';
+      const symbol = zone ? zoneArtwork(item, settings, true, view) :
+        svg('g', { transform:'translate(' + x + ' ' + y + ') scale(1)', 'data-preview-piece':item.id });
+      if (!zone) symbol.append(orientedArtwork(item, settings, rotated ? 90 : 0));
+      if (labelled && item.label && (display || angleKey(item.kind) === 'facing')) {
+        const scale = display?.labelScale || 1, half = Math.max(9, (item.label.length * 8 + 7) / 2) * scale;
+        const cx = rotated ? height - y : x, cy = rotated ? x : y;
+        const label = playerCaption(item, 0, 0);
+        const dx = Math.max(half - cx, Math.min(0, viewWidth - half - cx));
+        const dy = zone ? 0 : cy + 40 + 10 * scale <= viewHeight ? 40 : -40;
+        label.setAttribute('transform', 'rotate(' + (rotated ? -90 : 0) + ') translate(' + dx + ' ' + dy + ') scale(' + scale + ')');
+        symbol.append(label);
       }
-      thumbnail.append(symbol);
+      scene.append(symbol);
     }
-    for (const arrow of frame.arrows || []) thumbnail.append(arrowArtwork(arrow, false, view));
+    for (const arrow of frame.arrows || []) scene.append(arrowArtwork(arrow, false, view));
     return thumbnail;
+  }
+  let presentation = null;
+  function canPresent(content) {
+    return Array.isArray(content?.frames) && content.frames.length > 0 && Array.isArray(content.items) &&
+      (content.items.length > 0 || content.frames.some(frame => frame?.arrows?.length));
+  }
+  function showDiagram(content, title, origin = document.activeElement) {
+    if (!context?.profile || presentation || !canPresent(content)) return false;
+    const diagram = clone(content), frames = diagram.frames, starts = [0];
+    // Reject incomplete legacy phases before opening the player-facing display.
+    try {
+      for (const [i, frame] of frames.entries()) {
+        if (!Array.isArray(frame.positions) || diagram.items.some(item => !frame.positions.some(p => p.id === item.id)) ||
+            frame.positions.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return false;
+        if (i < frames.length - 1) {
+          if (!(Number.isFinite(frame.duration) && frame.duration > 0)) return false;
+          starts.push(starts[i] + frame.duration);
+        }
+      }
+      previewAt(diagram, 0);
+    } catch { return false; }
+    const dialog = el('dialog'), header = el('header'), heading = el('h2', title || 'Drill');
+    dialog.id = 'tactics-presentation'; heading.id = 'tactics-presentation-title';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const stage = el('div', '', 'presentation-stage'), footer = el('footer');
+    const phase = el('div', '', 'presentation-phase'), count = el('span'), phaseTitle = el('strong'), notes = el('p');
+    const controls = el('div', '', 'presentation-controls');
+    const done = button('Done', 'presentation-done', () => close());
+    const previous = button('Previous', 'presentation-previous', () => step(-1));
+    const play = button('Play', 'presentation-play', toggle);
+    const next = button('Next', 'presentation-next', () => step(1));
+    stage.setAttribute('role','img'); phase.setAttribute('aria-live','polite');
+    header.append(heading, done); phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
+    footer.append(phase,controls); dialog.append(header,stage,footer); document.body.append(dialog);
+    controls.hidden = frames.length === 1;
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+    const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
+    let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
+    const total = starts.at(-1), geometry = pitchGeometry(diagram.pitch);
+    const observer = new ResizeObserver(() => paint());
+    function updatePlay() {
+      play.textContent = raf ? 'Pause' : time >= total ? 'Replay' : 'Play';
+    }
+    function pauseShow() {
+      cancelAnimationFrame(raf); raf = 0; updatePlay();
+    }
+    function paint() {
+      if (!dialog.open) return;
+      const activeIndex = starts.findLastIndex(start => start <= time);
+      const {width, height} = geometry, w = stage.clientWidth, h = stage.clientHeight;
+      const rotated = Math.min(w / height,h / width) > Math.min(w / width,h / height);
+      const scale = Math.min(w / (rotated ? height : width), h / (rotated ? width : height));
+      const display = {rotated, labelScale:Math.min(2.4, Math.max(1, 12 / (14 * scale)))};
+      try {
+        stage.replaceChildren(previewAt(diagram, reduced() ? starts[activeIndex] : time, display).image);
+      } catch {
+        pauseShow();
+        stage.replaceChildren(el('p', 'This step’s diagram could not be shown.'));
+      }
+      if (index !== activeIndex) {
+        index = activeIndex;
+        count.textContent = frames.length > 1 ? 'Step ' + (index + 1) + ' of ' + frames.length : '';
+        phaseTitle.textContent = frames[index].title;
+        notes.textContent = frames[index].notes || '';
+        stage.setAttribute('aria-label', heading.textContent + ', ' + frames[index].title);
+        previous.disabled = index === 0; next.disabled = index === frames.length - 1;
+      }
+      updatePlay();
+    }
+    function step(delta) {
+      const focus = document.activeElement;
+      pauseShow(); time = starts[Math.max(0, Math.min(frames.length - 1, index + delta))]; paint();
+      if (focus === next && next.disabled) previous.focus({preventScroll:true});
+      if (focus === previous && previous.disabled) next.focus({preventScroll:true});
+    }
+    function tick(now) {
+      time = Math.min(total, (now - started) / 1000);
+      if (time >= total) { pauseShow(); paint(); return; }
+      // Limit SVG work on phones. Reduced-motion playback changes only at phase boundaries.
+      if (reduced() ? time >= starts[index + 1] : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
+      if (raf) raf = requestAnimationFrame(tick);
+    }
+    function toggle() {
+      if (raf) { pauseShow(); return; }
+      if (!total || document.hidden) return;
+      if (time >= total) time = 0;
+      started = performance.now() - time * 1000; lastPaint = -Infinity;
+      raf = requestAnimationFrame(tick); paint();
+    }
+    function close(restore = true) {
+      pauseShow(); observer.disconnect(); presentation = null;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (restore && origin?.isConnected) origin.focus({preventScroll:true});
+    }
+    dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    dialog.addEventListener('keydown', event => {
+      // A planner drawer or another dialog can be open behind the presentation.
+      event.stopPropagation();
+      if (event.key === 'Escape') { event.preventDefault(); close(); }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
+    });
+    dialog.addEventListener('close', () => { if (presentation?.dialog === dialog) close(false); });
+    presentation = {dialog, close, pause:pauseShow};
+    dialog.showModal(); paint(); observer.observe(stage); done.focus({preventScroll:true});
+    return true;
   }
   function renderReuseControls() {
     const disabled = !editable() || recoveryNeeded;
@@ -769,8 +897,8 @@
     selectionCount.hidden = selection().length < 2;
     phaseOptions.hidden = previewControls.hidden = playback.hidden = record.content.frames.length < 2;
     for (const mode of ['place', 'record']) $('tactics-mode-' + mode).setAttribute('aria-pressed', String(editMode === mode));
-    arrowTool.setAttribute('aria-pressed', String(editMode === 'arrow')); board.style.cursor = editMode === 'arrow' ? 'crosshair' : '';
-    modeHint.textContent = editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? 'Moves every phase' : frameIndex ? 'Records this phase' : 'Set starting positions';
+    arrowTool.setAttribute('aria-pressed', String(editMode === 'arrow')); board.dataset.editMode = editMode; board.style.cursor = editMode === 'arrow' ? 'crosshair' : '';
+    modeHint.textContent = editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? (record.content.frames.length > 1 ? 'Moves every phase' : 'Drag a piece or tap its new spot') : frameIndex ? 'Drag to record this phase' : 'Set starting positions';
     modeHint.title = editMode === 'place' ? 'Moving a piece adjusts its position in every phase and preserves its route.' : 'Add a next phase, then drag players and balls to record their movement.';
     const toolbarColor = currentPlayerColor || 'blue';
     if (currentColor.dataset.color !== toolbarColor) {
@@ -788,6 +916,7 @@
     itemSelect.value = selectedItem; labelInput.value = record.content.items.find(i => i.id === selectedItem)?.label || '';
     const position = currentFrame().positions.find(p => p.id === selectedItem);
     const selectedKind = record.content.items.find(i => i.id === selectedItem)?.kind;
+    editSelected.hidden = !selectedItem;
     pieceLabel.firstChild.textContent = ['home', 'away'].includes(selectedKind) ? 'Shirt label' : 'Piece label';
     turnTools.hidden = !selectedKind || selection().length !== 1; rotation.value = String(position?.[angleKey(selectedKind)] || 0);
     bodyTools.hidden = !['home', 'away'].includes(selectedKind);
@@ -817,6 +946,8 @@
     const disabled = !editable();
     for (const control of mount.querySelectorAll('button,input,select,textarea')) control.disabled = disabled;
     $('tactics-play').disabled = !active() || !loaded || pending || context.busy || record.content.frames.length < 2;
+    presentDrill.hidden = !canPresent(record.content);
+    presentDrill.disabled = !active() || !loaded || pending || context.busy;
     phaseToggle.disabled = !active() || !loaded || pending || context.busy;
     $('tactics-reset').disabled = !active() || !loaded || pending || context.busy;
     speed.disabled = loop.disabled = scrub.disabled = !active() || !loaded || pending || context.busy || record.content.frames.length < 2;
@@ -830,7 +961,7 @@
     $('tactics-select-colour').disabled = disabled || !['home','away'].includes(selectedKind);
     $('tactics-clear-selection').disabled = disabled || !selection().length;
     for (const id of ['tactics-align-row','tactics-align-column']) $(id).disabled = disabled || selection().filter(id => ['home','away','cone'].includes(record.content.items.find(item => item.id === id)?.kind)).length < 2;
-    for (const control of [backField, ...mobileLinks.querySelectorAll('button')]) control.disabled = !active() || !loaded || pending;
+    for (const control of [backField, editSelected]) control.disabled = !active() || !loaded || pending;
     removeArrow.disabled = disabled || !selectedArrow;
     $('tactics-duplicate-item').disabled = disabled || !selectedItem || record.content.items.length + selection().length > 40;
     $('tactics-duplicate-item').textContent = selection().length > 1 ? 'Duplicate selection' : 'Duplicate piece';
@@ -1030,8 +1161,16 @@
       }
     }
   }
+  board.addEventListener('touchstart', event => {
+    if (pointer && !pointer.tapTarget && event.cancelable) event.preventDefault();
+  }, {passive:false});
+  function renderPointerSelection(event) {
+    // Chrome dispatches touchstart to the original SVG node after pointerdown.
+    if (event.pointerType === 'touch') requestAnimationFrame(render); else render();
+  }
   board.addEventListener('pointerdown', event => {
-    if (!editable() || event.button !== 0) return;
+    if (!editable() || event.button !== 0 || pointer || event.isPrimary === false) return;
+    if (innerWidth <= 600 && (viewMenu.open || notesMenu.open || !phases.hidden || !colorMenu.hidden)) return;
     const sizeHandle = event.target.closest('[data-size-resize]');
     if (sizeHandle) {
       const start = point(event, false); if (!start) return;
@@ -1048,7 +1187,7 @@
     if (arrowTarget) {
       const start = point(event); if (!start) return; selectPiece(''); selectedArrow = arrowTarget.dataset.tacticsArrow;
       pointer = { id:event.pointerId, before:capture(), history:{undo:undo.slice(),redo:redo.slice()}, moved:false, start, arrowId:selectedArrow, arrowHandle:arrowEnd?.dataset.arrowEnd };
-      board.setPointerCapture(event.pointerId); event.preventDefault(); render(); return;
+      board.setPointerCapture(event.pointerId); event.preventDefault(); renderPointerSelection(event); return;
     }
     if (editMode === 'arrow') {
       if ((currentFrame().arrows?.length || 0) >= 24) return tell('Use up to 24 drawn arrows per phase.',true);
@@ -1058,7 +1197,7 @@
       board.setPointerCapture(event.pointerId); event.preventDefault(); draw(); return;
     }
     const handle = event.target.closest('[data-route-handle]');
-    if (handle) { pointer = { id: event.pointerId, before: capture(), moved: false, handle: Number(handle.dataset.routeHandle), handles: routeHandles(shownTransition()) }; board.setPointerCapture(event.pointerId); event.preventDefault(); return; }
+    if (handle) { pointer = { id: event.pointerId, before: capture(), history: { undo: undo.slice(), redo: redo.slice() }, moved: false, handle: Number(handle.dataset.routeHandle), handles: routeHandles(shownTransition()) }; board.setPointerCapture(event.pointerId); event.preventDefault(); return; }
     const target = event.target.closest('[data-tactics-item]');
     if (target) {
       const id = target.dataset.tacticsItem;
@@ -1069,11 +1208,19 @@
       const ids = selection(), routes = {};
       if (editMode === 'record' && frameIndex > 0) for (const id of ids) if (['home', 'away', 'ball'].includes(record.content.items.find(i => i.id === id).kind)) routes[id] = routePoints(record.content.frames[frameIndex - 1], currentFrame(), id).map(p => ({ x: p.x, y: p.y }));
       pointer = { id: event.pointerId, before: capture(), history: { undo: undo.slice(), redo: redo.slice() }, moved: false, start: point(event), ids, routes };
-      board.setPointerCapture(event.pointerId); event.preventDefault(); render();
-    } else if (selectedItem) { const destination = point(event), start = positionIn(currentFrame(), selectedItem); if (destination) moveSelected(destination.x - start.x, destination.y - start.y); }
+      board.setPointerCapture(event.pointerId); event.preventDefault();
+      renderPointerSelection(event);
+    } else if (selectedItem) {
+      pointer = { id: event.pointerId, tapTarget: selectedItem, clientX: event.clientX, clientY: event.clientY, moved: false };
+      board.setPointerCapture(event.pointerId);
+    }
   });
   function dragPointer(event) {
     if (!pointer || pointer.id !== event.pointerId || !editable()) return;
+    if (pointer.tapTarget) {
+      if (Math.hypot(event.clientX - pointer.clientX, event.clientY - pointer.clientY) > 8) pointer.moved = true;
+      return;
+    }
     const destination = point(event, !pointer.facing && !pointer.overlay && !pointer.resizeItem); if (!destination) return;
     if (pointer.handle === undefined && routeDistance(pointer.start, destination) < .2 && !pointer.moved) return;
     if (!pointer.moved) { undo.push(pointer.before); if (undo.length > 30) undo.shift(); redo = []; pointer.moved = true; }
@@ -1129,12 +1276,23 @@
   }
   board.addEventListener('pointermove', dragPointer);
   const endPointer = event => {
-    if (!pointer) return;
-    if((pointer.overlay||pointer.facing)&&event.type==='pointercancel'){undo=pointer.history.undo;redo=pointer.history.redo;apply(pointer.before);pointer=null;render();notifyDraft();return;}
-    if (pointer.ids && event.type === 'pointercancel') { undo = pointer.history.undo; redo = pointer.history.redo; apply(pointer.before); pointer = null; render(); notifyDraft(); return; }
-    if(pointer.resizeItem){if(event.type==='pointercancel'){undo=pointer.history.undo;redo=pointer.history.redo;apply(pointer.before);}else if(pointer.moved&&event.type==='pointerup')dragPointer(event);pointer=null;render();notifyDraft();return;}
+    if (!pointer || event.pointerId !== undefined && event.pointerId !== pointer.id) return;
+    if (pointer.tapTarget) {
+      const tap = pointer; pointer = null;
+      if (event.type === 'pointerup' && editable() && !tap.moved && selectedItem === tap.tapTarget &&
+          Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY) <= 8) {
+        const destination = point(event), start = positionIn(currentFrame(), selectedItem);
+        if (destination) moveSelected(destination.x - start.x, destination.y - start.y);
+      }
+      return;
+    }
+    if (event.type !== 'pointerup') {
+      undo = pointer.history.undo; redo = pointer.history.redo; apply(pointer.before);
+      pointer = null; render(); notifyDraft(); return;
+    }
+    if(pointer.resizeItem){if(pointer.moved)dragPointer(event);pointer=null;render();notifyDraft();return;}
     if (pointer.arrowId) {
-      if (event.type === 'pointercancel' || pointer.arrowNew && !pointer.moved) { undo=pointer.history.undo;redo=pointer.history.redo;apply(pointer.before); }
+      if (pointer.arrowNew && !pointer.moved) { undo=pointer.history.undo;redo=pointer.history.redo;apply(pointer.before); }
       else if (pointer.moved && event.type === 'pointerup') dragPointer(event);
       pointer = null; render(); notifyDraft(); return;
     }
@@ -1276,6 +1434,8 @@
   }
   window.addEventListener('coach:context', event => {
     const next = event.detail || null, nextIdentity = next?.profile && next.session ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session.id].join(':') : '';
+    if (presentation && (!next?.profile || next.tab !== context?.tab || next.selected !== context?.selected ||
+        ['email','role','sessionVersion','familyAccess'].some(key => next.profile[key] !== context?.profile?.[key]))) presentation.close(false);
     if (libraryBinding && (next?.tab !== 'library' || next?.profile?.email !== context?.profile?.email || next?.profile?.sessionVersion !== context?.profile?.sessionVersion || next?.profile?.role !== context?.profile?.role)) closeLibrary();
     if (libraryBinding) { context = next; if (next.busy) stopPlayback(); render(); return; }
     const changed = identity !== nextIdentity;
@@ -1287,8 +1447,8 @@
     if (!loaded && !loadAttempted && !pending && active() && $('tactics-disclosure')?.open) load();
   });
   $('tactics-disclosure')?.addEventListener('toggle', event => { if (!event.currentTarget.open) pause(); else if (!loaded) load(); });
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-  window.addEventListener('pagehide', () => stopPlayback());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); presentation?.pause(); } });
+  window.addEventListener('pagehide', () => { stopPlayback(); presentation?.close(false); });
   let boardSize = '';
   new ResizeObserver(() => { const bounds = board.getBoundingClientRect(), size = bounds.width + ':' + bounds.height; if (bounds.width && size !== boardSize) { boardSize = size; draw(); } }).observe(board);
   render();

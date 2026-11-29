@@ -14,9 +14,11 @@ const drillText=(value,max,required=false,singleLine=false)=>{
  if(typeof value!=='string'||value.length>max||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)||singleLine&&/[\r\n\t]/.test(value)||required&&!value.trim())deny('INVALID_DRILL',400);
  return value.trim();
 };
-const drillFields=({title,skill='',minutes,target,setup,coaching='',progression='',equipment='',diagram=null})=>{
+const drillFields=({title,skill='',minutes,target,setup='',coaching='',progression='',equipment='',diagram=null})=>{
  if(!Number.isSafeInteger(minutes)||minutes<1||minutes>120||!['warmup','technical','game'].includes(target))deny('INVALID_DRILL',400);
- return {title:drillText(title,80,true,true),skill:drillText(skill,80,false,true),minutes,target,setup:drillText(setup,2000,true),coaching:drillText(coaching,2000),progression:drillText(progression,2000),equipment:drillText(equipment,2000),diagram:diagram===null?null:validateDiagram(diagram)};
+ const drawing=diagram===null?null:validateDiagram(diagram);
+ const hasDrawing=!!(drawing?.items.length||drawing?.frames.some(frame=>frame.arrows?.length));
+ return {title:drillText(title,80,true,true),skill:drillText(skill,80,false,true),minutes,target,setup:drillText(setup,2000,!hasDrawing),coaching:drillText(coaching,2000),progression:drillText(progression,2000),equipment:drillText(equipment,2000),diagram:drawing};
 };
 const drillRow=row=>{if(!row)return null;const {archived,...value}=row;return {...value,diagram:row.diagram===null?null:JSON.parse(row.diagram)};};
 const drillSnapshot=value=>JSON.stringify(Object.fromEntries(['title','skill','minutes','target','setup','coaching','progression','equipment','diagram'].map(key=>[key,value[key]])));

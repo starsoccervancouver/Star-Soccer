@@ -20,6 +20,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), { chromiu
       await page.waitForFunction(()=>!document.querySelector('#library-source-filter').disabled);
       assert.match(await page.locator('#library-results').innerText(),/8 of 20 matching drills/);
       assert.equal(await page.locator('#library-presets,#library-starters').count(),0,'All sources share one library');
+      if (await page.locator('#library-source-filter').isHidden()) await page.locator('#library-advanced-filters > summary').click();
       await page.selectOption('#library-source-filter','preset'); await page.locator('#library-more').click();
       assert.equal(await page.locator('.library-preset').count(),10);
       assert.equal(await page.locator('.library-preset svg').count(),10,'Every preset has an original sketch');
@@ -54,6 +55,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), { chromiu
       await page.selectOption('#library-source-filter','all'); await page.locator('#library-search').fill('PRIVATE_COACH_MARKER'); assert.equal(await page.locator('.library-card').count(),role==='owner'?1:0,'Search cannot expose another coach\'s private drill');
       await page.evaluate(()=>{fixture={...fixture,tab:'plan',session:{id:'fixture-session',status:'Scheduled'},planReady:true};window.dispatchEvent(new CustomEvent('coach:context',{detail:fixture}));});
       await page.locator('#library-disclosure > summary').click(); await page.waitForFunction(()=>!document.querySelector('#library-source-filter').disabled);
+      if (await page.locator('#library-source-filter').isHidden()) await page.locator('#library-advanced-filters > summary').click();
       await page.selectOption('#library-source-filter','preset');
       assert(await first.locator('[data-preset-title]').isEnabled(),'Preset draft works in session drawer'); assert(await first.locator('[data-insert=true]').isEnabled(),'Preset insertion works in session drawer');
       await first.locator('[data-insert=true]').click(); const addition=await page.evaluate(()=>additions.at(-1));

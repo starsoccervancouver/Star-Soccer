@@ -66,6 +66,36 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#tactics-progress').isVisible(), false, 'The playback scrubber stays inside the closed phase dropdown');
     assert.equal(await page.locator('.tactics-compact-details').isVisible(), false, 'Templates and export are absent from the library creator');
 
+    // Use real touch input to distinguish a placement tap from scrolling across the pitch.
+    await page.setViewportSize({width:360,height:800});
+    const phoneInput=await context.newCDPSession(page);
+    const touchDrag=async(from,to)=>{
+      await phoneInput.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...from,id:1}]});
+      for(let step=1;step<=6;step++)await phoneInput.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:from.x+(to.x-from.x)*step/6,y:from.y+(to.y-from.y)*step/6,id:1}]});
+      await phoneInput.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
+    const phoneBoard=page.locator('#tactics-pitch-board');
+    await page.waitForFunction(()=>document.getElementById('tactics-pitch-board').dataset.orientation==='tall'&&document.getElementById('tactics-view-menu').contains(document.getElementById('tactics-device-view')));
+    const fieldSpace=await phoneBoard.evaluate(el=>Math.min(innerHeight,document.querySelector('.tactics-sequence-actions').getBoundingClientRect().top,el.getBoundingClientRect().bottom)-el.getBoundingClientRect().top);
+    assert(fieldSpace>235,'The phone editor opens with a usable pitch area: '+fieldSpace);
+    await page.locator('#tactics-add-cone').tap();
+    await phoneBoard.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const coneSpot=await screen({x:55,y:65});await page.touchscreen.tap(coneSpot.x,coneSpot.y);
+    closeTo((await draft()).frames[0].positions[0].x,55,'Tap places the cone at the intended pitch position');
+    const dragEnd=await screen({x:63,y:77});await touchDrag(coneSpot,dragEnd);
+    closeTo((await draft()).frames[0].positions[0].x,63,'Dragging a piece on a phone moves it');
+    const turn=await phoneBoard.locator('[data-facing-handle][role="slider"]').boundingBox();
+    const handle={x:turn.x+turn.width/2,y:turn.y+turn.height/2};
+    await touchDrag(handle,{x:dragEnd.x-(handle.y-dragEnd.y),y:dragEnd.y+(handle.x-dragEnd.x)});
+    assert(Math.abs((await draft()).frames[0].positions[0].rotation-90)<3,'The on-field handle turns the piece by touch');
+    const settled=await draft(),scrollBefore=await page.locator('#library-form').evaluate(el=>el.scrollTop);
+    const grass=await screen({x:60,y:20});await touchDrag(grass,{x:grass.x,y:grass.y-70});
+    await page.waitForFunction(top=>document.getElementById('library-form').scrollTop>top+15,scrollBefore);
+    assert.deepEqual(await draft(),settled,'Swiping empty grass scrolls without moving the selected piece');
+    await phoneInput.detach();
+    for(let step=0;step<4;step++)await page.locator('#tactics-undo').click();
+    assert.equal(await draft(),null);await page.setViewportSize({width:1440,height:1000});
+
     await page.evaluate(() => {
       window.pieceDragPreviews=[];const native=DataTransfer.prototype.setDragImage;
       DataTransfer.prototype.setDragImage=function(icon,x,y){const r=icon.getBoundingClientRect();pieceDragPreviews.push({tag:icon.tagName.toLowerCase(),text:icon.textContent,width:r.width,height:r.height,x,y});return native.call(this,icon,x,y);};
@@ -339,9 +369,11 @@ const { chromium } = require('playwright');
       if(viewport.width<1000){
         const paletteBox = await rect('.tactics-main-toolbar'), pitchBox = await rect('#tactics-pitch-board');
         assert(paletteBox.bottom <= pitchBox.y, 'Mobile piece tools precede the pitch at ' + size);
-        await page.locator('#tactics-jump-notes').click();
-        assert(await page.locator('#tactics-phase-notes').evaluate(el => el === document.activeElement), 'Notes shortcut focuses notes at ' + size);
+        await page.locator('#tactics-notes-menu > summary').click();
+        await page.waitForFunction(()=>{const r=document.getElementById('tactics-phase-notes').getBoundingClientRect();return r.width>0 && r.left>=0 && r.right<=innerWidth;});
+        await page.locator('#tactics-phase-notes').scrollIntoViewIfNeeded();
         await inViewport('#tactics-phase-notes', 'Notes after the shortcut');
+        await page.locator('#tactics-phase-notes').press('Escape');
         await page.locator('#tactics-back-field').click();
         assert(await page.locator('#tactics-pitch-board').evaluate(el => el === document.activeElement && el.getBoundingClientRect().top >= 0 && el.getBoundingClientRect().top < innerHeight), 'Back returns focus and scroll to the field at ' + size);
         await resetScroll();
@@ -362,8 +394,11 @@ const { chromium } = require('playwright');
       if (size === '390x844') fs.copyFileSync(screenshot, 'outputs/drill-creator-mobile.png');
 
       const fieldBeforeFocus = await rect('#tactics-pitch-board');
+      await reveal('#tactics-focus-field');
       await page.locator('#tactics-focus-field').click();
       assert.equal(await page.locator('.tactics-inspector').isVisible(), false, 'Field focus hides the inspector at ' + size);
+      await reveal('#tactics-focus-field');
+      await page.locator('#tactics-focus-field').scrollIntoViewIfNeeded();
       await inViewport('#tactics-focus-field', 'The control to restore the inspector');
       if (viewport.width >= 1000) {
         const focusedField = await fieldWithinCanvas('The focused field');
@@ -403,13 +438,14 @@ const { chromium } = require('playwright');
       assert(written.y >= canvas.bottom - 1, 'Written drill details follow the field at ' + size);
       await reveal('#tactics-phase-notes');
       assert(await page.locator('#tactics-phase-notes').isEditable(), 'The phase notes menu opens for editing at ' + size);
+      await page.locator('#tactics-phase-notes').scrollIntoViewIfNeeded();
       await inViewport('#tactics-phase-notes', 'Open phase notes');
       assert.equal(await page.locator('#tactics-phase-notes').inputValue(), 'Keep the passing lane open.', 'Phase note text survives layout changes');
       await page.locator('#tactics-notes-menu > summary').press('Escape');
       assert.equal(await page.locator('#tactics-phase-notes').isVisible(), false, 'Escape closes phase notes');
       assert(await page.locator('#tactics-notes-menu > summary').evaluate(el => document.activeElement === el), 'Escape restores notes-toggle focus');
       await reveal('#tactics-phase-notes');
-      await page.locator('#tactics-pitch-board').click({position:{x:8,y:8}});
+      await page.locator('#library-title').click();
       assert.equal(await page.locator('#tactics-phase-notes').isVisible(), false, 'Clicking outside closes phase notes');
       await reveal('#tactics-phase-notes');
       assert.equal(await page.locator('#tactics-phase-notes').inputValue(), 'Keep the passing lane open.', 'Closing and reopening retains phase note text');
@@ -520,10 +556,12 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 390, height: 844 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Focused creator fits a phone');
     await page.waitForFunction(() => document.getElementById('tactics-pitch-board').dataset.orientation === 'tall');
+    await reveal('#tactics-device-view');
     await page.locator('#tactics-device-view').selectOption('wide');
     assert.equal(await page.locator('#tactics-pitch-board').getAttribute('data-orientation'), 'wide');
     await page.locator('#tactics-device-view').selectOption('auto');
     assert.deepEqual(await draft(), saved, 'Mobile orientation preserves every saved piece and phase');
+    await page.locator('#tactics-device-view').press('Escape');
 
     await page.locator('#tactics-new-player').click();
     assert(await page.locator('[data-player-color="white"]').isVisible(), 'All colours remain available on a phone');

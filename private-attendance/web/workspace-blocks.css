@@ -4,11 +4,17 @@
 .plan-blocks-heading .small{margin:0;font-size:12px;color:var(--desk-muted,#615d55)}
 .plan-blocks-tools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .plan-blocks-tools button,.plan-block-actions button{min-height:44px}
-.plan-block-list{display:grid;gap:16px;list-style:none;padding:0;margin:12px 0}
-.plan-block{border-top:1px solid var(--desk-line,#b9b0a2);padding:16px 0 0;min-width:0}
-.plan-block-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
-.plan-block-head h4{margin:0;font-size:14px}
-.plan-block-actions{display:flex;flex-wrap:wrap;gap:6px}
+.plan-block-list{display:grid;gap:6px;list-style:none;padding:0;margin:12px 0}
+.plan-block{min-width:0;border:1px solid var(--desk-line);border-radius:10px;background:var(--desk-surface);padding:0 12px}
+.plan-block-editor>summary{display:grid;grid-template-columns:24px minmax(0,1fr) auto 10px;align-items:center;gap:8px;min-height:52px;list-style:none;cursor:pointer;font-size:14px;color:var(--desk-ink);overflow-wrap:anywhere}
+.plan-block-editor>summary::-webkit-details-marker{display:none}
+.plan-block-editor>summary::after{content:"";width:6px;height:6px;border-right:2px solid var(--desk-muted);border-bottom:2px solid var(--desk-muted);transform:rotate(45deg);justify-self:end}
+.plan-block-editor[open]>summary::after{transform:rotate(225deg)}
+.plan-block-editor>summary:focus-visible{outline:2px solid var(--desk-accent);outline-offset:2px;border-radius:4px}
+.plan-block-number{display:grid;place-items:center;min-height:24px;background:var(--desk-inset);color:var(--desk-accent);border-radius:6px;font-weight:700;font-variant-numeric:tabular-nums}
+.plan-block-minutes{color:var(--desk-muted);font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.plan-block-actions{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 12px}
+.plan-block .plan-block-show{margin-bottom:8px;min-height:44px}
 .plan-block-actions button{font-size:12px;padding:7px 10px}
 .plan-block-fields{display:grid;grid-template-columns:minmax(0,1fr) 100px;gap:10px}
 .plan-block-fields label{min-width:0;margin:0}
@@ -53,11 +59,10 @@ body.planner-focus-mode #app .planner-save-row{gap:8px;padding-top:12px;margin-t
 body.planner-focus-mode .planner-save-row #plan-updated{margin-left:0}
 @media(max-width:600px){
  .plan-block-fields{grid-template-columns:minmax(0,1fr) 82px}
- .plan-block-head{align-items:flex-start;flex-direction:column;gap:4px}
  .plan-block-actions{width:100%}
  .plan-block-actions button{flex:1}
  .plan-blocks-tools button{flex:1 1 130px;font-size:12px}
- .plan-blocks-tools #plan-add-activity{flex-basis:100%}
+ .plan-blocks-tools #plan-add-activity,.plan-blocks-tools #plan-browse-drills{flex:1 1 115px}
  .plan-blocks-heading{gap:8px;align-items:center}
  .plan-blocks-heading h3{font-size:17px}
  .plan-blocks-heading .small{text-align:right;font-size:11px}

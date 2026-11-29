@@ -164,7 +164,16 @@
     const diagram = $('field-stage-diagram');
     if (diagram && diagram.dataset.stageIndex !== String(stageIndex)) {
       const preview = window.CoachPlanBlocks?.previewDiagram(stage.diagram, stage.title);
-      diagram.replaceChildren(...(preview ? [preview] : [])); diagram.hidden = !preview; diagram.dataset.stageIndex = String(stageIndex);
+      diagram.replaceChildren(); diagram.hidden = !preview; diagram.dataset.stageIndex = String(stageIndex);
+      if (preview) {
+        if (window.CoachTactics?.canPresent?.(stage.diagram)) {
+          const show = makeButton('Show players', 'field-show-players', () => {
+            if (active()) window.CoachTactics.showDiagram(stage.diagram, stage.title, show);
+          });
+          diagram.append(show);
+        }
+        diagram.append(preview);
+      }
     }
     $('field-timer-total').textContent = hasActivities() ? 'Timers start from saved activity durations. Adjustments here apply to this visit only.' : 'Adjust each stage for this visit. Timer choices do not change the saved plan.';
     renderBudgets();
@@ -194,32 +203,42 @@
     const title = node('h2', readableDate(context.session.date));
     title.id = 'field-view-title';
     heading.append(title, node('p', [context.session.time, context.session.location].filter(Boolean).join(' · '), 'small'));
-    header.append(heading, makeButton('Close field view', 'close-field-view', closeField));
-    dialog.append(header, unsavedWarning('field-dialog-unsaved-warning'), node('p', 'Saved plan only. This view never changes attendance or your saved plan.', 'field-saved-notice'), budget('field-time-budget'));
-    const focus = node('section', '', 'field-focus');
-    focus.append(node('span', 'Session focus', 'eyebrow'), node('p', String(content().focus || '').trim() || 'No session focus saved yet.'));
-    dialog.append(focus);
+    const close = makeButton('Close', 'close-field-view', closeField);
+    close.setAttribute('aria-label','Close field view'); header.append(heading, close);
+    dialog.append(header, unsavedWarning('field-dialog-unsaved-warning'));
+    if (String(content().focus || '').trim()) {
+      const focus = node('section', '', 'field-focus');
+      focus.append(node('span', 'Session focus', 'eyebrow'), node('p', content().focus));
+      dialog.append(focus);
+    }
 
     const grid = node('div', '', 'field-stage-grid'), activity = node('section', '', 'field-activity');
     const stageButtons = node('div', '', 'field-stages');
     stageButtons.setAttribute('role', 'group');
     stageButtons.setAttribute('aria-label', 'Session stage');
+    const pickerLabel = node('label', 'Current activity', 'field-stage-picker'), picker = node('select');
+    picker.id = 'field-stage-select'; pickerLabel.htmlFor = picker.id; pickerLabel.append(picker);
+    const selectStage = index => {
+      if (!active() || !stages[index] || stageIndex === index) return;
+      stageIndex = index; picker.value = String(index);
+      resetTimer('New stage selected. Start the timer when ready.');
+      $('field-timer-minutes').value = durations[index];
+    };
     stages.forEach((stage, index) => {
-      const button = makeButton((index + 1) + '. ' + stage.title, 'field-stage-' + stage.key, () => {
-        if (!active() || stageIndex === index) return;
-        stageIndex = index;
-        resetTimer('New stage selected. Start the timer when ready.');
-        $('field-timer-minutes').value = durations[stageIndex];
-      });
+      const label = (index + 1) + '. ' + stage.title;
+      const button = makeButton(label, 'field-stage-' + stage.key, () => selectStage(index));
       button.dataset.fieldStage = stage.key;
       stageButtons.append(button);
+      picker.add(new Option(label, String(index)));
     });
+    picker.value = String(stageIndex);
+    picker.addEventListener('change', () => selectStage(Number(picker.value)));
     const stageTitle = node('h3');
     stageTitle.id = 'field-stage-label';
     const stageBody = node('p', '', 'field-stage-copy');
     stageBody.id = 'field-stage-content';
     const stageDiagram = node('div'); stageDiagram.id = 'field-stage-diagram';
-    activity.append(stageButtons, stageTitle, stageBody, stageDiagram);
+    activity.append(stageButtons, pickerLabel, stageTitle, stageDiagram, stageBody);
     const timerPanel = node('section', '', 'field-timer');
     timerPanel.setAttribute('aria-label', 'Optional activity timer');
     const output = node('output');
@@ -257,7 +276,7 @@
     total.id = 'field-timer-total';
     timerPanel.append(node('p', 'Optional stage timer', 'eyebrow'), output, label, actions, status, total);
     grid.append(activity, timerPanel);
-    dialog.append(grid);
+    dialog.append(grid, budget('field-time-budget'));
     const preparation = node('section', '', 'field-equipment');
     preparation.append(node('h3', 'Equipment & setup'), node('p', String(content().equipment || '').trim() || 'No equipment list saved yet.'));
     if (hasActivities()) {

@@ -76,7 +76,9 @@ require('./coach-fixture-fonts.cjs')(assets);
   await f.page.locator('#tactics-pitch-board').press('ArrowRight');
   assert.equal(await f.page.locator('[data-tactics-path="home_1"]').count(),1,'Session player movement is visible');
   await f.page.locator('#tactics-label').fill('WideName12345');
-  await f.page.locator('#tactics-pitch-board').evaluate(n=>{const p=n.createSVGPoint();p.x=40;p.y=624;const s=p.matrixTransform(n.getScreenCTM());n.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:s.x,clientY:s.y}));});
+  await f.page.locator('#tactics-pitch-board').scrollIntoViewIfNeeded();
+  const spot=await f.page.locator('#tactics-pitch-board').evaluate(n=>{const p=n.createSVGPoint();p.x=40;p.y=624;const s=p.matrixTransform(n.getScreenCTM());return {x:s.x,y:s.y};});
+  await f.page.mouse.click(spot.x,spot.y);
   await f.page.locator('#tactics-add-ball').click();
   await f.page.locator('#tactics-label').fill('AttachedBall');
   await reveal(f,'#tactics-ball-carrier'); await f.page.locator('#tactics-ball-carrier').selectOption('home_1');
@@ -108,8 +110,12 @@ require('./coach-fixture-fonts.cjs')(assets);
    assert.equal(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,'No horizontal cutoff at '+viewport.width+'px');
    if(viewport.width<1000){
     assert(await f.page.evaluate(()=>document.querySelector('.tactics-main-toolbar').getBoundingClientRect().bottom<=document.getElementById('tactics-pitch-board').getBoundingClientRect().top),'Session mobile piece tools precede the pitch');
-    await f.page.locator('#tactics-jump-notes').click();
-    assert(await f.page.locator('#tactics-phase-notes').evaluate(n=>n===document.activeElement&&n.getBoundingClientRect().top>=0&&n.getBoundingClientRect().bottom<=innerHeight),'Session notes shortcut focuses visible notes');
+    await f.page.locator('#tactics-notes-menu > summary').click();
+    await f.page.waitForFunction(()=>{const r=document.getElementById('tactics-phase-notes').getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth;});
+    await f.page.locator('#tactics-phase-notes').scrollIntoViewIfNeeded();
+    await f.page.locator('#tactics-phase-notes').focus();
+    assert(await f.page.locator('#tactics-phase-notes').evaluate(n=>n===document.activeElement&&n.getBoundingClientRect().top>=0&&n.getBoundingClientRect().bottom<=innerHeight),'Session notes menu opens visible notes');
+    await f.page.keyboard.press('Escape');
     await f.page.locator('#tactics-back-field').click();
     assert(await f.page.locator('#tactics-pitch-board').evaluate(n=>n===document.activeElement&&n.getBoundingClientRect().top>=0&&n.getBoundingClientRect().top<innerHeight),'Session Back restores field focus and scroll');
    }else{
@@ -161,6 +167,7 @@ require('./coach-fixture-fonts.cjs')(assets);
    await reveal(f,'#tactics-phase-notes');await f.page.locator('#tactics-phase-notes').click();
    const visible=await f.page.locator('#tactics-phase-notes').evaluate(n=>{const r=n.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight&&document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===n;});
    assert(visible,'Notes can be focused without hiding behind the toolbar');
+   await f.page.locator('#tactics-phase-notes').press('Escape');
    if(viewport.width===390){await f.page.locator('.planner-drawer-content').evaluate(n=>n.scrollTop=0);await f.page.screenshot({path:'outputs/session-builder-mobile.png'});}
   }
   await f.page.setViewportSize({width:1280,height:900});

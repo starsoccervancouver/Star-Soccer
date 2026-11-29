@@ -22,7 +22,7 @@ for(const [path,file,type]of [['/workspace','workspace.html','text/html'],['/wor
   else{errors.push('Unexpected request '+url.pathname);status=403;value={error:'UNEXPECTED'};}return route.fulfill({status,json:value});
  });
  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',error=>errors.push(error.message));const count=suffix=>requests.filter(row=>row.path.endsWith(suffix)).length;
- await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});await page.getByRole('button',{name:'Coach resources',exact:true}).click();
+ await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});await page.getByRole('button',{name:'Drills & resources',exact:true}).click();
  assert.equal(await page.locator('#resource-pane-drills').isVisible(),true);assert.equal(count('/resources/list'),0,'Inspiration loads only on demand');
  await page.getByRole('tab',{name:'Inspiration',exact:true}).click();await page.locator('#resources-reload').filter({hasText:'Refresh links'}).waitFor();await page.locator('[data-resource-id="resource_1"]').waitFor();
  assert.equal(await page.locator('.resource-card').count(),2);assert.doesNotMatch(await page.locator('#resources-list').innerText(),/Private other coach/);

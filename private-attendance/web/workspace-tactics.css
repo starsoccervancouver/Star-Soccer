@@ -1,4 +1,42 @@
 /* Shared drill studio. Session and library entry points use this same layout. */
+body:has(#tactics-presentation[open]) { overflow:hidden; }
+#tactics-presentation[open] {
+  position:fixed; inset:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  box-sizing:border-box; width:100%; height:100%; height:100dvh; max-width:none; max-height:none;
+  margin:0; padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  border:0; border-radius:0; background:var(--desk-navy,#111619); color:var(--desk-ink,#eeeae1);
+  gap:8px; overflow:auto; overscroll-behavior:contain;
+}
+#tactics-presentation::backdrop { background:#111619; }
+#tactics-presentation > header {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; padding:0; border:0; background:transparent;
+}
+#tactics-presentation h2 { margin:0; font-size:clamp(1.05rem,3vw,1.5rem); line-height:1.2; overflow-wrap:anywhere; }
+#tactics-presentation .presentation-stage { min-width:0; min-height:0; }
+#tactics-presentation .presentation-stage svg { display:block; width:100%; height:100%; }
+#tactics-presentation > footer { display:grid; gap:8px; margin:0 auto; padding:0; width:min(100%,42rem); max-width:none; color:inherit; font:inherit; }
+#tactics-presentation .presentation-phase { display:grid; gap:2px; max-height:24dvh; overflow:auto; overflow-wrap:anywhere; }
+#tactics-presentation .presentation-phase span { color:var(--desk-accent,#9cdbef); font-size:.8rem; font-weight:650; }
+#tactics-presentation .presentation-phase strong { font-size:clamp(1rem,2vw,1.25rem); }
+#tactics-presentation .presentation-phase p { margin:0; white-space:pre-line; color:var(--desk-muted,#b3bfc1); line-height:1.4; }
+#tactics-presentation .presentation-phase :empty { display:none; }
+#tactics-presentation .presentation-controls { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+#tactics-presentation button { min-width:44px; min-height:44px; padding:7px 10px; font-size:.9rem; border-radius:8px; border:1px solid var(--desk-control-line,#5a696f); background:var(--desk-inset,#252e33); color:var(--desk-ink,#eeeae1); }
+#tactics-presentation button:hover:not(:disabled) { background:var(--desk-option-hover,#2e3f46); }
+#tactics-presentation #presentation-play { background:var(--desk-accent,#9cdbef); border-color:transparent; color:var(--desk-navy,#111619); }
+#tactics-presentation #presentation-play:hover { background:var(--desk-accent-hover,#b8e6f5); }
+#tactics-presentation button:focus-visible { outline:2px solid var(--desk-accent,#9cdbef); outline-offset:2px; }
+#tactics-presentation button:disabled { opacity:.45; cursor:default; }
+#tactics-presentation [hidden] { display:none!important; }
+@media (orientation:landscape) and (max-height:600px) {
+  #tactics-presentation[open] { grid-template-columns:minmax(0,1fr) clamp(160px,25vw,220px); grid-template-rows:auto minmax(0,1fr); gap:10px; }
+  #tactics-presentation .presentation-stage { grid-column:1; grid-row:1 / -1; }
+  #tactics-presentation > header { grid-column:2; flex-wrap:wrap-reverse; align-content:start; }
+  #tactics-presentation > footer { grid-column:2; min-height:0; grid-template-rows:minmax(0,1fr) auto; }
+  #tactics-presentation .presentation-phase { max-height:none; align-content:start; }
+  #tactics-presentation .presentation-controls { grid-template-columns:1fr 1fr; }
+  #tactics-presentation #presentation-play { grid-column:1 / -1; grid-row:1; }
+}
 #tactics-board-tools.tactics-studio {
   --studio-paper: var(--desk-canvas, #f3f6f8);
   --studio-card: var(--desk-surface, #fff);
@@ -55,7 +93,7 @@
 #tactics-board-tools.tactics-studio .tactics-written > label { grid-column: 1; }
 #tactics-board-tools.tactics-studio .tactics-written > .tactics-compact-details { grid-column: 2; }
 #tactics-board-tools.tactics-studio .tactics-written > .library-drill-details { grid-column: 1/-1; }
-#tactics-board-tools.tactics-studio .tactics-mobile-links,
+#tactics-board-tools.tactics-studio #tactics-jump-piece,
 #tactics-board-tools.tactics-studio .tactics-back-field { display: none; }
 body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-board-layout { grid-template-columns: minmax(0,1fr); grid-template-areas: 'modes' 'field' 'playback' 'written'; grid-template-rows: auto auto auto auto; width:100%; }
 body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolbar { display: none; }
@@ -81,6 +119,9 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio .tactics-view-guides { display: flex; gap: 6px; }
 #tactics-board-tools.tactics-studio .tactics-canvas-wrap { position: relative; width: min(100%,var(--pitch-max-width,100%)); justify-self: start; min-width: 0; overflow: hidden; border: 1px solid #34473c; border-radius: 10px; background: #30483a; box-shadow: 0 2px 8px #26382d18; }
 #tactics-board-tools.tactics-studio #tactics-pitch-board { display: block; width: 100%; height: auto; max-height: none; aspect-ratio: var(--field-ratio,1000 / 650); background: #30483a; touch-action: none; user-select: none; -webkit-user-select: none; }
+#tactics-board-tools.tactics-studio #tactics-pitch-board:not([data-edit-mode="arrow"]) { touch-action:pan-y pinch-zoom; }
+#tactics-pitch-board :is([data-tactics-item],[data-tactics-arrow],[data-route-handle],[data-size-resize],[data-facing-handle],[data-overlay-handle]),
+#tactics-pitch-board :is([data-tactics-item],[data-tactics-arrow]) * { touch-action:none; }
 #tactics-board-tools.tactics-studio .tactics-board-layout[data-upright=true] .tactics-canvas-wrap { width: min(100%,var(--pitch-max-width,100%)); }
 #tactics-board-tools.tactics-studio #tactics-pitch-board:focus-visible { outline: 3px solid var(--desk-line); outline-offset: -4px; }
 #tactics-board-tools.tactics-studio #tactics-pitch-board [data-tactics-item] { cursor: grab; }
@@ -91,7 +132,7 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio [data-facing-handle]:focus { outline: none; stroke: #161f27; stroke-width: 4px; }
 #tactics-board-tools.tactics-studio :is([data-box-resize],[data-size-resize]) { cursor: nwse-resize; }
 #tactics-board-tools.tactics-studio :is([data-box-resize],[data-size-resize]):focus-visible { outline: 3px solid #263b2d; outline-offset: 3px; }
-#tactics-board-tools.tactics-studio .tactics-empty-hint { position: absolute; top: 50%; left: 12%; right: 12%; transform: translateY(-50%); pointer-events: none; padding: 15px; border-radius: 10px; background: #f8faf4ed; color: var(--desk-ink); text-align: center; font-size: 14px; font-weight: 600; }
+#tactics-board-tools.tactics-studio .tactics-empty-hint { position: absolute; top: 50%; left: 12%; right: 12%; transform: translateY(-50%); pointer-events: none; padding: 12px; border-radius: 9px; background: var(--studio-dark); color: var(--studio-ink); text-align: center; font-size: 14px; font-weight: 600; }
 
 /* Rectangular, named tools have a stable place in the palette. */
 #tactics-board-tools.tactics-studio .tactics-pieces { display: flex; flex-wrap: wrap; gap: 7px; align-items: start; }
@@ -120,7 +161,7 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio .tactics-edit-tools { grid-area: modes; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 #tactics-board-tools.tactics-studio .tactics-edit-modes { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--studio-line); border-radius: 11px; background: var(--desk-inset); }
 #tactics-board-tools.tactics-studio .tactics-edit-modes button { padding: 8px 14px; border-color: transparent; background: transparent; border-radius: 7px; }
-#tactics-board-tools.tactics-studio .tactics-edit-modes button[aria-pressed=true] { background: var(--studio-dark); border-color: var(--studio-dark); color: #f4f3e9; }
+#tactics-board-tools.tactics-studio .tactics-edit-modes button[aria-pressed=true] { background: var(--desk-accent-soft); border-color: var(--desk-accent); color: var(--desk-accent); }
 #tactics-board-tools.tactics-studio .tactics-edit-history { display: flex; gap: 4px; }
 #tactics-board-tools.tactics-studio .tactics-edit-history button { width: 44px; padding: 8px; font-size: 20px; }
 #tactics-board-tools.tactics-studio .tactics-mode-hint { flex: 1 1 170px; margin: 0; min-height: 18px; color: var(--studio-muted); font-size: 12px; line-height: 1.5; }
@@ -227,8 +268,7 @@ body.drill-creator-focus #library-form .tactics-written .library-editor-grid { g
   #tactics-board-tools.tactics-studio :is(.tactics-shapes,.tactics-equipment) > summary { min-height: 44px; padding: 11px 12px; }
   #tactics-board-tools.tactics-studio .tactics-shape-choices { grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); }
   #tactics-board-tools.tactics-studio :is(input:not([type=checkbox]),select,textarea) { font-size: 16px; }
-  #tactics-board-tools.tactics-studio .tactics-mobile-links { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 6px; border-top: 1px solid var(--studio-line); padding-top: 6px; }
-  #tactics-board-tools.tactics-studio .tactics-mobile-links button { flex: 1 1 auto; background: transparent; }
+  #tactics-board-tools.tactics-studio #tactics-jump-piece { display:block; justify-self:start; }
   #tactics-board-tools.tactics-studio .tactics-back-field { display: block; grid-column: 1/-1; justify-self: start; }
   #tactics-board-tools.tactics-studio .tactics-sequence-actions { position: sticky; bottom: 0; z-index: 10; padding: 8px 10px max(8px,env(safe-area-inset-bottom)); border: 1px solid var(--studio-line); border-radius: 10px; background: var(--studio-paper); }
   #tactics-board-tools.tactics-studio .tactics-inspector > :is(.tactics-piece-panel,.tactics-phase-editor) { scroll-margin-top: 160px; }
@@ -237,15 +277,28 @@ body.drill-creator-focus #library-form .tactics-written .library-editor-grid { g
 @media (max-width: 600px) {
   #planner-drawer[data-pane=tools] { width: 100%; border-radius: 0; }
   #planner-drawer[data-pane=tools] .planner-drawer-content { padding: 10px; }
-  #tactics-board-tools.tactics-studio .tactics-field-dock { gap: 8px; padding: 10px; }
+  #tactics-board-tools.tactics-studio .tactics-field-dock { gap: 5px; padding: 0; border:0; background:transparent; }
   #tactics-board-tools.tactics-studio .tactics-field-dock > .tactics-view-options { flex: 1 1 calc(50% - 8px); }
   #tactics-board-tools.tactics-studio .tactics-camera-tools { display: contents; }
   #tactics-board-tools.tactics-studio .tactics-camera-tools > label { flex: 1 1 calc(50% - 8px); width: auto; }
   #tactics-board-tools.tactics-studio .tactics-field-dock .tactics-view-controls { margin-left: auto; }
   #tactics-board-tools.tactics-studio .tactics-field-dock #tactics-focus-field { padding-inline: 8px; }
-  #tactics-board-tools.tactics-studio .tactics-view-menu-body { left: 0; width: 250px; }
+  #tactics-board-tools.tactics-studio .tactics-view-menu-body { left: 0; width: min(276px,calc(100vw - 42px)); max-height:50dvh; overflow-y:auto; overscroll-behavior:contain; }
+  #tactics-board-tools.tactics-studio .tactics-view-menu-body .tactics-view-controls { width:100%; justify-content:flex-start; }
   #tactics-board-tools.tactics-studio .tactics-pan-controls { flex-basis: 100%; justify-content: end; }
   #tactics-board-tools.tactics-studio .tactics-palette-heading { font-size: 12px; }
+  #tactics-board-tools.tactics-studio .tactics-main-toolbar { padding:7px; gap:5px; }
+  #tactics-board-tools.tactics-studio .tactics-pieces { gap:4px; }
+  #tactics-board-tools.tactics-studio .tactics-pieces > :is(button,details,.tactics-player-tools) { flex:1 1 44px; }
+  #tactics-board-tools.tactics-studio .tactics-pieces > .tactics-player-tools:has(#tactics-new-player:not([hidden])) { flex-basis:88px; }
+  #tactics-board-tools.tactics-studio .tactics-pieces > details[open] { flex-basis:100%; }
+  #tactics-board-tools.tactics-studio .tactics-pieces > button,
+  #tactics-board-tools.tactics-studio #tactics-add-player,
+  #tactics-board-tools.tactics-studio .tactics-shapes > summary {
+    display:flex; align-items:center; justify-content:center; flex-direction:column; gap:1px; min-height:48px; padding:3px 4px;
+  }
+  #tactics-board-tools.tactics-studio .tactics-shapes > summary::before { content:""; width:15px; height:13px; margin-block:3px; border:1.5px solid currentColor; transform:skew(-10deg); }
+  #tactics-board-tools.tactics-studio .tactics-player-tools #tactics-add-player { padding-inline:2px; white-space:nowrap; }
   #tactics-board-tools.tactics-studio .tactics-edit-tools { flex-wrap: wrap; gap: 4px; }
   #tactics-board-tools.tactics-studio .tactics-edit-modes { flex: 1 1 auto; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 1px; padding: 2px; }
   #tactics-board-tools.tactics-studio .tactics-edit-modes button { min-width: 44px; padding: 8px 4px; font-size: 11px; }

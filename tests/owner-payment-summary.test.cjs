@@ -33,3 +33,36 @@ test('verified cash with a player-only booking counts once, and conflicting link
  data.allocations=[];
  assert.equal(remaining(),true);
 });
+
+test('paid registrations require verified net allocations covering the agreed fee, including before attendance',async()=>{
+ const {ownerWorkflows,fields}=await import('../private-attendance/owner-workflows.mjs');
+ const data=Object.fromEntries(Object.keys(fields).map(key=>[key,[]]));
+ const family=['family'],player=['player'];
+ const b={'Booking status':'Accepted','Charge review':'Agreed','Charge CAD':30,'Balance CAD':-30,
+  'Verified applied CAD':30,'Start date':'2026-11-29',Family:family,Player:player};
+ data.bookings=[{id:'booking',fields:b}];
+ const registration={Status:'Confirmed',Booking:['booking'],Family:family,Player:player,'Received at':'2026-11-28'};
+ data.registrations=['first','repeat'].map(id=>({id,fields:registration}));
+ const transfer={Family:family,Direction:'Incoming',Verification:'Verified',Method:'E-transfer','Amount CAD':30};
+ const allocation={Payment:['transfer'],Booking:['booking'],'Review status':'Verified allocation','Applied CAD':30};
+ data.payments=[{id:'transfer',fields:transfer}];
+ data.allocations=[{id:'first-line',fields:allocation}];
+ const count=()=>Number(ownerWorkflows(data,{now:Date.parse('2026-11-29'),notices:[],calendar:[],desk:{sessions:[]}})
+  .lines.find(row=>row.group==='Attribution').text.split(' ')[0]);
+ assert.equal(count(),1);
+ const apply=amount=>{transfer['Amount CAD']=amount;allocation['Applied CAD']=amount;b['Verified applied CAD']=amount;};
+ apply(10);b['Balance CAD']=0;assert.equal(count(),0);
+ apply(40);assert.equal(count(),1);
+ const refund={Family:family,Direction:'Refund',Verification:'Verified',Method:'Cash','Amount CAD':10};
+ const correction={...allocation,Payment:['refund'],'Applied CAD':-10};
+ data.payments.push({id:'refund',fields:refund});data.allocations.push({id:'return-line',fields:correction});
+ b['Verified applied CAD']=30;assert.equal(count(),1);
+ refund['Amount CAD']=40;correction['Applied CAD']=-40;b['Verified applied CAD']=0;assert.equal(count(),0);
+ data.payments.pop();data.allocations.pop();apply(30);
+ delete b['Verified applied CAD'];assert.equal(count(),0);
+ b['Verified applied CAD']=31;assert.equal(count(),0);
+ b['Verified applied CAD']=30;b['Charge CAD']=0;assert.equal(count(),0);
+ delete b['Charge CAD'];assert.equal(count(),0);
+ b['Charge CAD']=30;transfer.Verification='Unverified';assert.equal(count(),0);
+ transfer.Verification='Verified';transfer.Family=['other-family'];assert.equal(count(),0);
+});

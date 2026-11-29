@@ -10,7 +10,7 @@ const eligible=b=>b&&['Accepted','Completed'].includes(b['Booking status']);
 export const fields={
 draftLog:['Email key','Email kind','Status','Review detail','Source record'],
 registrations:['Reference','Received at','Source Gmail ID','Status','Family','Player','Booking','Next session date','Visit ID','utm_source','Player history at registration','Confirmation Gmail ID'],
-bookings:['Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD'],
+bookings:['Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
 payments:['Method','Family','Players associated (not allocation)','Verification','Direction','Source payment ID','Evidence reference','Payment reference','Amount CAD','Training portion CAD','Thank-you gift CAD'],
 allocations:['Payment','Booking','Review status','Applied CAD'],
 intake:['Message ID','Review','Candidate amount CAD'],
@@ -33,13 +33,19 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
   }
  }
  const books=by('bookings'),payments=by('payments'),sessions=by('sessions'),intake=new Map(data.intake.map(r=>[r.fields['Message ID'],r.fields]));
- const active=data.attendance.filter(r=>r.fields['Coverage state']==='Active'),paid=new Map(),applied=new Map(),unknown=new Set();
+ const active=data.attendance.filter(r=>r.fields['Coverage state']==='Active'),paid=new Map(),applied=new Map(),refunds=new Map(),unknown=new Set();
  for(const {fields:a} of data.allocations){
   const pid=single(a.Payment),bid=single(a.Booking),p=payments.get(pid),b=books.get(bid);
-  if(!p||!b||p.Verification!=='Verified'||p.Direction!=='Incoming'||a['Review status']!=='Verified allocation')continue;
+  if(!p||!b||p.Verification!=='Verified'||!['Incoming','Refund'].includes(p.Direction)||a['Review status']!=='Verified allocation')continue;
   const familyMatch=single(p.Family)&&single(p.Family)===single(b.Family);
   const playerCashMatch=p.Method==='Cash'&&!p.Family?.length&&!b.Family?.length&&single(b.Player)&&single(p['Players associated (not allocation)'])===single(b.Player);
   if(!['E-transfer','Cash'].includes(p.Method)||!(familyMatch||playerCashMatch)||!Number.isFinite(a['Applied CAD'])){unknown.add(bid);continue;}
+  if(p.Direction==='Refund'){
+   if(a['Applied CAD']>0)unknown.add(bid);
+   else refunds.set(bid,(refunds.get(bid)||0)+a['Applied CAD']);
+   continue;
+  }
+  if(a['Applied CAD']<0){unknown.add(bid);continue;}
   applied.set(pid,(applied.get(pid)||0)+a['Applied CAD']);paid.set(bid,(paid.get(bid)||0)+a['Applied CAD']);
  }
  for(const {id,fields:r} of data.registrations){if(r.Status==='Declined')continue;const bid=single(r.Booking),b=books.get(bid);
@@ -87,7 +93,7 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
  line('Winter camp',money(booked)+' booked · '+money(collected)+' collected and allocated · '+money(7000)+' total target'+(unpricedCamp?' · '+unpricedCamp+' unpriced':''));
  sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item});
  coachPay(data,now,line,item);
- attributionReport({data,books,paid,unknown,line,item});
+ attributionReport({data,books,paid,refunds,unknown,line,item});
  return {lines,items};
 }
 function sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item}){
@@ -136,11 +142,19 @@ function coachPay(data,now,line,item){
   }
  }
 }
-function attributionReport({data,books,paid,unknown,line,item}){
+function cadCents(value){
+ if(!Number.isFinite(value))return null;
+ const cents=Math.round(value*100);
+ return Number.isSafeInteger(cents)&&Math.abs(value*100-cents)<0.000001?cents:null;
+}
+function attributionReport({data,books,paid,refunds,unknown,line,item}){
  const cohorts=new Map(),seen=new Set();
  for(const {id:registrationId,fields:r} of data.registrations){
   const bid=single(r.Booking),b=books.get(bid);
-  if(r.Status==='Declined'||!eligible(b)||!single(r.Family)||single(r.Family)!==single(b.Family)||!single(r.Player)||single(r.Player)!==single(b.Player)||unknown.has(bid)||seen.has(bid)||b['Charge review']!=='Agreed'||!(paid.get(bid)>0)||b['Balance CAD']!==0)continue;
+  if(['Declined','Cancelled'].includes(r.Status)||!eligible(b)||!single(r.Family)||single(r.Family)!==single(b.Family)||!single(r.Player)||single(r.Player)!==single(b.Player)||unknown.has(bid)||seen.has(bid)||b['Charge review']!=='Agreed')continue;
+  const fee=cadCents(b['Charge CAD']),verified=cadCents(b['Verified applied CAD']);
+  const net=cadCents((paid.get(bid)||0)+(refunds.get(bid)||0));
+  if(fee===null||fee<=0||net===null||net!==verified||net<fee)continue;
   seen.add(bid);
   const matches=data.attribution.filter(a=>r['Visit ID']&&a.fields['Visit ID']===r['Visit ID']&&a.fields['Registration reference']===r.Reference);
   const sources=new Set([r.utm_source,...matches.map(a=>a.fields.utm_source)].filter(Boolean)),source=sources.size===1?[...sources][0]:'Unknown source';

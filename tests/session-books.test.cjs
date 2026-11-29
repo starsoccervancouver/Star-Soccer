@@ -257,15 +257,18 @@ test('a due session links to its own booking and uses the ledger family name',as
 test('Overview shares a pending read and refreshes on expiry, mutation or a direct Books read',async()=>{
   const {createBooksReader}=await books;
   let calls=0,now=0;
-  const read=createBooksReader(async()=>++calls,()=>now);
-  const overview=()=>read({unpaid:true});
+  const read=createBooksReader(async()=>({rows:[],count:++calls}),()=>now);
+  const overview=async(refresh=false)=>(await read({unpaid:true,refresh})).count;
   assert.deepEqual(await Promise.all([overview(),overview()]),[1,1]);
   assert.equal(await overview(),1);
   now=30000;
   assert.equal(await overview(),2);
-  assert.equal(await read(),3);
+  assert.equal((await read()).count,3);
+  assert.deepEqual(await Promise.all([overview(true),overview(true)]),[4,4]);
+  now+=100;
+  assert.equal((await read({unpaid:true})).checkedAt,30000,'A reused report keeps its original check time');
   read.invalidate();
-  assert.equal(await overview(),4);
+  assert.equal(await overview(),5);
 });
 
 test('opening summaries persist only unpaid fields and an old read cannot undo invalidation',async()=>{
@@ -280,7 +283,11 @@ test('opening summaries persist only unpaid fields and an old read cannot undo i
  assert.equal(reopened.lastUnpaid().rows[0].amountDue,12);
  const request=reopened();
  await Promise.resolve();
- reopened.invalidate();finish(report);await request;
+ reopened.invalidate({keepLastChecked:true});finish({rows:[]});await request;
+ assert.equal(reopened.lastUnpaid().checkedAt,100,'A roster refresh keeps the last checked balances during a new read');
+ assert.equal(reopened.lastUnpaid().rows.length,1,'An older in-flight result cannot replace the last checked snapshot');
+ const afterRefresh=reopened({unpaid:true,refresh:true});
+ await Promise.resolve();reopened.invalidate();finish(report);await afterRefresh;
  assert.equal(reopened.lastUnpaid(),null);
 });
 

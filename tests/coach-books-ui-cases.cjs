@@ -221,14 +221,65 @@ module.exports = async function checkBooks(fixture) {
         await f.page.locator('#panel-home #home-unpaid-list').getByRole('link',{name:/Avery Fictional.*31.50/}).waitFor();
       }
       await f.page.waitForLoadState('networkidle');
-      assert.equal(reads(f).filter(r=>r.payload.view==='unpaid').length,warm?0:1);
+      assert.equal(reads(f).filter(r=>r.payload.view==='unpaid').length,1,'Each balances-first sign-in starts one background check');
       assert.deepEqual(f.errors,[]);
     }finally{openBooks();openRoster();await f.context.close();}
   }
+  const lastChecked=[due,{...otherParent,familyName:'Settled Fictional',contact:null}];
+  const changed={...due,amountPaid:30,amountDue:12,amountOutstanding:12};
+  for(const order of ['balances-first','roster-first','refresh-fails','access-revoked']){
+    let releaseRoster,releaseBalances;
+    const deskGate=new Promise(resolve=>{releaseRoster=resolve;});
+    const booksGate=new Promise(resolve=>{releaseBalances=resolve;});
+    const phone=order==='balances-first'?{width:390,height:844}:undefined;
+    const f=await fixture({...emptyHome,role:order==='roster-first'?'admin':'owner',familyAccess:true,booksAvailable:order!=='access-revoked',books:[changed],openingUnpaid:lastChecked,priorityStart:true,deskGate,booksGate,viewport:phone});
+    try{
+      const {page}=f,list=page.locator('#home-unpaid-list'),status=page.locator('#home-unpaid-status');
+      const stale=list.getByRole('link',{name:/Avery Fictional.*31.50/});
+      const current=list.getByRole('link',{name:/Avery Fictional.*12.00/});
+      const settled=list.getByRole('link',{name:/Settled Fictional.*24.50/});
+      await stale.waitFor();await settled.waitFor();
+      assert(await page.locator('#app').isHidden(),'Last checked amounts render before either live request finishes');
+      assert.match(await status.innerText(),/last checked/i);
+      if(order==='roster-first'){
+        releaseRoster();await page.locator('#panel-home').waitFor();
+        assert(await stale.isVisible()&&await settled.isVisible(),'The roster handoff preserves the pending balances');
+      }
+      if(order==='access-revoked'){
+        releaseBalances({status:403,json:{error:'ACCESS_DENIED'}});
+        await stale.waitFor({state:'detached'});
+        releaseRoster();await page.locator('#panel-home').waitFor();
+        assert.equal(await list.textContent(),'','Revoked access clears the saved families and amounts');
+        assert(await page.locator('#nav-books').isHidden());
+      }else if(order==='refresh-fails'){
+        releaseBalances({status:503,json:{error:'BOOKS_UNAVAILABLE'}});
+        await status.filter({hasText:/could not update|unavailable/i}).waitFor();
+        releaseRoster();await page.locator('#panel-home').waitFor();
+        await status.filter({hasText:/could not update|unavailable/i}).waitFor();
+        assert.match(await status.innerText(),/last checked/i);
+        assert(await stale.isVisible()&&await settled.isVisible(),'A temporary ledger failure keeps the last checked balances visible');
+        await page.locator('#home-unpaid').getByRole('button',{name:/retry/i}).click();
+        await current.waitFor();assert.equal(await settled.count(),0,'Retry applies the checked balances');
+      }else{
+        releaseBalances();await current.waitFor();
+        assert.equal(await settled.count(),0,'Families with a settled balance disappear automatically');
+        if(order==='balances-first'){
+          assert(await page.locator('#app').isHidden(),'Live balances update even while the roster is pending');
+          releaseRoster();await page.locator('#panel-home').waitFor();
+        }
+        assert(await current.isVisible()&&await settled.count()===0,'A late roster cannot replace the new amounts with an older snapshot');
+      }
+      await page.waitForLoadState('networkidle');
+      assert.equal(reads(f).length,order==='refresh-fails'?2:1);
+      assert(reads(f).every(r=>r.payload.view==='unpaid'&&r.refresh==='unpaid'),'Background and retry reads request a current ledger check');
+      assert.deepEqual(f.errors,[]);
+    }finally{releaseBalances();releaseRoster();await f.context.close();}
+  }
   for(const handoff of ['after-payment','during-entry','during-payment']){
-    let openRoster,openDetails;
+    let openRoster,openDetails,finishOldRead;
     const deskGate=new Promise(resolve=>{openRoster=resolve;}),detailGate=new Promise(resolve=>{openDetails=resolve;});
-    const rows=[{...due}],f=await fixture({...emptyHome,books:rows,priorityStart:true,openingUnpaid:true,paymentRecording:true,deskGate,detailGate});
+    const booksGate=handoff==='after-payment'?new Promise(resolve=>{finishOldRead=resolve;}):undefined;
+    const rows=[{...due}],f=await fixture({...emptyHome,books:rows,priorityStart:true,openingUnpaid:true,paymentRecording:true,deskGate,detailGate,booksGate});
     try{
       const {page}=f;await page.setViewportSize({width:390,height:844});
       let writes=0,finishPayment;
@@ -259,10 +310,12 @@ module.exports = async function checkBooks(fixture) {
         finishPayment();
       }
       await page.waitForFunction(()=>document.querySelector('#home-unpaid').hidden&&!document.querySelector('#opening-overview #unpaid-bookings'));
+      // A check started before payment must never restore the settled debt.
+      finishOldRead?.({json:{rows:[due],checkedAt:Date.parse('2026-10-29T17:59:00Z')}});
       openDetails();openRoster();await page.locator('#app').waitFor();await page.waitForLoadState('networkidle');
       assert.equal(writes,1);assert(await page.locator('#home-unpaid').isHidden());assert.equal(new URL(page.url()).hash,'#view=home');
       assert.deepEqual(f.errors,[]);
-    }finally{openRoster();openDetails();await f.context.close();}
+    }finally{finishOldRead?.();openRoster();openDetails();await f.context.close();}
   }
   let releaseRoster,releaseDetails;
   const pendingRoster=new Promise(resolve=>{releaseRoster=resolve;});

@@ -60,6 +60,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         }
         else if (path.endsWith('/bootstrap')) value = { profile: state.profile, csrfToken: 'fictional-settings-csrf', googleEnabled: true, ...(includeDesk ? {desk} : {}) };
         else if (path.endsWith('/desk')) { await deskGate; value = desk; }
+        else if (path.endsWith('/registered-players') && familyAccess) value={players:[]};
         else if (path.endsWith('/session-books') && state.profile?.familyAccess && ['owner','admin'].includes(state.profile.role)) {
           const gate=payload.view==='unpaid'?booksGate:detailGate;
           if(payload.view==='unpaid')booksGate=undefined;
@@ -215,6 +216,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       await sections.nth(4).locator('summary').click();
       assert(await sections.nth(4).getByText('No linked families yet.').isVisible());
       await sections.first().locator('.family-choice').click();
+      await f.page.getByText('Family history',{exact:true}).click();
       await f.page.getByText('Alex · Camp').waitFor();
       assert.deepEqual(f.errors,[]); await f.context.close(); checks++;
     }
@@ -234,6 +236,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         await f.page.getByRole('button',{name:'By session'}).click();
         await f.page.locator('.family-session summary').click();
         await f.page.locator('.family-session .family-choice').click();
+        await f.page.getByText('Family history',{exact:true}).click();
         await f.page.getByText('Alex · Camp').waitFor();
         assert.match(await f.page.locator('#family-results').innerText(), /Verified receipts/);
         await openDestination(f.page,'attention');
@@ -314,9 +317,12 @@ require('./coach-fixture-fonts.cjs')(assets);
       const cards=profile.locator('.family-player');
       assert.match(await cards.nth(0).innerText(), /45\.00[\s\S]*0\.00[\s\S]*Paid to date/);
       assert.match(await cards.nth(1).innerText(), /15\.00[\s\S]*15\.00[\s\S]*Payment pending/);
+      const past=profile.locator('details').filter({has:page.getByText('Family history',{exact:true})});
+      assert(!(await profile.innerText()).includes('Wednesday practice'));
+      await past.locator('summary').click();await past.getByText('Attendance records',{exact:true}).waitFor();
       const content=await profile.innerText();
       for(const text of ['Jamie','Alex','Coaching notes','Attendance records','Present','morgan@example.test','Verified receipts','EXAMPLE-001'])assert(content.includes(text),text+' appears on the family page');
-      const ordered=['Players','Coaching notes','Attendance records','Contact information','Family records','Payments'];
+      const ordered=['Players','Coaching notes','Contact information','Payments','Family history','Attendance records'];
       assert(ordered.every(title=>content.includes(title)),'Every section is labelled');
       assert.deepEqual(ordered.slice().sort((a,b)=>content.indexOf(a)-content.indexOf(b)),ordered);
       await page.locator('#desk-main').screenshot({path:'outputs/family-profile-mobile.png'});

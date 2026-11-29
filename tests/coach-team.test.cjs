@@ -243,7 +243,7 @@ test('family ledger keeps sibling bookings and a shared transfer separate and pr
  await assert.rejects(()=>ledger.detail(id),/INCONSISTENT_FAMILY_LINK/);
 });
 
-test('family profile joins notes and marked attendance by player identity across sessions',async t=>{
+test('family history keeps attended, absent and unmarked dates distinct for each player',async t=>{
  const child=rid(22),sibling=rid(23),unrelated=rid(42);
  const detail=()=>({playerProfiles:[{id:child,name:'Alex'},{id:sibling,name:'Jo'}]});
  const entry=(playerId,actualAttendance)=>({playerId,actualAttendance});
@@ -251,7 +251,8 @@ test('family profile joins notes and marked attendance by player identity across
  const sessions=[
   session('2025-10-03',[entry(child,'Present'),entry(sibling,'Not marked'),entry(unrelated,'Absent')]),
   session('2025-10-10',[entry(child,'Absent'),entry(sibling,'Present')]),
-  session('2099-10-09',[entry(child,'Present')])
+  session('2099-10-09',[entry(child,'Present')]),
+  {...session('2025-10-17',[entry(child,'Not marked')]),status:'Cancelled'}
  ];
  const {request,owner,coaches,one}=await setup(t,{ledger:{detail},overview:async()=>({sessions})});
  const save=(playerId,body)=>coaches.saveNote(owner,{sessionId:rid(1),playerId,body});
@@ -263,7 +264,7 @@ test('family profile joins notes and marked attendance by player identity across
  assert.deepEqual(a.notes.map(n=>n.body),['Scanning before receiving']);
  assert.deepEqual(b.notes.map(n=>n.body),['Working on first touch']);
  assert.deepEqual(a.attendance.map(s=>[s.date,s.status]),[['2025-10-10','Absent'],['2025-10-03','Present']]);
- assert.deepEqual(b.attendance.map(s=>[s.date,s.status]),[['2025-10-10','Present']]);
+ assert.deepEqual(b.attendance.map(s=>[s.date,s.status]),[['2025-10-10','Present'],['2025-10-03','Not marked']]);
 });
 
 test('only authorized family staff can read work queues and the owner can review general mailbox subjects',async t=>{

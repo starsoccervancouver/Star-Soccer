@@ -173,7 +173,8 @@ async function finishReadAfterExit({page,context}, exit) {
 module.exports = async function checkBooks(fixture) {
   const emptyHome = {homeQueues:true,roster:[],openInquiry:false};
   const item={...review,reviewKey:'a'.repeat(64)};
-  const actions=await fixture({...emptyHome,hash:'#view=books',books:[item]});
+  const absent={...item,bookingId:recordId(998),playerName:'Past absence',historyOnly:true,attendanceStatus:'Absent'};
+  const actions=await fixture({...emptyHome,hash:'#view=books',books:[item,absent,paid]});
   try{
     const {page,context}=actions,decisions=[];
     await context.route('**/workspace/api/books-review',route=>{
@@ -181,16 +182,48 @@ module.exports = async function checkBooks(fixture) {
       return route.fulfill({json:{saved:true}});
     });
     await page.locator('#books-filter').selectOption('review');
+    assert.equal(await page.locator('#books-review-count').innerText(),'1');
+    assert.equal(await page.locator('#books-list .books-record').count(),0);
+    await page.locator('#books-list .books-group > details > summary').click();
+    assert.doesNotMatch(await page.locator('#books-list').innerText(),/Past absence|Already paid|Upcoming bookings/);
+    await page.locator('#books-list').getByText('More options',{exact:true}).click();
     const count=reads(actions).length;
     await page.getByRole('button',{name:'Already handled',exact:true}).click();
     await page.locator('#books-status').filter({hasText:/Resolved.*Already handled/}).waitFor();
     await page.locator('#books-filter').selectOption('resolved');
     await page.locator('#books-list .books-group > details > summary').click();
+    await page.locator('#books-list').getByText('More options',{exact:true}).click();
     await page.getByRole('button',{name:'Delete',exact:true}).click();
     await page.getByRole('button',{name:'Undo',exact:true}).waitFor();
     assert.deepEqual(decisions,['Already handled','Deleted']);
     assert.equal(reads(actions).length,count);
   }finally{await actions.context.close();}
+  for(const decision of ['Attended','Absent']){
+    const pending={...due,status:'review',attendanceStatus:'Not marked',amountPaid:null,amountDue:null,amountOutstanding:null,
+      reviewReason:'Confirm the player’s attendance before collecting this charge.',reviewBalance:31.5,
+      attendanceOptions:[{id:due.attendanceId,sessionId:due.sessionId,date:due.date,time:due.time,status:'Not marked'}]};
+    const f=await fixture({...emptyHome,hash:'#view=books',books:[pending],paymentRecording:true});
+    try{
+      const {page,context}=f,submitted=[];let updated=false;
+      await context.route('**/workspace/api/session-books',route=>updated?route.fulfill({json:{rows:decision==='Attended'?[due]:[{...pending,status:'no-charge',amountDue:0}],asOf:'2026-10-29'}}):route.fallback());
+      await context.route('**/workspace/api/attendance',route=>{
+        const command=route.request().postDataJSON();submitted.push(command);updated=true;
+        return route.fulfill({json:{saved:true,status:command.status}});
+      });
+      await page.locator('#books-filter').selectOption('review');
+      await page.locator('#books-list .books-review-group > details > summary').click();
+      const issue=page.locator('#books-list .books-record');
+      await issue.getByRole('button',{name:decision,exact:true}).click();
+      if(decision==='Attended'){
+        await page.locator('#payment-entry > summary').waitFor();await page.locator('#payment-entry > summary').click();
+        assert.equal(await page.locator('#payment-amount').inputValue(),'31.50');
+      }else await page.getByText('No payment issues need review.',{exact:true}).waitFor();
+      assert.deepEqual(submitted.map(c=>[c.sessionId,c.playerId,c.attendanceId,c.status,c.expectedStatus]),
+        [[due.sessionId,due.playerId,due.attendanceId,decision==='Attended'?'Present':'Absent','Not marked']]);
+      assert(!f.requests.some(r=>r.path.endsWith('/booking-payment')),'Attendance alone never records a payment');
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
   const multi = {...due,scope:'booking',attendanceBilled:true,attendanceId:null,sessionId:null,
     sessionLabel:'Attended sessions',coveredDates:['2026-10-23','2026-10-30']};
   const shared = await fixture({...emptyHome,books:[multi],paymentRecording:true});

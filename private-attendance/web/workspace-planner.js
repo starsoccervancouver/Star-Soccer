@@ -203,26 +203,28 @@
     $('planner-drawer').hidden = true; $('planner-drawer-backdrop').hidden = true;
     $('app').inert = false; document.body.classList.remove('planner-drawer-open');
     for (const id of ['tactics-disclosure', 'practice-ideas', 'session-field-disclosure']) if ($(id)) $(id).open = false;
-    for (const id of ['planner-open-notes', 'planner-open-tools', 'planner-open-run', 'planner-focus-date', 'planner-other-date']) $(id)?.setAttribute('aria-expanded', 'false');
+    for (const id of ['planner-open-notes', 'planner-open-tools', 'planner-open-run', 'planner-focus-date', 'planner-other-date', 'plan-browse-drills']) $(id)?.setAttribute('aria-expanded', 'false');
+    if (opener?.id === 'plan-browse-drills' && $('library-disclosure')) $('library-disclosure').open = false;
     if (wasOpen) document.dispatchEvent(new Event('coach:dictation-stop'));
     if (wasOpen) {
       for(const id of ['planner-dates-upcoming','planner-dates-past','planner-notes-list'])$(id).replaceChildren();
     }
     document.dispatchEvent(new Event('coach:dictation-state'));
-    if (!force && opener?.isConnected && !opener.disabled) opener.focus();
+    if (!force && opener) { const target = opener.isConnected ? opener : $(opener.id); if (target && !target.disabled) target.focus(); }
   }
   function openDrawer(next, button) {
     if (unavailable() || locked() || readOnly() && !['notes', 'dates'].includes(next)) return;
     pane = next; opener = button;
     $('planner-drawer').dataset.pane = next;
-    $('planner-drawer-title').textContent = ({ dates: 'View other sessions', notes: 'Group & player notes', tools: 'Drills & tactics', run: 'Run this session' })[next];
+    const browsing = next === 'tools' && button.id === 'plan-browse-drills';
+    $('planner-drawer-title').textContent = ({ dates: 'View other sessions', notes: 'Group & player notes', tools: browsing ? 'Browse drills' : 'Drills & tactics', run: 'Run this session' })[next];
     for (const name of ['dates', 'notes', 'tools', 'run']) $('planner-' + name + '-pane').hidden = name !== next;
     $('planner-drawer').hidden = false; $('planner-drawer-backdrop').hidden = false;
     $('app').inert = true; document.body.classList.add('planner-drawer-open');
     button.setAttribute('aria-expanded', 'true');
     if (next === 'dates') renderDates();
     if (next === 'notes') renderNotes();
-    if (next === 'tools') { $('tactics-disclosure').open = true; $('practice-ideas').open = false; $('planner-drawer').querySelector('.planner-drawer-content').scrollTop = 0; }
+    if (next === 'tools') { $('tactics-disclosure').open = !browsing; $('practice-ideas').open = false; if (browsing) $('library-disclosure').open = true; $('planner-drawer').querySelector('.planner-drawer-content').scrollTop = 0; }
     if (next === 'run') $('session-field-disclosure').open = true;
     $('planner-close-drawer').focus();
   }
@@ -264,6 +266,14 @@
     $('planner-dates-past').querySelectorAll('button')[previous]?.focus();
   });
   for (const name of ['notes', 'tools', 'run']) $('planner-open-' + name).addEventListener('click', event => openDrawer(name, event.currentTarget));
+  window.addEventListener('coach:browse-plan-drills', () => {
+    if (focusedSession && $('library-disclosure') && $('plan-browse-drills')) openDrawer('tools', $('plan-browse-drills'));
+  });
+  window.addEventListener('coach:insert-plan', event => {
+    if (pane !== 'tools' || opener?.id !== 'plan-browse-drills' || !event.detail?.inserted) return;
+    closeDrawer();
+    $('plan-activities').querySelector('.plan-block:last-child summary')?.focus();
+  });
   $('planner-close-drawer').addEventListener('click', () => closeDrawer());
   window.addEventListener('coach:return-plan', () => {
     if (context?.tab !== 'plan' || noteSaving) return;

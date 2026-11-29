@@ -27,7 +27,8 @@ body.field-view-open { overflow: hidden; }
 .field-activity { min-width: 0; padding: 21px; border: 1px solid var(--desk-line, #d9e2e7); border-radius: 14px; background: var(--desk-surface); }
 .field-stages { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 24px; }
 .field-stages button { flex: 1 1 120px; min-width: 0; padding: 10px; font-size: 12px; }
-.field-stages button.is-active { background: var(--desk-ink, #162a3b); border-color: var(--desk-ink, #162a3b); color: #fff; }
+.field-stages button.is-active { background: var(--desk-accent-soft); border-color: var(--desk-accent); color: var(--desk-accent); }
+.field-stage-picker { display:none; }
 .field-stages button.is-active:hover:not(:disabled) { background: #414548; border-color: #414548; color: #fff; }
 .field-activity h3 { font-size: 22px; margin: 0 0 13px; }
 .field-stage-copy { white-space: pre-wrap; font-size: 17px; line-height: 1.8; margin: 0; }
@@ -59,12 +60,17 @@ body.field-view-open { overflow: hidden; }
 .field-saved-notice { background: var(--desk-inset, #d7cfc2); border-color: var(--desk-line, #b9b0a2); color: var(--desk-muted, #615d55); }
 .field-timer { background: #303235; }
 .field-timer .eyebrow, .field-timer .small { color: #e1dacf; }
-#field-stage-diagram .plan-block-diagram-preview { margin-top: 20px; max-width: 100%; }
+#field-stage-diagram .plan-block-diagram-preview { margin-top: 0; max-width: 100%; }
 #field-stage-diagram[hidden] { display: none; }
+#field-stage-diagram #field-show-players { margin-bottom:10px; background:var(--desk-accent); border-color:var(--desk-accent); color:var(--desk-navy); }
 @media (max-width: 760px) {
+  .field-stages { display:none; }
+  .field-stage-picker { display:grid; gap:6px; margin-bottom:16px; color:var(--desk-muted); font-size:13px; }
+  .field-stage-picker select { width:100%; min-width:0; min-height:44px; font:inherit; font-size:16px; }
   .field-view { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 19px; border-radius: 15px; }
-  .field-view-heading { gap: 16px; flex-direction: column; }
-  .field-view-heading > button { align-self: stretch; }
+  .field-view-heading { gap: 10px; margin-bottom:12px; }
+  .field-view-heading > button { align-self: flex-start; }
+  #field-stage-label { display:none; }
   .field-stage-grid { grid-template-columns: minmax(0, 1fr); gap: 15px; }
   .field-activity, .field-timer { padding: 17px; }
   .field-timer { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; }

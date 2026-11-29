@@ -78,6 +78,16 @@ test('title, stage, duration, text and request IDs are bounded before any record
  assert.throws(()=>coaches.saveDrill(one,edit(minimal,{requestId:randomUUID()})),/INVALID_DRILL/);
 });
 
+test('a named visual drill can be saved without setup prose, but a blank pitch still needs instructions',async t=>{
+ const {coaches,one}=await setup(t);
+ const drawing=diagram(),visual=coaches.saveDrill(one,draft({setup:'',diagram:drawing}));
+ assert.equal(visual.setup,'');assert.equal(visual.diagram.items[0].id,'player_1');
+ const empty={schemaVersion:1,pitch:'full',items:[],frames:[{id:'start',title:'Start',duration:3,positions:[]}]};
+ assert.throws(()=>coaches.saveDrill(one,draft({setup:' ',diagram:empty})),/INVALID_DRILL/);
+ empty.frames[0].arrows=[{id:'run',x1:10,y1:20,x2:50,y2:40,color:'blue'}];
+ assert.equal(coaches.saveDrill(one,draft({setup:'',diagram:empty})).diagram.frames[0].arrows.length,1);
+});
+
 test('optional diagrams use the existing strict validation and never contain fetched content or player records',async t=>{
  const {coaches,one}=await setup(t),bad=diagram();bad.remoteUrl='https://example.test/board.svg';
  assert.throws(()=>coaches.saveDrill(one,draft({diagram:bad})),/INVALID_DIAGRAM/);

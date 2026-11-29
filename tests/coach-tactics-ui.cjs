@@ -282,8 +282,11 @@ const { chromium } = require('playwright');
     assert.equal((await draft()).frames[0].positions.find(p=>p.id==='ball').attachedTo,'runner');
     await page.locator('#tactics-add-frame').click();
     await reveal('#tactics-phase-notes'); await page.locator('#tactics-phase-notes').fill('Accelerate into space.');
+    await page.locator('#tactics-phase-notes').press('Escape');
     await page.locator('#tactics-item').selectOption('runner');
-    await page.locator('#tactics-pitch-board').evaluate(n => { const p=n.createSVGPoint(); p.x=800;p.y=195; const screen=p.matrixTransform(n.getScreenCTM()); n.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,clientX:screen.x,clientY:screen.y})); });
+    await page.locator('#tactics-pitch-board').scrollIntoViewIfNeeded();
+    const spot=await page.locator('#tactics-pitch-board').evaluate(n => { const p=n.createSVGPoint(); p.x=800;p.y=195; const s=p.matrixTransform(n.getScreenCTM()); return {x:s.x,y:s.y}; });
+    await page.mouse.click(spot.x, spot.y);
     await page.locator('#tactics-item').selectOption('cone'); await openAdvanced(); await page.locator('#tactics-pitch-board').press('ArrowRight');
     await page.locator('#tactics-item').selectOption('goal'); await page.locator('#tactics-pitch-board').press('ArrowLeft');
     await phaseClick('#tactics-frame-0');
@@ -432,6 +435,7 @@ const { chromium } = require('playwright');
     }
     checks++;
 
+    if(await page.locator('#tactics-view-menu').evaluate(n=>n.open)) await page.locator('#tactics-view-menu > summary').click();
     await page.locator('#tactics-mode-record').click();
     const copyContent = await draft(), savesBeforeCopy = await count('save');
     await reveal('#tactics-save-copy'); await page.locator('#tactics-save-copy').click();

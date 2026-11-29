@@ -166,7 +166,7 @@ const { chromium } = require('playwright');
     await open();
     await page.locator('.field-roster summary').click();
     assert.equal(await page.locator('#session-field-view').evaluate(element => element.scrollWidth <= element.clientWidth + 1), true, 'No horizontal overflow on a 320px screen');
-    for (const box of await page.locator('#session-field-view button').evaluateAll(elements => elements.map(element => { const bounds = element.getBoundingClientRect(); return { width: bounds.width, height: bounds.height }; }))) {
+    for (const box of await page.locator('#session-field-view button:visible,#session-field-view select:visible').evaluateAll(elements => elements.map(element => { const bounds = element.getBoundingClientRect(); return { width: bounds.width, height: bounds.height }; }))) {
       assert(box.width >= 44 && box.height >= 44, 'Field controls maintain usable touch targets');
     }
     await page.keyboard.press('Escape');

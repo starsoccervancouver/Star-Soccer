@@ -104,11 +104,66 @@ const { chromium } = require('playwright');
       assert.deepEqual(await draft(), { ...source, pitch: 'full' });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await open(source); await page.locator('#tactics-device-view').selectOption('auto');
+    await open(source);
+    if (!await page.locator('#tactics-device-view').isVisible()) await page.locator('#tactics-view-menu > summary').click();
+    await page.locator('#tactics-device-view').selectOption('auto');
     assert.equal(await board.getAttribute('data-orientation'), 'tall', 'Native half field stays upright on mobile');
     await page.locator('#tactics-device-view').selectOption('wide'); assert.equal(await board.getAttribute('data-orientation'), 'wide');
+    await page.locator('#tactics-view-menu > summary').click();
+    const show = page.getByRole('button', {name:'Show players', exact:true}), screenView = page.locator('#tactics-presentation');
+    await page.locator('#tactics-item').selectOption('player');
+    await show.click();
+    await screenView.getByRole('button', {name:'Next', exact:true}).click();
+    await screenView.getByText('Step 2 of 2').waitFor();
+    assert(await screenView.getByRole('button',{name:'Replay'}).isVisible());
+    await page.keyboard.press('ArrowLeft'); await screenView.getByText('Step 1 of 2').waitFor();
+    for (const [width,height] of [[320,568],[390,844],[844,390],[1365,768]]) {
+      await page.setViewportSize({width,height});
+      await page.waitForFunction(() => {
+        const s=document.querySelector('.presentation-stage'), svg=s.firstElementChild.viewBox.baseVal;
+        return (svg.width>svg.height)===(s.clientWidth>s.clientHeight);
+      });
+      const box = await screenView.boundingBox();
+      assert(box.x===0 && box.y===0 && box.width===width && box.height===height, 'Presentation fills the visual viewport');
+      const [pitchBounds,stageBounds]=await screenView.locator('.presentation-stage').evaluate(el=>
+        [el.querySelector('[data-field-view]'),el].map(n=>n.getBoundingClientRect().toJSON()));
+      assert(pitchBounds.width<=stageBounds.width+1 && pitchBounds.height<=stageBounds.height+1);
+      assert(pitchBounds.width>=stageBounds.width-1 || pitchBounds.height>=stageBounds.height-1,'The whole pitch fits edge to edge on one axis');
+      for(const b of await screenView.getByRole('button').all()){
+        const rect=await b.boundingBox();assert(rect.height>=44 && rect.y>=0 && rect.y+rect.height<=height);
+      }
+    }
+    // Reduced-motion playback holds the phase in place until the next step.
+    await page.emulateMedia({reducedMotion:'reduce'});
+    const physicalPosition=()=>screenView.locator('[data-preview-piece="player"]').getAttribute('transform');
+    const initialPosition=await physicalPosition(); await screenView.getByRole('button',{name:'Play',exact:true}).click();
+    await page.waitForTimeout(150); assert.equal(await physicalPosition(),initialPosition);
+    await screenView.getByRole('button',{name:'Pause',exact:true}).click();
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await screenView.getByRole('button',{name:'Play',exact:true}).click();
+    await page.waitForFunction(initial=>document.querySelector('#tactics-presentation [data-preview-piece="player"]').getAttribute('transform')!==initial,initialPosition);
+    await page.keyboard.press('Escape'); assert.equal(await screenView.count(),0);
+    assert(await show.evaluate(b=>b===document.activeElement)); assert.equal(await page.locator('#tactics-item').inputValue(),'player');
+    const oneStep=structuredClone(source); oneStep.frames=oneStep.frames.slice(0,1);
+    oneStep.frames[0].notes='Face the next pass.';
+    assert(await page.evaluate(d=>{
+      const runner=document.createElement('dialog'); runner.id='fixture-runner';
+      const trigger=document.createElement('button'); trigger.id='fixture-show'; trigger.textContent='Show players';
+      runner.append(trigger);document.body.append(runner);runner.showModal();trigger.focus();
+      return CoachTactics.showDiagram(d,'One-step drill',trigger);
+    },oneStep));
+    assert(await screenView.getByRole('button',{name:'Play',exact:true}).isHidden());
+    await screenView.getByText('Face the next pass.').waitFor();
+    await screenView.getByRole('button',{name:'Done'}).click(); assert.equal(await screenView.count(),0);
+    assert(await page.locator('#fixture-show').evaluate(b=>b===document.activeElement && b.parentElement.open));
+    await page.locator('#fixture-runner').evaluate(d=>d.remove());
+    assert.equal(await page.evaluate(()=>CoachTactics.showDiagram({items:[],frames:[]},'Empty')),false);
+    assert.equal(await page.evaluate(d=>{d.frames[1].positions=[];return CoachTactics.showDiagram(d,'Incomplete')},source),false);
     assert.deepEqual(await draft(), source); assert.deepEqual(errors, []); assert.deepEqual(requests, []);
+    await show.click();
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('coach:context',{detail:null})));
+    assert(await screenView.count()===0,'Signing out clears the private presentation');
     await context.close();
-    console.log('Pitch geometry passed: true half-field dimensions, orientations, normalized drag/keyboard/overlay input, preview playback, guides and unchanged full-field camera crops. Mock data only.');
+    console.log('Pitch geometry and presentation passed: phone and desktop sizing, upright labels, manual steps, playback, reduced motion, nested dialogs, draft preservation and private cleanup. Mock data only.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -12,6 +12,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=requ
  await page.addScriptTag({content:fs.readFileSync('private-attendance/web/workspace-library.js','utf8')});
  await page.addScriptTag({content:fs.readFileSync('private-attendance/web/workspace-starters.js','utf8')});
  await page.waitForFunction(()=>!document.querySelector('[data-starter-title]').disabled);
+ if(await page.locator('#library-source-filter').isHidden())await page.locator('#library-advanced-filters > summary').click();
  await page.selectOption('#library-source-filter','starter');await page.locator('#library-more').click();assert.equal(await page.locator('.library-starter').count(),10);assert.equal(await page.locator('.library-starter svg').count(),10);
  const cards=page.locator('.library-starter');for(let i=0;i<10;i++){const text=await cards.nth(i).textContent();assert.match(text,/Ages \d+–\d+/);assert.match(text,/players/);assert.match(text,/Equipment:/);}
  await cards.first().locator('summary').click();await cards.first().locator('[data-starter-title]').click();

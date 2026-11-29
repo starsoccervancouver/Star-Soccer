@@ -11,6 +11,7 @@
   const encode = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   const purpose = drill => drill.diagram?.purpose === 'team-pattern' ? 'team-pattern' : 'drill';
   const typeName = drill => purpose(drill) === 'team-pattern' ? 'Team pattern' : 'Drill';
+  const hasDrawing = diagram => !!(diagram?.items?.length || diagram?.frames?.some(frame => frame.arrows?.length));
   let context = null, identity = '', epoch = 0, records = [], loaded = false, loading = false, writing = false;
   const catalogs = new Map(), sourceNames = { saved: 'Private library', preset: 'TPD preset', starter: 'Original starter' };
   let record = blank(), baseline = '', recovery = null, conflict = false, lastAttempt = null, historyLimit = 8, suggestionInputs = null;
@@ -52,27 +53,46 @@
     renderState();
   }
   function discard() { if (writing) return; closeDiagram(); writeEditor(); if (standalone()) editor.hidden = true; renderState(); notify(''); }
-  function focusEditor() { renderState(); $('library-title').focus({ preventScroll: standalone() }); if (standalone()) editor.scrollIntoView({ block: 'start' }); }
+  function focusEditor() {
+    renderState();
+    const target = standalone() && compactLibrary.matches ? editor : $('library-title');
+    target.focus({ preventScroll: standalone() });
+    if (standalone()) editor.scrollIntoView({ block: 'start' });
+  }
   window.CoachLibrary = Object.freeze({ isDirty: dirty, isBusy: () => writing, discard, registerCatalog, createDiagram });
 
-  const newDrill = action('New drill or team pattern', () => { if (locked() || recovery) return; if (dirty() && !confirm('Start a new drill or team pattern and discard this draft?')) return; writeEditor(); editor.hidden = false; openDiagram(); focusEditor(); }, 'button'); newDrill.id = 'library-new';
+  const newDrill = action('New drill', () => { if (locked() || recovery) return; if (dirty() && !confirm('Start a new drill or team pattern and discard this draft?')) return; writeEditor(); editor.hidden = false; openDiagram(); focusEditor(); }, 'button'); newDrill.id = 'library-new';
   const disclosure = node('details', '', 'coaching-tools-disclosure library-disclosure'); disclosure.id = 'library-disclosure';
   disclosure.append(node('summary', 'Drills & team patterns · saved, TPD presets & starters'));
   const body = node('div', '', 'library-body');
   body.append(node('h2', 'Find an activity for your session'), node('p', 'Search your private drills and team patterns, 10 TPD presets and 10 original starters together. Add to a session or open an editable draft. Saving is always your choice.', 'small'));
   const status = node('p', '', 'library-status'); status.id = 'library-status'; status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite'); body.append(status);
+  const useSaved = action('Add to session', () => chooseSession({ ...record, source: 'saved' }, useSaved)); useSaved.id = 'library-use-saved';
   const filters = node('div', '', 'library-filters'), search = node('input'); search.id = 'library-search'; search.type = 'search'; search.placeholder = 'Title, focus, setup or source'; search.autocomplete = 'off';
   const focus = select('library-filter', [['all', 'Every session phase'], ...Object.entries(targets)]);
   const sourceFilter = select('library-source-filter', [['all', 'Every source'], ['saved', 'Private library'], ['preset', 'TPD presets · 10'], ['starter', 'Original starters · 10']]);
   const ageFilter = select('library-age-filter', [['', 'All suggested ages'], ['young', 'Younger · 5–9'], ['middle', 'Developing · 8–12'], ['older', 'Older · 12–14'], ['unspecified', 'Age not specified']]);
   const skillFilter = select('library-skill-filter', [['', 'Every skill focus']]), durationFilter = select('library-duration-filter', [['', 'Any duration'], ['short', 'Up to 10 minutes'], ['medium', '11–20 minutes'], ['long', 'Over 20 minutes']]);
-  filters.append(label('Find a drill or team pattern', search), label('Source', sourceFilter), label('Suggested ages', ageFilter), label('Session phase', focus));
+  const commonFilters = [label('Source', sourceFilter), label('Suggested ages', ageFilter), label('Session phase', focus)];
+  filters.append(label('Find a drill', search), ...commonFilters);
   const typeFilter = select('library-type-filter', [['', 'Drills & team patterns'], ['drill', 'Drills'], ['team-pattern', 'Team patterns']]);
   const advancedFilters = node('details', '', 'library-advanced-filters'); advancedFilters.id = 'library-advanced-filters';
   const advancedSummary = node('summary', 'More filters'), advancedGrid = node('div', '', 'library-advanced-grid');
   advancedGrid.append(label('Type', typeFilter), label('Skill focus', skillFilter), label('Duration', durationFilter)); advancedFilters.append(advancedSummary, advancedGrid);
   const reload = action('Load library', () => load(true)); reload.id = 'library-reload';
   const toolbar = node('div', '', 'library-toolbar'); toolbar.append(advancedFilters, reload, newDrill); body.append(filters, toolbar);
+  const compactLibrary = matchMedia('(max-width: 650px)');
+  function updateFilterSummary() {
+    let count = [skillFilter, durationFilter, typeFilter].filter(field => field.value).length;
+    if (compactLibrary.matches) count += [sourceFilter.value !== 'all', !!ageFilter.value, focus.value !== 'all'].filter(Boolean).length;
+    advancedSummary.textContent = (compactLibrary.matches ? 'Filters' : 'More filters') + (count ? ' (' + count + ')' : '');
+  }
+  function layoutFilters() {
+    if (compactLibrary.matches) { advancedGrid.prepend(...commonFilters); filters.append(newDrill); }
+    else { filters.append(...commonFilters); toolbar.append(newDrill); }
+    updateFilterSummary();
+  }
+  compactLibrary.addEventListener('change', layoutFilters); layoutFilters();
   const results = node('p', '', 'small'); results.id = 'library-results'; results.setAttribute('role', 'status'); body.append(results);
   const list = node('div', '', 'library-list'); list.id = 'library-list'; body.append(list);
   const more = action('Show more drills', () => { historyLimit += 8; renderList(); }); more.id = 'library-more'; more.hidden = true; body.append(more);
@@ -142,7 +162,7 @@
   suggestions.append(suggestionTitle, node('p', 'Simple keyword matches in notes you can access for this group or selected player. These are starting points to review, not assessments. Notes are not sent to an AI service or copied into the shared plan.', 'small'));
   const scope = select('library-note-scope', [['', 'Group notes only']]); suggestions.append(label('Use notes for', scope));
   const recommendationList = node('div', '', 'library-recommendations'); recommendationList.id = 'library-recommendations'; suggestions.append(recommendationList); body.append(suggestions);
-  const editor = node('form', '', 'library-editor'); editor.id = 'library-form';
+  const editor = node('form', '', 'library-editor'); editor.id = 'library-form'; editor.tabIndex = -1; editor.setAttribute('aria-label', 'Drill editor');
   const editorTitle = node('h3', 'Create a reusable drill'); editorTitle.id = 'library-editor-title'; editor.append(editorTitle);
   const editorHeader = node('div', '', 'library-editor-header'); editor.append(editorHeader);
   const drillDetails = node('details', '', 'library-drill-details'); drillDetails.id = 'library-drill-details';
@@ -192,7 +212,12 @@
   const viewScrub = label('Playback position', viewProgress), viewPhases = node('div', '', 'library-view-phases'); viewPhases.id = 'library-view-phases'; viewPhases.setAttribute('role', 'group'); viewPhases.setAttribute('aria-label', 'Drill phases');
   const viewPhaseTitle = node('h3'), viewPhaseNotes = node('p', '', 'library-instructions'); viewPhaseTitle.id = 'library-view-phase-title'; viewPhaseNotes.id = 'library-view-phase-notes';
   const viewInstructions = node('section', '', 'library-view-instructions'); viewInstructions.id = 'library-view-instructions'; viewInstructions.setAttribute('aria-label', 'Drill instructions');
-  viewControls.append(viewPlay, viewRestart); viewVisual.append(viewBoard, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
+  const viewPresent = action('Show players', () => {
+    pauseView();
+    if (viewedDrill && !window.CoachTactics.showDiagram(viewedDrill.diagram, viewedDrill.title, viewPresent)) viewPresent.hidden = true;
+  });
+  viewPresent.id = 'library-view-present'; viewPresent.hidden = true;
+  viewControls.append(viewPlay, viewRestart); viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
   let viewedDrill = null, viewOrigin = null, viewTime = 0, viewTotal = 0, viewAnimation = 0, viewPlaying = false, viewLastTime = 0, viewPhaseIndex = -1;
   function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; viewPlaying = false; viewPlay.textContent = 'Play movement'; viewPlay.setAttribute('aria-pressed', 'false'); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
@@ -234,6 +259,7 @@
   function viewDrill(drill, origin) {
     if (locked() || recovery || drill.source === 'saved' && !permitted(drill)) return;
     clearView(); viewedDrill = clone(drill); viewOrigin = origin; viewTitle.textContent = drill.title;
+    viewPresent.hidden = !window.CoachTactics?.canPresent?.(viewedDrill.diagram);
     viewMeta.textContent = [typeName(drill), sourceNames[drill.source], drill.skill, drill.minutes + ' min', targets[drill.target], 'Read-only preview'].filter(Boolean).join(' · ');
     let time = 0;
     for (const [index, phase] of (viewedDrill.diagram?.frames || []).entries()) { const start = time; const choice = action((index + 1) + '. ' + phase.title, () => seekView(start)); choice.setAttribute('aria-pressed', 'false'); viewPhases.append(choice); if (index < viewedDrill.diagram.frames.length - 1) time += phase.duration; }
@@ -266,16 +292,26 @@
     editorTitle.textContent = (record.id ? 'Edit reusable ' : 'Create a reusable ') + currentType.toLowerCase();
     drillDetails.querySelector('summary').textContent = currentType + ' details';
     $('library-title').parentElement.firstChild.textContent = currentType + ' name';
+    const setup = $('library-setup');
+    setup.required = !hasDrawing(record.diagram);
+    setup.parentElement.firstChild.textContent = setup.required ? 'Setup & instructions' : 'Setup & instructions (optional)';
     editorTitle.hidden = standalone(); cancel.textContent = standalone() ? 'Back to library' : 'Clear draft';
     if (standalone() && !editor.hidden) editorHeader.append(status); else if (status.parentNode !== body) filters.before(status);
     if (diagramOpen) window.CoachTactics?.setLibraryTitle?.($('library-title').value);
     diagramBox.hidden = standalone(); diagramEditor.hidden = !standalone();
-    diagramPreview.replaceChildren(); const thumbnail = window.CoachTactics?.preview(record.diagram); if (thumbnail) diagramPreview.append(thumbnail);
+    if (!standalone()) {
+      diagramPreview.replaceChildren();
+      const thumbnail = window.CoachTactics?.preview(record.diagram); if (thumbnail) diagramPreview.append(thumbnail);
+    } else if (diagramPreview.childElementCount) diagramPreview.replaceChildren();
     diagramStatus.textContent = record.diagram ? 'Attached · ' + record.diagram.frames.length + ' steps. Changes to the tactics board do not change this saved copy.' : 'No diagram attached.';
     attachDiagram.hidden = standalone(); attachDiagram.disabled = removeDiagram.disabled = locked() || !!recovery; removeDiagram.hidden = !record.diagram;
     for (const field of editor.querySelectorAll('input,select,textarea')) if (!diagramEditor.contains(field)) field.disabled = locked() || !!recovery;
     if (diagramOpen) window.CoachTactics?.setLibraryLocked?.(locked() || !!recovery, locked() || !!recovery || conflict);
     save.disabled = locked() || !!recovery || conflict; cancel.disabled = locked(); retry.disabled = locked();
+    if (useSaved.isConnected) {
+      if (!standalone() || editor.hidden || dirty()) notify('');
+      else useSaved.disabled = locked() || !!recovery;
+    }
     latest.hidden = keepCopy.hidden = !conflict; latest.disabled = keepCopy.disabled = locked() || !!recovery;
     cancel.hidden = !standalone() && !record.id && !dirty(); retry.hidden = !recovery; retry.textContent = recovery?.operation === 'archive' ? 'Retry same archive' : 'Retry same save';
     newDrill.hidden = !standalone(); newDrill.disabled = locked() || !!recovery;
@@ -362,7 +398,7 @@
     const query = search.value.trim().toLowerCase();
     const available = [...records.filter(permitted).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || a.title.localeCompare(b.title)).map(drill => ({ ...drill, source: 'saved' })), ...[...catalogs.values()].flat()], priorSkill = skillFilter.value, skills = new Map(available.filter(drill => drill.skill.trim()).map(drill => [drill.skill.trim().toLowerCase(), drill.skill.trim()]));
     skillFilter.replaceChildren(...select('', [['', 'Every skill focus'], ...[...skills].sort((a, b) => a[1].localeCompare(b[1]))]).options); skillFilter.value = skills.has(priorSkill) ? priorSkill : '';
-    const extraCount = Number(!!skillFilter.value) + Number(!!durationFilter.value) + Number(!!typeFilter.value); advancedSummary.textContent = 'More filters' + (extraCount ? ' · ' + extraCount + ' active' : '');
+    updateFilterSummary();
     const matching = available.filter(drill => (!typeFilter.value || purpose(drill) === typeFilter.value) && (sourceFilter.value === 'all' || sourceFilter.value === drill.source) && (!ageFilter.value || ageBand(drill) === ageFilter.value) && (focus.value === 'all' || drill.target === focus.value) && (!skillFilter.value || drill.skill.trim().toLowerCase() === skillFilter.value) && (!durationFilter.value || (durationFilter.value === 'short' ? drill.minutes <= 10 : durationFilter.value === 'medium' ? drill.minutes > 10 && drill.minutes <= 20 : drill.minutes > 20)) && (!query || [drill.title, drill.skill, drill.setup, drill.coaching, drill.progression, drill.equipment, typeName(drill), sourceNames[drill.source]].join(' ').toLowerCase().includes(query)));
     results.textContent = Math.min(matching.length, historyLimit) + ' of ' + matching.length + ' matching drills and team patterns' + (loaded ? '' : ' · Load saved drills to include your private library.');
     list.replaceChildren();
@@ -375,8 +411,20 @@
       const sourceTag = node('span', sourceNames[drill.source], 'library-source-tag');
       const badges = node('div', '', 'library-card-badges'); badges.append(node('span', typeName(drill), 'library-type-tag'), sourceTag);
       card.append(badges, node('h3', drill.title), node('p', [drill.skill, drill.ages && 'Ages ' + drill.ages, drill.players, drill.minutes + ' min', targets[drill.target]].filter(Boolean).join(' · '), 'small'));
-      const thumbnail = previewDiagram(drill); if (thumbnail) { const preview = node('figure', '', 'library-diagram-preview'); preview.append(thumbnail); if (publicIdea) preview.append(node('figcaption', 'Original sketch · illustrative starting positions', 'small')); card.append(preview); }
-      card.append(node('p', setupSummary.length > summaryLimit ? setupSummary.slice(0, summaryLimit - 3).trimEnd() + '…' : setupSummary, 'library-instructions'));
+      const thumbnail = previewDiagram(drill);
+      if (thumbnail) {
+        const preview = node('figure', '', 'library-diagram-preview');
+        if (window.CoachTactics?.canPresent?.(drill.diagram)) {
+          const present = action('', () => {
+            if (!locked() && !recovery && !window.CoachTactics.showDiagram(drill.diagram, drill.title, present)) viewDrill(drill, present);
+          }, 'library-pitch-preview');
+          present.setAttribute('aria-label', 'Show players: ' + drill.title);
+          present.append(thumbnail, node('span', 'Show players')); preview.append(present);
+        } else preview.append(thumbnail);
+        if (publicIdea) preview.append(node('figcaption', 'Illustrative starting positions', 'small'));
+        card.append(preview);
+      }
+      if (setupSummary) card.append(node('p', setupSummary.length > summaryLimit ? setupSummary.slice(0, summaryLimit - 3).trimEnd() + '…' : setupSummary, 'library-instructions'));
       if (drill.attribution) {
         const attribution = node('p', '', 'preset-source small'), link = node('a', 'Source: ' + drill.attribution.label.split(' · ')[0]); link.href = drill.attribution.url; link.title = drill.attribution.label; link.target = '_blank'; link.rel = 'noopener noreferrer'; attribution.append(link); card.append(attribution);
       }
@@ -479,7 +527,9 @@
         const saved = validateRows([result.drill])[0]; if (!matchesSaved(saved, attempt.payload)) throw Error('The save could not be verified. Refresh the library before changing this draft.');
         records = [saved, ...records.filter(drill => drill.id !== saved.id)]; writeEditor(saved, true);
         if (privateVariation) { sourceFilter.value = 'saved'; focus.value = 'all'; search.value = ageFilter.value = skillFilter.value = durationFilter.value = typeFilter.value = ''; historyLimit = 8; }
-        notify('Reusable ' + typeName(saved).toLowerCase() + ' saved. Session plans stay unchanged until you add it.');
+        notify('');
+        status.append(node('span', typeName(saved) + ' saved.'));
+        if (standalone()) status.append(useSaved);
       } else {
         if (result.saved !== true) throw Error('The archive could not be verified.');
         records = records.filter(drill => drill.id !== attempt.payload.id); if (record.id === attempt.payload.id) writeEditor(); notify('Drill archived. Previously saved plans stay unchanged.');

@@ -365,6 +365,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
    return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{})}));
   }
+  if(path==='/workspace/api/registered-players'&&request.method==='GET'){
+   coaches.requireFamilyAccess(actor);
+   return json(200,{players:await familyLedger.registeredPlayers()});
+  }
   if(path==='/workspace/api/families'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);
    return json(200,{families:await familyLedger.directory({reuseRecent:true})});

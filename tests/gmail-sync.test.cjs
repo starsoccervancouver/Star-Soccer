@@ -47,6 +47,28 @@ test('siblings from one form retain their shared visit ID on separate registrati
  assert.equal(new Set(db.tables.registrations.map(row=>row.fields.Reference)).size,3);
 });
 
+test('unplaced registered siblings get one family and individual profiles across retries',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
+ const db=ledger(),seed=await campEvent();
+ db.tables.families=[];db.tables.bookings=[];
+ for(const child of ['First Player','Second Player','First Player','Second Player']){
+  const key=child.split(' ')[0],event={...seed,id:key,reference:'SS-UNPLACED-'+key,child};
+  await syncLedgerEvent(db,event);
+ }
+ assert.equal(db.tables.families.length,1);assert.equal(db.tables.registrations.length,2);
+ assert.equal(db.tables.players.length,2);assert.equal(db.tables.bookings.length,0);
+ for(const player of db.tables.players){
+  const registration=db.tables.registrations.find(r=>r.fields.Child===player.fields.Player);
+  assert.deepEqual(registration.fields.Player,[player.id]);
+  assert.deepEqual(registration.fields.Family,player.fields.Family);
+  player.fields['Website Registrations']=[registration.id]; // Airtable's reciprocal link.
+ }
+ const directory=await createFamilyLedger(name=>db.list(name)).registeredPlayers();
+ assert.deepEqual(directory.map(p=>p.name),['First Player','Second Player']);
+ assert.ok(directory.every(p=>p.familyId===db.tables.families[0].id));
+});
+
 function campLedger() {
  const db=ledger();
  db.tables.families[0].fields.Email='parent@example.test';

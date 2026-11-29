@@ -11,6 +11,7 @@
   const scopeKey = session => { const group = scopeBySession.get(session.id); return group?.verified ? group.key : session.id; };
   const scopeLabel = session => window.CoachGroups.label(session) + (scopeBySession.get(session.id)?.verified ? '' : ' · ' + dateLabel(session.date));
   let scopeBySession = new Map(), rosterSource = null;
+  let registered = [], loadVersion = 0, directoryError = false;
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
   let composer = null, saving = false;
   const dirty = () => !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
@@ -33,6 +34,9 @@
       const entry = players.get(player.playerId);
       if (!entry.rows.some(row => row.session.id === session.id)) entry.rows.push({ session, player });
     }
+    for (const player of registered) {
+      if (!players.has(player.id)) players.set(player.id,{...player,rows:[]});
+    }
     directory = [...players.values()].map(entry => {
       entry.rows.sort((a, b) => a.session.date.localeCompare(b.session.date) || a.session.time.localeCompare(b.session.time));
       const latest = entry.rows.at(-1)?.player; entry.name = latest?.name || entry.name; entry.age = latest?.age;
@@ -46,7 +50,8 @@
     filter.value = scopes.has(old) ? old : '';
     const query = search.value.trim().toLocaleLowerCase();
     const visible = directory.filter(entry => entry.name.toLocaleLowerCase().includes(query) && (!filter.value || entry.rows.some(row => scopeKey(row.session) === filter.value)));
-    count.textContent = visible.length + ' of ' + directory.length + ' players · From your accessible rosters';
+    count.textContent = visible.length + ' of ' + directory.length + ' players' +
+      (directoryError ? ' · Registered players could not load. Refresh to retry.' : context.profile.familyAccess ? '' : ' · From your accessible rosters');
     cards.replaceChildren();
     for (const entry of visible) {
       const card = button('', () => { selected = entry.id; group = filter.value; render(); detail.querySelector('h2')?.focus(); }, 'player-directory-card');
@@ -168,6 +173,12 @@
     const back = button('←\u00a0All players', () => { if (!leaveDraft()) return; selected = ''; group = ''; render(); search.focus(); }); back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name, node('p', entry.age ? 'Age ' + entry.age : 'Player profile', 'small')); detail.append(header);
+    if (!entry.rows.length) {
+      const family=node('a','Open family profile');
+      family.href='#view=families&family='+encodeURIComponent(entry.familyId);
+      detail.append(node('p','No sessions on the current roster.'),family);
+      return;
+    }
     const groups = new Map(); for (const row of entry.rows) groups.set(scopeKey(row.session), scopeLabel(row.session));
     if (!groups.has(group)) { const next = entry.rows.find(row => row.session.status !== 'Cancelled' && row.session.date >= today()) || entry.rows.at(-1); group = scopeKey(next.session); }
     detail.append(node('p', groups.get(group), 'small'));
@@ -207,7 +218,11 @@
   window.addEventListener('coach:context', event => {
     const next = event.detail, key = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion].join(':') : '';
     if (key !== identity) { epoch++; discard(); saving = false; identity = key; selected = group = ''; directory = []; scopeBySession.clear(); rosterSource = null; search.value = ''; filter.replaceChildren(); cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; pending = false; }
+    const enteringProfiles=context?.tab!=='profiles' && next?.tab==='profiles';
     const leavingProfiles=context?.tab==='profiles' && next?.tab!=='profiles';
+    if (leavingProfiles || context?.profile?.familyAccess!==next?.profile?.familyAccess || context?.profile?.email!==next?.profile?.email) {
+      registered=[]; loadVersion++; directoryError=false; rosterSource=null;
+    }
     context = next;
     if (!next?.profile) { detail.hidden = true; return; }
     if (next.tab !== 'profiles') {
@@ -217,9 +232,16 @@
       }
       return;
     }
-    if (rosterSource !== next.sessions) {
+    const refreshProfiles=rosterSource !== next.sessions;
+    if (refreshProfiles) {
       buildDirectory(); rosterSource = next.sessions;
       if (selected && !directory.some(entry=>entry.id===selected)) { epoch++; discard(); detail.replaceChildren(); pending=false; }
+    }
+    if(next.profile.familyAccess && (enteringProfiles || refreshProfiles)){
+      const version=++loadVersion;
+      new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:registered-players',{detail:{resolve,reject}})))
+        .then(players=>{if(version===loadVersion){registered=players;directoryError=false;buildDirectory();render();}},
+          ()=>{if(version===loadVersion){directoryError=true;render();}});
     }
     render();
   });

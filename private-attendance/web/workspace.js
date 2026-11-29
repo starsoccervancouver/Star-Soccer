@@ -2130,6 +2130,11 @@
   $('preference-start').value=preferences.start;$('preference-text-size').value=preferences.textSize;$('preference-session-view').value=preferences.sessionView;
  }
  function savePreferences(reset=false){if(!profile||saveBusy||loadingDesk)return;preferences=reset?preferenceDefaults():cleanPreferences({start:$('preference-start').value,textSize:$('preference-text-size').value,sessionView:$('preference-session-view').value});applyPreferences();if(reset)window.CoachViews?.setDefaultView(preferences.sessionView);renderSettings();try{if(reset)localStorage.removeItem(preferenceKey);else localStorage.setItem(preferenceKey,JSON.stringify(preferences));$('preferences-status').textContent=reset?'Display preferences restored to defaults.':'Reading size and session view applied. Saved in this browser; your starting page applies next visit.';}catch{$('preferences-status').textContent='Applied for this visit. This browser could not save your preferences.';}}
+ window.addEventListener('coach:registered-players',event=>{
+  const {resolve,reject}=event.detail;
+  if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));
+  api('registered-players').then(result=>resolve(result.players),reject);
+ });
  async function loadTeam(){if(profile.role!=='owner')return;try{const r=await api('users');users=r.users;renderUsers(r.credentials);}catch(e){notice(e.message,true);}}
  function renderUsers(credentials=[]){
   $('team-signin-help').textContent=googleEnabled?'Approved coaches use Continue with Google. Copy the sign-in link to share; no temporary setup link is needed. New coaches also need to be enabled for Google sign-in before their first visit. No email is sent automatically.':'New accounts receive no email automatically. Copy a private setup link to share yourself.';

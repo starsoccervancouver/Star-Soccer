@@ -55,6 +55,11 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   return {
+    async registeredPlayers() {
+      const players=await read('players',['Player','Family','Website Registrations']);
+      return players.filter(({fields:p})=>p.Player && p.Family?.length===1 && p['Website Registrations']?.length)
+        .map(({id,fields:p})=>({id,name:p.Player,familyId:p.Family[0]}));
+    },
     async balances() {
       return (await read('families',balanceFields)).map(({id,fields}) => ({familyId:id,...balancesOf(fields)}));
     },

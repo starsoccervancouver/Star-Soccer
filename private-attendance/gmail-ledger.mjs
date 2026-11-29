@@ -102,26 +102,33 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
   const campFlow=afterCutover(e.received,campPlacementSince)&&(campVersions.includes(e.version)||!!weekly);
   const request=weekly||(campFlow?campRequest(e,new Date(e.received)):null);
   const awaitingPlacement=!registration||['Needs review','Processing'].includes(registration.fields.Status)&&!registration.fields.Booking?.length;
-  if(!registration || campFlow&&awaitingPlacement){
-    if(!family&&!families.length&&e.guardian){
-      family=await db.save('families',{Family:e.guardian+' family',Email:e.contact,'Guardian name':e.guardian,'Contact status':'New'},{key:'Email'});
+  const missingProfile=registration&&registration.fields['Source Gmail ID']===e.id&&registration.fields.Status!=='Declined'&&
+    (!registration.fields.Player?.length||!registration.fields.Family?.length);
+  if(!registration || campFlow&&awaitingPlacement || missingProfile){
+    if(!family&&!families.length&&!registration?.fields.Family?.length&&!registration?.fields.Player?.length){
+      family=await db.save('families',{Family:(e.guardian||e.child)+' family',Email:e.contact,'Guardian name':e.guardian,'Contact status':'New'},{key:'Email'});
     }
-    const players=family?await db.list('players',['Player','Family','Player status'],campFlow?undefined:exact('Player',e.child)):[];
+    const players=family?await db.list('players',['Player','Family','Player status']):[];
     children=players.filter(p=>family&&p.fields.Family?.includes(family.id)&&normalize(p.fields.Player)===normalize(e.child));
     const childName=normalize(e.child);
-    const newFirstName=weekly && e.playerHistory==='First-time verified' &&
+    const newFirstName=e.playerHistory==='First-time verified' &&
       /^\p{L}[\p{L}\p{M}]{1,99}$/u.test(e.child) &&
       !players.some(({fields:p})=>(!p.Family?.length||p.Family.includes(family?.id)) &&
         normalize(p.Player).split(' ')[0]===childName);
-    if(request&&family&&children.length===0&&!registration?.fields.Player?.length&&
+    if(family&&(!registration?.fields.Family?.length||one(registration.fields.Family,family.id))&&children.length===0&&!registration?.fields.Player?.length&&
+       !players.some(({fields:p})=>!p.Family?.length&&normalize(p.Player)===childName)&&
        e.child.length<=100&&(childName.includes(' ')||newFirstName)&&!/[\r\n]/.test(e.child)){
       const key=createHash('sha256').update(family.id+'\n'+normalize(e.child)).digest('hex');
-      const player=await db.save('players',{Player:e.child,Family:[family.id],Age:Number(e.age),
+      const player=await db.save('players',{Player:e.child,Family:[family.id],Age:/^\d{1,2}$/.test(e.age||'')?Number(e.age):undefined,
         'Player status':'Active','Source player ID':'gmail-player:'+key},{key:'Source player ID'});
       children=[player];
     }
   }
   const player=children.length===1&&one(children[0].fields.Family,family?.id)?children[0]:null;
+  if(missingProfile&&player&&(!registration.fields.Family?.length||one(registration.fields.Family,family.id))&&
+     (!registration.fields.Player?.length||one(registration.fields.Player,player.id))){
+    registration=await db.save('registrations',{Family:[family.id],Player:[player.id]},{id:registration.id});
+  }
   if(!registration){
     registration=await db.save('registrations',compact({Reference:e.reference,'Source Gmail ID':e.id,'Received at':e.received,'Parent email':e.contact,Child:e.child,
       Age:/^\d{1,2}$/.test(e.age||'')?Number(e.age):undefined,Experience:e.experience,'Requested option':e.option,Weekday:e.training,'Next session date':e.dates?.match(/\d{4}-\d{2}-\d{2}/)?.[0],
@@ -142,7 +149,8 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     const placement=await placeCampRegistration(db,{event:e,registration,family,player,now,weekly});
     return intake('Registration candidate',placement.placed?'Matched':'Needs clarification',placement.message,{...summary,...(family?{Family:[family.id]}:{})});
   }
-  return intake('Registration candidate',family?'Matched':'Needs clarification','Registration captured. Review placement and availability.',{...summary,...(family?{Family:[family.id]}:{})});
+  const linked=registration.fields.Player?.length===1&&registration.fields.Family?.length===1;
+  return intake('Registration candidate',linked?'Matched':'Needs clarification',linked?'Registration captured. Review placement and availability.':'Verify the player and family before linking this registration.',{...summary,...(family?{Family:[family.id]}:{})});
 }
 
 async function hasVerifiedDeposit(db,playerId,familyId) {

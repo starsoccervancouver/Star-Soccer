@@ -144,7 +144,7 @@ export class AttendanceCoordinator{
       const config=JSON.parse(this.env.AIRTABLE_CONFIG),fetchFn=createAirtableTransport(),timeZone=clubConfig.timeZone;
       const db=airtableClient(config,this.env.AIRTABLE_TOKEN,fetchFn);
       const reader=createRosterReader({baseId:config.baseId,token:this.env.AIRTABLE_TOKEN,tableMap:config.tables,fetchFn,timeZone});
-      this.bookingPayments=createBookingPayments({store:this.store,db,books:reader.sessionBooks,today:()=>new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())});
+      this.bookingPayments=createBookingPayments({store:this.store,db,books:reader.paymentBooks,today:()=>new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())});
      }
      if(operation==='pending-booking-payments')return Response.json(this.bookingPayments.pending());
      const {actor,input}=await request.json();

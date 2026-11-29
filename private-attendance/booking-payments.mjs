@@ -46,17 +46,33 @@ function overviewAfterPayment(report,plan){
 export function createBookingPayments({store,db,books,today}){
  store.run('CREATE TABLE IF NOT EXISTS booking_payment_commands(id TEXT PRIMARY KEY,actor TEXT NOT NULL,family TEXT NOT NULL,source TEXT NOT NULL UNIQUE,payload TEXT NOT NULL,plan TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0)');
  const find=(table,fields,key,value)=>db.list(table,fields,"{"+key+"}='"+value+"'");
- async function booking(id){
-  const rows=await db.list('bookings',bookingFields,"RECORD_ID()='"+id+"'");
-  if(rows.length!==1||rows[0].id!==id)conflict();
-  return rows[0].fields;
+ async function readBookings(items){
+  const bookings=new Map();
+  for(let start=0;start<items.length;start+=100){
+   const part=items.slice(start,start+100);
+   const matches=part.map(item=>"RECORD_ID()='"+item.bookingId+"'");
+   const rows=await db.list('bookings',bookingFields,matches.length===1?matches[0]:'OR('+matches.join(',')+')');
+   for(const row of rows)bookings.set(row.id,row.fields);
+   if(rows.length!==part.length||part.some(item=>!bookings.has(item.bookingId)))conflict();
+  }
+  return bookings;
+ }
+ const readAllocations=source=>db.list('allocations',allocationFields,"LEFT({Allocation ID},"+(source.length+1)+")='"+source+"-'");
+ async function checkTransfer(reference,source){
+  const fields=['Source payment ID','Payment reference','Evidence reference'];
+  // Narrow the Airtable search first, then require an exact reference or evidence token.
+  const contains="FIND('"+reference+"',UPPER("+fields.map(f=>'{'+f+'}').join("&' '&")+"))>0";
+  const records=await db.list('payments',fields,contains);
+  if(records.some(({fields:f})=>[f['Source payment ID'],f['Payment reference']].some(v=>[source,reference].includes(String(v||'').trim().toUpperCase()))||
+    (String(f['Evidence reference']||'').toUpperCase().match(/[A-Z0-9]+/g)||[]).includes(reference)))deny('PAYMENT_ALREADY_EXISTS',409);
  }
  const pending=()=>store.all('SELECT id,plan FROM booking_payment_commands WHERE done=0').map(({id,plan})=>{
   const p=JSON.parse(plan);return {id,...(p.playerId?{playerId:p.playerId}:{familyId:p.familyId}),name:p.name,amount:p.total/100};
  });
  async function commit(plan,retry,report){
   const {source,familyId,familyRef,items,total}=plan;
-  const received=await find('payments',receiptFields,'Source payment ID',source);
+  const preflight=report?.preflight;
+  const received=preflight?.receiptExists===false?[]:await find('payments',receiptFields,'Source payment ID',source);
   if(received.length>1)conflict();
   let receipt=received[0];
   const memo='Coach Desk receipt '+plan.id;
@@ -68,17 +84,18 @@ export function createBookingPayments({store,db,books,today}){
   if(retry&&!receipt){
    report=await books();
    if(!items.every(i=>report.rows.some(r=>collectibleBooking(r)&&r.status==='due'&&payerMatches(r,plan)&&r.bookingId===i.bookingId&&cents(r.amountDue)===i.dueCents)))conflict();
+   if(plan.method==='E-transfer')await checkTransfer(plan.reference,source);
   }else if(retry){
    // Receipt recovery can still finish if the optional Overview read is unavailable.
    try{report=await books();}catch{}
   }
-  const allocations=await db.list('allocations',allocationFields,"LEFT({Allocation ID},"+(source.length+1)+")='"+source+"-'");
+  const allocations=preflight?.allocationsExist===false?[]:await readAllocations(source);
   const expected=new Set(items.map(i=>source+'-'+i.bookingId));
   if(allocations.some(a=>!expected.has(a.fields['Allocation ID']))||
     receipt?.fields['Payment Allocations']?.some(id=>!allocations.some(a=>a.id===id)))conflict();
-  const targets=[];
+  const targets=[],current=await readBookings(items);
   for(const item of items){
-   const f=await booking(item.bookingId),id=source+'-'+item.bookingId;
+   const f=current.get(item.bookingId),id=source+'-'+item.bookingId;
    const existing=allocations.filter(a=>a.fields['Allocation ID']===id);
    if(!familyMatches(f.Family,familyId)||!one(f.Player,item.playerId)||!['Accepted','Completed'].includes(f['Booking status'])||f['Charge review']!=='Agreed'||
     (f['Family reference']?f['Family reference']!==familyRef:f['Payment Allocations']?.length)||existing.length>1)conflict();
@@ -91,19 +108,28 @@ export function createBookingPayments({store,db,books,today}){
   store.run('UPDATE booking_payment_commands SET started=1 WHERE id=?',plan.id);
   if(!receipt)receipt=await db.save('payments',{'Source payment ID':source,'Payment reference':source,'Amount CAD':total/100,Direction:'Incoming',Method:plan.method,Verification:'Verified',
    ...(familyId?{Family:[familyId]}:{'Players associated (not allocation)':[plan.playerId]}),'Family reference':familyRef,'Payment date':plan.date,'Verified by':plan.actor,'Evidence reference':plan.reference||memo,'Payment context':memo},{key:'Source payment ID'});
+  assertReceipt(receipt);
+  const toAllocate=[];
   for(const {item,id,existing,reference} of targets){
    if(existing)continue;
    if(!reference)await db.save('bookings',{'Family reference':familyRef},{id:item.bookingId});
-   await db.save('allocations',{'Allocation ID':id,Payment:[receipt.id],Booking:[item.bookingId],'Amount CAD':item.applyCents/100,'Review status':'Verified allocation'},{key:'Allocation ID'});
+   toAllocate.push({'Allocation ID':id,Payment:[receipt.id],Booking:[item.bookingId],'Amount CAD':item.applyCents/100,'Review status':'Verified allocation'});
+  }
+  for(let start=0;start<toAllocate.length;start+=10){
+   await db.saveMany('allocations',toAllocate.slice(start,start+10),{key:'Allocation ID'});
   }
   const saved=await find('payments',receiptFields,'Source payment ID',source);
   if(saved.length!==1||saved[0].id!==receipt.id)conflict();
   assertReceipt(saved[0]);
+  const posted=await readAllocations(source),byId=new Map(posted.map(row=>[row.fields['Allocation ID'],row]));
+  const linked=new Set(saved[0].fields['Payment Allocations']||[]);
+  if(posted.length!==items.length||linked.size!==items.length||posted.some(row=>!linked.has(row.id)))deny('PAYMENT_PENDING',503);
+  const remaining=await readBookings(items);
   for(const {item,id} of targets){
-   const posted=await find('allocations',allocationFields,'Allocation ID',id);
-   const a=posted[0]?.fields;
-   if(posted.length!==1||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||cents(a['Applied CAD'])!==item.applyCents||
-    cents((await booking(item.bookingId))['Due now CAD'])!==item.dueCents-item.applyCents)deny('PAYMENT_PENDING',503);
+   const a=byId.get(id)?.fields;
+   if(!a||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||a['Review status']!=='Verified allocation'||
+    cents(a['Amount CAD'])!==item.applyCents||cents(a['Applied CAD'])!==item.applyCents||
+    cents(remaining.get(item.bookingId)['Due now CAD'])!==item.dueCents-item.applyCents)deny('PAYMENT_PENDING',503);
   }
   return report;
  }
@@ -120,26 +146,22 @@ export function createBookingPayments({store,db,books,today}){
   else{
    const p=JSON.parse(payload),payerKey=p.familyId||playerPaymentReference(p.playerId);
    if(store.get('SELECT id FROM booking_payment_commands WHERE family=? AND done=0',payerKey))deny('PAYMENT_PENDING',409);
-   report=await books();
+   const source=p.method==='Cash'?'COACH-'+input.id:'INTERAC-'+p.reference;
+   if(p.method==='E-transfer'&&store.get('SELECT id FROM booking_payment_commands WHERE source=?',source))deny('PAYMENT_ALREADY_EXISTS',409);
+   report=await books({source,items:p.items});
    const {rows}=report,items=[],references=new Set();
    let name;
    for(const item of p.items){
     const row=rows.find(r=>collectibleBooking(r)&&r.status==='due'&&r.bookingId===item.bookingId&&payerMatches(r,p));
     if(!row||cents(row.amountDue)!==item.dueCents)conflict();
-    const f=await booking(item.bookingId);
-    if(!familyMatches(f.Family,p.familyId)||!one(f.Player,row.playerId)||(!f['Family reference']&&f['Payment Allocations']?.length))conflict();
+    const f=report.preflight.bookings.get(item.bookingId);
+    if(!f||!familyMatches(f.Family,p.familyId)||!one(f.Player,row.playerId)||(!f['Family reference']&&f['Payment Allocations']?.length))conflict();
     if(f['Family reference'])references.add(f['Family reference']);
     name=p.playerId?row.playerName||'Player':row.familyName||row.contact?.guardian||'Family';
     items.push({...item,playerId:row.playerId});
    }
    if(references.size>1||(p.playerId&&references.size&&!references.has(payerKey)))conflict();
-   const source=p.method==='Cash'?'COACH-'+input.id:'INTERAC-'+p.reference;
-   if(p.method==='E-transfer'){
-    if(store.get('SELECT id FROM booking_payment_commands WHERE source=?',source))deny('PAYMENT_ALREADY_EXISTS',409);
-    const records=await db.list('payments',['Source payment ID','Payment reference','Evidence reference']);
-    if(records.some(({fields:f})=>[f['Source payment ID'],f['Payment reference']].some(v=>[source,p.reference].includes(String(v||'').trim().toUpperCase()))||
-      (String(f['Evidence reference']||'').toUpperCase().match(/[A-Z0-9]+/g)||[]).includes(p.reference)))deny('PAYMENT_ALREADY_EXISTS',409);
-   }
+   if(p.method==='E-transfer')await checkTransfer(p.reference,source);
    plan={...p,id:input.id,actor,source,name,items,familyRef:p.playerId?payerKey:[...references][0]||name,total:items.reduce((n,i)=>n+i.applyCents,0)};
    store.run('INSERT INTO booking_payment_commands(id,actor,family,source,payload,plan) VALUES(?,?,?,?,?,?)',input.id,actor,payerKey,source,payload,JSON.stringify(plan));
   }

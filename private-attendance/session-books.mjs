@@ -358,6 +358,28 @@ export async function readSessionBooks(read, now, timeZone, source) {
   return buildSessionBooks(Object.fromEntries(tables), today, source);
 }
 
+// Only the payment writer receives this evidence. Use its fresh Books read for
+// the initial checks, then verify the selected balances again around the writes.
+export async function readPaymentBooks(read, now, timeZone, payment) {
+  if (!payment) return readSessionBooks(read, now, timeZone);
+  const ids = new Set(payment.items.map(item => item.bookingId));
+  const source = payment.source.toUpperCase();
+  const preflight = {bookings: new Map(), receiptExists: false, allocationsExist: false};
+  const extra = {bookings: 'Family reference', payments: 'Source payment ID', allocations: 'Allocation ID'};
+  const report = await readSessionBooks(async (name, fields) => {
+    const rows = await read(name, extra[name] ? [...fields, extra[name]] : fields);
+    if (name === 'bookings') {
+      for (const {id, fields} of rows) if (ids.has(id)) preflight.bookings.set(id, fields);
+    } else if (name === 'payments') {
+      preflight.receiptExists = rows.some(row => String(row.fields['Source payment ID'] || '').trim().toUpperCase() === source);
+    } else if (name === 'allocations') {
+      preflight.allocationsExist = rows.some(row => String(row.fields['Allocation ID'] || '').trim().toUpperCase().startsWith(source + '-'));
+    }
+    return rows;
+  }, now, timeZone);
+  return {...report, preflight};
+}
+
 // Overview can reuse a recent display read. Books and payment validation always request fresh data.
 export const collectibleBooking = row => row.scope==='session' || (row.scope==='booking' && (row.pastBookingBalance===true || row.attendanceBilled===true));
 export const isUnpaidSession = row => collectibleBooking(row) && row.status==='due' && Number.isFinite(row.amountDue) && row.amountDue>0;

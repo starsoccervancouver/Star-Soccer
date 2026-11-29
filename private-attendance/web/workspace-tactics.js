@@ -286,14 +286,17 @@
   function applyAddOns(event) {
     const picker = event.currentTarget, option = picker.selectedOptions[0];
     if (!option || option.disabled) return;
-    const turnOff = option.value.startsWith('remove-');
-    const addOn = option.value.replace(/^remove-/, '');
+    const action = option.value;
     picker.selectedIndex = 0;
-    const players = playersInSelection(selection());
-    if (!editable() || picker.hidden || picker.disabled || !players.length) return;
-    const currentStepOnly = picker === thisStep;
-    const frames = currentStepOnly ? [currentFrame()] : record.content.frames;
-    const sourceIndex = currentStepOnly ? 0 : frameIndex;
+    if (picker.hidden || picker.disabled) return;
+    const frames = picker === thisStep ? [currentFrame()] : record.content.frames;
+    const scope = frames.length === 1 ? 'in step ' + (frameIndex + 1) : 'across all ' + frames.length + ' steps';
+    applyPlayerAddOns(action, playersInSelection(selection()), frames, scope);
+  }
+  function applyPlayerAddOns(action, players, frames, scope) {
+    if (!editable() || !players.length || !frames.length || !addOnActions.some(([value]) => value === action)) return;
+    const turnOff = action.startsWith('remove-');
+    const addOn = action.replace(/^remove-/, '');
     const edits = [];
     for (const player of players) {
       const positions = frames.map(frame => frame.positions.find(p => p.id === player.id));
@@ -302,9 +305,11 @@
         ? positions.filter(p => turnOff ? Object.hasOwn(p, 'facing') : !Number.isFinite(p.facing)) : [];
       const shadowPositions = addOn === 'both' || addOn === 'shadow'
         ? positions.filter(p => turnOff ? Object.hasOwn(p, 'shadow') : !p.shadow) : [];
-      if (bodyPositions.length || shadowPositions.length) edits.push({bodyPositions, shadowPositions, source:positions[sourceIndex]});
+      if (bodyPositions.length || shadowPositions.length) {
+        const source = currentFrame().positions.find(p => p.id === player.id);
+        edits.push({bodyPositions, shadowPositions, source});
+      }
     }
-    const scope = currentStepOnly || frames.length === 1 ? 'in step ' + (frameIndex + 1) : 'across all ' + frames.length + ' steps';
     const playerCount = players.length === 1 ? '1 player' : players.length + ' players';
     const label = {body:'Body shape', shadow:'Cover shadow', both:'Body shape & cover shadow'}[addOn];
     const result = label + (edits.length ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + playerCount + ' ' + scope + '.';
@@ -315,7 +320,7 @@
             for (const p of bodyPositions) delete p.facing;
             for (const p of shadowPositions) delete p.shadow;
           } else {
-            const facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
+            const facing = source?.facing ?? 0, shadow = source?.shadow ?? defaultCoverShadow;
             for (const p of bodyPositions) p.facing = facing;
             for (const p of shadowPositions) p.shadow = { ...shadow };
           }
@@ -326,14 +331,77 @@
     }
     addOnHint.textContent = result; addOnHint.hidden = false;
   }
-  addOnHeading.append(thisStep, allSteps);
+  let stepChooser = null;
+  const chooseSteps = button('Choose steps', 'tactics-addons-choose-steps', openStepChooser);
+  chooseSteps.setAttribute('aria-haspopup', 'dialog');
+  function openStepChooser() {
+    const players = playersInSelection(selection()), content = record.content;
+    if (!editable() || !players.length || content.frames.length < 2 || stepChooser) return;
+    const steps = [...content.frames], sourceStep = currentFrame(), sourceDialog = chooseSteps.closest('dialog');
+    const dialog = el('dialog'), header = el('header'), heading = el('h2', 'Choose steps'), summary = el('p');
+    dialog.id = 'tactics-addons-step-dialog';
+    heading.id = 'tactics-addons-step-heading'; summary.id = 'tactics-addons-step-summary';
+    dialog.setAttribute('aria-labelledby', heading.id); dialog.setAttribute('aria-describedby', summary.id);
+    summary.setAttribute('aria-live', 'polite'); header.append(heading, summary);
+    const list = el('div', '', 'tactics-addon-step-list');
+    list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Steps');
+    const boxes = steps.map((frame, index) => {
+      const check = input('tactics-addon-step-' + frame.id, 'checkbox'), label = el('label');
+      check.dataset.addonStep = frame.id; label.htmlFor = check.id;
+      label.append(check, el('span', 'Step ' + (index + 1) + ' · ' + frame.title)); list.append(label);
+      return check;
+    });
+    const action = select('tactics-addons-step-action', [['', 'Choose an action'], ...addOnActions]);
+    action.options[0].disabled = true; action.selectedIndex = 0;
+    const footer = el('footer');
+    const applyButton = button('Apply', 'tactics-addons-apply', () => {
+      if (!dialog.open || !stillCurrent()) return close(false);
+      const chosenIds = new Set(boxes.filter(box => box.checked).map(box => box.dataset.addonStep));
+      const frames = content.frames.filter(frame => chosenIds.has(frame.id));
+      if (!action.value || !frames.length) return;
+      const numbers = frames.map(frame => String(steps.indexOf(frame) + 1));
+      const scope = frames.length === 1 ? 'in step ' + numbers[0] : 'in steps ' + new Intl.ListFormat('en').format(numbers);
+      close();
+      applyPlayerAddOns(action.value, players, frames, scope);
+    }, true);
+    footer.append(button('Cancel', 'tactics-addons-cancel', () => close()), applyButton);
+    dialog.append(header, list, field('Action', action), footer);
+    function refresh() {
+      const count = boxes.filter(box => box.checked).length;
+      summary.textContent = players.length + (players.length === 1 ? ' player' : ' players') + ' · ' + count + (count === 1 ? ' step selected' : ' steps selected');
+      applyButton.disabled = !count || !action.value;
+    }
+    function stillCurrent() {
+      if (!editable() || record.content !== content || currentFrame() !== sourceStep || (sourceDialog && !sourceDialog.open)) return false;
+      const selected = playersInSelection(selection());
+      return selected.length === players.length && selected.every((player, index) => player === players[index])
+        && steps.length === content.frames.length && steps.every((frame, index) => frame === content.frames[index]);
+    }
+    function close(restore = true) {
+      if (stepChooser?.dialog !== dialog) return;
+      stepChooser = null;
+      sourceDialog?.removeEventListener('close', sourceClosed);
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      if (restore && chooseSteps.isConnected && !chooseSteps.hidden) chooseSteps.focus({preventScroll:true});
+    }
+    function sourceClosed() { if (!sourceDialog.open) close(false); }
+    dialog.addEventListener('change', refresh);
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+    dialog.addEventListener('close', () => close(false));
+    sourceDialog?.addEventListener('close', sourceClosed);
+    stepChooser = {dialog, stillCurrent, close};
+    refresh(); document.body.append(dialog); dialog.showModal();
+  }
+  addOnHeading.append(thisStep, allSteps, chooseSteps);
   bodyTools.append(addOnHeading, bodyLabel, shadowLabel, visionLabel, addOnHint);
   // Redrawing a touched SVG player can suppress the browser's next synthetic click.
   // Activate a stationary finger tap directly; swipes and other inputs keep their native behavior.
   let addOnTouch = null;
   bodyTools.addEventListener('touchstart', event => {
     const target = event.target;
-    const control = target === thisStep || target === allSteps ? target : target.closest('label')?.control;
+    const control = target === thisStep || target === allSteps || target === chooseSteps ? target : target.closest('label')?.control;
     const touch = event.touches[0];
     addOnTouch = event.touches.length === 1 && control && !control.disabled
       ? { control, x:touch.clientX, y:touch.clientY } : null;
@@ -1126,6 +1194,7 @@
     status.classList.toggle('tactics-error', messageError);
   }
   function render() {
+    if (stepChooser && !stepChooser.stillCurrent()) stepChooser.close(false);
     if (!context?.profile) { mount.replaceChildren(); return; }
     if (!mount.childElementCount) mount.append(workbar, editor, library, reuse);
     title.value = record.title; pitch.value = record.content.pitch; purpose.value = record.content.purpose || 'drill';
@@ -1167,6 +1236,7 @@
     bodyTools.hidden = !players.length;
     addOnHeading.dataset.group = String(group);
     thisStep.hidden = !group;
+    chooseSteps.hidden = !players.length || record.content.frames.length < 2;
     bodyLabel.hidden = shadowLabel.hidden = visionLabel.hidden = !singlePlayer;
     visionEnabled.checked = !!position?.vision;
     bodyEnabled.checked = Number.isFinite(position?.facing);
@@ -1724,7 +1794,7 @@
   });
   $('tactics-disclosure')?.addEventListener('toggle', event => { if (!event.currentTarget.open) pause(); else if (!loaded) load(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); presentation?.pause(); } });
-  window.addEventListener('pagehide', () => { stopPlayback(); presentation?.close(false); });
+  window.addEventListener('pagehide', () => { stopPlayback(); presentation?.close(false); stepChooser?.close(false); });
   let boardSize = '';
   new ResizeObserver(() => { const bounds = board.getBoundingClientRect(), size = bounds.width + ':' + bounds.height; if (bounds.width && size !== boardSize) { boardSize = size; draw(); } }).observe(board);
   render();

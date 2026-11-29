@@ -340,6 +340,18 @@ const { chromium } = require('playwright');
     await phaseClick('#tactics-frame-1');
     const allSteps = page.getByRole('combobox', {name:'All steps',exact:true});
     const thisStep = page.getByRole('combobox', {name:'This step',exact:true});
+    const chooseSteps = page.locator('#tactics-addons-choose-steps');
+    const stepDialog = page.locator('#tactics-addons-step-dialog');
+    const stepAction = stepDialog.locator('#tactics-addons-step-action');
+    const applySteps = stepDialog.locator('#tactics-addons-apply');
+    const stepChoice = frame => stepDialog.locator('input[data-addon-step="'+frame.id+'"]');
+    async function editChosenSteps(action, frames) {
+      await chooseSteps.click();
+      for (const frame of frames) await stepChoice(frame).check();
+      await stepAction.selectOption(action);
+      await applySteps.click();
+      assert(await stepDialog.isHidden());
+    }
     assert(await thisStep.isHidden(), 'A single player has direct controls for the current step');
     await page.locator('#tactics-vision').check();
     await addPlayer('green');
@@ -360,11 +372,14 @@ const { chromium } = require('playwright');
     for (const selector of ['#tactics-body-direction','#tactics-cover-shadow','#tactics-vision']) {
       assert(await page.locator(selector).isHidden(), 'Single-player step controls are hidden for a group');
     }
-    for (const control of [thisStep, allSteps]) {
+    for (const control of [thisStep, chooseSteps, allSteps]) {
+      const chosenFrames = [beforeAll.frames[0], beforeAll.frames[2]];
+      const applyAction = action => control === chooseSteps ? editChosenSteps(action, chosenFrames) : control.selectOption(action);
       for (const action of ['body','shadow','both','remove-body','remove-shadow','remove-both']) {
         const expected = structuredClone(beforeAll);
         const remove = action.startsWith('remove-'), setting = action.replace('remove-', '');
-        const frames = control === thisStep ? [expected.frames[1]] : expected.frames;
+        const frames = control === chooseSteps ? [expected.frames[0], expected.frames[2]]
+          : control === thisStep ? [expected.frames[1]] : expected.frames;
         for (const frame of frames) {
           for (const pose of frame.positions.filter(p => p.id === home || p.id === away)) {
             if (setting !== 'shadow') {
@@ -377,9 +392,9 @@ const { chromium } = require('playwright');
             }
           }
         }
-        await control.selectOption(action);
+        await applyAction(action);
         assert.deepEqual(await draft(), expected, action+' affects only the selected players and steps');
-        await control.selectOption(action);
+        await applyAction(action);
         await page.locator('#tactics-undo').click();
         assert.deepEqual(await draft(), beforeAll, 'A repeated group action adds no undo step');
         await page.locator('#tactics-redo').click();
@@ -454,7 +469,11 @@ const { chromium } = require('playwright');
     await page.setViewportSize({ width: 1280, height: 1050 });
 
     const session = { id: 'rec00000000000001', status: 'Scheduled', players: [] };
+    await chooseSteps.click();
+    await stepChoice(bodySaved.diagram.frames[0]).check();
+    await stepAction.selectOption('remove-both');
     await publish({ ...standalone, tab: 'plan', session, selected: session.id, sessions: [session], planReady: true });
+    assert(await stepDialog.isHidden(), 'Leaving a drill dismisses its pending player edit');
     assert.equal(await page.locator('body').evaluate(n => n.classList.contains('drill-creator-focus')), false, 'Leaving the library releases fullscreen');
     assert.equal(await page.locator('#library-diagram-editor #tactics-pitch-board').count(), 0, 'Leaving library releases its editor');
     assert.equal(await page.locator('#tactics-disclosure #tactics-pitch-board').count(), 1, 'Session editor returns to its own mount');
@@ -467,6 +486,28 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#tactics-pitch').inputValue(), 'facing-goal', 'Reopened drill restores the field orientation');
     assert.equal(await page.locator('#tactics-purpose').inputValue(),'team-pattern','Reopening preserves the activity purpose');
     assert.deepEqual(await draft(),bodySaved.diagram,'Body direction and cover shadows survive saving and reopening');
+    await page.locator('#tactics-item').selectOption(home);
+    for (const dismiss of ['Escape', 'Cancel']) {
+      await chooseSteps.click();
+      assert(await stepDialog.isVisible(), 'One selected player can choose steps');
+      assert.equal(await stepDialog.locator('input:checked').count(),0,'Each edit starts without selected steps');
+      assert.equal(await stepAction.inputValue(),'');
+      assert(await applySteps.isDisabled());
+      await stepChoice(bodySaved.diagram.frames[0]).check();
+      assert(await applySteps.isDisabled(),'The coach must choose an action');
+      await stepAction.selectOption('remove-both');
+      await stepChoice(bodySaved.diagram.frames[0]).uncheck();
+      assert(await applySteps.isDisabled(),'The coach must choose at least one step');
+      await stepChoice(bodySaved.diagram.frames[2]).check();
+      assert(await applySteps.isEnabled());
+      if (dismiss === 'Escape') await page.keyboard.press('Escape');
+      else await stepDialog.getByRole('button',{name:'Cancel'}).click();
+      assert(await stepDialog.isHidden());
+      assert(await chooseSteps.evaluate(el => document.activeElement === el));
+      assert.deepEqual(await draft(),bodySaved.diagram);
+      assert.equal(await page.evaluate(() => CoachLibrary.isDirty()),false);
+      assert(await page.locator('#tactics-undo').isDisabled(),'Closing the chooser without applying creates no undo step');
+    }
     await page.locator('#tactics-show-players').click();
     await page.locator('#presentation-next').click();
     const pitchView = page.locator('#tactics-presentation .presentation-stage');
@@ -518,12 +559,23 @@ const { chromium } = require('playwright');
     await page.locator('#library-cancel').click();
     await page.locator('#library-list').getByRole('button',{name:'Edit team pattern',exact:true}).click();
     assert.deepEqual(await draft(), expectedStep, 'Current-step group settings survive saving and reopening');
+    await page.locator('#tactics-item').selectOption(home);
+    await extendSelection(away);
+    await editChosenSteps('shadow',[expectedStep.frames[0],expectedStep.frames[3]]);
+    const expectedSubset = structuredClone(expectedStep);
+    for (const index of [0,3]) {
+      for (const pose of expectedSubset.frames[index].positions.filter(p => p.id === home || p.id === away)) pose.shadow = {length:25,width:20};
+    }
+    assert.deepEqual((await save()).diagram,expectedSubset);
+    await page.locator('#library-cancel').click();
+    await page.locator('#library-list').getByRole('button',{name:'Edit team pattern',exact:true}).click();
+    assert.deepEqual(await draft(),expectedSubset, 'Add-ons for nonconsecutive steps survive saving and reopening');
     await page.locator('#tactics-show-players').click();
-    for (const step of [2, 1]) {
+    for (const step of [0, 1, 2, 3]) {
       await page.locator('#presentation-step-picker').selectOption(String(step));
       for (const id of [home,away]) {
         assert.equal(await pitchView.locator('[data-preview-piece="'+id+'"] [data-body-direction]').count(),step === 2 ? 1 : 0);
-        assert.equal(await pitchView.locator('[data-cover-shadow="'+id+'"]').count(),step === 2 ? 1 : 0);
+        assert.equal(await pitchView.locator('[data-cover-shadow="'+id+'"]').count(),step === 1 ? 0 : 1);
       }
     }
     await page.locator('#presentation-done').click();

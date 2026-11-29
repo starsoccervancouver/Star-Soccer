@@ -249,6 +249,18 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] strong { align-self:center; }
 #tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] span { grid-column:2; align-self:center; text-align:right; }
 #tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true] select { grid-column:auto; grid-row:2; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading:has(#tactics-addons-choose-steps:not([hidden])) {
+  grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px;
+}
+#tactics-board-tools.tactics-studio .tactics-addon-heading[data-group=true]:has(#tactics-addons-choose-steps:not([hidden])) {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+#tactics-board-tools.tactics-studio .tactics-addon-heading:has(#tactics-addons-choose-steps:not([hidden])) strong { grid-column:1; grid-row:1; align-self:center; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading:has(#tactics-addons-choose-steps:not([hidden])) span { grid-column:2/-1; grid-row:1; align-self:center; text-align:right; }
+#tactics-board-tools.tactics-studio .tactics-addon-heading:has(#tactics-addons-choose-steps:not([hidden])) select {
+  grid-column:auto; grid-row:2; padding:6px 22px 6px 7px; background-position:right 4px center; font-size:13px; font-weight:650;
+}
+#tactics-board-tools.tactics-studio #tactics-addons-choose-steps { grid-row:2; padding:6px 4px; color:var(--desk-accent); }
 #tactics-board-tools.tactics-studio .tactics-addon-heading span,
 #tactics-board-tools.tactics-studio .tactics-body-tools p { margin:0; color:var(--studio-muted); font-size:12px; line-height:1.35; }
 #tactics-board-tools.tactics-studio .tactics-body-tools p { grid-column:1/-1; }
@@ -256,6 +268,36 @@ body.tactics-field-focus #tactics-board-tools.tactics-studio .tactics-main-toolb
 #tactics-board-tools.tactics-studio .tactics-body-tools .tactics-check input { order:-1; width:16px; min-width:0; height:16px; min-height:0; padding:0; accent-color:var(--desk-accent); }
 #tactics-board-tools.tactics-studio .tactics-body-tools .tactics-check:has(:checked) { border-color:var(--desk-accent); background:var(--desk-accent-soft,var(--studio-field)); }
 #tactics-board-tools.tactics-studio .tactics-body-tools .tactics-check:has(:focus-visible) { outline:2px solid var(--desk-accent); outline-offset:1px; }
+
+#tactics-addons-step-dialog {
+  width:min(26rem,calc(100% - 24px)); max-height:min(44rem,calc(100dvh - 24px));
+  margin:auto; padding:clamp(14px,3vw,20px); overflow:auto; overscroll-behavior:contain;
+  border:1px solid var(--desk-control-line); border-radius:16px; background:var(--desk-surface);
+  color:var(--desk-ink); box-shadow:0 18px 60px #0008;
+}
+#tactics-addons-step-dialog[open] { display:grid; grid-template-rows:auto minmax(44px,1fr) auto auto; gap:12px; }
+#tactics-addons-step-dialog::backdrop { background:#101719c9; }
+#tactics-addons-step-dialog h2 { margin:0; font-size:1.25rem; line-height:1.3; }
+#tactics-addons-step-dialog header p { margin:2px 0 0; color:var(--desk-muted); font-size:.875rem; }
+#tactics-addons-step-dialog .tactics-addon-step-list {
+  overflow:auto; overscroll-behavior:contain; border:1px solid var(--desk-control-line); border-radius:9px; background:var(--desk-field);
+}
+#tactics-addons-step-dialog .tactics-addon-step-list label {
+  display:flex; align-items:center; gap:10px; min-height:44px; margin:0; padding:8px 12px;
+  color:var(--desk-ink); font-size:.875rem; font-weight:550; overflow-wrap:anywhere; cursor:pointer;
+}
+#tactics-addons-step-dialog .tactics-addon-step-list label + label { border-top:1px solid var(--desk-line); }
+#tactics-addons-step-dialog .tactics-addon-step-list input {
+  flex:none; width:18px; height:18px; min-height:0; margin:0; padding:0; accent-color:var(--desk-accent);
+}
+#tactics-addons-step-dialog .tactics-addon-step-list label:has(:checked) { background:var(--desk-accent-soft); }
+#tactics-addons-step-dialog .tactics-addon-step-list label:has(:focus-visible) { outline:2px solid var(--desk-accent); outline-offset:-2px; }
+#tactics-addons-step-dialog > label { margin:0; color:var(--desk-muted); }
+#tactics-addons-step-action { min-height:44px; margin-top:4px; }
+#tactics-addons-step-dialog footer { display:flex; justify-content:flex-end; gap:8px; }
+#tactics-addons-step-dialog footer button { flex:1; min-height:44px; max-width:9rem; }
+#tactics-addons-apply:not(:disabled) { background:var(--desk-accent); border-color:var(--desk-accent); color:var(--desk-field); }
+#tactics-addons-apply:hover:not(:disabled) { background:var(--desk-accent-hover); }
 #tactics-board-tools.tactics-studio :is(.tactics-arrange,.tactics-phase-options,.tactics-playback-options,.tactics-guidance,.tactics-compact-details) { border: 1px solid var(--studio-line); border-radius: 9px; background: var(--studio-card); }
 #tactics-board-tools.tactics-studio :is(.tactics-arrange,.tactics-phase-options,.tactics-playback-options,.tactics-guidance,.tactics-compact-details) > summary { min-height: 44px; padding: 12px; cursor: pointer; font-size: 12px; font-weight: 650; }
 #tactics-board-tools.tactics-studio :is(.tactics-phase-options,.tactics-playback-options,.tactics-compact-details)[open] > :not(summary) { margin: 0 10px 10px; }

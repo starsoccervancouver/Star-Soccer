@@ -117,6 +117,29 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
  assert.deepEqual(options,{unpaid:true,refresh:true});
 });
 
+test('a selected balance refresh returns only the current unpaid bookings for that selection',async t=>{
+ const row={scope:'session',status:'due',amountDue:25,bookingId:rid(10),familyId:rid(20),playerId:rid(30),contact:{guardian:'Fixture parent'}};
+ const sibling={...row,bookingId:rid(11),playerId:rid(31)};
+ const unlinked={...row,bookingId:rid(12),familyId:null};
+ const checkedAt=1760000000000;
+ const rows=[row,sibling,unlinked,{...row,status:'paid'}, {...row,amountDue:'25'}, {...row,scope:'family'}];
+ const {auth,handler,owner,one}=await setup(t,{sessionBooks:async options=>{
+  assert.deepEqual(options,{unpaid:true,refresh:true});return {rows,checkedAt};
+ }});
+ async function select(target,actor=owner){
+  const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';
+  return handler(new Request(origin+'/workspace/api/session-books',{method:'POST',headers:{
+   origin,cookie:'__Host-ss_staff='+session.token,'X-CSRF-Token':session.csrf,'Content-Type':'application/json','X-Coach-Balance':target
+  },body:'{}'}));
+ }
+ for(const [target,expected] of [['family-'+row.familyId,[row,sibling]],['booking-'+row.bookingId,[row]],['player-'+row.playerId,[unlinked]],['booking-'+rid(88),[]]]){
+  const response=await select(target);
+  assert.equal(response.status,200);assert.deepEqual(await response.json(),{rows:expected,checkedAt});
+ }
+ assert.equal((await select('family-invalid')).status,400);
+ assert.equal((await select('family-'+row.familyId,one)).status,403);
+});
+
 test('Books discard financial data when sign-in or grant changes during a read',async t=>{
  for(const change of ['downgrade','sign-out','remove grant','revoked with provider failure']){
   await t.test(change,async t=>{

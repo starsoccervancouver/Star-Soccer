@@ -360,9 +360,10 @@ export async function readSessionBooks(read, now, timeZone, source) {
 
 // Overview can reuse a recent display read. Books and payment validation always request fresh data.
 export const collectibleBooking = row => row.scope==='session' || (row.scope==='booking' && (row.pastBookingBalance===true || row.attendanceBilled===true));
+export const isUnpaidSession = row => collectibleBooking(row) && row.status==='due' && Number.isFinite(row.amountDue) && row.amountDue>0;
 
 export function unpaidSessionRows(report) {
-  return report.rows.filter(row=>collectibleBooking(row) && row.status==='due' && Number.isFinite(row.amountDue) && row.amountDue>0)
+  return report.rows.filter(isUnpaidSession)
     .map(row=>{
       const {scope,status,amountDue,bookingId,familyId,familyName,playerId,playerName,pastBookingBalance,attendanceBilled,
         date,time,location,sessionLabel,bookingType,attendanceStatus,coveredDates,amountCharged,amountPaid}=row;

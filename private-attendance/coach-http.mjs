@@ -1,6 +1,6 @@
 import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
-import {unpaidSessionRows} from './session-books.mjs';
+import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
@@ -225,6 +225,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    const input=await body(request,['view']);
    if('view' in input && input.view!=='unpaid')deny('INVALID_REQUEST',400);
+   const target=request.headers.get('X-Coach-Balance');
+   const selection=/^(booking|family|player)-(rec[A-Za-z0-9]{14})$/.exec(target);
+   if(target!==null&&(!selection||input.view))deny('INVALID_REQUEST',400);
    const checkAccess=()=>coaches.requireFamilyAccess(currentSession(raw,signed).actor);
    checkAccess();
    if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
@@ -232,13 +235,19 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    let report,pendingPayments;
    try{
     [report,pendingPayments]=await Promise.all([
-     sessionBooks({unpaid,...(unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid'?{refresh:true}:{})}),
+     sessionBooks(selection||unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid'?{unpaid:true,refresh:true}:{unpaid}),
      unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
     ]);
    }finally{
     checkAccess();
    }
    if(!Array.isArray(report?.rows))deny('SESSION_BOOKS_UNAVAILABLE',503);
+   if(selection){
+    const [,kind,id]=selection;
+    const rows=report.rows.filter(row=>isUnpaidSession(row)&&
+     (kind==='booking'?row.bookingId===id:kind==='family'?row.familyId===id:!row.familyId&&row.playerId===id));
+    return json(200,{rows,checkedAt:report.checkedAt??clock()});
+   }
    if(unpaid){
     const rows=unpaidSessionRows(report);
     checkAccess();return json(200,{rows,checkedAt:report.checkedAt??clock(),...(pendingPayments.length?{pendingPayments}:{})});

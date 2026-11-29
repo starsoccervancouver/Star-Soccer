@@ -1,7 +1,7 @@
 /* Exercise shipped bundles at the main-site path using fictional roster transport. */
 const assert=require('node:assert/strict'),{chromium}=require('playwright');
 (async()=>{const [{serveCoachAssets}]=await Promise.all([import('../private-attendance/cloudflare/coach-assets.mjs')]);const browser=await chromium.launch();try{
- for(const width of [1440,390]){
+ for(const width of [1440,390,320]){
   const context=await browser.newContext({viewport:{width,height:950}}),errors=[],requests=[];let signedIn=true;
   await context.route('**/*',async route=>{const req=route.request(),url=new URL(req.url());requests.push(url.pathname);if(url.origin!=='https://starsoccer.ca'){errors.push('External request');return route.abort();}
    const asset=serveCoachAssets(new Request(req.url()));if(asset)return route.fulfill({status:asset.status,headers:Object.fromEntries(asset.headers),body:Buffer.from(await asset.arrayBuffer())});
@@ -11,6 +11,8 @@ const assert=require('node:assert/strict'),{chromium}=require('playwright');
    else{errors.push('Unexpected request '+url.pathname);return route.abort();}return route.fulfill({status:200,json:value});
   });
   const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',error=>errors.push(error.message));await page.goto('https://starsoccer.ca/coachdesk');await page.locator('#app').waitFor({state:'visible'});
+  const account=await page.locator('#open-profile').boundingBox(),logout=await page.locator('#logout').boundingBox();
+  assert(account.x+account.width<=logout.x && account.height>=44,'Separate profile and sign-out tap targets at '+width);
   if(width<700)await page.locator('.desk-nav-more').click(); await page.locator('#navigation [data-tab="profiles"]').click();assert.match(await page.locator('#profiles-list').innerText(),/Player profiles will appear/);
   if(width<700)await page.locator('.desk-nav-more').click(); await page.locator('#navigation [data-tab="library"]').click();await page.getByRole('tab',{name:'Inspiration',exact:true}).click();await page.getByText('Start with a useful video, article or coaching document. Save a link above.',{exact:true}).waitFor();
   await page.getByRole('tab',{name:'Guides & kit'}).click();assert.equal(await page.getByRole('button',{name:'Copy outline',exact:true}).count(),3);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);

@@ -58,10 +58,18 @@
       card.dataset.profileId = entry.id;
       const avatar = node('span', entry.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(), 'profile-avatar'); avatar.setAttribute('aria-hidden', 'true');
       const text = node('span', '', 'player-directory-card-text'), groups = new Set(entry.rows.map(row => scopeKey(row.session)));
-      text.append(node('strong', entry.name), node('span', [entry.age ? 'Age ' + entry.age : '', groups.size + (groups.size === 1 ? ' group' : ' groups')].filter(Boolean).join(' · '), 'small'), node('span', 'View profile\u00a0→', 'player-directory-card-link'));
+      const groupText = groups.size === 1 ? scopes.get(scopeKey(entry.rows[0].session)) : groups.size ? groups.size + ' groups' : 'No current group';
+      text.append(node('strong', entry.name), node('span', [entry.age ? 'Age ' + entry.age : '', groupText].filter(Boolean).join(' · '), 'small'));
       card.append(avatar, text); cards.append(card);
     }
-    if (!visible.length) cards.append(node('p', directory.length ? 'No players match. Try another name or group.' : 'Player profiles will appear when named players are on your accessible rosters.', 'empty-state'));
+    if (!visible.length) {
+      const empty = node('div', '', 'empty-state profile-directory-empty');
+      empty.append(node('p', directory.length ? 'No players match these filters.' : 'Player profiles will appear when named players are on your accessible rosters.'));
+      if (directory.length) empty.append(button('Clear filters', () => {
+        search.value = ''; filter.value = ''; renderList(); search.focus();
+      }));
+      cards.append(empty);
+    }
   }
   function observations(entry, rows) {
     const sessions = new Set(rows.map(row => row.session.id)), full = ['owner', 'admin'].includes(context.profile.role);
@@ -170,7 +178,12 @@
   }
   function renderDetail(entry) {
     detail.replaceChildren();
-    const back = button('←\u00a0All players', () => { if (!leaveDraft()) return; selected = ''; group = ''; render(); search.focus(); }); back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
+    const back = button('←\u00a0All players', () => {
+      if (!leaveDraft()) return;
+      selected = ''; group = ''; render();
+      (cards.querySelector('[data-profile-id="' + CSS.escape(entry.id) + '"]') || search).focus();
+    });
+    back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name, node('p', entry.age ? 'Age ' + entry.age : 'Player profile', 'small')); detail.append(header);
     if (!entry.rows.length) {

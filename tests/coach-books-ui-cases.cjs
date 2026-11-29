@@ -50,7 +50,10 @@ async function checkWholeLedger(page) {
 const bookMode=(page,mode)=>page.locator('#books-modes [data-books-mode="'+mode+'"]');
 async function selectMode(page,mode) {
   const button=bookMode(page,mode);
-  await button.click();
+  const picker=page.getByRole('combobox',{name:'Books view',exact:true});
+  if(await picker.isVisible()) await picker.selectOption(mode);
+  else await button.click();
+  assert.equal(await page.locator('#books-view-select').inputValue(),mode);
   assert.equal(await button.getAttribute('aria-pressed'),'true');
   assert.equal(await page.locator('#books-list').getAttribute('data-mode'),mode);
 }
@@ -359,7 +362,7 @@ module.exports = async function checkBooks(fixture) {
       await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
       await page.locator('#unpaid-booking-list').getByRole('heading',{name:'Upcoming bookings'}).waitFor();
       await page.locator('#payment-entry summary').click();
-      await page.getByRole('combobox',{name:'Apply to',exact:true}).selectOption({label:'Choose sessions'});
+      await page.getByRole('combobox',{name:'Apply payment to',exact:true}).selectOption({label:'Choose sessions'});
       const choices=page.locator('#payment-allocations'),total=page.locator('#payment-amount'),save=page.locator('#payment-submit');
       const line=id=>choices.locator('.payment-allocation').filter({has:page.locator('input[value="'+id+'"]')});
       assert.equal(await choices.getByRole('checkbox').count(),3);
@@ -930,7 +933,15 @@ module.exports = async function checkBooks(fixture) {
       for(const width of [320,1280]){
         await page.setViewportSize({width,height:900});
         assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-        assert(await page.locator('#books-modes').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        const picker=page.getByRole('combobox',{name:'Books view',exact:true});
+        if(width===320){
+          await page.locator('#navigation > .desk-nav-more[aria-expanded="false"]').waitFor();
+          assert(await page.locator('#navigation > #nav-books').isVisible(),'Books is directly accessible with More closed');
+          assert(await picker.isVisible() && await page.locator('#books-modes').isHidden());
+          await selectMode(page,'family');await selectMode(page,'unapplied');
+        }else{
+          assert(await picker.isHidden() && await bookMode(page,'unapplied').isVisible());
+        }
         await checkBookContrast(list,width);
       }
       await search.fill('Jordan');assert.equal(await list.locator('.credit-account').count(),1);assert.match(await status.innerText(),/\$35\.00/);

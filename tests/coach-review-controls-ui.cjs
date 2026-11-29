@@ -71,9 +71,14 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   assert.equal(await page.getByText('Holiday advertising',{exact:true}).count(),0);
   await page.getByRole('button',{name:/^Advertising/}).click();
   assert.equal(await page.getByText('Holiday advertising',{exact:true}).count(),1);
-  for(const width of [390,1365]){
+  assert.equal(await page.getByRole('button',{name:/^Registrations/}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/^Advertising/}).evaluate(el=>el===document.activeElement),true);
+  for(const width of [320,390,1365]){
    await page.setViewportSize({width,height:900});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+   const tabs=await page.locator('.report-views button:visible').evaluateAll(items=>items.map(item=>item.offsetTop));
+   assert.equal(new Set(tabs).size,1,'Report destinations fit on one row');
+   if(width<680)assert((await page.getByRole('button',{name:/^Advertising/}).boundingBox()).height>=44);
   }
   const groupedKeys=[key,'f'.repeat(64)].sort();
   assert.deepEqual(writes.map(write=>({...write,keys:[...write.keys].sort()})),[

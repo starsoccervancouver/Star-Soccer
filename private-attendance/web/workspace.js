@@ -160,10 +160,10 @@
  function planDirty(){return planSession===selected&&(planKeys.some(key=>$('plan-'+key).value!==(plan.content[key]||''))||!!window.CoachPlanBlocks?.isDirty());}
  function syncDraftIndicators(){$('note-state').hidden=!noteDirty();$('plan-state').hidden=!planDirty();publishCoachContext();publishStatus();}
  function restorePlanDraft(){stopDictation();for(const key of planKeys)$('plan-'+key).value=plan.content[key]||'';window.CoachPlanBlocks?.load(plan.content,session());planSaveState='idle';syncDraftIndicators();}
- function resetRosterFilters(){$('roster-search').value='';$('roster-status-filter').value='all';}
+ function resetRosterFilters(){$('roster-search').value='';$('roster-status-filter').value='all';$('attendance-summary').open=false;$('attendance-progress').textContent='';}
  function clearPrintRoster(){document.body.classList.remove('printing-roster');$('print-roster-sheet').replaceChildren();}
  function printRoster(){const current=session();if(!current||saveBusy||loadingDesk)return;const sheet=$('print-roster-sheet');sheet.replaceChildren();sheet.append(node('p',club.name.toUpperCase()+' · PRIVATE COACH ROSTER','eyebrow'),node('h1',day(current.date)+' · '+current.date),node('p',current.time+' · '+current.location),node('p','Expected: '+current.expected+' · Reserved: '+current.capacityUsed+' / '+current.capacity+' · Roster read '+when(data.observedAt)));const table=node('table'),head=node('thead'),header=node('tr'),body=node('tbody');for(const label of ['Player','Session preparation','Coach-marked attendance'])header.append(node('th',label));head.append(header);for(const player of current.players){const row=node('tr');row.append(node('td',player.name),node('td',player.status||'Not yet asked'),node('td',player.actualAttendance||'Not marked'));body.append(row);}table.append(head,body);sheet.append(table,node('p','Parent replies help prepare the session. Physical attendance is recorded separately by the coach.','small'));if(!current.players.length)sheet.append(node('p','No named players are recorded for this session.'));document.body.classList.add('printing-roster');try{window.print();}catch{clearPrintRoster();notice('The print dialog could not open. Please try again in your browser.',true);}}
- function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Continue with your approved Google account. No setup link, passkey or USB key is needed. Use a normal Chrome, Edge or Safari browser.':enroll?'Choose where to save your passkey. Set up secure sign-in uses this device, or choose your phone below. This setup link only works for the account approved by the owner.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for Coach Desk. Try again with your approved Google account.',true);}}
+ function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Use the Google account approved by '+club.name+'.':enroll?'Choose this device or your phone to save your passkey.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for Coach Desk. Try again with your approved Google account.',true);}}
  function showSignedInRecovery(){$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;$('google-signin').hidden=true;$('passkey-options').hidden=true;$('signin-form').hidden=true;$('enroll-options').hidden=true;$('signin-recovery').hidden=false;$('passkey-security-copy').hidden=true;$('signin-title').textContent='Your sign-in worked';$('signin-copy').textContent='You are signed in. The roster could not load yet. Retry below to open Coach Desk.';}
  async function signInWithGoogle(){const button=$('google-signin-button');button.disabled=true;$('global-error').hidden=true;try{const b=await api('bootstrap');csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;if(!googleEnabled)throw Error('Google sign-in is not available yet. Please try again shortly.');const result=await api('auth/google/start',{}),url=new URL(result.url);if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash)throw Error('The sign-in destination could not be verified. Please try again.');location.assign(url.href);}catch(e){notice(e.message||'Google sign-in could not start. Please try again.',true);button.disabled=false;}}
  function passkeyError(e,method){if(e.name==='NotAllowedError')return method==='phone'?'Your phone did not complete setup. Enable Bluetooth on your phone and computer, then try again in a normal Edge, Chrome or Safari browser. No USB security key is required.':'Your device did not complete sign-in. Try again with your device PIN, fingerprint or face, or choose Use my phone during setup. Open the page in a normal Edge, Chrome or Safari browser.';if(e.name==='NotSupportedError')return 'This browser or device cannot use that passkey option. Try Use my phone, or open the setup link in a normal Edge, Chrome or Safari browser. No USB security key is required.';if(e.name==='InvalidStateError')return 'A passkey may already be set up on this device. Choose Already set up? Sign in instead, or try your registered passkey.';return e.message;}
@@ -277,8 +277,8 @@
   $('go-plan').disabled=!s||saveBusy||loadingDesk||s.status==='Cancelled';
   const priorities=$('home-priorities');priorities.replaceChildren();
   if(attendance.length)priorities.append(homeAction('Finish attendance',attendance.length+' expected player'+(attendance.length===1?'':'s')+' to mark',()=>openReview('attendance'),'priority-amber'));
-  if(due.length)priorities.append(homeAction('Review coaching observations',due.length+' note'+(due.length===1?'':'s')+' with a review date due',()=>openReview('observations')));
-  if(details.length)priorities.append(homeAction('Roster details to review',details.length+(details.length===1?' detail needs':' details need')+' a decision',()=>openReview('details')));
+  if(due.length)priorities.append(homeAction('Review coaching observations',due.length+' note'+(due.length===1?'':'s')+' due',()=>openReview('observations')));
+  if(details.length)priorities.append(homeAction('Review roster details',details[0].reason+(details.length>1?' · '+(details.length-1)+' more':''),()=>openReview('details')));
   $('home-followups').replaceChildren();
   updateHomeAttention();
 
@@ -291,11 +291,13 @@
   $('roster-search-clear').hidden=!query;
   $('roster-search-clear').disabled=saveBusy&&!attendancePending.size;
   $('roster-search-count').textContent=filtered?visible.length+' of '+players.length+' players shown':players.length+' '+(players.length===1?'player':'players');
-  $('attendance-stats').hidden=!s;
-  $('attendance-stats').replaceChildren(stat('Expected roster',s?.expected||0),stat('Parent replied Yes',s?.counts.yes||0),stat('Registered pass / camp',s?.counts.confirmed||0),stat('Marked present',s?.players.filter(p=>p.actualAttendance==='Present').length||0),stat('Marked absent',s?.players.filter(p=>p.actualAttendance==='Absent').length||0));
+  const present=players.filter(p=>p.actualAttendance==='Present').length,absent=players.filter(p=>p.actualAttendance==='Absent').length;
+  $('attendance-summary').hidden=!s;
+  $('attendance-progress').textContent=players.length?(present+absent)+' of '+players.length+' marked':'No named players';
+  $('attendance-stats').replaceChildren(stat('Expected roster',s?.expected||0),stat('Parent replied Yes',s?.counts.yes||0),stat('Registered pass / camp',s?.counts.confirmed||0),stat('Marked present',present),stat('Marked absent',absent));
   $('roster-title').textContent=s?day(s.date)+' roster':attendanceView==='past'?'No past session selected':'No upcoming session recorded';
-  $('roster-details').textContent=s?s.time+' · '+s.location:'';
-  $('marking-help').textContent=s?.status==='Cancelled'?'This session was cancelled. Its attendance record is read-only.':s&&s.date>today()?'Attendance marking opens on the session day. You can prepare notes and the plan now.':'Parent replies help you prepare. Mark Present or Absent only after checking the player is there.';
+  const markingHelp=s?.status==='Cancelled'?'This session was cancelled. Its attendance record is read-only.':s&&s.date>today()?'Attendance marking opens on the session day.':'';
+  $('marking-help').textContent=markingHelp;$('marking-help').hidden=!markingHelp;
   renderRosterPlayers(s,players,new Set(visible),query);
   if(filtered&&!visible.length)$('roster').append(empty('No players match these filters. Clear the search or choose All players to see the full roster.'));
   else if(!s?.players.length)$('roster').append(empty(!s?(attendanceView==='past'?'Choose a previous session above to review its attendance.':'The next seven days only appear here. Previous sessions are in Past attendance.'):s.capacityUsed?'Expected players still need individual roster records.':'No named players recorded for this session.'));
@@ -744,26 +746,31 @@
    for(const item of group.rows.values())if(item.completed===completed)rows.push({kind,item});
    if(group.finished&&(!group.historyOK||(!completed&&!group.liveOK)))problems.push(categories[kind]);
   }
-  const filters=$('report-filters');filters.replaceChildren();
-  for(const [key,label] of [['all','All'],...[...reportGroups.keys(),...(profile.role==='owner'&&reportGroups.has('inquiries')?['advertising']:[])].map(k=>[k,categories[k]])]){
+  const filters=$('report-filters'),refocusFilter=filters.contains(document.activeElement);
+  filters.replaceChildren();
+  for(const [key,label] of [['all','Club items'],...[...reportGroups.keys(),...(profile.role==='owner'&&reportGroups.has('inquiries')?['advertising']:[])].map(k=>[k,categories[k]])]){
    const b=node('button',label,'report-filter');b.type='button';b.setAttribute('aria-pressed',String(reportKind===key));
    if(key!=='all'){
     const groups=key==='advertising'?[reportGroups.get('inquiries'),reportGroups.get('other')].filter(Boolean):[reportGroups.get(key)],ready=groups.every(group=>group.historyOK&&(completed||group.liveOK));
-    b.append(node('span',ready?String(rows.filter(r=>(r.item.category||r.kind)===key).length):'—','report-total'));
+    const count=rows.filter(r=>(r.item.category||r.kind)===key).length;
+    if(!count&&key!==reportKind)continue;
+    b.append(node('span',ready?String(count):'…','report-total'));
    }
-   b.addEventListener('click',()=>{reportKind=key;renderReports();filters.querySelector('[aria-pressed="true"]').focus();});filters.append(b);
+   b.addEventListener('click',()=>{reportKind=key;renderReports();});filters.append(b);
   }
+  filters.hidden=filters.childElementCount<=1;
+  if(refocusFilter&&!filters.hidden)filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
   const visible=rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
   const sortDate=item=>completed?(item.completedAt||item.date||''):(item.date||'');
   visible.sort((a,b)=>sortDate(b.item).localeCompare(sortDate(a.item))||a.item.title.localeCompare(b.item.title));
   const list=$('attention-groups');list.replaceChildren();
   for(const {kind,item} of visible){
    const row=node('div','','report-row');
-   const action=node('button',completed?'Reopen':'✓','report-action'+(completed?' report-reopen':''));
+   const action=node('button',completed?'Reopen':'Complete','report-action');
    action.type='button';action.title=completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
    action.disabled=!reportGroups.get(kind).finished||pendingReports.has(item.completionToken);action.addEventListener('click',()=>saveReport(kind,item));
    const info=node('div','','report-info'),category=node('span',categories[item.category||kind],'report-tag report-'+kind);
-   const link=node('a',item.title,'report-subject');
+   const link=node(data.personalInquiryInbox||item.href?'a':'strong',item.title,'report-subject');
    if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
    info.append(link,node('small',item.reopened?'Reopened for review':item.status));
@@ -772,7 +779,7 @@
     date.dateTime=item.date;date.textContent=dateWithYearFormat.format(new Date(item.date+'T12:00:00Z'));
    }
    if(item.completedAt)date.title='Completed '+completedDateFormat.format(new Date(item.completedAt));
-   if(item.completionToken)row.append(action);row.append(category,info,date);list.append(row);
+   row.append(category,info,date);if(item.completionToken)row.append(action);list.append(row);
   }
   if(!visible.length)list.append(node('p',attentionRunning?'Checking reports…':problems.length?'No matching items in the available results.':query?'No reports match your search.':completed?'No completed reports here yet.':'Nothing to review.','report-empty'));
   $('attention-refresh').disabled=attentionRunning||pendingReports.size>0;
@@ -1136,10 +1143,11 @@
  function setBooksMode(mode){
   if((mode==='unapplied')!==(booksMode==='unapplied'))$('books-search').value='';
   booksMode=mode;$('books-list').dataset.mode=mode;
+  $('books-view-select').value=mode;
   const credit=mode==='unapplied';
   $('books-register-title').textContent=credit?'Unassigned receipts':mode==='family'?'Family accounts':mode==='session'?'Session balances':'Booking records';
   $('books-filter').closest('label').hidden=credit;
-  $('books-search').placeholder=credit?'Family or player':'Name or session';
+  $('books-search').placeholder=credit?'Name':'Name, session';
   $('books-search').setAttribute('aria-label',credit?'Search by family or player':'Search by family, player or session');
   $('books-list').setAttribute('aria-label',credit?'Receipts awaiting allocation by account':'Booking and session balances');
   $('books-columns').hidden=!booksRows||!['family','session'].includes(mode);
@@ -2292,7 +2300,12 @@
  $('books-refresh').addEventListener('click',()=>loadBooks());
  $('selected-balance-retry').addEventListener('click',()=>loadBooks());
  function filterBooks(){booksLimit=booksPageSize;renderBooks();}
- for(const button of $('books-modes').querySelectorAll('button'))button.addEventListener('click',()=>{setBooksMode(button.dataset.booksMode);filterBooks();});
+ for(const button of $('books-modes').querySelectorAll('button')){
+  const mode=button.dataset.booksMode;
+  $('books-view-select').add(new Option(button.textContent,mode));
+  button.addEventListener('click',()=>{setBooksMode(mode);filterBooks();});
+ }
+ $('books-view-select').addEventListener('change',event=>{setBooksMode(event.target.value);filterBooks();});
  $('books-filter').addEventListener('change',filterBooks);
  $('books-summary').addEventListener('click',event=>{
   const tile=event.target.closest('[data-book-filter]');if(!tile)return;

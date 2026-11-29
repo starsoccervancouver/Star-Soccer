@@ -311,9 +311,14 @@ module.exports = async function checkBooks(fixture) {
       }
       await page.locator('#payment-submit').click();
       if(handoff==='during-payment'){
-        await page.locator('#payment-result').getByText('Recording payment…').waitFor();
+        const saving=page.locator('#home-unpaid-list .payment-saving-row');
+        await saving.getByText('Saving…').waitFor();
+        assert.equal(new URL(page.url()).hash,'#view=home');
+        assert.match(await saving.innerText(),/Avery Fictional/);
         openRoster();await page.locator('#app').waitFor();
-        assert(await page.locator('#panel-books #payment-submit').isDisabled());
+        assert(await page.locator('#panel-home').isVisible());
+        assert(await saving.isVisible());
+        assert.equal(await page.locator('#home-unpaid-list a').count(),0);
         finishPayment();
       }
       await page.waitForFunction(()=>document.querySelector('#home-unpaid').hidden&&!document.querySelector('#opening-overview #unpaid-bookings'));
@@ -367,7 +372,7 @@ module.exports = async function checkBooks(fixture) {
     let checks=0;
     await page.locator('#home-unpaid-list a').first().waitFor();
     await tapped.context.route('**/workspace/api/session-books',async route=>{
-      assert.equal(route.request().headers()['x-coach-balance'],'booking-'+due.bookingId);
+      if(route.request().postDataJSON().view!=='unpaid')assert.equal(route.request().headers()['x-coach-balance'],'booking-'+due.bookingId);
       await route.fulfill(await releases[checks++].promise);
     });
     const onTap=await page.locator('#home-unpaid-list a').first().evaluate(link=>{
@@ -392,8 +397,9 @@ module.exports = async function checkBooks(fixture) {
     await tapped.context.route('**/workspace/api/booking-payment',route=>route.fulfill({status:409,json:{error:'PAYMENT_LEDGER_CHANGED'}}));
     await detail.locator('#payment-submit').click();
     releases[2].resolve({json:{rows:[],checkedAt:Date.now()}});
-    await status.getByText('No unpaid sessions remain in this selection.').waitFor();
-    assert(await detail.locator('#payment-entry').isHidden());
+    await page.locator('#panel-home').waitFor();
+    await page.locator('#home-unpaid').waitFor({state:'hidden'});
+    assert(await page.locator('#global-error').isVisible());
     assert.deepEqual(tapped.errors,[]);
   }finally{await tapped.context.close();}
   const empty = await fixture({...emptyHome,books:[]});
@@ -674,11 +680,13 @@ module.exports = async function checkBooks(fixture) {
   const accountingRows=[{...due},otherParent];
   const payment=await fixture({...emptyHome,books:accountingRows,paymentRecording:true});
   const checks=[Promise.withResolvers(),Promise.withResolvers()];
+  const receipts=[Promise.withResolvers(),Promise.withResolvers()];
   try{
     const {page}=payment;let submissions=0;
     await payment.context.route('**/workspace/api/booking-payment',async route=>{
       const data=route.request().postDataJSON();submissions++;
       assert.equal(data.familyId,due.familyId);
+      await receipts[submissions-1].promise;
       if(submissions===1){
         assert.equal(data.method,'Cash');
         assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:1000,dueCents:3150}]);
@@ -704,6 +712,12 @@ module.exports = async function checkBooks(fixture) {
     await page.locator('#payment-amount').fill('10');
     await page.getByRole('radio',{name:'Cash'}).check();
     await page.locator('#payment-submit').click();
+    const saving=page.locator('#home-unpaid-list .payment-saving-row');
+    await saving.getByText('Saving…').waitFor();
+    assert.equal(new URL(page.url()).hash,'#view=home');
+    assert.equal(await family.count(),0);
+    assert(await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).isVisible());
+    receipts[0].resolve();
     await family.getByText('$21.50',{exact:true}).waitFor();
     assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (2 families)');
     assert.equal(new URL(page.url()).hash,'#view=home');
@@ -712,6 +726,8 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await page.locator('#payment-amount').inputValue(),'21.50','The default reflects the remaining balance after a partial payment');
     await page.getByRole('radio',{name:'E-transfer'}).check();
     await page.locator('#payment-reference').fill('example123');await page.locator('#payment-submit').click();
+    await saving.getByText('Saving…').waitFor();
+    receipts[1].resolve();await saving.waitFor({state:'hidden'});
     await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).waitFor();
     assert.equal(new URL(page.url()).hash,'#view=home');
     assert.equal(await family.count(),0);
@@ -725,7 +741,72 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await family.count(),0);
     assert.match(await page.locator('#home-unpaid-list').innerText(),/18\.00/);
     assert.equal(submissions,2);assert.deepEqual(payment.errors,[]);
-  }finally{for(const check of checks)check.resolve([]);await payment.context.close();}
+  }finally{for(const check of [...checks,...receipts])check.resolve([]);await payment.context.close();}
+
+  const pair=[{...due},{...otherParent}],overlap=await fixture({...emptyHome,books:pair,paymentRecording:true});
+  const earlier=Promise.withResolvers(),later=Promise.withResolvers();
+  try{
+    const {page}=overlap,writes=[];
+    await overlap.context.route('**/workspace/api/booking-payment',async route=>{
+      const {familyId}=route.request().postDataJSON();writes.push(familyId);
+      const first=familyId===due.familyId;
+      await (first?earlier:later).promise;
+      await route.fulfill({json:{saved:true,balanceSnapshot:{rows:first?[otherParent]:[],checkedAt:first?100:200}}});
+    });
+    for(const row of [due,otherParent]){
+      await page.locator('#home-unpaid-list a[href$="'+row.bookingId+'"]').click();
+      await page.locator('#payment-entry summary').click();
+      await page.getByRole('radio',{name:'Cash'}).check();
+      await page.locator('#payment-submit').click();
+    }
+    const saving=page.locator('#home-unpaid-list .payment-saving-row');
+    assert.equal(await saving.count(),2);
+    pair.splice(0);later.resolve();
+    await page.waitForFunction(()=>document.querySelectorAll('#home-unpaid-list .payment-saving-row').length===1);
+    assert.equal(await saving.count(),1,'The other family stays visible while its receipt is unconfirmed');
+    await openDestination(page,'settings');await page.locator('#panel-settings').waitFor();
+    earlier.resolve();await page.waitForLoadState('networkidle');
+    assert(await page.locator('#panel-settings').isVisible(),'Late confirmation preserves the current screen');
+    await openDestination(page,'home');await page.waitForLoadState('networkidle');
+    assert(await page.locator('#home-unpaid').isHidden(),'The older receipt cannot restore a settled family');
+    assert.deepEqual(writes,[due.familyId,otherParent.familyId]);
+    assert.deepEqual(overlap.errors,[]);
+  }finally{earlier.resolve();later.resolve();await overlap.context.close();}
+
+  const uncertain=await fixture({...emptyHome,books:[{...walkIn}],paymentRecording:true});
+  const verify=Promise.withResolvers(),retryResponse=Promise.withResolvers();
+  try{
+    const {page}=uncertain,writes=[];
+    await uncertain.context.route('**/workspace/api/booking-payment',async route=>{
+      writes.push(route.request().postDataJSON());
+      if(writes.length===1)return route.fulfill({status:503,json:{error:'PAYMENT_PENDING'}});
+      assert.deepEqual(writes[1],writes[0],'Retry sends the original receipt ID and amounts');
+      await retryResponse.promise;
+      await route.fulfill({json:{saved:true}});
+    });
+    await page.locator('#home-unpaid-list a').click();
+    await page.locator('#payment-entry summary').click();
+    await page.getByRole('radio',{name:'Cash'}).check();
+    await uncertain.context.route('**/workspace/api/session-books',async route=>{
+      if(route.request().postDataJSON().view!=='unpaid')return route.fallback();
+      if(writes.length===2)await verify.promise;
+      await route.fulfill({json:{rows:[],checkedAt:Date.now()}});
+    });
+    await page.locator('#payment-submit').click();
+    const line=page.locator('#home-unpaid-list .payment-saving-row');
+    await line.getByRole('button',{name:/Retry save/}).waitFor();
+    await page.waitForLoadState('networkidle');
+    assert.match(await line.innerText(),new RegExp(walkIn.playerName));
+    assert.equal(await page.locator('#home-unpaid-list a').count(),0);
+    await line.getByRole('button').click();
+    await line.getByText('Saving…').waitFor();
+    retryResponse.resolve();
+    await line.getByText('Checking balance…').waitFor();
+    verify.resolve();
+    await page.locator('#home-unpaid').waitFor({state:'hidden'});
+    assert.equal(writes.length,2);
+    assert.deepEqual(uncertain.errors,[]);
+  }finally{retryResponse.resolve();verify.resolve();await uncertain.context.close();}
 
   const retry = await fixture({...emptyHome,hash:'#view=settings',books:[due]});
   try {

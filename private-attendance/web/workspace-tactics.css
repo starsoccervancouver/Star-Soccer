@@ -14,13 +14,13 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation h2 { margin:0; font-size:clamp(1.05rem,3vw,1.5rem); line-height:1.2; overflow-wrap:anywhere; }
 #tactics-presentation .presentation-heading { display:grid; gap:2px; min-width:0; }
 #tactics-presentation .presentation-drill-count { color:var(--desk-accent,#9cdbef); font-size:.8rem; font-weight:650; }
-#tactics-presentation .presentation-drill-choice { position:relative; display:inline-flex; align-items:center; justify-self:start; gap:8px; box-sizing:border-box; min-height:44px; padding:4px 9px; margin:0; border:1px solid var(--desk-control-line,#5a696f); border-radius:8px; background:var(--desk-inset,#252e33); white-space:nowrap; }
-#tactics-presentation .presentation-drill-choice::after { content:""; width:6px; height:6px; margin-top:-3px; border:solid var(--desk-accent,#9cdbef); border-width:0 2px 2px 0; transform:rotate(45deg); }
-#tactics-presentation .presentation-drill-choice:hover { background:var(--desk-option-hover,#2e3f46); }
-#tactics-presentation .presentation-drill-choice:has(:focus-visible) { outline:2px solid var(--desk-accent,#9cdbef); outline-offset:-2px; }
-/* The compact count is always visible. The native picker shows the full drill titles. */
-#tactics-presentation #presentation-drill-picker { position:absolute; inset:0; display:block; appearance:auto; width:100%; height:100%; min-width:0; margin:0; padding:0; opacity:0; cursor:pointer; font-size:16px; color-scheme:dark; }
-#tactics-presentation #presentation-drill-picker::picker(select) { appearance:auto; }
+#tactics-presentation .presentation-choice { position:relative; display:inline-flex; align-items:center; justify-self:start; gap:8px; box-sizing:border-box; min-height:44px; padding:4px 9px; margin:0; border:1px solid var(--desk-control-line,#5a696f); border-radius:8px; background:var(--desk-inset,#252e33); white-space:nowrap; }
+#tactics-presentation .presentation-choice::after { content:""; width:6px; height:6px; margin-top:-3px; border:solid var(--desk-accent,#9cdbef); border-width:0 2px 2px 0; transform:rotate(45deg); }
+#tactics-presentation .presentation-choice:hover { background:var(--desk-option-hover,#2e3f46); }
+#tactics-presentation .presentation-choice:has(:focus-visible) { outline:2px solid var(--desk-accent,#9cdbef); outline-offset:-2px; }
+/* The count fits on the pitch screen; the native list contains the full titles. */
+#tactics-presentation :is(#presentation-drill-picker,#presentation-step-picker) { position:absolute; inset:0; display:block; appearance:auto; width:100%; height:100%; min-width:0; margin:0; padding:0; opacity:0; cursor:pointer; font-size:16px; color-scheme:dark; }
+#tactics-presentation :is(#presentation-drill-picker,#presentation-step-picker)::picker(select) { appearance:auto; }
 #tactics-presentation .presentation-stage { min-width:0; min-height:0; }
 #tactics-presentation .presentation-stage svg { display:block; width:100%; height:100%; }
 #tactics-presentation .presentation-written { display:flex; overflow:auto; overscroll-behavior:contain; }
@@ -28,7 +28,8 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation .presentation-written h2 { font-size:clamp(1.6rem,5vw,2.5rem); }
 #tactics-presentation .presentation-written p { margin:.7em 0 0; font-size:clamp(1.1rem,3vw,1.4rem); line-height:1.45; white-space:pre-line; overflow-wrap:anywhere; }
 #tactics-presentation > footer { display:grid; gap:8px; margin:0 auto; padding:0; width:min(100%,42rem); max-width:none; color:inherit; font:inherit; }
-#tactics-presentation .presentation-phase { display:grid; gap:2px; max-height:24dvh; overflow:auto; overflow-wrap:anywhere; }
+#tactics-presentation .presentation-phase { display:flex; align-items:center; gap:10px; min-width:0; }
+#tactics-presentation .presentation-step-copy { flex:1; min-width:0; max-height:24dvh; overflow:auto; overflow-wrap:anywhere; }
 #tactics-presentation .presentation-phase span { color:var(--desk-accent,#9cdbef); font-size:.8rem; font-weight:650; }
 #tactics-presentation .presentation-phase strong { font-size:clamp(1rem,2vw,1.25rem); }
 #tactics-presentation .presentation-phase p { margin:0; white-space:pre-line; color:var(--desk-muted,#b3bfc1); line-height:1.4; }
@@ -52,18 +53,26 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
   #tactics-presentation .presentation-stage { grid-column:1; grid-row:1 / -1; }
   #tactics-presentation > header { grid-column:2; flex-wrap:wrap-reverse; align-content:start; }
   #tactics-presentation .presentation-heading { max-height:24dvh; overflow:auto; }
-  #tactics-presentation > header:has(.presentation-drill-choice) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; }
-  #tactics-presentation .presentation-heading:has(.presentation-drill-choice) { display:contents; }
-  #tactics-presentation header:has(.presentation-drill-choice) h2 { grid-column:1 / -1; grid-row:2; max-height:20dvh; overflow:auto; }
-  #tactics-presentation header:has(.presentation-drill-choice) #presentation-done { grid-column:2; grid-row:1; }
+  #tactics-presentation > header:has(.presentation-choice) { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; }
+  #tactics-presentation .presentation-heading:has(.presentation-choice) { display:contents; }
+  #tactics-presentation header:has(.presentation-choice) h2 { grid-column:1 / -1; grid-row:2; max-height:20dvh; overflow:auto; }
+  #tactics-presentation header:has(.presentation-choice) #presentation-done { grid-column:2; grid-row:1; }
   #tactics-presentation > footer { grid-column:2; min-height:0; display:flex; flex-direction:column; }
   #tactics-presentation > footer .presentation-phase { flex:1; min-height:0; }
   #tactics-presentation .presentation-drill-controls { margin-top:auto; flex-shrink:0; }
   #tactics-presentation .presentation-drill-controls button { padding-inline:3px; }
   #tactics-presentation #presentation-previous-drill::before, #tactics-presentation #presentation-next-drill::after { display:none; }
-  #tactics-presentation .presentation-phase { max-height:none; align-content:start; }
+  #tactics-presentation .presentation-step-copy { max-height:100%; align-self:start; }
   #tactics-presentation .presentation-controls { grid-template-columns:1fr 1fr; }
   #tactics-presentation #presentation-play { grid-column:1 / -1; grid-row:1; }
+  #tactics-presentation footer.presentation-steps { display:grid; grid-template-columns:minmax(max-content,1fr) minmax(0,1fr); grid-template-rows:minmax(0,1fr) auto auto; }
+  #tactics-presentation .presentation-steps :is(.presentation-phase,.presentation-controls) { display:contents; }
+  #tactics-presentation .presentation-step-copy { grid-column:1 / -1; grid-row:1; min-height:0; }
+  #tactics-presentation .presentation-phase .presentation-choice { grid-column:1; grid-row:2; padding-inline:5px; gap:5px; }
+  #tactics-presentation .presentation-steps #presentation-play { grid-column:2; grid-row:2; }
+  #tactics-presentation #presentation-previous { grid-column:1; grid-row:3; padding-inline:4px; }
+  #tactics-presentation #presentation-next { grid-column:2; grid-row:3; padding-inline:4px; }
+  #tactics-presentation .presentation-drill-controls { grid-column:1 / -1; grid-row:4; }
 }
 #tactics-board-tools.tactics-studio {
   --studio-paper: var(--desk-canvas, #f3f6f8);

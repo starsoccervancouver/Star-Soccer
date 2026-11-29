@@ -6,6 +6,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const nextDrill = screen.getByRole('button', {name:'Next drill', exact:true});
  const previousDrill = screen.getByRole('button', {name:'Previous drill', exact:true});
  const picker = screen.getByRole('combobox', {name:'Choose a drill', exact:true});
+ const stepPicker = screen.getByRole('combobox', {name:'Choose a step', exact:true});
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -42,6 +43,15 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await nextStep.tap();
  assert.equal(await title.innerText(), 'Receive and turn');
  assert.match(await phase.innerText(), /Step 2 of 2/);
+ assert.equal(await stepPicker.inputValue(), '1', 'Manual stepping updates the step picker');
+ await stepPicker.tap();
+ assert(await stepPicker.evaluate(select => select.matches(':open')), 'Tapping the step count opens its picker');
+ await page.keyboard.press('Escape');
+ assert(await stillPresenting());
+ assert.equal(await stepPicker.inputValue(), '1');
+ await stepPicker.selectOption('0');
+ await stepPicker.selectOption('1');
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'true', 'Showing a different step leaves the session timer running');
  await picker.selectOption('0');
  await picker.press('ArrowLeft');
  await picker.tap();
@@ -61,15 +71,43 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Finish at the far post');
  assert(await screen.getByText('Drill 3 of 3', {exact:true}).isVisible());
- assert.match(await phase.innerText(), /Step 1 of 2/, 'A nonadjacent jump opens on the first phase');
+ assert.match(await phase.innerText(), /Step 1 of 3/, 'A nonadjacent jump opens on the first phase');
+ assert.deepEqual(await stepPicker.locator('option').allTextContents(), ['1. Set up','2. Shoot','3. Follow the rebound']);
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
  assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
  assert.equal(await page.locator('#field-timer-output').textContent(), '07:00');
+ const ball = screen.locator('[data-preview-piece="ball"]');
+ const startingBall = await ball.getAttribute('transform');
+ await screen.getByRole('button', {name:'Play', exact:true}).tap();
+ await phase.getByText('Step 2 of 3', {exact:true}).waitFor();
+ assert.equal(await stepPicker.inputValue(), '1', 'Playback keeps the step picker in sync');
+ await stepPicker.selectOption('0');
+ assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible(), 'Choosing a step pauses playback');
+ for (const [width,height] of [[320,568],[568,320],[844,390]]) {
+  await page.setViewportSize({width,height});
+  const target = await stepPicker.evaluate(el => {
+   const {x,y,width,height} = el.getBoundingClientRect();
+   return {width,height,reachable:document.elementFromPoint(x + width / 2, y + height / 2) === el};
+  });
+  assert(target.width >= 44 && target.height >= 44 && target.reachable, 'The step picker can be tapped at ' + width + '×' + height);
+ }
+ await stepPicker.tap();
+ await page.keyboard.press('End');
+ await page.keyboard.press('Enter');
+ assert.match(await phase.innerText(), /Step 3 of 3/);
+ assert(await phase.getByText('Follow up the shot.', {exact:true}).isVisible());
+ assert.equal(await ball.evaluate(el => el.transform.baseVal.consolidate().matrix.e), 840, 'The pitch shows the ball at the rebound position');
+ assert.equal(await picker.inputValue(), '2', 'Jumping between steps stays on the current drill');
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
+ assert.equal(await page.locator('#field-timer-output').textContent(), '07:00');
+ await stepPicker.selectOption('0');
+ assert.equal(await ball.getAttribute('transform'), startingBall);
  await picker.selectOption('1');
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Water and regroup');
  assert.match(await screen.innerText(), /Meet at the centre circle for water/);
  assert(await nextStep.isHidden());
+ assert(await stepPicker.isHidden(), 'Written activities have no step picker');
  assert(await screen.locator('#presentation-play').isHidden());
  assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
  assert.equal(await page.locator('#field-timer-output').textContent(), '03:00');
@@ -86,7 +124,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await nextDrill.tap();
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Finish at the far post');
- assert.match(await phase.innerText(), /Step 1 of 2/);
+ assert.match(await phase.innerText(), /Step 1 of 3/);
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
  assert(await nextDrill.isHidden() || await nextDrill.isDisabled(), 'The last drill cannot advance past the end of the session');
  await screen.getByRole('button', {name:'Play', exact:true}).tap();
@@ -200,10 +238,16 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await page.locator('#plan-block-5-summary').evaluate(el=>el===document.activeElement));
  assert.equal(posts,2,'Adding a library drill returns to the sequence without saving the plan');
  await page.evaluate(()=>{CoachPlanBlocks.discard();document.querySelector('#plan-focus').dispatchEvent(new Event('input',{bubbles:true}));});
+ const finishingDiagram = {...diagram, frames:[
+  {...diagram.frames[0], title:'Set up', duration:1},
+  {...diagram.frames[1], title:'Shoot', duration:15},
+  {...diagram.frames[1], id:'rebound', title:'Follow the rebound', notes:'Follow up the shot.',
+   positions:diagram.frames[1].positions.map(p=>p.id==='ball'?{...p,x:84}:p)}
+ ]};
  const savedSession = {activities:[
   {title:'Receive and turn',duration:8,stage:'technical',instructions:'Receive on the back foot.',equipment:'Balls',diagram},
   {title:'Water and regroup',duration:3,stage:'other',instructions:'Meet at the centre circle for water.',equipment:''},
-  {title:'Finish at the far post',duration:7,stage:'game',instructions:'Finish beyond the goalkeeper.',equipment:'Goals',diagram}
+  {title:'Finish at the far post',duration:7,stage:'game',instructions:'Finish beyond the goalkeeper.',equipment:'Goals',diagram:finishingDiagram}
  ]};
  coaches.savePlan(profile,{sessionId:rid(4),expectedVersion:0,content:savedSession});
  await checkSessionPresentation(page,sessions,rid(4));

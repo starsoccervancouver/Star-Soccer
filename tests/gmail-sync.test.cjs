@@ -236,6 +236,17 @@ function ledger(){
  }};
 }
 const e={id:'message123',thread:'thread123',type:'payment',sender:from,received:'2026-11-19T12:00:00Z',ref:'CA123456',amount:60,payer:'Example Parent',memo:'Payment for BOOK-100',verified:true};
+test('a deposit recheck keeps returned money awaiting the owner’s choice even when a booking now matches',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs'),{retireAllocation}=await import('../private-attendance/receipt-returns.mjs');
+ const db=ledger(),id='existingReceipt';
+ db.tables.payments.push({id,fields:{Family:['familyA'],'Amount CAD':60,Direction:'Incoming',Method:'E-transfer',Verification:'Verified',
+  'Source payment ID':'INTERAC-'+e.ref,'Payment context':'Cloud Gmail intake.','Payment Allocations':[]}});
+ db.tables.allocations.push({id:'prior',fields:{'Allocation ID':'old-key','Amount CAD':60,'Applied CAD':0,
+  ...retireAllocation({paymentRef:'original',bookingRef:'previous session'},id,'Existing audit note')}});
+ await syncLedgerEvent(db,e);await syncLedgerEvent(db,e);
+ assert.equal(db.tables.payments.length,1);assert.equal(db.tables.allocations.length,1);
+ assert.match(db.tables.intake[0].fields['Next action'],/awaiting allocation/);assert.equal(db.tables.bookings[0].fields['Balance CAD'],80);
+});
 test('a weekly registration, owner-deposited transfer and receipt replay as one booking, payment, allocation and draft',async()=>{
  const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
  const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');

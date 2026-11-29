@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {normalize} from './gmail-message.mjs';
 import {campRequest, campVersions, placeCampRegistration,weeklyRequest} from './camp-placement.mjs';
+import {wasReturnedToReceipt} from './receipt-returns.mjs';
 
 const defaults = {draftLog:'Email Draft Log',enrollments:'Recurring Enrollments',programs:'Session Dates',suppression:'Newsletter Suppression',sessions:'Dated Attendance (internal)',attendance:'Attendance',families:'Families',players:'Players',bookings:'Bookings',payments:'Payments',allocations:'Payment Allocations',intake:'Email Intake',registrations:'Website Registrations',templates:'Email Templates',staff:'Staff',expenses:'Business Expenses',attribution:'Registration Attribution'};
 const quote = s => "'" + String(s).replaceAll('\\','\\\\').replaceAll("'","\\'") + "'";
@@ -251,12 +252,13 @@ async function payment(db,e,intake,existingIntake) {
     Family:[family.id],'Verified by':depositedBy,'Evidence reference':'Gmail '+e.id+'; Interac '+e.ref,'Payment date':receivedDay,
     'Payment context':'Cloud Gmail intake. Sender: '+e.payer+'. Notice dated '+e.received.slice(0,10)+'. '+(e.memo||'')},{key:'Source payment ID'});
   const matched = () => intake('Payment claim','Matched','Verified receipt reconciled with its booking allocation.',{Family:[family.id],'Candidate amount CAD':e.amount});
-  const existing=await db.list('allocations',['Payment','Applied CAD','Review status']);
+  const existing=await db.list('allocations',['Payment','Booking','Applied CAD','Review status','Notes']);
   const posted=existing.filter(a=>a.fields.Payment?.includes(receipt.id));
   if(receipt.fields['Payment Allocations']?.length||posted.length){
     if(posted.length&&posted.every(a=>a.fields.Payment.length===1&&a.fields['Review status']==='Verified allocation')&&posted.reduce((total,a)=>total+(cents(a.fields['Applied CAD'])||0),0)===amount)return matched();
     return review('Verified receipt has existing allocations. Review the applied amounts before making changes.',family);
   }
+  if(existing.some(a=>wasReturnedToReceipt(a.fields,receipt.id)))return review('This receipt is awaiting allocation in Coach Desk. Choose the session there.',family);
   const bookings=await db.list('bookings',['Booking reference','Family','Family reference','Payment Allocations','Player','Booking status','Charge review','Balance CAD','Booking type','Charge CAD','Verified applied CAD','Covered dates','Start date','Accepted date']);
   const registrations=await db.list('registrations',['Family','Reference','Booking']);
   const linked=new Set(registrations.filter(r=>r.fields.Family?.includes(family.id)&&words(e.memo,r.fields.Reference)).flatMap(r=>r.fields.Booking||[]));

@@ -2583,6 +2583,28 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 
 .roster-review-tools { display:flex; align-items:end; flex-wrap:wrap; gap:12px; padding:16px; background:var(--desk-inset); }
 .roster-review-tools label { margin:0; min-width:min(100%,14rem); }
+#roster-snooze-tools:not([hidden]) { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:2px 8px; padding:5px 16px; border-bottom:1px solid var(--desk-line); }
+#roster-snooze-tools .snooze-toggle { position:relative; display:inline-flex; align-items:center; gap:9px; min-height:44px; margin:0; width:auto; border-radius:8px; color:var(--desk-ink); cursor:pointer; }
+#roster-show-snoozed { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
+.snooze-switch { display:inline-flex; align-items:center; width:34px; height:20px; padding:2px; border:1px solid var(--desk-control-line); border-radius:20px; background:var(--desk-inset); }
+.snooze-switch::after { content:""; width:14px; height:14px; border-radius:50%; background:var(--desk-muted); }
+#roster-show-snoozed:checked + .snooze-switch { justify-content:flex-end; background:var(--desk-accent); border-color:var(--desk-accent); }
+#roster-show-snoozed:checked + .snooze-switch::after { background:var(--desk-navy); }
+.snooze-toggle:has(input:focus-visible), #report-roster-panel .snooze-action:focus-visible { outline:2px solid var(--desk-accent); outline-offset:3px; }
+#report-roster-panel .snooze-action { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:44px; padding:5px 9px; border:1px solid transparent; border-radius:9px; background:transparent; box-shadow:none; color:var(--desk-muted); font-size:.875rem; font-weight:650; }
+#report-roster-panel .snooze-action:hover:not(:disabled), #report-roster-panel .snooze-action:focus-visible { color:var(--desk-accent); background:var(--desk-accent-soft); }
+.snooze-clock { display:inline-block; position:relative; flex:none; width:15px; height:15px; border:1.5px solid currentColor; border-radius:50%; }
+.snooze-clock::after { content:""; position:absolute; left:5px; top:2px; width:4px; height:5px; border:solid currentColor; border-width:0 0 1.5px 1.5px; }
+.roster-issue-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px; }
+.snooze-state { display:inline-block; margin-top:5px; padding:2px 7px; border-radius:6px; background:var(--desk-accent-soft); color:var(--desk-accent); font-size:.75rem; font-weight:650; }
+#roster-snooze-status { flex-basis:100%; margin:0 0 5px; font-size:.82rem; color:var(--desk-muted); }
+#roster-snooze-status:empty { display:none; }
+@media (forced-colors:active) {
+ .snooze-switch,.snooze-switch::after { forced-color-adjust:none; border-color:ButtonText; background:Canvas; }
+ .snooze-switch::after { background:ButtonText; }
+ #roster-show-snoozed:checked + .snooze-switch { background:Highlight; border-color:Highlight; }
+ #roster-show-snoozed:checked + .snooze-switch::after { background:HighlightText; }
+}
 .roster-review-section, #report-roster-panel #owner-family-followups, #roster-review-list > .empty-state { margin:0; padding:16px; }
 .roster-review-section + .roster-review-section { border-top:1px solid var(--desk-line); }
 .roster-review-section h3 { margin:0 0 10px; }

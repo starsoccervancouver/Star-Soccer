@@ -897,12 +897,13 @@
     let link;
     if(action){link=node('a',action.label,'button secondary');link.href=action.href;link.target='_blank';link.rel='noopener noreferrer';}
     else{link=node('button','Review roster','secondary');link.type='button';link.addEventListener('click',()=>openCoachingSession(session.id,'attendance'));}
-    row.append(info,link);
+    row.append(info);
     if(profile.role==='owner'&&keys.size){
-     const button=node('button',snoozed?'Restore to review':'Snooze until I’m ready','secondary');
-     button.type='button';button.addEventListener('click',()=>snoozeReviews([...keys],!snoozed));row.append(button);
-     if(snoozed)info.append(node('span','Snoozed','small'));
-    }
+     const button=node('button',snoozed?'Restore to review':'Snooze','snooze-action'),actions=node('div','','roster-issue-actions');
+     if(snoozed)info.append(node('span','Snoozed','snooze-state'));
+     else{const clock=node('span','','snooze-clock');clock.setAttribute('aria-hidden','true');button.prepend(clock);}
+     button.type='button';button.addEventListener('click',()=>snoozeReviews([...keys],!snoozed));actions.append(link,button);row.append(actions);
+    }else row.append(link);
     block.append(row);
    }
   }

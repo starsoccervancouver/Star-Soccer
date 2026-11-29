@@ -895,10 +895,14 @@
  }
  function setBooksMode(mode){
   booksMode=mode;$('books-list').dataset.mode=mode;
+  $('books-register-title').textContent=mode==='family'?'Family accounts':mode==='session'?'Session balances':'Booking records';
+  $('books-columns').hidden=!booksRows||!['family','session'].includes(mode);
+  $('books-account-column').textContent=mode==='session'?'Session':'Family / player';
   for(const button of $('books-modes').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.booksMode===mode));
  }
  function clearBookTotals(){
   $('books-summary').hidden=true;
+  $('books-columns').hidden=true;
   for(const id of ['books-outstanding','books-due','books-upcoming','books-review-count'])$(id).textContent='';
  }
  function bookTotals(rows){
@@ -917,6 +921,8 @@
   $('books-due').textContent=familyMoney(totals.due);
   $('books-upcoming').textContent=familyMoney(totals.upcoming);
   $('books-review-count').textContent=String(totals.review);
+  const share=$('books-due-share');share.hidden=totals.outstanding<=0;
+  share.max=totals.outstanding||1;share.value=totals.due;
   $('books-summary').hidden=false;
  }
  function bookFamilyLabel(row){
@@ -945,6 +951,14 @@
   if(!amounts.length&&row.amountOutstanding===0&&row.amountPaid>0)return 'Paid';
   return amounts.join(' · ')||bookStatuses[row.status]||'Needs review';
  }
+ function bookPaymentAction(target,rows,name,style){
+  const payer=rows[0].familyId||rows[0].playerId;
+  const pending=savingFor(payer)||displayedUnpaid?.pendingPayments?.some(p=>(p.familyId||p.playerId)===payer);
+  const action=node('button',pending?'View payment status':'Record a payment',style);action.type='button';
+  action.setAttribute('aria-label',action.textContent+' for '+name);
+  action.onclick=()=>pending?go('home'):go('books',false,null,{bookTarget:target,expandPayment:true,bookPreview:{rows}});
+  return action;
+ }
  function bookRecord(row,groupMode){
   const li=node('li','','books-record'),details=node('details'),summary=node('summary');
   const title=node('span','','book-label'),player=row.playerName||'Player to confirm';
@@ -970,6 +984,9 @@
    if(groupMode!=='family')body.append(bookContact(row.contact));
    if(!body.childElementCount)body.append(node('span',bookStatuses[row.status]||'Needs review'));
    if(row.decision)body.append(node('span','Resolved · '+row.decision));
+   if(groupMode!=='family'&&canRecordPayment()&&sessionDue(row)&&row.bookingId&&(row.familyId||row.playerId)){
+    body.append(bookPaymentAction('booking-'+row.bookingId,[row],row.playerName||bookFamilyLabel(row),'secondary'));
+   }
    details.append(body);
   });
   if(profile?.role==='owner' && (row.canCancel || row.absenceOptions?.length)){
@@ -1026,7 +1043,7 @@
    let key,label;
    if(mode==='family'){
     key=row.familyId?'family:'+row.familyId:row.playerId?'player:'+row.playerId:row;
-    label=bookFamilyLabel(row);
+    label=row.familyName?.trim()||row.contact?.guardian||row.playerName||bookFamilyLabel(row);
    }else{
     key=row.sessionGroupKey||row.sessionId||(row.scope==='family'?'family-payments':'unplaced');
     label=row.sessionGroupLabel||row.sessionLabel||(row.scope==='family'?'Family payments':'No linked session');
@@ -1038,33 +1055,33 @@
   return [...groups.values()].map(group=>({...group,totals:bookTotals(group.rows)})).sort((a,b)=>
    b.totals.due-a.totals.due||b.totals.outstanding-a.totals.outstanding||a.label.localeCompare(b.label));
  }
- function bookGroup(group,mode){
+ function bookGroup(group,mode,payers){
   const li=node('li','','books-group'),details=node('details'),summary=node('summary'),label=node('span','','book-label');
   const {rows,totals}=group,count=rows.length+(rows.length===1?' record':' records');
   if($('books-filter').value==='review')details.open=true;
-  const players=[...new Set(rows.map(r=>r.playerName).filter(Boolean))];
+  const players=[...new Set(rows.map(r=>r.playerName).filter(name=>name&&name!==group.label))];
   const preview=mode==='family'&&players.length?players.slice(0,2).join(', ')+(players.length>2?' +'+(players.length-2):'')+' · ':'';
   label.append(node('strong',group.label),node('small',preview+count));
-  const figures=[];
-  if(totals.outstanding>0){
-   figures.push(familyMoney(totals.outstanding)+' outstanding');
-   if(totals.due===totals.outstanding)figures.push('due now');
-   else if(totals.upcoming===totals.outstanding)figures.push('due later');
-   else if(totals.due>0)figures.push(familyMoney(totals.due)+' due now');
+  if(rows.length===1&&rows[0].prepayment)label.append(node('small',rows[0].prepayment.status));
+  if(totals.review)label.append(node('small',totals.review+' to review','books-review-tag'));
+  summary.append(label);
+  for(const [key,field,caption] of [['outstanding','amountOutstanding','Outstanding'],['due','amountDue','Due now'],['upcoming','amountUpcoming','Upcoming']]){
+   const cell=node('span','','books-figure');
+   const known=rows.some(row=>Number.isFinite(row[field]));
+   cell.append(node('small',caption),node('strong',known?familyMoney(totals[key]):'—'));
+   cell.dataset.balance=known&&totals[key]>0?key:'muted';
+   cell.setAttribute('role','group');cell.setAttribute('aria-label',caption+' '+(known?familyMoney(totals[key]):'unconfirmed'));
+   summary.append(cell);
   }
-  if(rows.length===1 && rows[0].prepayment)figures.unshift(rows[0].prepayment.status);
-  if(totals.review)figures.push(totals.review+' to review');
-  summary.append(label,node('span',figures.join(' · '),'book-amount'));details.append(summary);li.append(details);
+  details.append(summary);li.append(details);
+  const {familyId,playerId}=rows[0],payer=familyId||playerId;
+  const family=payers?.get(payer);
+  if(payer&&family&&rows.some(sessionDue))li.append(bookPaymentAction((familyId?'family-':'player-')+payer,family.rows,group.label,'book-pay'));
   details.addEventListener('toggle',()=>{
    if(!details.open||details.children.length>1)return;
    if(mode==='family'){
     const familyContact=rows.find(row=>row.familyId&&row.contact)?.contact;
     details.append(bookContact(familyContact));
-    const {familyId,playerId}=rows[0];
-    if(canRecordPayment()&&(familyId||playerId)){
-     const family=unpaidByFamily(booksRows.filter(row=>familyId?row.familyId===familyId:!row.familyId&&row.playerId===playerId))[0];
-     if(family){const pay=node('button','Record a payment','secondary');pay.type='button';pay.addEventListener('click',()=>{go('books',false,null,{bookTarget:familyId?'family-'+familyId:'player-'+playerId,expandPayment:true});});details.append(pay);}
-    }
    }
    const list=node('ul','','book-members');
    list.append(...rows.map(row=>bookRecord(row,mode)));details.append(list);
@@ -1094,10 +1111,17 @@
   if(filter==='attention')for(const group of groups)group.rows.sort((a,b)=>Number(b.amountDue>0)-Number(a.amountDue>0)||Number(b.amountUpcoming>0)-Number(a.amountUpcoming>0));
   const items=grouped?groups:groups.flatMap(group=>group.rows);
   const shown=items.slice(0,booksLimit);
-  $('books-list').replaceChildren(...shown.map(item=>grouped?bookGroup(item,booksMode):bookRecord(item,booksMode)));
+  const canPay=booksMode==='family'&&canRecordPayment();
+  const payers=canPay?new Map(unpaidByFamily(booksRows).map(family=>[payerOf(family),family])):null;
+  $('books-register').dataset.payments=String(canPay);
+  $('books-columns').hidden=!grouped||!shown.length;
+  for(const tile of $('books-summary').querySelectorAll('[data-book-filter]'))tile.setAttribute('aria-pressed',String(tile.dataset.bookFilter===filter));
+  $('books-list').replaceChildren(...shown.map(item=>grouped?bookGroup(item,booksMode,payers):bookRecord(item,booksMode)));
   $('books-more').hidden=items.length<=booksLimit;
   const displayed=grouped?shown.reduce((n,g)=>n+g.rows.length,0):shown.length;
-  $('books-status').textContent=displayed<visible.length?'Showing '+displayed+' of '+visible.length+' records.':visible.length?visible.length+(visible.length===1?' record':' records'):'No matching records.';
+  const groupedCount=booksMode==='family'?(items.length===1?' account':' accounts'):(items.length===1?' session group':' session groups');
+  const count=visible.length+(visible.length===1?' record':' records');
+  $('books-status').textContent=displayed<visible.length?'Showing '+displayed+' of '+count:visible.length?(grouped?items.length+groupedCount+' · ':'')+count:query?'No records match your search.':'No records match this status.';
  }
  function unpaidByFamily(rows){
   const families=new Map(),bookings=new Set();
@@ -1206,7 +1230,7 @@
    homeUnpaidState='idle';loadBooks(true);
   }else if(data){
    if(displayedUnpaid)data.unpaid={...displayedUnpaid,refresh:true};
-   if(tab==='books'&&bookTarget)loadBooks();
+   if(tab==='books')loadBooks();
   }
  }
  async function submitBookingPayment(command,payer,name,recover=false,attempt=0){
@@ -1490,13 +1514,15 @@
   }
   const checking=unpaid?paymentsAwaitingBalance():[];
   const ticket=++booksRequest,list=$(unpaid?'home-unpaid-list':'books-list'),status=$(unpaid?'home-unpaid-status':'books-status');
-  if(!previous&&(!unpaid||!paymentSaves.size))list.replaceChildren();
-  booksRows=null;
+  const cachedDirectory=!unpaid&&Array.isArray(booksRows);
+  if(!previous&&!cachedDirectory&&(!unpaid||!paymentSaves.size))list.replaceChildren();
+  if(unpaid)booksRows=null;
   if(!unpaid){
    selectedDetail=null;paymentFamily=null;
    $('unpaid-bookings').hidden=true;$('books-directory').hidden=false;$('payment-entry').hidden=true;
-   $('unpaid-booking-list').replaceChildren();status.textContent='Loading books…';
-   clearBookTotals();$('books-refresh').disabled=true;$('books-more').hidden=true;booksLimit=booksPageSize;
+   $('unpaid-booking-list').replaceChildren();status.textContent=cachedDirectory?'Updating books…':'Loading books…';
+   $('books-refresh').disabled=true;
+   if(!cachedDirectory){clearBookTotals();$('books-more').hidden=true;booksLimit=booksPageSize;}
   }
   try{
    const openingRead=unpaid&&data?.openingBalanceRead;
@@ -1513,7 +1539,7 @@
    if(ticket!==booksRequest)return;
    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
    if(unpaid){unpaidFailed(previous);return;}
-   status.textContent='Books could not load. Refresh to retry.';
+   status.textContent=cachedDirectory?'Showing the last checked records. Refresh to try again.':'Books could not load. Refresh to retry.';
   }finally{
    if(ticket===booksRequest&&!unpaid)$('books-refresh').disabled=false;
   }
@@ -1534,6 +1560,11 @@
  function filterBooks(){booksLimit=booksPageSize;renderBooks();}
  for(const button of $('books-modes').querySelectorAll('button'))button.addEventListener('click',()=>{setBooksMode(button.dataset.booksMode);filterBooks();});
  $('books-filter').addEventListener('change',filterBooks);
+ $('books-summary').addEventListener('click',event=>{
+  const tile=event.target.closest('[data-book-filter]');if(!tile)return;
+  $('books-filter').value=tile.dataset.bookFilter;filterBooks();
+  if(window.matchMedia('(max-width:700px)').matches)$('books-status').focus();
+ });
  $('books-search').addEventListener('input',filterBooks);
  $('books-more').addEventListener('click',()=>{booksLimit+=booksPageSize;renderBooks();});
  function resetFamilyRecords() {
@@ -1693,7 +1724,7 @@
  async function loadActivity(){try{const r=await api('audit');$('activity-list').replaceChildren(...r.events.map(e=>{const row=node('div','','audit-row');row.append(node('strong',e.action.replaceAll('-',' ')),node('p',e.actor_email+' · '+when(e.occurred_at)));return row;}));if(!r.events.length)$('activity-list').append(empty('Changes will appear here as the team uses Coach Desk.'));}catch(e){notice(e.message,true);}}
  async function loadLegacy(){try{const r=await api('legacy-notes',{});$('legacy-list').replaceChildren(...r.notes.map(n=>{const card=node('article','','note-card');card.append(node('h3',n.title||'Existing coaching record'),node('p','Legacy record · original authorship not verified','note-meta'));for(const [label,value]of Object.entries(n.fields||{}))if(value)card.append(node('strong',label),node('p',value,'note-body'));return card;}));if(!r.notes.length)$('legacy-list').append(empty('No written legacy coaching notes were returned.'));}catch(e){notice(e.message,true);}}
  function go(next,preserveSession=false,familyId=null,route=null){
-  const preview=tab==='home'&&next==='books'&&route?.bookTarget&&!route.keepSelection?bookingPreview(route.bookTarget):null;
+  const preview=next==='books'&&route?.bookTarget&&!route.keepSelection?(tab==='home'?bookingPreview(route.bookTarget):route.bookPreview):null;
   if(next==='tasks')return;const shortcut=['attendance','notes'].includes(next),reopenGroup=shortcut&&hasOpenedGroup&&!!session();const requestedView=['attendance','notes'].includes(next)?next:next==='plan'&&!preserveSession?'plan':workspaceView;if(['attendance','notes'].includes(next))next='plan';if(saveBusy||loadingDesk||tacticsBusy()||plannerBusy()||!profile||!titles[next]||next==='families'&&!profile.familyAccess||next==='books'&&!canViewBooks()||next==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(next)&&!full())return;if(next!==tab&&tab==='tasks'&&taskDirty()){if(!confirm('Leave follow-ups and discard your unsaved task changes?'))return;resetTaskDraft();}if(next!==tab&&tab==='library'&&(window.CoachLibrary?.isDirty()||window.CoachResources?.isDirty())){if(!confirm('Leave resources and discard your unsaved draft?'))return;window.CoachLibrary?.discard();window.CoachResources?.discard();}if(next!==tab&&tab==='profiles'&&window.CoachProfiles?.isDirty()){if(!confirm('Leave this profile and discard your unsaved note?'))return;window.CoachProfiles.discard();}if(next!==tab)stopDictation();if(next===tab&&next==='plan'&&planDirty())return;if(tab==='plan'&&next!=='plan'&&(noteDirty()||planDirty()||tacticsDirty()||plannerDirty())){if(!confirm('Leave the planner and discard unsaved changes?'))return;resetNote();restorePlanDraft();discardTactics();discardPlanner();}if(next==='plan'&&tab!=='plan'&&!preserveSession){const target=selected&&session()?selected:window.CoachPlanner?.nextSession(data?.sessions)?.id||'';if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;$('show-all').checked=true;}if(next==='attendance'){const target=attendanceDefault(attendanceSessions());if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;}else {
    const current=session();
    if(current&&current.status!=='Cancelled'&&!$('show-all').checked&&!sessionIncluded(current,false,today()))$('show-all').checked=true;

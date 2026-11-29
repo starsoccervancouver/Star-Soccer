@@ -289,30 +289,35 @@
 <button id="selected-balance-retry" type="button" class="secondary" hidden>Retry</button>
 <ul id="unpaid-booking-list" class="books-list" aria-label="Booking details"></ul>
 </section>
-<section id="books-directory" class="card" aria-label="Session books">
-<div id="books-summary" hidden>
-<h2>Needs attention</h2>
-<dl class="books-totals" aria-label="Totals across all books">
-<div><dt>Confirmed outstanding</dt><dd id="books-outstanding"></dd></div>
-<div><dt>Due now</dt><dd id="books-due"></dd></div>
-<div><dt>Due later</dt><dd id="books-upcoming"></dd></div>
-<div><dt>Needs review</dt><dd id="books-review-count"></dd></div>
-</dl>
+<section id="books-directory" aria-label="Session books">
+<section id="books-summary" aria-labelledby="books-overview-title" hidden>
+<div class="books-section-heading"><h2 id="books-overview-title">Balances</h2><span class="books-currency">Amounts in CAD</span></div>
+<div class="books-totals" role="group" aria-label="Totals across all books, filter records">
+<button type="button" class="books-metric books-metric-total" data-book-filter="outstanding" aria-pressed="false"><span>Total outstanding</span><strong id="books-outstanding"></strong><progress id="books-due-share" aria-hidden="true" value="0" max="1"></progress></button>
+<button type="button" class="books-metric" data-book-filter="due" aria-pressed="false"><span><i class="book-dot due" aria-hidden="true"></i>Due now</span><strong id="books-due"></strong></button>
+<button type="button" class="books-metric" data-book-filter="upcoming" aria-pressed="false"><span><i class="book-dot upcoming" aria-hidden="true"></i>Upcoming</span><strong id="books-upcoming"></strong></button>
+<button type="button" class="books-metric" data-book-filter="review" aria-pressed="false"><span><i class="book-dot review" aria-hidden="true"></i>Needs review</span><strong id="books-review-count"></strong></button>
 </div>
+</section>
+<section id="books-register" class="card" aria-labelledby="books-register-title">
+<div class="books-section-heading books-register-heading"><h2 id="books-register-title">Family accounts</h2>
 <div id="books-modes" role="group" aria-label="Books view">
-<button type="button" data-books-mode="grid" aria-pressed="false">Grid</button>
-<button type="button" data-books-mode="list" aria-pressed="false">List</button>
-<button type="button" data-books-mode="session" aria-pressed="false">By session</button>
 <button type="button" data-books-mode="family" aria-pressed="true">By family</button>
+<button type="button" data-books-mode="session" aria-pressed="false">By session</button>
+<button type="button" data-books-mode="list" aria-pressed="false">List</button>
+<button type="button" data-books-mode="grid" aria-pressed="false">Grid</button>
 </div>
-<div class="books-tools">
-<label>Search <input id="books-search" type="search" placeholder="Parent, player or session"></label>
-<label>Show <select id="books-filter"><option value="attention">Needs attention</option><option value="all">All records</option><option value="outstanding">All outstanding</option><option value="due">Due now</option><option value="upcoming">Due later</option><option value="review">Needs review</option><option value="resolved">Resolved</option><option value="paid">Paid</option><option value="booking">Whole bookings</option></select></label>
 <button id="books-refresh" class="secondary" type="button">Refresh books</button>
 </div>
-<p id="books-status" role="status"></p>
+<div class="books-tools">
+<label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name or session"></label>
+<label>Status <select id="books-filter"><option value="attention">Open items</option><option value="all">All records</option><option value="outstanding">All outstanding</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="review">Needs review</option><option value="resolved">Resolved</option><option value="paid">Paid</option><option value="booking">Whole bookings</option></select></label>
+</div>
+<p id="books-status" role="status" tabindex="-1"></p>
+<div id="books-columns" aria-hidden="true" hidden><span id="books-account-column">Family / player</span><span>Outstanding</span><span>Due now</span><span>Upcoming</span></div>
 <ul id="books-list" class="books-list" data-mode="family" aria-label="Booking and session balances"></ul>
 <button type="button" id="books-more" class="secondary" hidden>Show more records</button>
+</section>
 </section>
 </section>
 <section id="panel-attention" class="tab-panel" hidden>

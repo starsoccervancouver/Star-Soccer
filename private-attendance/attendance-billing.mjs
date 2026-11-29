@@ -31,7 +31,7 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
   };
   // Dated prices replace individual rates only from the owner's chosen date.
   // Verify the current dated session instead of trusting a cached roster.
-  let rate;
+  let rate, defaultEligible=false;
   if (session.date >= sessionRateCutover) {
     const [dated] = await byId(db, 'sessions', [sessionId], ['Date','Weekly program','Session rate CAD']);
     if (dated.fields.Date !== session.date) throw Error('BILLING_LINK_CHANGED');
@@ -39,6 +39,7 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     if (programs.length > 1 || session.programId && !one(programs,session.programId)) return review();
     const program = programs.length === 1 ? (await byId(db,'programs',programs,['Drop-in CAD']))[0].fields : null;
     rate = sessionRate(dated.fields,program);
+    defaultEligible=session.date>='2026-11-28' && dated.fields['Session rate CAD']==null && program?.['Drop-in CAD']==null;
   }
   const bookingFields = ['Player','Family','Booking status','Booking type','Fixed-price package','Billing basis',
     'Start date','Covered dates','First session','Attendance','Charge CAD','Charge review','Agreed per-visit CAD'];
@@ -54,7 +55,8 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     const dates = [...new Set(String(f['Covered dates'] || f['Start date'] || '').match(/\d{4}-\d{2}-\d{2}/g) || [])];
     if (!['Accepted','Completed'].includes(f['Booking status']) || f['Billing basis'] !== 'Attendance' ||
         !one(f.Player,playerId) || !dates.includes(session.date) || !f.Attendance?.includes(attendanceId)) return review();
-    if (!['Agreed','Needs pricing confirmation'].includes(f['Charge review'])) return review();
+    if (f['Charge review'] && !['Agreed','Needs pricing confirmation'].includes(f['Charge review'])) return review();
+    if (!f['Charge review'] && !defaultEligible) return review();
     if (!validSessionRate(rate)) return review();
     if (dates.length > 1 || f.Attendance?.length > 1) {
       // A shared drop-in booking has one per-visit price. Do not silently
@@ -72,9 +74,13 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     if (Object.keys(changes).length) await db.save('bookings',changes,{id:b.id});
   };
   if (session.players.filter(p => p.playerId === playerId).length !== 1 || a.Booking?.length > 1) return review();
+  let linkedBooking;
   if (a.Booking?.length === 1) {
-    const [booking] = await byId(db,'bookings',a.Booking,bookingFields);
-    return checkBooking(booking);
+    [linkedBooking] = await byId(db,'bookings',a.Booking,bookingFields);
+    if (!defaultEligible) return checkBooking(linkedBooking);
+    const f=linkedBooking.fields;
+    if (f['Charge review']==='Agreed' && validSessionRate(f['Charge CAD'])) return;
+    if (f['Booking type']!=='Drop-in' || f['Fixed-price package'] || f['Billing basis']!=='Attendance') return;
   }
   const [player] = await byId(db,'players',[playerId],['Family','Family reference','Source player ID','Bookings','Recurring Enrollments']);
   const family = player.fields.Family || [];
@@ -83,7 +89,8 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     bookingFields);
   const matching = bookings.filter(({fields:b}) => ['Accepted','Completed'].includes(b['Booking status']) &&
     (b['First session']?.includes(sessionId) || (String(b['Covered dates'] || b['Start date']).match(/\d{4}-\d{2}-\d{2}/g) || []).includes(session.date)));
-  if (matching.length) {
+  if (linkedBooking && (matching.length!==1 || matching[0].id!==linkedBooking.id)) return review();
+  if (matching.length && !linkedBooking) {
     // Reuse a confirmed booking for this exact session. Ambiguous dates and
     // overlapping passes are resolved by the owner before another fee is added.
     const b = matching[0];
@@ -91,9 +98,9 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
         (family.length ? one(b.fields.Family,family[0]) : !b.fields.Family?.length) && !b.fields.Attendance?.length) {
       await db.save('attendance',{Booking:[b.id]},{id:attendanceId});
       b.fields.Attendance = [attendanceId];
-      return checkBooking(b);
-    }
-    return review();
+      if (!defaultEligible) return checkBooking(b);
+      linkedBooking=b;
+    } else return review();
   }
   const enrollments = await byId(db,'enrollments',player.fields['Recurring Enrollments'],
     ['Player','Family','Weekly program','Enrollment status','Effective from','Effective until','Billing schedule','Billing approval','Agreed per-session CAD','Prepaid covered from','Prepaid covered until']);
@@ -103,6 +110,7 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
   const pass = active.some(({fields:e}) => e['Billing schedule'] === 'Four-session prepaid' && e['Billing approval'] === 'Approved' &&
     e['Prepaid covered from'] <= session.date && e['Prepaid covered until'] >= session.date);
   if (pass) {
+    if (linkedBooking) return review();
     if (a['Billing schedule at date'] !== 'Four-session prepaid' || !a['Coverage approved'] || a['Billing review'] !== 'Approved coverage') {
       await db.save('attendance',{'Billing schedule at date':'Four-session prepaid','Coverage approved':true,'Billing review':'Approved coverage'},{id:attendanceId});
     }
@@ -115,6 +123,16 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     price(e['Agreed per-session CAD']) && (a['Expected per-session CAD'] == null || a['Expected per-session CAD'] === e['Agreed per-session CAD']);
   const rowRateApproved = !active.length && !a.Enrollment?.length && a['Billing schedule at date'] === 'Per session' &&
     a['Billing review'] === 'Approved coverage' && price(a['Expected per-session CAD']);
+  if (defaultEligible) {
+    if (active.length>1 || active.length && !enrollmentRateApproved ||
+        a['Expected per-session CAD']!=null && !enrollmentRateApproved && !rowRateApproved) return review();
+    rate = enrollmentRateApproved ? e['Agreed per-session CAD'] : rowRateApproved ? a['Expected per-session CAD'] : 30;
+    if (linkedBooking) {
+      const f=linkedBooking.fields;
+      if (f['Charge review']==='Agreed' && validSessionRate(f['Charge CAD'])) return;
+      return checkBooking(linkedBooking);
+    }
+  }
   if (session.date < sessionRateCutover) {
     if (enrollmentRateApproved) rate = e['Agreed per-session CAD'];
     else if (rowRateApproved) rate = a['Expected per-session CAD'];

@@ -152,3 +152,22 @@ test('an owner-cancelled booking is never reopened by a retried attendance write
   assert.equal(rows.bookings[0].fields['Booking status'],'Cancelled');
   assert.equal(rows.attendance[0].fields['Billing review'],'Needs reconciliation');
 });
+test('present unpriced drop-ins get one default $30 charge unless covered by a pass or another rate',async()=>{
+ const {prepareAttendedVisit}=await import('../private-attendance/attendance-billing.mjs');
+ for(const mode of ['walk-in','linked','pass','agreed','enrollment','invalid']){
+  const {input,session,rows,db}=fixture();session.date=rows.sessions[0].fields.Date='2026-11-29';
+  delete rows.sessions[0].fields['Session rate CAD'];delete rows.programs[0].fields['Drop-in CAD'];
+  delete rows.attendance[0].fields['Expected per-session CAD'];
+  if(mode==='pass')Object.assign(rows.enrollments[0].fields,{'Billing schedule':'Four-session prepaid','Prepaid covered from':'2026-11-01','Prepaid covered until':'2026-12-01'});
+  else if(mode==='enrollment')rows.enrollments[0].fields['Agreed per-session CAD']=18;
+  else{delete rows.players[0].fields['Recurring Enrollments'];delete rows.attendance[0].fields.Enrollment;}
+  if(mode==='invalid')rows.sessions[0].fields['Session rate CAD']=-3;
+  if(['linked','agreed'].includes(mode)){
+   rows.attendance[0].fields.Booking=[id(8)];rows.players[0].fields.Bookings=[id(8)];
+   rows.bookings.push({id:id(8),fields:{Player:[input.playerId],Family:[id(4)],Attendance:[input.attendanceId],'First session':[input.sessionId],'Start date':session.date,'Booking status':'Accepted','Booking type':'Drop-in','Billing basis':'Attendance',...(mode==='agreed'?{'Charge review':'Agreed','Charge CAD':20}:{})}});
+  }
+  await prepareAttendedVisit(db,input,session);await prepareAttendedVisit(db,input,session);
+  assert.equal(rows.bookings.length,mode==='pass'?0:1,mode);
+  assert.equal(rows.bookings[0]?.fields['Charge CAD'],{pass:undefined,invalid:undefined,agreed:20,enrollment:18}[mode]??(['pass','invalid'].includes(mode)?undefined:30),mode);
+ }
+});

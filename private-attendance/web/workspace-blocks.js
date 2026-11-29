@@ -167,13 +167,27 @@
       editor.append(summary); item.append(editor);
       for (const [text, offset] of [['Move up', -1], ['Move down', 1]]) { const move = button(text, () => { const target = index + offset; [draft[index], draft[target]] = [draft[target], draft[index]]; render(target, 'Activity moved to position ' + (target + 1) + '.', 'title'); changed(); }, text + ' activity ' + (index + 1)); move.dataset.boundary = String(index + offset < 0 || index + offset >= draft.length); actions.append(move); }
       actions.append(button('Remove', () => { if ((block.title.trim() || block.instructions.trim() || block.equipment.trim()) && !confirm('Remove this activity from your draft? This takes effect when you save the shared plan.')) return; draft.splice(index, 1); render(Math.min(index, draft.length - 1), 'Activity removed from your draft.'); changed(); if (!draft.length) document.getElementById('plan-add-activity').focus(); }, 'Remove activity ' + (index + 1)));
+      const show = button('Show players', () => {
+        if (!canEdit()) return;
+        window.CoachTactics?.showSession?.(draft, index, show, nextIndex => {
+          const target = list.querySelector('[data-block-index="' + nextIndex + '"]');
+          const nextShow = target?.querySelector('.plan-block-show');
+          return nextShow?.closest('details:not([open])') ? target.querySelector('summary') : nextShow;
+        });
+      });
+      show.classList.add('plan-block-show');
+      const updateShow = () => {
+        show.hidden = !window.CoachTactics?.showSession || !(block.title?.trim() || block.instructions?.trim() || window.CoachTactics.canPresent?.(block.diagram));
+        show.setAttribute('aria-label', 'Show players: ' + (block.title?.trim() || 'Activity ' + (index + 1)));
+      };
+      updateShow();
       const fields = node('div', '', 'plan-block-fields');
       for (const [key, title, tag, max] of [['title', 'Activity title', 'input', 120], ['duration', 'Minutes', 'input', 120], ['stage', 'Stage', 'select', 0], ['instructions', 'Setup, coaching points & progressions', 'textarea', 2000], ['equipment', 'Equipment for this activity', 'input', 500]]) {
         const label = node('label', title, ['stage', 'instructions', 'equipment'].includes(key) ? 'plan-block-wide' : ''), field = node(tag); field.id = 'plan-block-' + index + '-' + key; field.dataset.blockField = key; label.htmlFor = field.id;
         if (tag === 'select') for (const [value, title] of Object.entries(stages)) { const option = node('option', title); option.value = value; field.append(option); }
         else if (key === 'duration') { field.type = 'number'; field.min = '1'; field.max = '120'; field.step = '1'; field.inputMode = 'numeric'; field.required = true; }
         else { field.maxLength = max; if (key === 'title') field.required = true; if (tag === 'textarea') field.rows = 3; }
-        field.value = block[key]; field.addEventListener('input', () => { if (!enabled) return; block[key] = key === 'duration' ? (field.value === '' ? '' : Number(field.value)) : field.value; if (key === 'title') summaryTitle.textContent = field.value || 'Untitled activity'; if (key === 'duration') updateMinutes(); changed(); });
+        field.value = block[key]; field.addEventListener('input', () => { if (!enabled) return; block[key] = key === 'duration' ? (field.value === '' ? '' : Number(field.value)) : field.value; if (key === 'title') summaryTitle.textContent = field.value || 'Untitled activity'; if (key === 'duration') updateMinutes(); if (key === 'title' || key === 'instructions') updateShow(); changed(); });
         label.append(field); fields.append(label);
       }
       editor.append(fields);
@@ -187,10 +201,8 @@
       attach.id = 'plan-block-' + index + '-attach-diagram'; diagramActions.append(attach);
       if (block.diagram) diagramActions.append(button('Remove diagram', () => { if (!canEdit() || !confirm('Remove this activity’s diagram? This takes effect when you save the shared plan.')) return; delete block.diagram; render(index, 'Diagram removed from this draft.', 'attach-diagram'); changed(); }, 'Remove diagram from activity ' + (index + 1)));
       diagram.append(diagramActions); editor.append(diagram, actions);
-      if (preview && window.CoachTactics?.canPresent?.(block.diagram)) {
-        const show = button('Show players', () => window.CoachTactics.showDiagram(block.diagram, block.title, show), 'Show players: ' + (block.title || 'Activity ' + (index + 1)));
-        show.classList.add('plan-block-show'); item.append(show);
-      }
+      if (preview && window.CoachTactics?.canPresent?.(block.diagram)) item.append(show);
+      else summary.after(show);
       list.append(item);
     });
     mount.append(list);

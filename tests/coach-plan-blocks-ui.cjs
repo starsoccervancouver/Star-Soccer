@@ -13,7 +13,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), { chromiu
       window.saves = 0;
       window.diagramFixture = { schemaVersion: 1, pitch: 'facing-goal', items: [{ id: 'player_1', kind: 'home', label: '1', color: 'purple' }, {id:'goal_1',kind:'goal',label:''}], frames: [{ id: 'start', title: 'Starting positions', duration: 3, positions: [{ id: 'player_1', x: 25, y: 50 },{id:'goal_1',x:90,y:50,rotation:90}], arrows: [{ id: 'arrow_1', x1: 25, y1: 50, x2: 65, y2: 50, color: 'charcoal' }] }] };
       window.currentTactics = { sessionId: fixture.session.id, title: 'Current setup', diagram: structuredClone(diagramFixture) };
-      window.CoachTactics = { getDraft: () => currentTactics, canPresent:diagram=>!!diagram?.items.length, showDiagram: (diagram, title, origin) => { window.shown = { diagram, title, button:origin.textContent }; return true; } };
+      window.CoachTactics = { getDraft: () => currentTactics, canPresent:diagram=>!!diagram?.items.length, showSession: (activities, index) => { window.shown = activities[index]; return true; } };
       window.publish = () => window.dispatchEvent(new CustomEvent('coach:context', { detail: { ...fixture, planDirty: CoachPlanBlocks.isDirty() } }));
       CoachPlanBlocks.load(fixture.plan.content, fixture.session); publish();
       window.addEventListener('coach:blocks-changed', publish);

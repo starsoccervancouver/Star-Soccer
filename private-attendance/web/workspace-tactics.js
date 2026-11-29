@@ -73,7 +73,7 @@
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt, showDiagram, canPresent,
+    previewAt, showDiagram, showSession, canPresent,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -739,40 +739,97 @@
     return Array.isArray(content?.frames) && content.frames.length > 0 && Array.isArray(content.items) &&
       (content.items.length > 0 || content.frames.some(frame => frame?.arrows?.length));
   }
-  function showDiagram(content, title, origin = document.activeElement) {
-    if (!context?.profile || presentation || !canPresent(content)) return false;
-    const diagram = clone(content), frames = diagram.frames, starts = [0];
-    // Reject incomplete legacy phases before opening the player-facing display.
+  function presentationTimeline(diagram) {
+    if (!canPresent(diagram)) return null;
+    const {frames} = diagram, starts = [0];
     try {
       for (const [i, frame] of frames.entries()) {
         if (!Array.isArray(frame.positions) || diagram.items.some(item => !frame.positions.some(p => p.id === item.id)) ||
-            frame.positions.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return false;
+            frame.positions.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
         if (i < frames.length - 1) {
-          if (!(Number.isFinite(frame.duration) && frame.duration > 0)) return false;
+          if (!(Number.isFinite(frame.duration) && frame.duration > 0)) return null;
           starts.push(starts[i] + frame.duration);
         }
       }
       previewAt(diagram, 0);
-    } catch { return false; }
-    const dialog = el('dialog'), header = el('header'), heading = el('h2', title || 'Drill');
+      return starts;
+    } catch { return null; }
+  }
+  function showDiagram(content, title, origin = document.activeElement) {
+    return openPresentation([{diagram:content, title}], 0, origin);
+  }
+  function showSession(activities, startIndex, origin = document.activeElement, onNavigate) {
+    if (!Array.isArray(activities) || context?.tab !== 'plan' || !context.planReady || context.selected !== context.session?.id) return false;
+    const drills = activities.map((activity, sourceIndex) => ({
+      sourceIndex, title:activity?.title?.trim(), instructions:activity?.instructions?.trim(), diagram:activity?.diagram
+    })).filter(drill => drill.title || drill.instructions || canPresent(drill.diagram));
+    const start = drills.findIndex(drill => drill.sourceIndex === startIndex);
+    return openPresentation(drills, start, origin, {onNavigate});
+  }
+  function openPresentation(drills, drillIndex, origin, session) {
+    if (!context?.profile || presentation || !drills[drillIndex]) return false;
+    const startIndex = drillIndex, sourceDialog = session && origin?.closest('dialog');
+    let diagram, frames, starts, total, geometry;
+    function loadDrill() {
+      const content = drills[drillIndex].diagram;
+      diagram = content ? clone(content) : null;
+      starts = presentationTimeline(diagram);
+      frames = starts ? diagram.frames : [];
+      total = starts?.at(-1) || 0;
+      geometry = starts ? pitchGeometry(diagram.pitch) : null;
+    }
+    loadDrill();
+    if (!session && !starts) return false;
+    const dialog = el('dialog'), header = el('header'), headingGroup = el('div', '', 'presentation-heading');
+    const heading = el('h2'), drillCount = el('span', '', 'presentation-drill-count');
     dialog.id = 'tactics-presentation'; heading.id = 'tactics-presentation-title';
     dialog.setAttribute('aria-labelledby', heading.id);
     const stage = el('div', '', 'presentation-stage'), footer = el('footer');
     const phase = el('div', '', 'presentation-phase'), count = el('span'), phaseTitle = el('strong'), notes = el('p');
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
-    const previous = button('Previous', 'presentation-previous', () => step(-1));
+    const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
     const play = button('Play', 'presentation-play', toggle);
-    const next = button('Next', 'presentation-next', () => step(1));
-    stage.setAttribute('role','img'); phase.setAttribute('aria-live','polite');
-    header.append(heading, done); phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
-    footer.append(phase,controls); dialog.append(header,stage,footer); document.body.append(dialog);
-    controls.hidden = frames.length === 1;
+    const next = button(session ? 'Next step' : 'Next', 'presentation-next', () => step(1));
+    const advance = button('Next drill', 'presentation-next-drill', nextDrill);
+    heading.tabIndex = -1;
+    phase.setAttribute('aria-live','polite');
+    headingGroup.append(drillCount, heading); header.append(headingGroup, done);
+    phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
+    footer.append(phase,controls,advance); dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
-    const total = starts.at(-1), geometry = pitchGeometry(diagram.pitch);
     const observer = new ResizeObserver(() => paint());
+    function renderDrill() {
+      const drill = drills[drillIndex];
+      heading.textContent = drill.title || 'Drill';
+      drillCount.hidden = !session;
+      if (session) drillCount.textContent = 'Drill ' + (drillIndex + 1) + ' of ' + drills.length;
+      advance.hidden = !session || drillIndex === drills.length - 1;
+      controls.hidden = frames.length < 2;
+      phase.hidden = !starts;
+      footer.hidden = !starts && advance.hidden;
+      stage.classList.toggle('presentation-written', !starts);
+      if (starts) {
+        headingGroup.append(heading);
+        stage.setAttribute('role', 'img');
+        paint();
+      } else {
+        stage.removeAttribute('role'); stage.removeAttribute('aria-label');
+        const copy = el('div', '', 'presentation-written-copy');
+        copy.append(heading);
+        if (drill.instructions) copy.append(el('p', drill.instructions));
+        stage.replaceChildren(copy);
+      }
+      stage.scrollTop = phase.scrollTop = 0;
+    }
+    function nextDrill() {
+      if (!session || drillIndex >= drills.length - 1) return;
+      pauseShow(); drillIndex++; time = 0; index = -1; loadDrill(); renderDrill();
+      origin = session.onNavigate?.(drills[drillIndex].sourceIndex) || origin;
+      heading.focus({preventScroll:true});
+    }
     function updatePlay() {
       play.textContent = raf ? 'Pause' : time >= total ? 'Replay' : 'Play';
     }
@@ -780,7 +837,7 @@
       cancelAnimationFrame(raf); raf = 0; updatePlay();
     }
     function paint() {
-      if (!dialog.open) return;
+      if (!dialog.open || !starts) return;
       const activeIndex = starts.findLastIndex(start => start <= time);
       const {width, height} = geometry, w = stage.clientWidth, h = stage.clientHeight;
       const rotated = Math.min(w / height,h / width) > Math.min(w / width,h / height);
@@ -803,6 +860,7 @@
       updatePlay();
     }
     function step(delta) {
+      if (frames.length < 2) return;
       const focus = document.activeElement;
       pauseShow(); time = starts[Math.max(0, Math.min(frames.length - 1, index + delta))]; paint();
       if (focus === next && next.disabled) previous.focus({preventScroll:true});
@@ -823,11 +881,12 @@
       raf = requestAnimationFrame(tick); paint();
     }
     function close(restore = true) {
-      pauseShow(); observer.disconnect(); presentation = null;
+      pauseShow(); observer.disconnect(); sourceDialog?.removeEventListener('close', sourceClosed); presentation = null;
       if (dialog.open) dialog.close();
       dialog.remove();
-      if (restore && origin?.isConnected) origin.focus({preventScroll:true});
+      if (restore && origin?.isConnected) origin.focus({preventScroll:drillIndex === startIndex});
     }
+    function sourceClosed() { if (!sourceDialog.open) close(false); }
     dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
     dialog.addEventListener('keydown', event => {
       // A planner drawer or another dialog can be open behind the presentation.
@@ -836,8 +895,9 @@
       if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });
     dialog.addEventListener('close', () => { if (presentation?.dialog === dialog) close(false); });
-    presentation = {dialog, close, pause:pauseShow};
-    dialog.showModal(); paint(); observer.observe(stage); done.focus({preventScroll:true});
+    presentation = {dialog, close, pause:pauseShow, session};
+    sourceDialog?.addEventListener('close', sourceClosed);
+    dialog.showModal(); renderDrill(); observer.observe(stage); done.focus({preventScroll:true});
     return true;
   }
   function renderReuseControls() {
@@ -1435,6 +1495,7 @@
   window.addEventListener('coach:context', event => {
     const next = event.detail || null, nextIdentity = next?.profile && next.session ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session.id].join(':') : '';
     if (presentation && (!next?.profile || next.tab !== context?.tab || next.selected !== context?.selected ||
+        (presentation.session && (!next.planReady || next.selected !== next.session?.id)) ||
         ['email','role','sessionVersion','familyAccess'].some(key => next.profile[key] !== context?.profile?.[key]))) presentation.close(false);
     if (libraryBinding && (next?.tab !== 'library' || next?.profile?.email !== context?.profile?.email || next?.profile?.sessionVersion !== context?.profile?.sessionVersion || next?.profile?.role !== context?.profile?.role)) closeLibrary();
     if (libraryBinding) { context = next; if (next.busy) stopPlayback(); render(); return; }

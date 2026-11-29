@@ -120,7 +120,12 @@ function receiptReviews(tables, families, bookings, players) {
         const key=playerReceipt&&links(bookings.get(bookingId)?.Family).length?null:bookingId;
         perBooking.set(key,(perBooking.get(key)||0)+entry.amount);
       }
-      history.push({id,familyId:linked, playerId:linked?null:player, date:validDate(p['Payment date'])?p['Payment date']:null,
+      // The receipt can outlive the booking and its review row in the Books register.
+      const family=families.get(linked);
+      const accountName=remainder>0&&(linked?(family.Family?.trim()||family['Guardian name']?.trim()||
+        links(family.Players).filter(pid=>single(players.get(pid)?.Family)===linked).map(pid=>players.get(pid)?.Player).filter(Boolean).join(' & ')):
+        owner?.Player?.trim());
+      history.push({id,familyId:linked, playerId:linked?null:player,...(accountName?{accountName}:{}),date:validDate(p['Payment date'])?p['Payment date']:null,
         method:p.Method, amount:training/100, unapplied:remainder/100,
         allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100}))});
     }

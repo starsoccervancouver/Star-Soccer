@@ -15,7 +15,7 @@ export function createCoachAssetServer(assets,builds,hashes){
    if(base==='/coachdesk')path='/workspace'+path.slice(base.length);
    if(path==='/workspace/assets/app.css')path='/assets/app.css';if(path==='/workspace/assets/logo.svg')path='/assets/logo.svg';
    file=assets[path];hash=hashes[path];
-   if(file?.type==='image/webp' && path.endsWith('.'+hash+'.webp'))immutable=true;
+   if(hash && (path.endsWith('.'+hash+'.woff2')||path.endsWith('.'+hash+'.webp')))immutable=true;
    // Old, unbundled entry points stay usable while an already-open tab finishes loading.
    if(file&&base==='/coachdesk'&&typeof file.body==='string')file={...file,body:file.body.replaceAll('/workspace','/coachdesk').replace(/(["'(])\/assets\//g,'$1/coachdesk/assets/')};
   }
@@ -26,6 +26,9 @@ export function createCoachAssetServer(assets,builds,hashes){
   return new Response(request.method==='HEAD'?null:file.body,{headers});
  };
 }
-const staticFiles={};
-for(const [path,key,type]of files.coachAssetEntries)staticFiles[path]={body:type==='image/webp'||type.startsWith('font/')?decode(files[key]):files[key],type};
+const staticFiles={}, filesByKey=new Map();
+for(const [path,key,type]of files.coachAssetEntries){
+ if(!filesByKey.has(key))filesByKey.set(key,{body:type==='image/webp'||type.startsWith('font/')?decode(files[key]):files[key],type});
+ staticFiles[path]=filesByKey.get(key);
+}
 export const serveCoachAssets=createCoachAssetServer(staticFiles,files.publicCoachBuilds,files.coachAssetHashes);

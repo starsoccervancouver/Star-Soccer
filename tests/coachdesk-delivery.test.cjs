@@ -11,6 +11,18 @@ test('public bundles bypass the coordinator; private APIs and parent routes reta
   assert.equal(displayLogo.headers.get('content-type'),'image/webp'); assert.match(displayLogo.headers.get('cache-control'),/immutable/);
   const logoBytes = Buffer.from(await displayLogo.arrayBuffer()); assert.equal(logoBytes.toString('ascii',8,12),'WEBP');
   assert(logoBytes.length < 40000,'Coach Desk must use the small display logo');
+  for(const font of ['manrope','instrument-serif']){
+   const legacyPath=base+'/assets/'+font+'.woff2';
+   const fontPath=builds[base].css.match(new RegExp(base+'/assets/'+font+'\\.[a-f0-9]{20}\\.woff2'))?.[0];
+   assert(fontPath);
+   if(font==='manrope')assert(html.includes('href="'+fontPath+'"'),'Preload and CSS must share the font');
+   const current=await worker.fetch(new Request(origin+fontPath),env);
+   const legacy=await worker.fetch(new Request(origin+legacyPath),env);
+   assert.equal(current.status,200);assert.equal(current.headers.get('content-type'),'font/woff2');
+   assert.match(current.headers.get('cache-control'),/immutable/);
+   assert.match(legacy.headers.get('cache-control'),/must-revalidate/);
+   assert.deepEqual(Buffer.from(await current.arrayBuffer()),Buffer.from(await legacy.arrayBuffer()));
+  }
   const response=await worker.fetch(new Request(origin+builds[base].jsPath,{headers:{cookie:'__Host-ss_staff=fictional'}}),env);assert.equal(response.status,200);assert.match(response.headers.get('cache-control'),/immutable/);assert(!response.headers.has('set-cookie'));assert.equal(await response.text(),builds[base].js);
   const conditional=await worker.fetch(new Request(origin+builds[base].jsPath,{headers:{'If-None-Match':response.headers.get('etag')}}),env);assert.equal(conditional.status,304);assert.equal(await conditional.text(),'');
   const compressed=await worker.fetch(new Request(origin+builds[base].jsPath,{headers:{'If-None-Match':'W/'+response.headers.get('etag')}}),env);assert.equal(compressed.status,304);

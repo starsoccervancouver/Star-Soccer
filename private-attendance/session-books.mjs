@@ -3,9 +3,10 @@ import {sessionRateCutover} from './session-rate.mjs';
 
 // A booking owns the charge and its verified payment allocations. A roster place
 // alone does not establish a price, and a shared charge belongs in the books once.
+export const booksAttendanceFields = ['Session', 'Session date', 'Player', 'Booking', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review'];
 const fields = {
   sessions: ['Session', 'Source session ID', 'Weekly program', 'Date', 'Time', 'Venue', 'Session status', 'Attendance'],
-  attendance: ['Session', 'Session date', 'Player', 'Booking', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review'],
+  attendance: booksAttendanceFields,
   players: ['Player', 'Family', 'Attendance', 'Bookings'],
   bookings: ['Source booking ID', 'Player', 'Family', 'Attendance', 'First session', 'Start date', 'Covered dates', 'Booking status', 'Booking type',
     'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', 'Fixed-price package'],

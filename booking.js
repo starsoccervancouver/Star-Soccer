@@ -168,11 +168,16 @@
     validateAges();
     const coach=privateForm.elements.namedItem('Preferred coach');coach.value=T.coachId(params.get('coach'));
     const coachLabel=document.querySelector('#quick-private-coach');
+    const coachCard=privateForm.querySelector('.requested-coach');
+    const coachProfiles=privateForm.querySelectorAll('[data-coach-profile]');
     const updateCoach=()=>{
       if(coachLabel){coachLabel.hidden=!coach.value;coachLabel.textContent=coach.value?'Preferred coach: '+T.catalog.coaches[coach.value]:'';}
       text('#private-info-coach',T.catalog.coaches[coach.value]||'No preference');
+      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
+      if(coachCard)coachCard.hidden=!coachCard.querySelector('[data-coach-profile]:not([hidden])');
     };
     coach.addEventListener('change',updateCoach);updateCoach();
+    if(coachCard && !coachCard.hidden)coach.closest('details').open=true;
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
     const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
     const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];

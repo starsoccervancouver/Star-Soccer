@@ -289,6 +289,11 @@ test('opening summaries persist only unpaid fields and an old read cannot undo i
  const afterRefresh=reopened({unpaid:true,refresh:true});
  await Promise.resolve();reopened.invalidate();finish(report);await afterRefresh;
  assert.equal(reopened.lastUnpaid(),null);
+ const beforePayment=reopened({unpaid:true});
+ await Promise.resolve();
+ reopened.invalidate({balanceSnapshot:{checkedAt:110,rows:[],pendingPayments:[{id:'owner-only'}]}});
+ finish(report);await beforePayment;
+ assert.deepEqual(reopened.lastUnpaid(),{checkedAt:110,rows:[]},'A late read cannot restore a paid balance or publish owner-only pending commands');
 });
 
 test('agreed historical carryovers stay attached to the same player without a fabricated session date',async()=>{

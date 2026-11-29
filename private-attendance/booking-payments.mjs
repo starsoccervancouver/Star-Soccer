@@ -1,4 +1,4 @@
-import {collectibleBooking,playerPaymentReference} from './session-books.mjs';
+import {collectibleBooking,playerPaymentReference,unpaidSessionRows} from './session-books.mjs';
 import {deny} from './coach-store.mjs';
 
 const recordId=/^rec[A-Za-z0-9]{14}$/;
@@ -23,6 +23,26 @@ function validate(input,today){
  return {...target,date,method,reference,items:items.map(({bookingId,dueCents,applyCents})=>({bookingId,dueCents,applyCents}))};
 }
 
+// commit() has checked both the allocations and the resulting Airtable balances.
+// Apply those absolute balances to the display rows from the same payment's ledger read.
+function overviewAfterPayment(report,plan){
+ if(!report)return null;
+ const rows=unpaidSessionRows(report),items=new Map(plan.items.map(item=>[item.bookingId,item])),seen=new Set();
+ for(const row of rows){
+  const item=items.get(row.bookingId);
+  if(!item)continue;
+  const remaining=item.dueCents-item.applyCents;
+  if(!payerMatches(row,plan)||row.playerId!==item.playerId)return null;
+  const before=cents(row.amountDue);
+  if(before!==item.dueCents&&before!==remaining)return null;
+  if(Number.isFinite(row.amountPaid))row.amountPaid=(cents(row.amountPaid)+before-remaining)/100;
+  row.amountDue=remaining/100;
+  seen.add(row.bookingId);
+ }
+ if(plan.items.some(item=>item.dueCents>item.applyCents&&!seen.has(item.bookingId)))return null;
+ return {rows:rows.filter(row=>row.amountDue>0),checkedAt:plan.confirmedAt};
+}
+
 export function createBookingPayments({store,db,books,today}){
  store.run('CREATE TABLE IF NOT EXISTS booking_payment_commands(id TEXT PRIMARY KEY,actor TEXT NOT NULL,family TEXT NOT NULL,source TEXT NOT NULL UNIQUE,payload TEXT NOT NULL,plan TEXT NOT NULL,started INTEGER NOT NULL DEFAULT 0,done INTEGER NOT NULL DEFAULT 0)');
  const find=(table,fields,key,value)=>db.list(table,fields,"{"+key+"}='"+value+"'");
@@ -34,7 +54,7 @@ export function createBookingPayments({store,db,books,today}){
  const pending=()=>store.all('SELECT id,plan FROM booking_payment_commands WHERE done=0').map(({id,plan})=>{
   const p=JSON.parse(plan);return {id,...(p.playerId?{playerId:p.playerId}:{familyId:p.familyId}),name:p.name,amount:p.total/100};
  });
- async function commit(plan,retry){
+ async function commit(plan,retry,report){
   const {source,familyId,familyRef,items,total}=plan;
   const received=await find('payments',receiptFields,'Source payment ID',source);
   if(received.length>1)conflict();
@@ -46,8 +66,11 @@ export function createBookingPayments({store,db,books,today}){
   }
   if(receipt)assertReceipt(receipt);
   if(retry&&!receipt){
-   const {rows}=await books();
-   if(!items.every(i=>rows.some(r=>collectibleBooking(r)&&r.status==='due'&&payerMatches(r,plan)&&r.bookingId===i.bookingId&&cents(r.amountDue)===i.dueCents)))conflict();
+   report=await books();
+   if(!items.every(i=>report.rows.some(r=>collectibleBooking(r)&&r.status==='due'&&payerMatches(r,plan)&&r.bookingId===i.bookingId&&cents(r.amountDue)===i.dueCents)))conflict();
+  }else if(retry){
+   // Receipt recovery can still finish if the optional Overview read is unavailable.
+   try{report=await books();}catch{}
   }
   const allocations=await db.list('allocations',allocationFields,"LEFT({Allocation ID},"+(source.length+1)+")='"+source+"-'");
   const expected=new Set(items.map(i=>source+'-'+i.bookingId));
@@ -82,6 +105,7 @@ export function createBookingPayments({store,db,books,today}){
    if(posted.length!==1||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||cents(a['Applied CAD'])!==item.applyCents||
     cents((await booking(item.bookingId))['Due now CAD'])!==item.dueCents-item.applyCents)deny('PAYMENT_PENDING',503);
   }
+  return report;
  }
  async function save(actor,input){
   if(!commandId.test(input.id))deny('INVALID_PAYMENT',400);
@@ -90,13 +114,14 @@ export function createBookingPayments({store,db,books,today}){
   const payload=resume?null:JSON.stringify(validate(input,today()));
   if(old&&(actor!==old.actor||(!resume&&payload!==old.payload)))deny('PAYMENT_CONFLICT',409);
   if(resume&&!old)deny('PAYMENT_CONFLICT',409);
-  if(old?.done)return {saved:true};
-  let plan;
+  if(old?.done)return {saved:true,alreadySaved:true,confirmedAt:JSON.parse(old.plan).confirmedAt};
+  let plan,report;
   if(old)plan=JSON.parse(old.plan);
   else{
    const p=JSON.parse(payload),payerKey=p.familyId||playerPaymentReference(p.playerId);
    if(store.get('SELECT id FROM booking_payment_commands WHERE family=? AND done=0',payerKey))deny('PAYMENT_PENDING',409);
-   const {rows}=await books(),items=[],references=new Set();
+   report=await books();
+   const {rows}=report,items=[],references=new Set();
    let name;
    for(const item of p.items){
     const row=rows.find(r=>collectibleBooking(r)&&r.status==='due'&&r.bookingId===item.bookingId&&payerMatches(r,p));
@@ -118,14 +143,16 @@ export function createBookingPayments({store,db,books,today}){
    plan={...p,id:input.id,actor,source,name,items,familyRef:p.playerId?payerKey:[...references][0]||name,total:items.reduce((n,i)=>n+i.applyCents,0)};
    store.run('INSERT INTO booking_payment_commands(id,actor,family,source,payload,plan) VALUES(?,?,?,?,?,?)',input.id,actor,payerKey,source,payload,JSON.stringify(plan));
   }
-  try{await commit(plan,!!old);}
+  try{report=await commit(plan,!!old,report);}
   catch(error){
    // A rejected preflight has no remote writes. Once a write was attempted, keep the original command for recovery.
    if(error.code==='PAYMENT_LEDGER_CHANGED')store.run('DELETE FROM booking_payment_commands WHERE id=? AND started=0',input.id);
    throw error;
   }
-  store.run('UPDATE booking_payment_commands SET done=1 WHERE id=?',input.id);
-  return {saved:true};
+  plan.confirmedAt=Date.now();
+  store.run('UPDATE booking_payment_commands SET done=1,plan=? WHERE id=?',JSON.stringify(plan),input.id);
+  const balanceSnapshot=overviewAfterPayment(report,plan);
+  return {saved:true,...(balanceSnapshot?{balanceSnapshot:{...balanceSnapshot,pendingPayments:pending()}}:{})};
  }
  // Keep the balance check and its writes in order across concurrent owner submissions.
  let writes=Promise.resolve();

@@ -389,9 +389,10 @@ export function createBooksReader(load, clock = Date.now, summaryStore) {
     });
     return entry.result;
   }
-  read.invalidate = ({keepLastChecked=false} = {}) => {
+  read.invalidate = ({keepLastChecked=false,balanceSnapshot} = {}) => {
     recent = null;
-    if (!keepLastChecked) summaryStore?.clear();
+    if (balanceSnapshot) summaryStore?.save({checkedAt:balanceSnapshot.checkedAt,rows:balanceSnapshot.rows});
+    else if (!keepLastChecked) summaryStore?.clear();
   };
   read.lastUnpaid = () => summaryStore?.read();
   return read;

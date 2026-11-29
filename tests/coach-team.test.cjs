@@ -316,6 +316,18 @@ test('only a signed-in owner can submit a booking payment',async t=>{
  assert.equal((await request(owner,'booking-payment',{id:'test'})).status,200);
  assert.deepEqual(calls,[['record-booking-payment',{actor:owner.email,input:{id:'test'}}]]);
 });
+test('retrying a saved receipt returns only an Overview checked after the payment',async t=>{
+ let last={checkedAt:10,rows:[{amountDue:25}]};
+ const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{
+  lastUnpaid:()=>last,invalidate:({balanceSnapshot})=>{last=balanceSnapshot??null;}
+ });
+ const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20})});
+ const replay=async()=> (await (await request(owner,'booking-payment',{id:'fixture-retry'})).json()).balanceSnapshot;
+ assert.equal(await replay(),null);
+ assert.equal(last,null);
+ last={checkedAt:30,rows:[]};
+ assert.deepEqual(await replay(),{checkedAt:30,rows:[]});
+});
 
 test('Overview opens with verified balances for finance users and reuses the saved summary',async t=>{
  const row={scope:'session',status:'due',amountDue:25,familyName:'Example',date:'2026-11-20',sessionLabel:'Friday training',contact:{phone:'private'}};

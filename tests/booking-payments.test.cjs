@@ -30,7 +30,7 @@ async function fixture(t){
   }
   return structuredClone(r);
  }};
- const books=async()=>({rows:tables.bookings.map(b=>({status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountDue:b.fields['Due now CAD']}))});
+ const books=async()=>({rows:tables.bookings.map((b,i)=>({status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountPaid:original[i]-b.fields['Due now CAD'],amountDue:b.fields['Due now CAD']}))});
  const service=createBookingPayments({store,db,books,today:()=>'2026-11-22'});
  const input={id:randomUUID(),familyId,date:'2026-11-21',method:'Cash',reference:'',items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:2800,applyCents:750}]};
  return {service,tables,input,fail:()=>{fault=true;},save:v=>service.save('owner@example.test',v)};
@@ -42,10 +42,24 @@ test('one actual receipt reduces two exact bookings, supports partials and verif
  await assert.rejects(save({...input,id:randomUUID()}),/PAYMENT_PENDING/);
  await assert.rejects(save({...input,date:'2026-11-20'}),/PAYMENT_CONFLICT/);
  await assert.rejects(service.save('different@example.test',{id:input.id}),/PAYMENT_CONFLICT/);
- assert.deepEqual(await save({id:input.id}),{saved:true});assert.deepEqual(await save(input),{saved:true});
+ const recovered=await save({id:input.id});
+ assert.equal(recovered.saved,true);
+ assert.deepEqual(recovered.balanceSnapshot.rows.map(r=>[r.bookingId,r.amountDue,r.amountPaid]),[[rid(11),20.5,7.5]]);
+ assert.deepEqual(await save(input),{saved:true,alreadySaved:true,confirmedAt:recovered.balanceSnapshot.checkedAt});
  assert.deepEqual(service.pending(),[]);assert.equal(tables.payments.length,1);assert.equal(tables.allocations.length,2);
  assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[0,20.5]);
  const receipt=tables.payments[0].fields;assert.equal(receipt['Payment date'],input.date);assert.equal(receipt['Amount CAD'],40);assert.equal(receipt.Method,'Cash');assert.deepEqual(receipt.Family,[input.familyId]);
+});
+test('the save returns the verified remainder and preserves other families for Overview',async t=>{
+ const {tables,input,save}=await fixture(t);
+ tables.bookings[1].fields.Family=[rid(2)];
+ const payment={...input,items:[{bookingId:rid(10),dueCents:3250,applyCents:250}]};
+ const partial=await save(payment);
+ assert.deepEqual(partial.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue,r.amountPaid]),[[rid(1),30,2.5],[rid(2),28,0]]);
+ const settled=await save({...payment,id:randomUUID(),items:[{bookingId:rid(10),dueCents:3000,applyCents:3000}]});
+ assert.deepEqual(settled.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue]),[[rid(2),28]]);
+ assert.deepEqual(await save(payment),{saved:true,alreadySaved:true,confirmedAt:partial.balanceSnapshot.checkedAt});
+ assert.equal(tables.payments.length,2);
 });
 test('stale balances, wrong families, invalid amounts/dates and reused transfer evidence cannot post',async t=>{
  const {service,tables,input,save}=await fixture(t);

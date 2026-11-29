@@ -69,7 +69,8 @@ export class AttendanceCoordinator{
   const displayRead=!!this.handler&&base!==null&&(
    request.method==='GET'&&(url.pathname===base+'/api/desk'||
     url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
-   request.method==='POST'&&url.pathname===base+'/api/session-books'&&request.headers.get('X-Coach-Refresh')==='unpaid');
+   request.method==='POST'&&url.pathname===base+'/api/session-books'&&
+    (request.headers.get('X-Coach-Refresh')==='unpaid'||request.headers.has('X-Coach-Balance')));
   return this.schedule(()=>this.handle(request),displayRead).catch(error=>{
    const id=requestId(),failure=logFailure(error,id,'coordinator');
    return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});

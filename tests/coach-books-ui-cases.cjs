@@ -351,6 +351,42 @@ module.exports = async function checkBooks(fixture) {
     await opening.page.waitForLoadState('networkidle');
     assert.equal(reads(opening).length,0,'Opening balances render without a second lookup');
   } finally { await opening.context.close(); }
+  const tapped=await fixture({...emptyHome,books:[due],paymentRecording:true,viewport:{width:390,height:844}});
+  try{
+    const {page}=tapped,detail=page.locator('#panel-books #unpaid-bookings');
+    const releases=[Promise.withResolvers(),Promise.withResolvers(),Promise.withResolvers()];
+    let checks=0;
+    await page.locator('#home-unpaid-list a').first().waitFor();
+    await tapped.context.route('**/workspace/api/session-books',async route=>{
+      assert.equal(route.request().headers()['x-coach-balance'],'booking-'+due.bookingId);
+      await route.fulfill(await releases[checks++].promise);
+    });
+    const onTap=await page.locator('#home-unpaid-list a').first().evaluate(link=>{
+      link.click();
+      const action=document.querySelector('#payment-entry > summary');
+      const rect=action.getBoundingClientRect();
+      return {amount:document.getElementById('selected-balance').textContent,canRecord:rect.height>0&&rect.top>=0&&rect.bottom<=innerHeight};
+    });
+    assert.deepEqual(onTap,{amount:'$31.50 owing',canRecord:true});
+    const status=detail.locator('#selected-balance-status'),amount=detail.locator('#payment-amount');
+    assert.match(await status.innerText(),/Last checked.*Updating booking details/);
+    await detail.locator('#payment-entry summary').click();
+    await amount.fill('7');await detail.getByRole('radio',{name:'Cash'}).check();
+    releases[0].resolve({status:503,json:{error:'SESSION_BOOKS_UNAVAILABLE'}});
+    await status.getByText(/Could not update/).waitFor();
+    await detail.getByRole('button',{name:'Retry'}).click();
+    assert.equal(await amount.inputValue(),'7');assert(await amount.isVisible());
+    releases[1].resolve({json:{rows:[{...due,amountDue:15}],checkedAt:Date.now()}});
+    await detail.locator('#selected-balance').getByText('$15.00 owing').waitFor();
+    assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),'15.00');
+    assert(await detail.getByRole('radio',{name:'Cash'}).isChecked());
+    await tapped.context.route('**/workspace/api/booking-payment',route=>route.fulfill({status:409,json:{error:'PAYMENT_LEDGER_CHANGED'}}));
+    await detail.locator('#payment-submit').click();
+    releases[2].resolve({json:{rows:[],checkedAt:Date.now()}});
+    await status.getByText('No unpaid sessions remain in this selection.').waitFor();
+    assert(await detail.locator('#payment-entry').isHidden());
+    assert.deepEqual(tapped.errors,[]);
+  }finally{await tapped.context.close();}
   const empty = await fixture({...emptyHome,books:[]});
   try {
     await empty.page.waitForLoadState('networkidle');

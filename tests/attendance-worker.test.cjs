@@ -18,14 +18,16 @@ test('a background balance check can finish during roster loading and writes ret
  };
  const roster=worker.fetch(new Request(main+'/coachdesk/api/desk'));
  const balances=worker.fetch(new Request(main+'/coachdesk/api/session-books',{method:'POST',headers:{'X-Coach-Refresh':'unpaid'}}));
+ const details=worker.fetch(new Request(main+'/coachdesk/api/session-books',{method:'POST',headers:{'X-Coach-Balance':'booking-rec00000000000001'}}));
  const payment=worker.fetch(new Request(main+'/coachdesk/api/booking-payment',{method:'POST'}));
  const nextSignIn=worker.fetch(new Request(legacy+'/workspace/api/bootstrap',{headers:{'X-Coach-Start':'balances-first'}}));
  await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(started,['desk','session-books']);
+ assert.deepEqual(started,['desk','session-books','session-books']);
  assert.equal((await balances).status,200);
+ assert.equal((await details).status,200);
  releaseRoster.resolve();await roster;
  await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(started,['desk','session-books','booking-payment']);
+ assert.deepEqual(started,['desk','session-books','session-books','booking-payment']);
  releasePayment.resolve();await Promise.all([payment,nextSignIn]);
  assert.equal(started.at(-1),'bootstrap');
 });

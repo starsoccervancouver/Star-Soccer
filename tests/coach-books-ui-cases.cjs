@@ -520,6 +520,9 @@ module.exports = async function checkBooks(fixture) {
     }
     await filter.selectOption('attention');
     assert.equal(await list.locator('.books-group').count(),5,'Two verified families and three independently unlinked players stay distinct');
+    await filter.selectOption('paid');
+    assert.match(await list.innerText(),/\$42\.00 applied/);
+    await filter.selectOption('attention');
     assert.equal(await list.locator('details[open]').count(),0,'The parent list starts compact');
     for(const width of [320,390,1365]) await checkCompactLayout(page,'family',width);
     const firstSummary=list.locator('summary').first();

@@ -1043,7 +1043,7 @@
    let key,label;
    if(mode==='family'){
     key=row.familyId?'family:'+row.familyId:row.playerId?'player:'+row.playerId:row;
-    label=row.familyName?.trim()||row.contact?.guardian||row.playerName||bookFamilyLabel(row);
+    label=row.familyId?(row.familyName?.trim()||bookFamilyLabel(row)):(row.playerName||'Parent not linked');
    }else{
     key=row.sessionGroupKey||row.sessionId||(row.scope==='family'?'family-payments':'unplaced');
     label=row.sessionGroupLabel||row.sessionLabel||(row.scope==='family'?'Family payments':'No linked session');
@@ -1062,6 +1062,10 @@
   const players=[...new Set(rows.map(r=>r.playerName).filter(name=>name&&name!==group.label))];
   const preview=mode==='family'&&players.length?players.slice(0,2).join(', ')+(players.length>2?' +'+(players.length-2):'')+' · ':'';
   label.append(node('strong',group.label),node('small',preview+count));
+  if($('books-filter').value==='paid'&&rows.every(row=>Number.isFinite(row.amountPaid))){
+   const applied=rows.reduce((sum,row)=>sum+Math.round(row.amountPaid*100),0);
+   label.append(node('small',familyMoney(applied/100)+' applied'));
+  }
   if(rows.length===1&&rows[0].prepayment)label.append(node('small',rows[0].prepayment.status));
   if(totals.review)label.append(node('small',totals.review+' to review','books-review-tag'));
   summary.append(label);

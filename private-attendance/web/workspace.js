@@ -1118,7 +1118,7 @@
  }
  function bookEntry(row){
   const li=node('li','','books-entry'),description=node('div','','books-session');
-  description.append(node('strong',row.playerName||'Player not confirmed'));
+  description.append(node('strong',row.playerName||(row.pastSessionReceipt?'Family receipt':'Player not confirmed')));
   if(row.scope==='session'){
    description.append(node('span',[row.sessionLabel,familyDate(row.date),row.time].filter(Boolean).join(' · ')||'Session to confirm','books-date'));
    if(row.location)description.append(node('span',row.location,'books-venue'));
@@ -1236,7 +1236,7 @@
  function bookRecord(row,groupMode,caption=bookPaymentLabel(row),showActions=true){
   const li=node('li','','books-record'),details=node('details'),summary=node('summary');
   if(row.bookingId||row.attendanceId)details.dataset.record=row.bookingId||row.attendanceId;
-  const title=node('span','','book-label'),player=row.playerName||'Player to confirm';
+  const title=node('span','','book-label'),player=row.playerName||(row.pastSessionReceipt?'Family receipt':'Player to confirm');
   if(row.scope==='family'){
    title.append(node('strong',groupMode==='family'?'Family payment':bookFamilyLabel(row)),node('small',row.reviewReason||'Payment to review'));
   }else if(groupMode==='family'){

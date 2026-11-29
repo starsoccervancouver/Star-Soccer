@@ -147,16 +147,19 @@
             ? historyRow.getBoundingClientRect().height+(parseFloat(frame.contentWindow.getComputedStyle(form).rowGap)||0)
             : 0;
           if(history)check(historyHeight>0 && historyHeight<=100,`${page} at ${width}px keeps the optional attendance-history row within 100px`);
-          // The coach credential adds up to two lines, depending on the available space and font metrics.
+          // Preferred times now have a visible row; the coach profile follows the form.
+          const timePreference=privateForm?form.querySelector('[name="Availability"]'):null;
           const coachLink=privateForm?doc.querySelector('#private-form a[href="index.html#coaching-team"]'):null;
-          let coachCopyAllowance=0;
-          if(coachLink){
-            const paragraph=coachLink.parentElement;
-            const lineHeight=parseFloat(frame.contentWindow.getComputedStyle(paragraph).lineHeight);
-            coachCopyAllowance=Math.ceil(paragraph.getBoundingClientRect().height-lineHeight);
-            check(coachCopyAllowance>0 && coachCopyAllowance<=40,`Coach credential at ${width}px adds at most two lines`);
+          let timeRowHeight=0;
+          if(privateForm){
+            const row=timePreference?.closest('label');
+            timeRowHeight=row?row.getBoundingClientRect().height+(parseFloat(frame.contentWindow.getComputedStyle(form).rowGap)||0):0;
+            check(timeRowHeight>0 && timeRowHeight<=90 && !timePreference.required && !timePreference.closest('details'),`Private coaching at ${width}px shows a compact, optional scheduling preference`);
+            check(submit.textContent==='Request a training time' && !form.querySelector('[data-optional-fields]').open,`Private coaching at ${width}px starts with a time request and extra details collapsed`);
+            const lesson=doc.querySelector('.private-first-lesson');
+            check(lesson && form.nextElementSibling===lesson && lesson.querySelector('img[alt*="Valentinos"]') && lesson.contains(coachLink),`Private coaching at ${width}px shows the first lesson and coach beside the form`);
           }
-          const limit=baseLimit+Math.min(historyHeight,100)+Math.ceil(priceLineOffset)+coachCopyAllowance;
+          const limit=baseLimit+Math.min(historyHeight,100)+Math.ceil(priceLineOffset)+Math.min(Math.ceil(timeRowHeight),90);
           check(Math.round(submit.getBoundingClientRect().bottom)<=limit && submit.getBoundingClientRect().height>=48,`${page} at ${width}px keeps a large submit button within ${limit}px (${Math.round(submit.getBoundingClientRect().bottom)}px)`);
           if(privateForm){
             check(coachLink?.parentElement.textContent.includes('coached in Vancouver for 30+ years') && coachLink.getClientRects().length===1,`Private coaching at ${width}px shows the credential beside a single-line coach link`);

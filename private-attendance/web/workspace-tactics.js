@@ -183,7 +183,7 @@
     }
     render(); tell(mode === 'place' ? 'Move the layout: selected pieces shift in every phase, preserving their routes.' : 'Drag a player or ball to record its route into this phase.');
   }); control.title = mode === 'place' ? 'Reposition pieces across every phase' : 'Record a route into this phase'; editModes.append(control); }
-  const arrowTool = button('Arrow', 'tactics-draw-arrow', () => { if (!editable()) return; editMode = editMode === 'arrow' ? 'place' : 'arrow'; selectPiece(''); render(); tell(editMode === 'arrow' ? 'Draw any route on the field; it follows your curve and ends with an arrowhead. For a straight path, focus the field and press Enter. Drawings belong to this phase.' : 'Select and move pieces.'); }); arrowTool.setAttribute('aria-label', 'Draw curved arrow'); arrowTool.title = 'Draw an arrow directly on the field'; editModes.append(arrowTool);
+  const arrowTool = button('Arrow', 'tactics-draw-arrow', () => { if (!editable()) return; editMode = editMode === 'arrow' ? 'place' : 'arrow'; multiSelect.checked = false; selectPiece(''); render(); tell(editMode === 'arrow' ? 'Draw any route on the field; it follows your curve and ends with an arrowhead. For a straight path, focus the field and press Enter. Drawings belong to this phase.' : 'Select and move pieces.'); }); arrowTool.setAttribute('aria-label', 'Draw curved arrow'); arrowTool.title = 'Draw an arrow directly on the field'; editModes.append(arrowTool);
   const shapes = el('details', '', 'tactics-shapes'); shapes.append(el('summary','Shape'));
   const shapeChoices = el('div', '', 'tactics-shape-choices');
   for (const [shape, label] of [['rect','▭ Rectangle'],['ellipse','◯ Oval'],['triangle','△ Triangle'],['diamond','◇ Diamond']]) shapeChoices.append(button(label,'tactics-shape-add-'+shape,()=>{addPiece('zone',undefined,undefined,{shape,outline:true});shapes.open=false;}));
@@ -191,12 +191,14 @@
   shapes.append(shapeChoices); addGroup.append(shapes);
   const selectionCount = el('p', '', 'tactics-selection-count'); selectionCount.id = 'tactics-selection-count';
   const multiSelect = input('tactics-multiselect', 'checkbox'), multiLabel = field('Select multiple', multiSelect); multiLabel.className = 'tactics-check';
-  multiSelect.addEventListener('change', () => tell(multiSelect.checked ? 'Tap pieces to add them to the selection. Drag a selected piece to move the group.' : 'Click a piece to select it. Shift-click adds or removes pieces.'));
-  arrangeTools.prepend(multiLabel);
-  topActions.append(editModes, selectionCount);
+  multiSelect.addEventListener('change', () => {
+    if (multiSelect.checked && editMode === 'arrow') editMode = 'place';
+    render();
+  });
+  topActions.append(editModes);
   const boardLayout = el('div', '', 'tactics-board-layout');
   const canvasWrap = el('div', '', 'tactics-canvas-wrap');
-  const board = svg('svg', { id: 'tactics-pitch-board', viewBox: '-60 -60 1120 770', role: 'group', 'aria-label': 'Tactics field. Shift-click to select a group. Drag pieces or route handles; use arrow keys to move.', tabindex: '0' });
+  const board = svg('svg', { id: 'tactics-pitch-board', viewBox: '-60 -60 1120 770', role: 'group', 'aria-label': 'Tactics field. Use Select multiple or Shift-click to select a group. Drag pieces or route handles, or use arrow keys to move.', tabindex: '0' });
   canvasWrap.append(board);
   const pathCaption = el('p', '', 'tactics-path-caption'); pathCaption.id = 'tactics-path-caption';
   const emptyHint = el('div', 'Add players, then build your first phase.', 'tactics-empty-hint'); emptyHint.id = 'tactics-empty-hint'; canvasWrap.append(emptyHint);
@@ -261,6 +263,7 @@
   const addOnHeading = el('div', '', 'tactics-addon-heading'); addOnHeading.append(el('strong', 'Player add-ons'), addOnContext);
   const bodyEnabled = input('tactics-body-direction', 'checkbox'), bodyLabel = field('Body shape', bodyEnabled); bodyLabel.className = 'tactics-check';
   const playerPosition = () => currentFrame().positions.find(p => p.id === selectedItem);
+  const playersInSelection = ids => record.content.items.filter(item => ids.includes(item.id) && ['home', 'away'].includes(item.kind));
   bodyEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (bodyEnabled.checked) p.facing = p.facing || 0; else delete p.facing; }));
   const shadowEnabled = input('tactics-cover-shadow', 'checkbox'), shadowLabel = field('Cover shadow', shadowEnabled); shadowLabel.className = 'tactics-check';
   shadowEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (shadowEnabled.checked) p.shadow = { ...defaultCoverShadow }; else delete p.shadow; }));
@@ -280,27 +283,33 @@
     const turnOff = option.value.startsWith('remove-');
     const addOn = option.value.replace(/^remove-/, '');
     allSteps.selectedIndex = 0;
-    const player = record.content.items.find(item => item.id === selectedItem);
-    if (!editable() || selection().length !== 1 || !['home', 'away'].includes(player?.kind)) return;
-    const positions = record.content.frames.map(frame => frame.positions.find(p => p.id === player.id));
-    if (positions.some(p => !p)) return tell('This player is missing from a step. Check the drill before applying add-ons.', true);
-    const needsBody = addOn === 'both' || addOn === 'body'
-      ? positions.filter(p => turnOff ? Object.hasOwn(p, 'facing') : !Number.isFinite(p.facing)) : [];
-    const needsShadow = addOn === 'both' || addOn === 'shadow'
-      ? positions.filter(p => turnOff ? Object.hasOwn(p, 'shadow') : !p.shadow) : [];
-    const changed = needsBody.length + needsShadow.length > 0;
-    const scope = positions.length === 1 ? 'this step' : 'all ' + positions.length + ' steps';
+    const players = playersInSelection(selection());
+    if (!editable() || !players.length) return;
+    const {frames} = record.content, edits = [];
+    for (const player of players) {
+      const positions = frames.map(frame => frame.positions.find(p => p.id === player.id));
+      if (positions.some(p => !p)) return tell('A selected player is missing from a step. Check the drill before applying add-ons.', true);
+      const bodyPositions = addOn === 'both' || addOn === 'body'
+        ? positions.filter(p => turnOff ? Object.hasOwn(p, 'facing') : !Number.isFinite(p.facing)) : [];
+      const shadowPositions = addOn === 'both' || addOn === 'shadow'
+        ? positions.filter(p => turnOff ? Object.hasOwn(p, 'shadow') : !p.shadow) : [];
+      if (bodyPositions.length || shadowPositions.length) edits.push({bodyPositions, shadowPositions, source:positions[frameIndex]});
+    }
+    const scope = frames.length === 1 ? 'this step' : 'all ' + frames.length + ' steps';
+    const targets = players.length === 1 ? scope : players.length + ' players' + (frames.length > 1 ? ' across ' + scope : '');
     const label = {body:'Body shape', shadow:'Cover shadow', both:'Body shape & cover shadow'}[addOn];
-    const result = label + (changed ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + scope + '.';
-    if (changed) {
+    const result = label + (edits.length ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + targets + '.';
+    if (edits.length) {
       mutate(() => {
-        if (turnOff) {
-          for (const p of needsBody) delete p.facing;
-          for (const p of needsShadow) delete p.shadow;
-        } else {
-          const source = positions[frameIndex], facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
-          for (const p of needsBody) p.facing = facing;
-          for (const p of needsShadow) p.shadow = { ...shadow };
+        for (const {bodyPositions, shadowPositions, source} of edits) {
+          if (turnOff) {
+            for (const p of bodyPositions) delete p.facing;
+            for (const p of shadowPositions) delete p.shadow;
+          } else {
+            const facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
+            for (const p of bodyPositions) p.facing = facing;
+            for (const p of shadowPositions) p.shadow = { ...shadow };
+          }
         }
       }, result);
     } else {
@@ -327,7 +336,7 @@
   bodyTools.addEventListener('touchend', event => {
     const control = addOnTouch?.control;
     addOnTouch = null;
-    if (!control || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
+    if (!control || control.disabled || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
     if (control === allSteps) {
       if (typeof allSteps.showPicker !== 'function') return;
       try {
@@ -429,9 +438,11 @@
   phaseEditor.append(el('h3', 'Phase notes'), frameSettings, phaseNotes.parentElement, phaseActions);
   inspector.id = 'tactics-inspector';
   const paletteHeading = el('h3', 'Add to field', 'tactics-palette-heading');
-  topActions.replaceChildren(paletteHeading, addGroup, selectionCount);
+  topActions.replaceChildren(paletteHeading, addGroup);
   side.append(arrange);
-  editTools.append(modeHint);
+  const selectionTools = el('div', '', 'tactics-selection-tools');
+  selectionTools.append(multiLabel, selectionCount, modeHint);
+  editTools.append(selectionTools);
   fieldColumn.append(canvasWrap, bodyTools);
   inspector.append(side);
   const written = el('section', '', 'tactics-written'); written.append(field('Activity type', purpose), extras);
@@ -1115,18 +1126,19 @@
     $('tactics-save').textContent = libraryBinding ? 'Save drill' : 'Save setup';
     $('tactics-save').hidden = !!libraryBinding; saveLibrary.hidden = !!libraryBinding;
     selectionCount.hidden = selection().length < 2;
+    modeHint.hidden = !selectionCount.hidden;
     phaseOptions.hidden = previewControls.hidden = playback.hidden = record.content.frames.length < 2;
     for (const mode of ['place', 'record']) $('tactics-mode-' + mode).setAttribute('aria-pressed', String(editMode === mode));
     arrowTool.setAttribute('aria-pressed', String(editMode === 'arrow')); board.dataset.editMode = editMode; board.style.cursor = editMode === 'arrow' ? 'crosshair' : '';
-    modeHint.textContent = editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? (record.content.frames.length > 1 ? 'Moves every phase' : 'Drag a piece or tap its new spot') : frameIndex ? 'Drag to record this phase' : 'Set starting positions';
-    modeHint.title = editMode === 'place' ? 'Moving a piece adjusts its position in every phase and preserves its route.' : 'Add a next phase, then drag players and balls to record their movement.';
+    modeHint.textContent = multiSelect.checked ? 'Tap pieces to select or deselect' : editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? (record.content.frames.length > 1 ? 'Moves every phase' : 'Drag a piece or tap its new spot') : frameIndex ? 'Drag to record this phase' : 'Set starting positions';
+    modeHint.title = multiSelect.checked ? 'Drag a selected piece to move the group.' : editMode === 'place' ? 'Moving a piece adjusts its position in every phase and preserves its route.' : 'Add a next phase, then drag players and balls to record their movement.';
     const toolbarColor = currentPlayerColor || 'blue';
     if (currentColor.dataset.color !== toolbarColor) {
       currentColor.replaceChildren(playerArtwork('home', toolbarColor));
       currentColor.dataset.color = toolbarColor;
     }
     newPlayer.hidden = !record.content.items.some(item => ['home', 'away'].includes(item.kind));
-    selectionCount.textContent = selection().length > 1 ? selection().length + ' selected · drag or duplicate together' : 'Shift-click pieces to select a group';
+    selectionCount.textContent = selection().length + ' selected';
     librarySelect.replaceChildren(); const unsaved = el('option', 'New unsaved setup'); unsaved.value = ''; librarySelect.append(unsaved);
     for (const d of diagrams) { const option = el('option', d.title); option.value = d.id; librarySelect.append(option); }
     librarySelect.value = record.id || '';
@@ -1139,15 +1151,23 @@
     editSelected.hidden = !selectedItem;
     pieceLabel.firstChild.textContent = ['home', 'away'].includes(selectedKind) ? 'Shirt label' : 'Piece label';
     turnTools.hidden = !selectedKind || selection().length !== 1; rotation.value = String(position?.[angleKey(selectedKind)] || 0);
-    bodyTools.hidden = !['home', 'away'].includes(selectedKind) || selection().length !== 1;
+    const selectedPieces = selection(), players = playersInSelection(selectedPieces);
+    const singlePlayer = selectedPieces.length === 1 && players[0]?.id === selectedItem;
+    bodyTools.hidden = !players.length;
+    bodyLabel.hidden = shadowLabel.hidden = visionLabel.hidden = !singlePlayer;
     visionEnabled.checked = !!position?.vision;
     bodyEnabled.checked = Number.isFinite(position?.facing);
     shadowEnabled.checked = !!position?.shadow;
-    if (!bodyTools.hidden) {
-      addOnContext.textContent = [pieceName(piece), piece.label].filter(Boolean).join(' ') + ' · Step ' + (frameIndex + 1);
+    if (players.length) {
+      const who = players.length === 1 ? [pieceName(players[0]), players[0].label].filter(Boolean).join(' ') : players.length + ' players selected';
+      addOnContext.textContent = singlePlayer ? who + ' · Step ' + (frameIndex + 1) : who;
+    }
+    if (singlePlayer) {
       addOnHint.textContent = [bodyEnabled.checked && 'Turn the player with the round handle.',
         (shadowEnabled.checked || visionEnabled.checked) && 'Drag a diamond to resize.'].filter(Boolean).join(' ');
       addOnHint.hidden = !addOnHint.textContent;
+    } else {
+      addOnHint.hidden = true;
     }
     carrier.replaceChildren(); const free = el('option', 'Free ball'); free.value = ''; carrier.append(free);
     for (const player of record.content.items.filter(i => ['home', 'away'].includes(i.kind))) { const option = el('option', pieceName(player) + ' ' + player.label); option.value = player.id; carrier.append(option); }
@@ -1171,6 +1191,7 @@
     $('tactics-sequence-summary').textContent = record.content.frames.length + ' / 12 steps · ' + totalSeconds() + 's · ' + record.content.items.length + ' / 40 pieces';
     const disabled = !editable();
     for (const control of mount.querySelectorAll('button,input,select,textarea')) control.disabled = disabled;
+    bodyEnabled.disabled = shadowEnabled.disabled = visionEnabled.disabled = disabled || !singlePlayer;
     $('tactics-play').disabled = !active() || !loaded || pending || context.busy || record.content.frames.length < 2;
     presentDrill.hidden = !canPresent(record.content);
     presentDrill.disabled = !active() || !loaded || pending || context.busy;
@@ -1428,13 +1449,16 @@
     const target = event.target.closest('[data-tactics-item]');
     if (target) {
       const id = target.dataset.tacticsItem;
-      if (event.shiftKey) { selectPiece(id, true); render(); return; }
-      if (multiSelect.checked && !selection().includes(id)) { selectPiece(id, true); render(); return; }
-      if (!selection().includes(id)) selectPiece(id); else selectedItem = id;
+      if (event.shiftKey) { selectPiece(id, true); renderPointerSelection(event); return; }
+      const alreadySelected = selection().includes(id);
+      if (!alreadySelected) selectPiece(id, multiSelect.checked); else selectedItem = id;
       stopPlayback();
       const ids = selection(), routes = {};
       if (editMode === 'record' && frameIndex > 0) for (const id of ids) if (['home', 'away', 'ball'].includes(record.content.items.find(i => i.id === id).kind)) routes[id] = routePoints(record.content.frames[frameIndex - 1], currentFrame(), id).map(p => ({ x: p.x, y: p.y }));
       pointer = { id: event.pointerId, before: capture(), history: { undo: undo.slice(), redo: redo.slice() }, moved: false, start: point(event), ids, routes };
+      if (multiSelect.checked) {
+        pointer.groupTap = { x: event.clientX, y: event.clientY, deselect: alreadySelected };
+      }
       board.setPointerCapture(event.pointerId); event.preventDefault();
       renderPointerSelection(event);
     } else if (selectedItem) {
@@ -1449,6 +1473,7 @@
       return;
     }
     const destination = point(event, !pointer.facing && !pointer.overlay && !pointer.resizeItem); if (!destination) return;
+    if (pointer.groupTap && !pointer.moved && Math.hypot(event.clientX - pointer.groupTap.x, event.clientY - pointer.groupTap.y) <= 8) return;
     if (pointer.handle === undefined && routeDistance(pointer.start, destination) < .2 && !pointer.moved) return;
     if (!pointer.moved) { undo.push(pointer.before); if (undo.length > 30) undo.shift(); redo = []; pointer.moved = true; }
     if (pointer.resizeItem) {
@@ -1517,6 +1542,13 @@
       undo = pointer.history.undo; redo = pointer.history.redo; apply(pointer.before);
       pointer = null; render(); notifyDraft(); return;
     }
+    if (pointer.groupTap && !pointer.moved) {
+      if (Math.hypot(event.clientX - pointer.groupTap.x, event.clientY - pointer.groupTap.y) > 8) dragPointer(event);
+      else {
+        if (pointer.groupTap.deselect) selectPiece(selectedItem, true);
+        pointer = null; render(); return;
+      }
+    }
     if(pointer.resizeItem){if(pointer.moved)dragPointer(event);pointer=null;render();notifyDraft();return;}
     if (pointer.arrowId) {
       if (pointer.arrowNew && !pointer.moved) { undo=pointer.history.undo;redo=pointer.history.redo;apply(pointer.before); }
@@ -1564,7 +1596,7 @@
       mutate(()=>{selectPiece('');selectedArrow=uid('arrow_');const {unitX,unitY}=pitchGeometry(),start=cameraPoint({x:viewCenter.x-100/zoom,y:viewCenter.y}),end=cameraPoint({x:viewCenter.x+100/zoom,y:viewCenter.y});currentFrame().arrows||=[];currentFrame().arrows.push({id:selectedArrow,x1:clamp(start.x/unitX),y1:clamp(start.y/unitY),x2:clamp(end.x/unitX),y2:clamp(end.y/unitY),color:'charcoal'});},'Arrow added. Use arrow keys to move it, or drag either end.');board.focus();return;
     }
     const target = event.target.closest('[data-tactics-item]');
-    if (target && ['Enter', ' '].includes(event.key)) { event.preventDefault(); selectPiece(target.dataset.tacticsItem, event.shiftKey); render(); board.focus(); return; }
+    if (target && ['Enter', ' '].includes(event.key)) { event.preventDefault(); selectPiece(target.dataset.tacticsItem, event.shiftKey || multiSelect.checked); render(); board.focus(); return; }
     const handle = event.target.closest('[data-route-handle]');
     const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (handle && directions[event.key]) { event.preventDefault(); const index = Number(handle.dataset.routeHandle), p = routeHandles(shownTransition())[index], [dx, dy] = cameraDelta(directions[event.key]); mutate(() => updateRouteHandle(index, { x: clamp(p.x + dx), y: clamp(p.y + dy) })); board.querySelector('[data-route-handle=\"' + index + '\"]')?.focus(); return; }

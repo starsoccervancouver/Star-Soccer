@@ -144,6 +144,42 @@ const { chromium } = require('playwright');
     await page.locator('#tactics-add-cone').tap(); assert(await addOns.isHidden(),'Equipment has no player add-ons');
     for(let step=0;step<8;step++) await page.locator('#tactics-undo').click();
     assert.equal(await draft(),null);
+    const phonePlayers = [];
+    for (const direction of ['ArrowLeft','ArrowRight','']) {
+      await page.locator('#tactics-add-player').click();
+      phonePlayers.push(await page.locator('#tactics-item').inputValue());
+      if (direction) {
+        for (let i=0;i<3;i++) await phoneBoard.press('Shift+'+direction);
+      }
+    }
+    await page.locator('#tactics-add-frame').click();
+    await page.locator('#tactics-item').selectOption('');
+    const beforeGroup = await draft();
+    const selectMultiple = page.getByRole('checkbox',{name:'Select multiple',exact:true});
+    assert(await selectMultiple.isVisible(), 'Group selection is available directly on the phone editor');
+    await page.locator('label[for=tactics-multiselect]').tap();
+    assert(await selectMultiple.isChecked());
+    const phonePlayer = index => phoneBoard.locator('[data-tactics-item="'+phonePlayers[index]+'"]');
+    await phonePlayer(0).tap();
+    await phonePlayer(1).tap();
+    assert(await addOns.getByText('2 players selected',{exact:true}).isVisible());
+    await phonePlayer(0).tap();
+    assert(await addOns.getByRole('checkbox',{name:'Body shape',exact:true}).isVisible(),'Tapping a selected player removes them from the group');
+    await phonePlayer(0).tap();
+    assert(await addOns.getByText('2 players selected',{exact:true}).isVisible());
+    await allSteps.tap();
+    await allSteps.getByRole('option',{name:'Turn on both',exact:true}).tap();
+    const expectedGroup = structuredClone(beforeGroup);
+    for (const frame of expectedGroup.frames) {
+      for (const pose of frame.positions.filter(p=>phonePlayers.slice(0,2).includes(p.id))) {
+        pose.facing=0;
+        pose.shadow={length:25,width:20};
+      }
+    }
+    assert.deepEqual(await draft(),expectedGroup,'One phone action applies both add-ons to the two picked players on each step');
+    await page.locator('#tactics-undo').click();
+    assert.deepEqual(await draft(),beforeGroup);
+    await page.locator('label[for=tactics-multiselect]').tap();
     await page.setViewportSize({width:1440,height:1000});
     await page.locator('#library-cancel').click(); await page.locator('#library-new').click();
 

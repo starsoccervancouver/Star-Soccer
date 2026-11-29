@@ -105,6 +105,16 @@ test('passes and historical multi-session booking payments appear once', async (
   assert.deepEqual([pass.status, pass.scope, pass.amountDue], ['package', 'session', null]);
 });
 
+test('a replacement pass uses the linked session date if the copied date is missing',async()=>{
+  for (const [date,key,expected] of [[undefined,'friday','package'],['2026-11-19','friday','review'],[undefined,'another-session','review']]) {
+    const [row]=await project(t=>{
+      t.bookings=[];
+      Object.assign(t.attendance[0].fields,{Booking:[],Enrollment:['replacement'],'Billing review':'Approved coverage','Covered session key':key,'Session date':date});
+    });
+    assert.deepEqual([row.status,row.amountDue],[expected,null]);
+  }
+});
+
 test('a shared attendance-priced booking shows only the earned balance once and supports partial payments',async()=>{
   const {buildSessionBooks,unpaidSessionRows,collectibleBooking}=await books;
   const t=fixture();nextSeat(t);

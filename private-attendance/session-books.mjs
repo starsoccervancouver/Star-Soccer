@@ -4,7 +4,7 @@ import {sessionRateCutover} from './session-rate.mjs';
 
 // A booking owns the charge and its verified payment allocations. A roster place
 // alone does not establish a price, and a shared charge belongs in the books once.
-export const booksAttendanceFields = ['Session', 'Session date', 'Player', 'Booking', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review'];
+export const booksAttendanceFields = ['Session', 'Session date', 'Player', 'Booking', 'Enrollment', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review'];
 const fields = {
   sessions: ['Session', 'Source session ID', 'Weekly program', 'Date', 'Time', 'Venue', 'Session status', 'Attendance'],
   attendance: booksAttendanceFields,
@@ -226,7 +226,10 @@ export function buildSessionBooks(tables, today, source = {}) {
     if (!session || session['Session status'] === 'Cancelled' || a['Coverage state'] === 'Void' || booking?.['Booking status'] === 'Cancelled') continue;
     const familyId = single(player?.Family), family = families.get(familyId);
     const linkedFamily = links(family?.Players).includes(playerId) ? family : null;
-    const valid = recognizedSession.has(session['Session status']) && validDate(session.Date) && session.Date === a['Session date'] &&
+    // An approved pass can cover a dated session even when the attendance row has no copied date.
+    const approvedPassDate = a['Session date'] == null && !links(a.Booking).length && single(a.Enrollment) &&
+      a['Billing review'] === 'Approved coverage' && a['Covered session key'] === sessionId;
+    const valid = recognizedSession.has(session['Session status']) && validDate(session.Date) && (session.Date === a['Session date'] || approvedPassDate) &&
       a['Coverage state'] === 'Active' && links(session.Attendance).includes(attendanceId) && !!player && links(player.Attendance).includes(attendanceId);
     const seat = {attendanceId, sessionId, playerId, bookingId, session, player, a, family: linkedFamily, valid};
     const key = [playerId, sessionId].join('/');

@@ -326,6 +326,22 @@ test('only a signed-in owner can submit a booking payment',async t=>{
  assert.equal((await request(owner,'booking-payment',{id:'test'})).status,200);
  assert.deepEqual(calls,[['record-booking-payment',{actor:owner.email,input:{id:'test'}}]]);
 });
+test('only owners can allocate a saved receipt, and confirmation refreshes balances and clears the pending marker',async t=>{
+ const calls=[],refreshes=[];
+ const sessionBooks=Object.assign(async()=>({rows:[]}),{invalidate:()=>refreshes.push('books')});
+ const ledger={invalidateDirectory:()=>refreshes.push('family')};
+ const {coaches,owner,one,admin,request}=await setup(t,{ledger,sessionBooks,bookingPayments:async(op,{input})=>{
+  calls.push([op,input]);return op==='receipt-allocation-options'?{rows:[],unappliedCents:1000}:{saved:true,allocationSaved:true};
+ }});
+ const target={familyId:rid(20),receiptId:rid(80)};
+ for(const actor of [one,admin])assert.equal((await request(actor,'receipt-allocation-options',target)).status,403);
+ const options=await request(owner,'receipt-allocation-options',target);
+ assert.equal(options.status,200);assert.equal((await options.json()).unappliedCents,1000);
+ const command={id:require('node:crypto').randomUUID(),...target,unappliedCents:1000,items:[{bookingId:rid(30),dueCents:2000,applyCents:1000,timing:'advance'}]};
+ assert.deepEqual(await (await request(owner,'booking-payment',command)).json(),{saved:true,allocationSaved:true});
+ assert.deepEqual(calls,[['receipt-allocation-options',target],['record-booking-payment',command]]);
+ assert.deepEqual(refreshes,['books','family']);assert.deepEqual(coaches.pendingPayments(owner),[]);
+});
 test('the owner can reopen a durable pending payment and recover the original submission by receipt ID',async t=>{
  const entered=Promise.withResolvers(),interrupted=Promise.withResolvers(),calls=[];
  const sessionBooks=Object.assign(async()=>({rows:[]}),{lastUnpaid:()=>null});

@@ -65,6 +65,63 @@ async function fixture(t,original=[32.5,28],future=new Map()){
  const input={id:randomUUID(),familyId,date:'2026-11-21',method:'Cash',reference:'',items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:2800,applyCents:750}]};
  return {service,tables,input,calls,db,fail:()=>{fault=true;},save:v=>service.save('owner@example.test',v)};
 }
+function existingReceipt(tables,familyId){
+ const receiptId=rid(80),allocationId=rid(81);
+ tables.families=[{id:familyId,fields:{Family:'Fixture household',Payments:[receiptId]}}];
+ tables.payments.push({id:receiptId,fields:{Family:[familyId],'Family reference':'household',Method:'E-transfer',Verification:'Verified',Direction:'Incoming',
+  'Payment date':'2026-10-10','Amount CAD':70,'Thank-you gift CAD':10,'Payment Allocations':[allocationId]}});
+ tables.allocations.push({id:allocationId,fields:{'Allocation ID':'old-allocation',Payment:[receiptId],Booking:[rid(12)],'Review status':'Verified allocation','Amount CAD':10,'Applied CAD':10}});
+ tables.bookings[2].fields['Due now CAD']-=10;
+ return {receiptId,familyId};
+}
+test('existing receipt can fund current and future sessions, resume a partial write and keep a remainder',async t=>{
+ const {input,service,tables,save,fail,calls}=await fixture(t,[32.5,0,28],new Map([[1,{fee:95.25,earned:95.25}]]));
+ const target=existingReceipt(tables,input.familyId);
+ const options=await service.allocationOptions(target);
+ assert.equal(options.unappliedCents,5000);
+ assert.deepEqual(options.rows.map(r=>r.bookingId),[rid(10),rid(12),rid(11)]);
+ const command={id:randomUUID(),...target,unappliedCents:5000,items:[
+  {bookingId:rid(10),dueCents:3250,applyCents:2000},{bookingId:rid(11),dueCents:9525,applyCents:2500,timing:'advance'}]};
+ const original=structuredClone(tables.payments[0].fields);
+ fail();await assert.rejects(save(command),/response lost/);
+ assert.equal(tables.allocations.length,2);
+ assert.equal((await save({id:command.id})).allocationSaved,true);
+ assert.equal((await save(command)).alreadySaved,true);
+ assert.equal(tables.payments.length,1);
+ const [receipt]=tables.payments;
+ assert.deepEqual({...receipt.fields,'Payment Allocations':original['Payment Allocations']},original);
+ assert.deepEqual(receipt.fields['Payment Allocations'],tables.allocations.map(a=>a.id));
+ assert.deepEqual(tables.allocations.map(a=>[a.fields.Booking[0],a.fields['Applied CAD']]),[[rid(12),10],[rid(10),20],[rid(11),25]]);
+ assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[12.5,0,18]);
+ assert.equal(tables.bookings[1].fields['Balance CAD'],70.25);
+ assert.equal((await service.allocationOptions(target)).unappliedCents,500);
+ await assert.rejects(save({...command,id:randomUUID()}),/PAYMENT_LEDGER_CHANGED/);
+ await save({...command,id:randomUUID(),unappliedCents:500,items:[{bookingId:rid(10),dueCents:1250,applyCents:500}]});
+ await assert.rejects(service.allocationOptions(target),/PAYMENT_LEDGER_CHANGED/);
+ assert.equal(calls.filter(c=>c.operation==='write'&&c.table==='payments').length,0);
+});
+test('reallocating requires verified family credit, valid previous allocations and fresh booking balances',async t=>{
+ const {input,service,tables,save,calls}=await fixture(t,[32.5,28,15]);
+ const target=existingReceipt(tables,input.familyId);
+ const command={id:randomUUID(),...target,unappliedCents:5000,items:[input.items[0]]};
+ for(const change of [{familyId:rid(9)},{receiptId:rid(9)},{unappliedCents:4000},{unappliedCents:1000},{date:'2026-11-21'},
+  {items:[{...input.items[0],dueCents:4000}]}])await assert.rejects(save({...command,...change}));
+ await assert.rejects(service.allocationOptions({...target,familyId:rid(9)}));
+ tables.payments[0].fields.Verification='Pending';await assert.rejects(save(command));
+ tables.payments[0].fields.Verification='Verified';
+ tables.payments[0].fields['Payment Allocations'].push(rid(900));await assert.rejects(save(command));await assert.rejects(service.allocationOptions(target));
+ assert.equal(calls.filter(c=>c.operation==='write').length,0);
+ assert.deepEqual(service.pending(),[]);
+});
+test('a verified import with an empty family reference keeps the original receipt and transaction details',async t=>{
+ const {input,service,tables,save}=await fixture(t,[32.5,28,15]);
+ const target=existingReceipt(tables,input.familyId),p=tables.payments[0];
+ delete p.fields['Family reference'];delete p.fields['Payment Allocations'];tables.allocations=[];
+ const {unappliedCents}=await service.allocationOptions(target);
+ await save({id:randomUUID(),...target,unappliedCents,items:[input.items[0]]});
+ assert.deepEqual(tables.payments.map(r=>[r.id,r.fields['Amount CAD'],r.fields['Family reference'],r.fields['Payment date']]),[[target.receiptId,70,'household','2026-10-10']]);
+ assert.equal((await service.allocationOptions(target)).unappliedCents,2750);
+});
 test('one actual receipt reduces two exact bookings, supports partials and verifies a retry',async t=>{
  const {service,tables,input,fail,save}=await fixture(t);fail();
  await assert.rejects(save(input),/response lost/);

@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const {openDestination} = require('./coach-fixture-navigation.cjs');
+const {openDestination,openSession,openView} = require('./coach-fixture-navigation.cjs');
 const recordId = n => 'rec'+String(n).padStart(14,'0');
 
 // These rows are the browser contract for an already reconciled ledger.
@@ -229,14 +229,20 @@ module.exports = async function checkBooks(fixture) {
       assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }
-  for(const result of ['Still owing','Cash','E-transfer','shared','package','read only']){
+  for(const roster of [false,true])for(const result of ['Still owing','Cash','E-transfer','shared','package','read only']){
     const player={playerId:due.playerId,attendanceId:due.attendanceId,name:due.playerName,kind:'dropin',actualAttendance:'Not marked',response:'yes',status:'Attending'};
     const session={id:due.sessionId,date:due.date,time:due.time,location:due.location,status:'Completed',label:due.sessionLabel,capacity:15,capacityUsed:1,expected:1,counts:{yes:1},issues:[],players:[player]};
+    const sibling={...player,playerId:recordId(602),attendanceId:recordId(603),name:'Sibling example'};
+    if(roster)session.players.push(sibling);
     const f=await fixture({...emptyHome,roster:[session],role:result==='read only'?'admin':'owner',familyAccess:true,paymentRecording:true,
-      hash:'#view=reports&section=roster&filter=attendance',viewport:{width:360,height:820}});
+      hash:roster?'#view=sessions':'#view=reports&section=roster&filter=attendance',viewport:{width:360,height:820}});
     try{
-      const {page,context}=f,receipts=[],lookups=[];let cents=3150;
-      await context.route('**/workspace/api/attendance',route=>route.fulfill({json:{saved:true,status:'Present'}}));
+      const {page,context}=f,receipts=[],lookups=[],marks=[];let cents=3150;
+      await context.route('**/workspace/api/attendance',route=>{
+        const mark=route.request().postDataJSON();marks.push(mark);
+        if(roster&&result==='Cash'&&marks.length===1)return route.fulfill({status:503,json:{error:'ATTENDANCE_SYNC_PENDING',message:'Attendance not confirmed'}});
+        return route.fulfill({json:{saved:true,status:mark.status}});
+      });
       await context.route('**/workspace/api/review-visit-balance',route=>{
         lookups.push(route.request().postDataJSON());return route.fulfill({json:result==='package'?{state:'package'}:
          cents?{state:result==='shared'?'shared':'due',dueCents:cents,bookingId:due.bookingId,playerId:due.playerId,payerName:due.playerName}:{state:'paid'}});
@@ -247,8 +253,18 @@ module.exports = async function checkBooks(fixture) {
         cents-=receipt.items[0].applyCents;
         return route.fulfill({json:{saved:true,balanceSnapshot:{rows:cents?[{...due,familyId:null,amountDue:cents/100}]:[],checkedAt:Date.now()}}});
       });
-      await page.locator('#roster-review-list').getByRole('button',{name:'Attended',exact:true}).click();
-      const card=page.locator('#roster-visit-payments .visit-payment');
+      const slot=page.locator('#roster .roster-slot[data-seat="'+player.attendanceId+'"]');
+      if(roster){
+        await openSession(page,[session],session.id);
+        if(result==='Cash')await page.locator('#roster-status-filter').selectOption('Not marked');
+        await slot.getByRole('button',{name:'Present',exact:true}).click();
+        if(result==='Cash'){
+          await slot.locator('.attendance-save-error').waitFor();
+          assert.equal(lookups.length,0);assert.equal(await slot.locator('.visit-payment').count(),0);
+          await slot.getByRole('button',{name:'Present',exact:true}).click();assert.deepEqual(marks[0],marks[1]);
+        }
+      }else await page.locator('#roster-review-list').getByRole('button',{name:'Attended',exact:true}).click();
+      const card=roster?slot.locator('.visit-payment'):page.locator('#roster-visit-payments .visit-payment');
       if(result==='package'||result==='read only'){
         await card.getByRole('button',{name:'Done'}).waitFor();assert.equal(await card.getByRole('button',{name:'Paid',exact:true}).count(),0);
         if(result==='package')assert.match(await card.innerText(),/Covered by a pass/);
@@ -260,11 +276,21 @@ module.exports = async function checkBooks(fixture) {
         await card.getByText(/26\.00 owing across this booking/).waitFor();assert.equal(receipts[0].items[0].applyCents,550);
       }else if(result==='Still owing'){
         await card.getByRole('button',{name:'Still owing'}).click();assert.equal(await card.count(),0);
+        if(roster){
+          await slot.getByRole('button',{name:'Present',exact:true}).click();await card.getByRole('button',{name:'Paid',exact:true}).waitFor();
+          assert.equal(marks.length,1,'Reopening a confirmed visit does not write attendance again');
+          await slot.getByRole('button',{name:'Absent',exact:true}).click();await card.waitFor({state:'detached'});
+        }
       }else{
         await card.getByRole('button',{name:'Paid',exact:true}).click();
         const amount=card.getByLabel('Amount received (CAD)'),date=card.getByLabel('Date received');
         assert.equal(await amount.inputValue(),'31.50');await date.fill('2026-10-23');
         if(result==='E-transfer')await amount.fill('10.50');
+        if(roster&&result==='E-transfer'){
+          await page.locator('#roster [data-seat="'+sibling.attendanceId+'"]').getByRole('button',{name:'Absent',exact:true}).click();
+          await page.getByText(sibling.name+' marked absent.',{exact:true}).waitFor();assert.equal(await amount.inputValue(),'10.50');
+          assert.equal(lookups.length,1,'Marking a sibling absent does not open a payment');
+        }
         await card.getByRole('button',{name:result,exact:true}).click();
         if(result==='E-transfer'){
           await card.getByRole('button',{name:'Record e-transfer'}).click();assert.equal(receipts.length,0);
@@ -278,7 +304,8 @@ module.exports = async function checkBooks(fixture) {
       }
       if(!['Cash','E-transfer','shared'].includes(result))assert.equal(receipts.length,0);
       assert.deepEqual(lookups[0],{attendanceId:due.attendanceId,sessionId:due.sessionId,playerId:due.playerId});
-      assert(await page.locator('#report-roster-panel').isVisible());assert(!new URL(page.url()).hash.includes('books'));
+      assert(await page.locator(roster?'#panel-attendance':'#report-roster-panel').isVisible());assert(!new URL(page.url()).hash.includes('books'));
+      if(roster){await openView(page,'notes');assert.equal(await card.count(),0,'Roster payment details are cleared after leaving attendance');}
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }

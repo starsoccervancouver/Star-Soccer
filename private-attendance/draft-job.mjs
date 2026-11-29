@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {accepted,verified,localDay,coverageDay,confirmation,receipt,renewal,draftFields,marker} from './draft-rules.mjs';
 import {trashedDraft} from './draft-mailbox.mjs';
+import {confirmationSourceReview,matchesFormspreeBooking} from './confirmation-drafts.mjs';
 const snapshot=c=>createHash('sha256').update(JSON.stringify([c.to,c.subject,c.html])).digest('hex');
 const previouslyVerified=p=>p.Verification==='Verified'&&p.Direction==='Incoming';
 const sourceKey='mail-drafts:baseline:v1';
@@ -62,7 +63,7 @@ export async function runDraftJob({db,storage,mail,now}){
    if(kind==='Renewal'&&expiry==='unknown'&&!coverageDay(r.fields['Approved coverage expiry'])){c.review='Confirm the approved coverage expiry.';delete c.obsolete;}
    const old=logs.get(c.key)?.fields||{};
    if(old.Status==='Sent'||old.Status==='Obsolete')continue;
-   try{await processDraft({c,old,db,storage,mail});}catch(error){firstError??=error;}
+   try{await processDraft({c,old,db,storage,mail,activatedAt:baseline.at});}catch(error){firstError??=error;}
   }
   if(firstError)throw firstError;
  }
@@ -106,7 +107,7 @@ export async function observeDraftSend({message,db,storage,mail,owner}){
  await processDraft({c,old,db,storage,mail,observedSentId:message.id});
  return true;
 }
-export async function processDraft({c,old,db,storage,mail,observedSentId}){
+export async function processDraft({c,old,db,storage,mail,observedSentId,activatedAt}){
  if(old.Status==='Sent')return;
  const lock=mailKey(c.key),state=await storage.get(lock);
  async function save(status,detail='',extra={}){
@@ -157,6 +158,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
     return save('Draft',c.detail,extra);
    }
   }
+  if(c.sourceReview)return save('Review',c.sourceReview,extra);
   const withdrawn=c.obsolete||c.review||(c.existingSent?'A sent confirmation already exists.':'')||(state?.signature&&c.html&&state.signature!==snapshot(c)?'Booking, payment or recipient details changed. Review before sending.':'');
   if(withdrawn){
    const result=await mail.obsolete(draftId,c.key,withdrawn);
@@ -167,7 +169,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
   return save('Draft',c.detail,extra);
  }
  if(c.obsolete){if(old.Status||c.kind==='Renewal')return save('Obsolete',c.obsolete);return;}
- if(c.review)return save('Review',c.review);
+ if(c.sourceReview||c.review)return save('Review',c.sourceReview||c.review);
  const resume=state?.phase==='prepared' && state.to===c.to && state.signature===snapshot(c);
  if(!resume && (state||old.Status==='Creating')){
   const found=await mail.findSent(c.key,{...old,Recipient:old.Recipient||c.to});
@@ -185,6 +187,8 @@ export async function processDraft({c,old,db,storage,mail,observedSentId}){
  if(c.kind==='Confirmation'){
   const legacy=await storage.get('confirmation:booking:'+c.id);
   if(legacy&&legacy.status!=='review')return save('Review','Check the existing Coach Desk confirmation draft before creating another.');
+  const source=c.legacySource && await mail.registrationSource?.(c.legacySource);
+  if(!source||!c.sourceRegistration||!matchesFormspreeBooking(source,c.sourceRegistration,c.sourceSessions,activatedAt))return save('Review',confirmationSourceReview);
  }
  if(c.legacySource){
   const intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review'],"{Message ID}='"+String(c.legacySource).replace(/[^a-zA-Z0-9]/g,'')+"'");

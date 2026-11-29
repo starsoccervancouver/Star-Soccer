@@ -1,5 +1,7 @@
 import {Buffer} from 'node:buffer';
 import {marker} from './draft-rules.mjs';
+import {classifyMessage} from './gmail-message.mjs';
+import {possiblePriorConfirmation} from './confirmation-drafts.mjs';
 const root='https://gmail.googleapis.com/gmail/v1/users/me/';
 const quote=s=>'"'+String(s||'').replace(/["\\\r\n]/g,' ')+'"';
 const header=(m,n)=>m.payload?.headers?.find(h=>h.name.toLowerCase()===n)?.value||'';
@@ -24,6 +26,28 @@ export function draftMailbox({read,fetchFn,access,owner}){
  }
  const info=async id=>read('messages/'+encodeURIComponent(id),[['format','metadata']]);
  const search=async q=>(await read('messages',[['q',q],['maxResults','10']])).messages||[];
+ async function priorConfirmation(c){
+  const where='in:anywhere {in:sent in:drafts} ',tag=marker(c.key);
+  if((await search(where+quote(tag))).length)return true;
+  const exactBooking=where+quote(c.lookup),queries=[exactBooking];
+  const since=Date.parse(c.registeredAt);
+  for(const guardian of c.guardianEmails||[c.to])queries.push(where+'to:'+guardian+' {subject:confirm subject:registration} '+quote(c.child)+' '+
+    (Number.isFinite(since)?'after:'+Math.floor(since/1000-86400):quote(c.acceptedDate)));
+  const dates=c.sourceSessions?.map(session=>session.Date);
+  for(const query of queries){
+   let token;
+   do{
+    const params=[['q',query],['maxResults','100']];if(token)params.push(['pageToken',token]);
+    const page=await read('messages',params);
+    for(const hit of page.messages||[]){
+     const m=await info(hit.id);
+     if(possiblePriorConfirmation(header(m,'subject'),c.lookup,tag,dates,query===exactBooking))return true;
+    }
+    token=page.nextPageToken;
+   }while(token);
+  }
+  return false;
+ }
  async function currentLabels(draft){
   if(!draft?.message?.id||trashedDraft(draft))return draft;
   const current=await read('messages/'+encodeURIComponent(draft.message.id),[['format','minimal']]);
@@ -44,6 +68,13 @@ export function draftMailbox({read,fetchFn,access,owner}){
  }
  return {
   getDraft,
+  async registrationSource(id){
+   if(!/^[a-f0-9]{10,32}$/i.test(id))return null;
+   let message;
+   try{message=await read('messages/'+id,[['format','full']]);}catch(e){if(e.message==='GMAIL_404')return null;throw e;}
+   if(message.id!==id||!message.payload||!Number.isFinite(Number(message.internalDate)))return null;
+   return classifyMessage(message,{},owner);
+  },
   async findManagedDraft(key,to){
    const ref=marker(key), messageId='<'+ref+'@starsoccer.ca>';
    const page=await read('drafts',[['q','in:drafts rfc822msgid:'+ref+'@starsoccer.ca'],['maxResults','2']]);
@@ -57,14 +88,11 @@ export function draftMailbox({read,fetchFn,access,owner}){
   },
   async sent(id,to){const m=await info(id);return m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&(!to||addr(m,'to')===to)?m.id:null;},
   async prior(c){
+   if(c.kind==='Confirmation')return priorConfirmation(c);
    const q='in:anywhere {in:sent in:drafts} to:'+c.to+' ';
    if(await search(q+quote(marker(c.key))).then(x=>x.length))return true;
    const queries=[];
    if(c.lookup)queries.push(quote(c.lookup));
-   if(c.kind==='Confirmation'){
-    const since=Date.parse(c.registeredAt);
-    queries.push('{subject:confirm subject:registration} '+quote(c.child)+' '+(Number.isFinite(since)?'after:'+Math.floor((since-86400000)/1000):quote(c.acceptedDate)));
-   }
    if(c.kind==='Receipt')queries.push('subject:receipt '+quote(c.paymentAmount)+' after:'+String(Math.floor(Date.parse(c.paymentDate)/1000)-86400));
    if(c.kind==='Renewal')queries.push('subject:renew '+quote(c.child)+' after:'+Math.floor(Date.parse(c.expiry)/1000-21*86400));
    for(const extra of queries){

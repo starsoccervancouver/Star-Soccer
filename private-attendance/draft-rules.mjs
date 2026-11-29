@@ -1,13 +1,13 @@
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
-import {renderConfirmation} from './confirmation-drafts.mjs';
+import {confirmationSourceReview,renderConfirmation} from './confirmation-drafts.mjs';
 
 export const draftFields={
  bookings:['Booking reference','Source booking ID','Booking status','Owner approved confirmation','Player','Family','Charge review','Charge CAD','Verified applied CAD','Start date','Covered dates','Booking type','First session'],
  payments:['Payment reference','Booking reference','Booking','Family','Amount CAD','Training portion CAD','Method','Direction','Verification','Payment date'],
  allocations:['Payment','Booking','Applied CAD','Amount CAD','Review status'],
  families:['Email','Secondary guardian email','Contact status','Newsletter status','Marketing consent','Preferred contact method'],
- players:['Player','Family'],registrations:['Received at','Child','Parent email','Reference','Status','Player','Booking','Family','Confirmation Gmail ID','Source Gmail ID','Camp session keys'],
+ players:['Player','Family'],registrations:['Received at','Child','Parent email','Reference','Status','Player','Booking','Family','Confirmation Gmail ID','Source Gmail ID','Registration kind','Camp session keys'],
  attendance:['Player','Booking','Coverage state','Session date','Session'],sessions:['Session','Date','Time','Venue','Session status','Weekly program','Source session ID'],
  enrollments:['Enrollment status','Billing schedule','Billing approval','Weekly program','Player','Family','Approved coverage expiry','Renewal guidance','Effective from','Effective until','Prepaid covered from','Prepaid covered until','Weekly attendance email preference'],
  programs:['Program'],suppression:['Email','Status'],templates:['Template','HTML','Version'],
@@ -76,10 +76,16 @@ export function confirmation(d,row,today){
   const reg=regs[0],r=reg?.fields;
 
   if(!accepted(b))return {obsolete:'Booking is no longer owner-accepted.'};
-  const name=player(d,pid,fid),to=guardian(d,fid,r?.['Parent email']);
+  if(!r || single(r.Booking)!==bid || !pid || single(r.Player)!==pid || !fid || single(r.Family)!==fid) return {sourceReview:confirmationSourceReview};
+  const name=player(d,pid,fid),to=guardian(d,fid,r['Parent email']);
   if(r?.['Confirmation Gmail ID'])return {existingSent:r['Confirmation Gmail ID'],registration:reg.id,to};
-  if(r?.Child&&r.Child.trim().toLowerCase()!==name.trim().toLowerCase())fail('Check the player name on the registration and booking.');
-  if(r&&(single(r.Booking)!==bid||single(r.Player)!==pid||single(r.Family)!==fid))fail('Check the booking against the registration links.');
+  if(!['Expected','Confirmed'].includes(r.Status) || !/^[a-f0-9]{10,32}$/i.test(r['Source Gmail ID']||'') ||
+     !r.Reference || (b['Booking reference'] && b['Booking reference']!==r.Reference) ||
+     !r['Registration kind'] || cleanEmail(r['Parent email'])!==to || r.Child?.trim().toLowerCase()!==name.trim().toLowerCase() ||
+     d.registrations.some(other=>other.id!==reg.id&&(other.fields.Reference===r.Reference||other.fields['Source Gmail ID']===r['Source Gmail ID'])) ||
+     d.bookings.some(other=>other.id!==bid && other.fields['Booking reference']===r.Reference) ||
+     (/^gmail-(camp|weekly):/.test(b['Source booking ID']||'') && b['Source booking ID'].split(':')[1]!==r.Reference))
+    return {sourceReview:confirmationSourceReview};
   const slots=d.attendance.filter(a=>a.fields.Booking?.includes(bid)&&a.fields['Coverage state']==='Active').map(({fields:a})=>{
    const s=pick(d.sessions,single(a.Session));
    if(single(a.Booking)!==bid||single(a.Player)!==pid||!s||!['Confirmed','Planned'].includes(s['Session status'])||!s.Session||!s.Time||!s.Venue||a['Session date']!==s.Date)fail('Confirm the player, program, date, time and location for every booked session.');
@@ -101,8 +107,10 @@ export function confirmation(d,row,today){
   const templateReg={Child:name,Reference:ref,'Parent email':to,'Registration kind':/camp/i.test(slots[0].Session)?'CAMP':'Training'};
   const raw=renderConfirmation(template,templateReg,slots,pay);
   const html=Buffer.from(Buffer.from(raw,'base64url').toString().split('\r\n\r\n')[1],'base64').toString();
-  return {...content(key,to,'Star Soccer registration confirmed | '+ref,html),registration:reg?.id,
-    lookup:ref,legacySource:r?.['Source Gmail ID'],child:name,acceptedDate:b['Start date'],registeredAt:r?.['Received at']};
+  const family=pick(d.families,fid);
+  const guardianEmails=[...new Set([to,cleanEmail(family.Email),cleanEmail(family['Secondary guardian email'])].filter(Boolean))];
+  return {...content(key,to,'Star Soccer registration confirmed | '+ref,html),registration:reg.id,guardianEmails,
+    sourceRegistration:r,sourceSessions:slots,lookup:ref,legacySource:r['Source Gmail ID'],child:name,acceptedDate:b['Start date'],registeredAt:r['Received at']};
  });
 }
 export function receipt(d,row,today){

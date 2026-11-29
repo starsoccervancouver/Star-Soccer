@@ -3,7 +3,22 @@ const {fixture,today,date}=require('./email-draft-fixtures.cjs');
 const template='<img src="logo"><p>VANCOUVER · PRO-D CAMPS</p><p>Registration confirmed</p><h1>{{CAMP_TITLE}}</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p><p>Thanks,<br>Romeo</p><img src="signature">';
 async function setup(){
  const {runDraftJob}=await import('../private-attendance/draft-job.mjs');
+ const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
  const d=fixture(template),map=new Map(),drafts=new Map(),delivered=new Map();
+ const messages=new Map();
+ for(const [index,booking] of d.bookings.entries()){
+  const ref=booking.fields['Booking reference'], child=d.players[index].fields.Player, sourceId='10000000000'+index;
+  const received=today+'T18:00:00Z', sessionKey='SS-20270112-TU', kind='SS-WEEKLY-V2';
+  d.sessions[index].fields['Source session ID']=sessionKey;
+  d.registrations.push({id:'reg-'+booking.id,fields:{Reference:ref,Status:'Expected','Registration kind':kind,Child:child,
+   Booking:[booking.id],Player:[booking.id],Family:['family'],'Parent email':'owner@example.test','Source Gmail ID':sourceId,'Received at':received}});
+  const text=['Registration version: '+kind,'Client reference: '+ref,'Player name: '+child,'Player age: 10',
+   'Parent email: owner@example.test','Session ID: tuesday','Covered dates: '+date,'Previously attended Star Soccer: Yes'].join('\n');
+  messages.set(sourceId,{id:sourceId,internalDate:String(Date.parse(received)),labelIds:['INBOX'],payload:{mimeType:'text/plain',
+   headers:[{name:'From',value:'noreply@formspree.io'},{name:'Subject',value:'Star Soccer registration'},
+    {name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=formspree.io'}],
+   body:{data:Buffer.from(text).toString('base64url')}}});
+ }
  const cash=d.payments.find(r=>r.id==='cash');
  d.payments.push({id:'transfer',fields:{...cash.fields,Method:'E-transfer','Payment reference':'TEST-TRANSFER'}});
  const storage={get:async k=>map.get(k),put:async(k,v)=>map.set(k,v),transaction:f=>f(storage)};
@@ -13,12 +28,16 @@ async function setup(){
  }};
  let count=0;
  const mail={prior:async()=>false,sent:async id=>id==='sent-id'?id:null,
+  registrationSource:draftMailbox({owner:'owner@example.test',read:async(path,params)=>{
+   assert.equal(new Map(params).get('format'),'full');
+   const message=messages.get(path.slice('messages/'.length));if(!message)throw Error('GMAIL_404');return message;
+  }}).registrationSource,
   create:async c=>{const draft={id:'draft'+(++count),message:{threadId:'thread'+count},c};drafts.set(draft.id,draft);return draft;},
   getDraft:async id=>drafts.get(id),findSent:async key=>delivered.get(key),obsolete:async id=>{drafts.get(id).withdrawn=true;}};
  const context={db,storage,mail,now:Date.parse(today+'T20:00:00Z')};
  const initial={...d,bookings:[],payments:[],enrollments:[]};
  await runDraftJob({...context,now:context.now-86400000,db:{...db,list:async n=>initial[n]}});
- return {d,map,drafts,delivered,mail,run:()=>runDraftJob(context),get count(){return count;}};
+ return {d,map,drafts,delivered,messages,mail,run:()=>runDraftJob(context),get count(){return count;}};
 }
 test('Gmail accepted a draft but lost its response; recovery adopts the same draft',async()=>{
  const s=await setup(),create=s.mail.create;
@@ -57,13 +76,23 @@ test('all three rules run twice without duplicates, and never send',async()=>{
  assert.equal(renewal.Status,'Obsolete');assert.ok(s.drafts.get(renewal['Gmail draft ID']).withdrawn);assert.equal(s.count,6);
 });
 test('manual sending, edited drafts and deletion do not regenerate mail',async()=>{
- const s=await setup();s.d.registrations.push({id:'reg',fields:{Reference:'SS-TEST-PAID',Status:'Expected',Booking:['Paid'],Player:['Paid'],Family:['family'],'Parent email':'owner@example.test'}});
+ const s=await setup();
  await s.run();const log=s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Paid').fields;
  s.drafts.get(log['Gmail draft ID']).edited=true;await s.run();assert.equal(s.count,6);
  s.drafts.delete(log['Gmail draft ID']);s.delivered.set('Confirmation:Paid','sent-id');await s.run();await s.run();
  assert.equal(log['Sent Gmail ID'],'sent-id');assert.equal(s.d.registrations[0].fields['Confirmation Gmail ID'],'sent-id');
  const lost=s.d.draftLog.find(r=>r.fields['Email key']==='Receipt:transfer').fields;s.drafts.delete(lost['Gmail draft ID']);await s.run();await s.run();
  assert.equal(lost.Status,'Review');assert.equal(s.count,6);
+});
+test('a later unexplained ledger change leaves an existing owner-edited confirmation alone',async()=>{
+ const s=await setup();await s.run();
+ const log=s.d.draftLog.find(row=>row.fields['Email key']==='Confirmation:Unpaid').fields;
+ const draft=s.drafts.get(log['Gmail draft ID']);
+ draft.edited=true;
+ s.d.registrations=s.d.registrations.filter(row=>row.fields.Booking[0]!=='Unpaid');
+ await s.run();await s.run();
+ assert.equal(s.drafts.get(log['Gmail draft ID']),draft);
+ assert.ok(draft.edited);assert.ok(!draft.withdrawn);assert.equal(s.count,6);
 });
 test('normal sweeps keep removed confirmations and edited receipts in review, then prefer a verified sent copy',async()=>{
  const s=await setup();await s.run();
@@ -162,18 +191,94 @@ test('a verified split revises the same Gmail draft, survives a lost response an
  s.drafts.delete(id);s.delivered.set(original.key,'sent-receipt');await s.run();
  s.d.allocations.length=0;await s.run();assert.equal(writes,3);assert.equal(log.Status,'Sent');assert.equal(s.count,6);
 });
-test('automated placement, unverified payment and opted-out renewal cannot produce drafts',async()=>{
- const s=await setup();s.d.bookings[1].fields['Source booking ID']='gmail-weekly:form';s.d.payments.find(r=>r.id==='transfer').fields.Verification='Needs review';
+test('a manually accepted roster placement needs its booking-specific source, independent of receipts and renewals',async()=>{
+ const s=await setup(),booking=s.d.bookings[1],reg=s.d.registrations.splice(1,1)[0];
+ booking.fields['Owner approved confirmation']=true;
+ s.d.attendance[1].fields['Actual attendance']='Present';
+ s.d.payments.find(r=>r.id==='transfer').fields.Verification='Needs review';
  s.d.enrollments[0].fields['Weekly attendance email preference']='Opted out';await s.run();await s.run();
  const keys=()=>[...s.drafts.values()].map(x=>x.c.key);assert.ok(!keys().includes('Confirmation:Unpaid'));assert.ok(!keys().includes('Receipt:transfer'));assert.ok(!keys().includes('Renewal:active:'+date));
- s.d.bookings[1].fields['Owner approved confirmation']=true;s.d.payments.find(r=>r.id==='transfer').fields.Verification='Verified';await s.run();await s.run();
+ const review=s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Unpaid').fields;
+ assert.equal(review.Status,'Review');assert.match(review['Review detail'],/source|Formspree|registration|Romeo/i);
+ s.d.registrations.push(reg);booking.fields['Source booking ID']='gmail-weekly:'+reg.fields.Reference;
+ s.d.payments.find(r=>r.id==='transfer').fields.Verification='Verified';await s.run();await s.run();
  assert.equal(keys().filter(x=>x==='Confirmation:Unpaid').length,1);assert.equal(keys().filter(x=>x==='Receipt:transfer').length,1);
+});
+test('the original Formspree submission must match the exact booking before Gmail can create its draft',async t=>{
+ const mismatches=[
+  ['no source message',s=>s.messages.delete('100000000001')],
+  ['manual inquiry with registration label',s=>{const m=s.messages.get('100000000001');m.labelIds.push('Registrations');m.payload.headers[0].value='parent@example.test';}],
+  ['unauthenticated provider',s=>{s.messages.get('100000000001').payload.headers[2].value='mx.google.com; dmarc=fail header.from=formspree.io';}],
+  ['different registration service',s=>{const h=s.messages.get('100000000001').payload.headers;h[0].value='noreply@formsubmit.co';h[2].value='mx.google.com; dmarc=pass header.from=formsubmit.co';}],
+  ['source was an unsent Gmail draft',s=>{s.messages.get('100000000001').labelIds=['DRAFT'];}],
+  ['source existed before this booking activity',s=>{
+   const timestamp='2026-12-01T12:00:00Z';s.d.registrations[1].fields['Received at']=timestamp;
+   s.messages.get('100000000001').internalDate=String(Date.parse(timestamp));
+  }],
+  ['different booking reference',s=>{s.d.registrations[1].fields.Reference='SS-TEST-EARLIER';}],
+  ['different child',s=>{s.d.registrations[1].fields.Child='Example Paid';}],
+  ['different family link',s=>{s.d.registrations[1].fields.Family=['other-family'];}],
+  ['different dated session',s=>{s.d.sessions[1].fields['Source session ID']='SS-20270112-WE';}],
+  ['original request for another week',s=>{const part=s.messages.get('100000000001').payload.body;
+   part.data=Buffer.from(Buffer.from(part.data,'base64url').toString().replace(date,'2027-01-19')).toString('base64url');}]
+ ];
+ for(const [label,change] of mismatches)await t.test(label,async()=>{
+  const s=await setup();change(s);await s.run();await s.run();
+  assert.ok(![...s.drafts.values()].some(d=>d.c.key==='Confirmation:Unpaid'));
+  const log=s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Unpaid');
+  assert.equal(log?.fields.Status,'Review');assert.ok(log.fields['Review detail']);
+  assert.ok([...s.drafts.values()].some(d=>d.c.key==='Receipt:transfer'));
+  assert.ok([...s.drafts.values()].some(d=>d.c.key==='Renewal:active:'+date));
+ });
 });
 test('an uncertain Gmail POST stays held on a retry and historical receipts stay quiet',async()=>{
  const s=await setup();let count=0;const create=s.mail.create;s.mail.create=async c=>{if(c.key==='Confirmation:Paid'){count++;throw Error('uncertain');}return create(c);};
  await assert.rejects(s.run());await s.run();await s.run();assert.equal(count,1);
  assert.equal(s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Paid').fields.Status,'Review');
  const other=await setup();other.map.delete('mail-drafts:baseline:v1');await other.run();await other.run();assert.ok(![...other.drafts.values()].some(x=>['Confirmation','Receipt'].includes(x.c.kind)));
+});
+test('camp submissions for another time slot on the same date do not authorize that booking',async()=>{
+ const s=await setup(),r=s.d.registrations[1].fields,m=s.messages.get(r['Source Gmail ID']);
+ const kind='SS-CAMP-DROPIN-V1',morning='winter-am:'+date,afternoon='winter-pm:'+date;
+ r['Registration kind']=kind;r['Camp session keys']=afternoon;
+ s.d.sessions[1].fields['Source session ID']=afternoon;
+ const body=Buffer.from(m.payload.body.data,'base64url').toString().replace('SS-WEEKLY-V2',kind).replace('Session ID: tuesday','Camp session keys: '+morning);
+ m.payload.body.data=Buffer.from(body).toString('base64url');
+ await s.run();
+ assert.equal(s.d.draftLog.find(row=>row.fields['Email key']==='Confirmation:Unpaid').fields.Status,'Review');
+ assert.ok(![...s.drafts.values()].some(row=>row.c.key==='Confirmation:Unpaid'));
+ r['Camp session keys']=morning;s.d.sessions[1].fields['Source session ID']=morning;
+ await s.run();await s.run();
+ assert.equal([...s.drafts.values()].filter(row=>row.c.key==='Confirmation:Unpaid').length,1);
+});
+
+test('an exact prior confirmation draft or sent message blocks a duplicate, while an earlier booking can belong to the same player',async t=>{
+ const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
+ const {marker}=await import('../private-attendance/draft-rules.mjs');
+ const recipient='owner@example.test',fresh='SS-TEST-UNPAID',earlier='SS-TEST-EARLIER';
+ for(const {label,reference,bodyReference,expected,to=recipient} of [
+  {label:'DRAFT',reference:fresh,expected:0},{label:'SENT',reference:fresh,expected:0},
+  {label:'SENT',reference:fresh,to:'previous-guardian@example.test',expected:0},
+  {label:'SENT',reference:'SS-TEST-SIBLING',bodyReference:fresh,to:'co-guardian@example.test',expected:0},
+  {label:'DRAFT',reference:'',to:'co-guardian@example.test',expected:0},
+  {label:'SENT',reference:earlier,expected:1},{label:'DRAFT',reference:earlier,expected:1}
+ ])await t.test(label+' for '+reference+' to '+to,async()=>{
+  const s=await setup(),referenceMarker=marker('Confirmation:Unpaid');
+  s.d.families[0].fields['Secondary guardian email']='co-guardian@example.test';
+  s.mail.prior=draftMailbox({read:async(path,params)=>{
+   if(path==='messages/existing')return {id:'existing',labelIds:[label],payload:{headers:[
+    {name:'To',value:to},{name:'Subject',value:'Star Soccer registration confirmed | '+reference}]}};
+   assert.equal(path,'messages');
+   const query=new Map(params).get('q');
+   const hit=query.includes('"'+reference+'"')||bodyReference&&query.includes('"'+bodyReference+'"')||query.includes('Example Unpaid')&&query.includes('subject:confirm');
+   // The prior message was written by hand and has no automatic marker.
+   const sameRecipient=!query.includes(' to:')||query.includes('to:'+to);
+   return {messages:hit&&sameRecipient&&!query.includes(referenceMarker)?[{id:'existing'}]:[]};
+  }}).prior;
+  await s.run();await s.run();
+  assert.equal([...s.drafts.values()].filter(d=>d.c.key==='Confirmation:Unpaid').length,expected);
+  if(!expected)assert.equal(s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Unpaid').fields.Status,'Review');
+ });
 });
 
 test('withdrawing an edited reminder preserves its contents and removes all family recipients',async()=>{

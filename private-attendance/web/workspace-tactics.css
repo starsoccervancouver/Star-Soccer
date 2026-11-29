@@ -31,8 +31,12 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation button:hover:not(:disabled) { background:var(--desk-option-hover,#2e3f46); }
 #tactics-presentation #presentation-play { background:var(--desk-accent,#9cdbef); border-color:transparent; color:var(--desk-navy,#111619); }
 #tactics-presentation #presentation-play:hover { background:var(--desk-accent-hover,#b8e6f5); }
-#tactics-presentation #presentation-next-drill { display:flex; align-items:center; justify-content:center; gap:10px; border-color:var(--desk-accent,#9cdbef); color:var(--desk-accent,#9cdbef); font-weight:650; }
-#tactics-presentation #presentation-next-drill::after { content:""; width:.45em; height:.45em; border:solid currentColor; border-width:2px 2px 0 0; transform:rotate(45deg); }
+#tactics-presentation .presentation-drill-controls { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+#tactics-presentation .presentation-drill-controls button { display:flex; align-items:center; justify-content:center; gap:8px; font-weight:650; }
+#tactics-presentation #presentation-previous-drill { grid-column:1; }
+#tactics-presentation #presentation-next-drill { grid-column:2; border-color:var(--desk-accent,#9cdbef); color:var(--desk-accent,#9cdbef); }
+#tactics-presentation #presentation-previous-drill::before, #tactics-presentation #presentation-next-drill::after { content:""; flex:none; width:.45em; height:.45em; border:solid currentColor; border-width:2px 2px 0 0; transform:rotate(45deg); }
+#tactics-presentation #presentation-previous-drill::before { transform:rotate(-135deg); }
 #tactics-presentation button:focus-visible { outline:2px solid var(--desk-accent,#9cdbef); outline-offset:2px; }
 #tactics-presentation button:disabled { opacity:.45; cursor:default; }
 #tactics-presentation [hidden] { display:none!important; }
@@ -43,7 +47,9 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
   #tactics-presentation .presentation-heading { max-height:24dvh; overflow:auto; }
   #tactics-presentation > footer { grid-column:2; min-height:0; display:flex; flex-direction:column; }
   #tactics-presentation > footer .presentation-phase { flex:1; min-height:0; }
-  #tactics-presentation #presentation-next-drill { margin-top:auto; flex-shrink:0; }
+  #tactics-presentation .presentation-drill-controls { margin-top:auto; flex-shrink:0; }
+  #tactics-presentation .presentation-drill-controls button { padding-inline:3px; }
+  #tactics-presentation #presentation-previous-drill::before, #tactics-presentation #presentation-next-drill::after { display:none; }
   #tactics-presentation .presentation-phase { max-height:none; align-content:start; }
   #tactics-presentation .presentation-controls { grid-template-columns:1fr 1fr; }
   #tactics-presentation #presentation-play { grid-column:1 / -1; grid-row:1; }

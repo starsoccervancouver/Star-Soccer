@@ -4,6 +4,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=requ
 async function checkSessionPresentation(page, sessions, sessionId) {
  const screen = page.locator('#tactics-presentation'), title = screen.locator('h2');
  const nextDrill = screen.getByRole('button', {name:'Next drill', exact:true});
+ const previousDrill = screen.getByRole('button', {name:'Previous drill', exact:true});
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -12,12 +13,13 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await page.setViewportSize({width:1365, height:768});
  await page.locator('#plan-block-2-summary').click();
  await page.getByRole('button', {name:'Move up activity 3', exact:true}).click();
- await showInPlan(0).click();
- assert.equal(await title.innerText(), 'Receive and turn');
- await nextDrill.click();
+ await showInPlan(1).click();
  assert.equal(await title.innerText(), 'Finish at the far post');
+ await previousDrill.click();
+ assert.equal(await title.innerText(), 'Receive and turn');
+ assert(await previousDrill.isHidden() || await previousDrill.isDisabled(), 'The first drill cannot go back past the beginning');
  await screen.getByRole('button', {name:'Done', exact:true}).click();
- assert(await focused(showInPlan(1)));
+ assert(await focused(showInPlan(0)));
  assert(await page.evaluate(() => CoachPlanBlocks.isDirty()));
 
  // The field runner uses the saved sequence, even while the draft order is different.
@@ -34,12 +36,6 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.match(await phase.innerText(), /Step 2 of 2/);
  await screen.getByRole('button', {name:'Replay', exact:true}).click();
  assert(await screen.getByRole('button', {name:'Pause', exact:true}).isVisible());
- for (const [width, height] of [[320,568],[844,390]]) {
-  await page.setViewportSize({width,height});
-  const bounds = await nextDrill.boundingBox();
-  assert(bounds && bounds.height >= 44 && bounds.width >= 44 && bounds.x >= 0 && bounds.y >= 0 &&
-   bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1, 'Next drill stays within reach in both phone orientations');
- }
  await nextDrill.tap();
  assert(await stillPresenting());
  assert.equal(await title.innerText(), 'Water and regroup');
@@ -49,6 +45,14 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
  assert.equal(await page.locator('#field-timer-output').textContent(), '03:00');
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');
+ for (const [width, height] of [[320,568],[568,320],[844,390]]) {
+  await page.setViewportSize({width,height});
+  for (const control of [previousDrill, nextDrill]) {
+   const bounds = await control.boundingBox();
+   assert(bounds && bounds.height >= 44 && bounds.width >= 44 && bounds.x >= 0 && bounds.y >= 0 &&
+    bounds.x + bounds.width <= width + 1 && bounds.y + bounds.height <= height + 1, 'Both drill controls stay within reach in portrait and landscape');
+  }
+ }
 
  await nextDrill.tap();
  assert(await stillPresenting());
@@ -56,11 +60,25 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.match(await phase.innerText(), /Step 1 of 2/);
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
  assert(await nextDrill.isHidden() || await nextDrill.isDisabled(), 'The last drill cannot advance past the end of the session');
+ await screen.getByRole('button', {name:'Play', exact:true}).tap();
+ assert(await screen.getByRole('button', {name:'Pause', exact:true}).isVisible());
+ await previousDrill.tap();
+ assert(await stillPresenting());
+ assert.equal(await title.innerText(), 'Water and regroup');
+ assert(await screen.locator('#presentation-play').isHidden());
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
+ await previousDrill.tap();
+ assert.equal(await title.innerText(), 'Receive and turn');
+ assert.match(await phase.innerText(), /Step 1 of 2/);
+ assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible(), 'Revisiting an illustrated drill starts it paused at the first step');
+ assert.equal(await page.locator('#field-timer-output').innerText(), '08:00');
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');
+ await nextDrill.tap();
  await screen.getByRole('button', {name:'Done', exact:true}).click();
  assert.equal(await screen.count(), 0);
  assert(await page.locator('#session-field-view').isVisible());
- assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
- assert.equal(await page.locator('#field-timer-output').innerText(), '07:00');
+ assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
+ assert.equal(await page.locator('#field-timer-output').innerText(), '03:00');
  assert(await focused(page.locator('#field-show-players')));
  await page.locator('#close-field-view').click();
  await page.locator('#planner-close-drawer').click();
@@ -106,6 +124,8 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.match(await legacyScreen.innerText(),/Original technical/);
  assert.doesNotMatch(await legacyScreen.innerText(),/Original reflection/);
  assert(await legacyNext.isHidden() || await legacyNext.isDisabled(),'An empty legacy stage does not become a drill');
+ await legacyScreen.getByRole('button',{name:'Previous drill',exact:true}).tap();
+ assert.match(await legacyScreen.innerText(),/Original warmup/);
  await legacyScreen.getByRole('button',{name:'Done',exact:true}).click();
  await page.locator('#close-field-view').click();await page.locator('#planner-close-drawer').click();
  await page.getByRole('button',{name:'First-touch starter',exact:true}).click();assert.equal(posts,0);assert.equal(await page.locator('#plan-state').isVisible(),true);

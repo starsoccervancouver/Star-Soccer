@@ -791,12 +791,16 @@
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
     const play = button('Play', 'presentation-play', toggle);
     const next = button(session ? 'Next step' : 'Next', 'presentation-next', () => step(1));
-    const advance = button('Next drill', 'presentation-next-drill', nextDrill);
+    const drillControls = el('div', '', 'presentation-drill-controls');
+    drillControls.setAttribute('role', 'group'); drillControls.setAttribute('aria-label', 'Session drills');
+    const back = button('Previous drill', 'presentation-previous-drill', () => changeDrill(-1));
+    const advance = button('Next drill', 'presentation-next-drill', () => changeDrill(1));
     heading.tabIndex = -1;
     phase.setAttribute('aria-live','polite');
     headingGroup.append(drillCount, heading); header.append(headingGroup, done);
     phase.append(count, phaseTitle, notes); controls.append(previous,play,next);
-    footer.append(phase,controls,advance); dialog.append(header,stage,footer); document.body.append(dialog);
+    drillControls.append(back,advance); footer.append(phase,controls,drillControls);
+    dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
@@ -806,10 +810,12 @@
       heading.textContent = drill.title || 'Drill';
       drillCount.hidden = !session;
       if (session) drillCount.textContent = 'Drill ' + (drillIndex + 1) + ' of ' + drills.length;
-      advance.hidden = !session || drillIndex === drills.length - 1;
+      drillControls.hidden = !session || drills.length < 2;
+      back.hidden = drillIndex === 0;
+      advance.hidden = drillIndex === drills.length - 1;
       controls.hidden = frames.length < 2;
       phase.hidden = !starts;
-      footer.hidden = !starts && advance.hidden;
+      footer.hidden = !starts && drillControls.hidden;
       stage.classList.toggle('presentation-written', !starts);
       if (starts) {
         headingGroup.append(heading);
@@ -824,9 +830,10 @@
       }
       stage.scrollTop = phase.scrollTop = 0;
     }
-    function nextDrill() {
-      if (!session || drillIndex >= drills.length - 1) return;
-      pauseShow(); drillIndex++; time = 0; index = -1; loadDrill(); renderDrill();
+    function changeDrill(direction) {
+      const target = drillIndex + direction;
+      if (!session || target < 0 || target >= drills.length) return;
+      pauseShow(); drillIndex = target; time = 0; index = -1; loadDrill(); renderDrill();
       origin = session.onNavigate?.(drills[drillIndex].sourceIndex) || origin;
       heading.focus({preventScroll:true});
     }

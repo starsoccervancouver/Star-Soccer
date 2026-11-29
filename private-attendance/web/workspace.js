@@ -2483,7 +2483,12 @@
   try{
    if(!profile?.familyAccess||tab!=='profiles')throw Error('Family access required');
    const {family}=await api('family',{familyId});
-   resolve(family.bookings.filter(b=>b.playerIds?.length===1 && b.playerIds[0]===playerId && b.applied>0 && b.balance===0));
+   const onlyPlayer=family.playerProfiles?.length===1 && family.playerProfiles[0].id===playerId ? family.playerProfiles[0] : null;
+   resolve(family.bookings.filter(b=>{
+    const linked=b.playerIds ? b.playerIds.length===1 && b.playerIds[0]===playerId :
+     onlyPlayer && b.players?.length===1 && b.players[0]===onlyPlayer.name;
+    return linked && b.applied>0 && b.balance===0;
+   }));
   }catch(error){reject(error);}
  });
  window.addEventListener('coach:registered-players',event=>{

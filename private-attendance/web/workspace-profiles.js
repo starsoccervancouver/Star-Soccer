@@ -57,9 +57,9 @@
       const card = button('', () => { selected = entry.id; group = filter.value; render(); detail.querySelector('h2')?.focus(); }, 'player-directory-card');
       card.dataset.profileId = entry.id;
       const avatar = node('span', entry.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(), 'profile-avatar'); avatar.setAttribute('aria-hidden', 'true');
-      const text = node('span', '', 'player-directory-card-text'), groups = new Set(entry.rows.map(row => scopeKey(row.session)));
-      const groupText = groups.size === 1 ? scopes.get(scopeKey(entry.rows[0].session)) : groups.size ? groups.size + ' groups' : 'No current group';
-      text.append(node('strong', entry.name), node('span', [entry.age ? 'Age ' + entry.age : '', groupText].filter(Boolean).join(' · '), 'small'));
+      const text = node('span', '', 'player-directory-card-text');
+      text.append(node('strong', entry.name));
+      if (entry.age) text.append(node('span', 'Age ' + entry.age, 'small'));
       card.append(avatar, text); cards.append(card);
     }
     if (!visible.length) {
@@ -177,6 +177,8 @@
     section.append(show,status);return section;
   }
   function renderDetail(entry) {
+    const previousSessions = detail.querySelector('#profile-registered-sessions');
+    const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     const back = button('←\u00a0All players', () => {
       if (!leaveDraft()) return;
@@ -207,6 +209,24 @@
     const actions = node('div', '', 'profile-actions'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'Player notes and goals');
     actions.append(add, goalAction, open, status); detail.append(actions); renderComposer();
     detail.append(parentContact(entry.id,rows[0].session.id));
+    const currentDate = today();
+    const upcoming = entry.rows.filter(({session}) => session.date >= currentDate && !['Cancelled', 'Completed'].includes(session.status));
+    const registrations = node('details', '', 'profile-section profile-registrations');
+    registrations.id = 'profile-registered-sessions'; registrations.dataset.playerId = entry.id;
+    registrations.open = !!keepSessionsOpen;
+    registrations.append(node('summary', 'Registered sessions · ' + upcoming.length + ' upcoming'));
+    if (upcoming.length) {
+      const list = node('ul', '', 'profile-session-list');
+      for (const {session, player} of upcoming) {
+        const item = node('li');
+        item.append(node('strong', [dateLabel(session.date), session.time].filter(Boolean).join(' · ')));
+        const info = [session.label, session.location, player.status].filter(Boolean).join(' · ');
+        if (info) item.append(node('span', info, 'small'));
+        list.append(item);
+      }
+      registrations.append(list);
+    } else registrations.append(node('p', 'No upcoming dates on your accessible rosters.', 'small'));
+    detail.append(registrations);
     detail.append(stats, node('p', 'Attendance through today.', 'small'));
     const notes = observations(entry, rows), columns = node('div', '', 'profile-columns');
     const goals = notes.filter(note => note.category === 'Goal'), progress = node('div', '', 'profile-goal-progress');
@@ -226,7 +246,8 @@
     if (!context?.profile) return;
     const entry = directory.find(row => row.id === selected); if (!entry) selected = '';
     toolbar.hidden = count.hidden = cards.hidden = !!entry; detail.hidden = !entry;
-    if (entry) renderDetail(entry); else renderList();
+    if (entry) renderDetail(entry);
+    else { detail.replaceChildren(); renderList(); }
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
   window.addEventListener('coach:context', event => {

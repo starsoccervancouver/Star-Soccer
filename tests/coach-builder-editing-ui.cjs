@@ -330,6 +330,46 @@ const { chromium } = require('playwright');
       assert.notDeepEqual(after.frames,before.frames,'Selected player settings change this phase');
       await page.locator('#tactics-undo').click();assert.deepEqual(await draft(),before,'Player settings are one undo');
     }
+    // Give the player a third, unconfigured step alongside two hand-tuned poses.
+    await phaseClick('#tactics-frame-0');
+    await page.locator('[data-overlay-handle=shadow][role=slider]').press('ArrowRight');
+    await phaseClick('#tactics-frame-1');
+    await page.locator('#tactics-add-frame').click();
+    await page.locator('#tactics-body-direction').uncheck();
+    await page.locator('#tactics-cover-shadow').uncheck();
+    await phaseClick('#tactics-frame-1');
+    const allSteps = page.getByRole('combobox', {name:'Enable on all steps',exact:true});
+    const beforeAll = await draft(), sourcePose = await at(home,1);
+    assert.notEqual((await at(home,0)).facing, sourcePose.facing);
+    assert.notDeepEqual((await at(home,0)).shadow, sourcePose.shadow);
+    for (const option of ['body','shadow','both']) {
+      const expected = structuredClone(beforeAll);
+      const missing = expected.frames[2].positions.find(p => p.id === home);
+      if (option !== 'shadow') missing.facing = sourcePose.facing;
+      if (option !== 'body') missing.shadow = structuredClone(sourcePose.shadow);
+      await allSteps.selectOption(option);
+      assert.deepEqual(await draft(),expected,'Only missing '+option+' settings change for the selected player');
+      if (option === 'both') {
+        await phaseClick('#tactics-frame-2');
+        await page.locator('[data-overlay-handle=shadow][role=slider]').press('ArrowRight');
+        assert.equal((await at(home,2)).shadow.width,sourcePose.shadow.width + 1);
+        assert.deepEqual((await at(home,1)).shadow,sourcePose.shadow,'Bulk-enabled shadows can still be sized independently');
+        await page.locator('#tactics-undo').click();
+        await phaseClick('#tactics-frame-1');
+      }
+      if (await allSteps.locator('option[value="'+option+'"]').isEnabled() && await allSteps.isEnabled()) {
+        await allSteps.selectOption(option);
+      }
+      await page.locator('#tactics-undo').click();
+      assert.deepEqual(await draft(),beforeAll,'One undo restores the whole drill after '+option);
+    }
+    await page.locator('#tactics-redo').click();
+    await phaseClick('#tactics-frame-2');
+    await page.locator('#tactics-add-frame').click();
+    const copiedPose = await at(home,3);
+    assert.equal(copiedPose.facing,sourcePose.facing);
+    assert.deepEqual(copiedPose.shadow,sourcePose.shadow,'A new step inherits the whole-drill add-ons');
+    await phaseClick('#tactics-frame-1');
     const bodySaved=await save();
     assert.equal(bodySaved.diagram.purpose,'team-pattern');assert.deepEqual(validateDiagram(bodySaved.diagram),bodySaved.diagram);
     assert.notEqual(JSON.stringify(bodySaved.diagram),JSON.stringify(await page.evaluate(()=>builderRecords[0].diagram)),'Fixture verifies a real server-normalized property order');
@@ -370,6 +410,9 @@ const { chromium } = require('playwright');
     const pitchView = page.locator('#tactics-presentation .presentation-stage');
     assert.equal(await pitchView.locator('[data-preview-piece="'+home+'"] [data-facing]').getAttribute('data-facing'),'10');
     assert.equal(await pitchView.locator('[data-cover-shadow="'+home+'"]').count(),1);
+    await page.locator('#presentation-step-picker').selectOption('3');
+    assert.equal(await pitchView.locator('[data-preview-piece="'+home+'"] [data-facing]').getAttribute('data-facing'),String(sourcePose.facing));
+    assert.equal(await pitchView.locator('[data-cover-shadow="'+home+'"]').count(),1,'The copied step shows both saved add-ons in player view');
     await page.locator('#presentation-done').click();
     // Choosing a saved drill must wait for the selected session and never write a session automatically.
     await publish({ ...standalone, sessions: [session, { ...session, id: 'cancelled-session', status: 'Cancelled' }] });

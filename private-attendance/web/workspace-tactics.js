@@ -13,6 +13,7 @@
   const encode = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
   const uid = prefix => prefix + crypto.randomUUID().replaceAll('-', '').slice(0, 20);
   const kinds = { home: 'Blue player', away: 'Gold player', cone: 'Cone', ball: 'Ball', goal: 'Goal', zone: 'Zone' };
+  const defaultCoverShadow = { length: 25, width: 20 };
   const playerColors = { blue: '#326887', gold: '#d9ae63', red: '#b64d49', green: '#397561', purple: '#79549d', white: '#f5f2e9' };
   const playerColor = item => item.color || (item.kind === 'away' ? 'gold' : 'blue');
   const pieceName = item => ['home', 'away'].includes(item.kind) ? playerColor(item)[0].toUpperCase() + playerColor(item).slice(1) + ' player' : kinds[item.kind];
@@ -155,7 +156,7 @@
     if (!editable()) return;
     if(editMode==='arrow')editMode='place';
     const target = destination && record.content.items.filter(i=>['home','away'].includes(i.kind)).map(i=>({id:i.id,distance:routeDistance(destination,positionIn(currentFrame(),i.id))})).filter(i=>i.distance<=5).sort((a,b)=>a.distance-b.distance)[0];
-    if (target) { mutate(()=>{selectPiece(target.id);const p=currentFrame().positions.find(p=>p.id===target.id);if(!Number.isFinite(p.facing))p.facing=0;if(tool==='shadow')p.shadow={length:25,width:20};},'Player tool attached for this phase. It moves with the player.'); }
+    if (target) { mutate(()=>{selectPiece(target.id);const p=currentFrame().positions.find(p=>p.id===target.id);if(!Number.isFinite(p.facing))p.facing=0;if(tool==='shadow')p.shadow={...defaultCoverShadow};},'Player tool attached for this phase. It moves with the player.'); }
     else tell('Select a player on the field, then choose Body shape or Cover shadow under Player add-ons.');
   }
   topActions.append(addGroup, viewOptions);
@@ -262,15 +263,47 @@
   const playerPosition = () => currentFrame().positions.find(p => p.id === selectedItem);
   bodyEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (bodyEnabled.checked) p.facing = p.facing || 0; else delete p.facing; }));
   const shadowEnabled = input('tactics-cover-shadow', 'checkbox'), shadowLabel = field('Cover shadow', shadowEnabled); shadowLabel.className = 'tactics-check';
-  shadowEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (shadowEnabled.checked) p.shadow = { length: 25, width: 20 }; else delete p.shadow; }));
+  shadowEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (shadowEnabled.checked) p.shadow = { ...defaultCoverShadow }; else delete p.shadow; }));
   const visionEnabled = input('tactics-vision', 'checkbox'), visionLabel = field('Field of view', visionEnabled); visionLabel.className = 'tactics-check';
   visionEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (!p) return; if (visionEnabled.checked) { p.facing ??= 0; p.vision = { angle: 150, length: 20 }; } else delete p.vision; }));
+  const allSteps = select('tactics-addons-all-steps', [
+    ['', 'Enable on all steps'], ['both', 'Body shape & cover shadow'], ['body', 'Body shape'], ['shadow', 'Cover shadow']
+  ]);
+  allSteps.setAttribute('aria-label', 'Enable on all steps');
+  allSteps.options[0].disabled = true;
+  allSteps.selectedIndex = 0;
+  allSteps.addEventListener('change', () => {
+    const option = allSteps.selectedOptions[0];
+    if (!option || option.disabled) return;
+    const action = option.value, label = option.textContent;
+    allSteps.selectedIndex = 0;
+    const player = record.content.items.find(item => item.id === selectedItem);
+    if (!editable() || selection().length !== 1 || !['home', 'away'].includes(player?.kind)) return;
+    const positions = record.content.frames.map(frame => frame.positions.find(p => p.id === player.id));
+    if (positions.some(p => !p)) return tell('This player is missing from a step. Check the drill before applying add-ons.', true);
+    const needsBody = action === 'both' || action === 'body' ? positions.filter(p => !Number.isFinite(p.facing)) : [];
+    const needsShadow = action === 'both' || action === 'shadow' ? positions.filter(p => !p.shadow) : [];
+    const changed = needsBody.length + needsShadow.length > 0;
+    const scope = positions.length === 1 ? 'this step' : 'all ' + positions.length + ' steps';
+    const result = label + (changed ? ' enabled on ' : ' already enabled on ') + scope + '.';
+    if (changed) {
+      const source = positions[frameIndex], facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
+      mutate(() => {
+        for (const p of needsBody) p.facing = facing;
+        for (const p of needsShadow) p.shadow = { ...shadow };
+      }, result);
+    } else {
+      tell(result);
+    }
+    addOnHint.textContent = result; addOnHint.hidden = false;
+  });
+  addOnHeading.append(allSteps);
   bodyTools.append(addOnHeading, bodyLabel, shadowLabel, visionLabel, addOnHint);
   // Redrawing a touched SVG player can suppress the browser's next synthetic click.
   // Activate a stationary finger tap directly; swipes and other inputs keep their native behavior.
   let addOnTouch = null;
   bodyTools.addEventListener('touchstart', event => {
-    const control = event.target.closest('label')?.control;
+    const control = event.target === allSteps ? allSteps : event.target.closest('label')?.control;
     const touch = event.touches[0];
     addOnTouch = event.touches.length === 1 && control && !control.disabled
       ? { control, x:touch.clientX, y:touch.clientY } : null;
@@ -284,6 +317,15 @@
     const control = addOnTouch?.control;
     addOnTouch = null;
     if (!control || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
+    if (control === allSteps) {
+      if (typeof allSteps.showPicker !== 'function') return;
+      try {
+        allSteps.focus({preventScroll:true});
+        allSteps.showPicker();
+      } catch { return; } // Let the browser handle the tap if the picker cannot open here.
+      event.preventDefault();
+      return;
+    }
     event.preventDefault(); control.focus({preventScroll:true}); control.click();
   }, {passive:false});
   canvasWrap.append(pathCaption); boardLayout.append(canvasWrap, side);

@@ -99,6 +99,7 @@ const { chromium } = require('playwright');
     const addOns = page.getByRole('group',{name:'Player add-ons',exact:true});
     assert(await addOns.isHidden(),'Empty pitch has no player add-ons');
     await page.locator('#tactics-add-player').click(); await page.locator('[data-player-color="blue"]').click();
+    await page.locator('#tactics-add-frame').click();
     await page.locator('#tactics-item').selectOption('');
     assert(await addOns.isHidden(),'Deselecting a player hides their controls');
     await phoneBoard.locator('[data-tactics-item]').first().tap();
@@ -109,12 +110,26 @@ const { chromium } = require('playwright');
         return r.height>=44 && r.top>=0 && r.bottom<=innerHeight && label.contains(hit);
       }), name+' is immediately within reach on a phone after tapping a player');
     }
-    await addOns.getByText('Body shape',{exact:true}).tap();
-    await addOns.getByText('Cover shadow',{exact:true}).tap();
+    const allSteps = addOns.getByRole('combobox',{name:'Enable on all steps',exact:true});
+    await allSteps.tap();
+    assert(await allSteps.evaluate(select=>select.matches(':open')),'The whole-drill picker opens with a tap');
+    await page.keyboard.press('Escape');
+    await allSteps.tap();
+    await allSteps.getByRole('option',{name:'Body shape & cover shadow',exact:true}).tap();
+    for (const frame of (await draft()).frames) {
+      assert.equal(frame.positions[0].facing,0,'A player without a body angle starts facing forward on each step');
+      assert.deepEqual(frame.positions[0].shadow,{length:25,width:20},'Each step receives the standard cover shadow');
+      assert.equal(frame.positions[0].vision,undefined);
+    }
+    await page.locator('#tactics-undo').click();
+    await page.locator('#tactics-undo').click();
+    assert.equal((await draft()).frames.length,1);
+    await addOns.locator('label[for="tactics-body-direction"]').tap();
+    await addOns.locator('label[for="tactics-cover-shadow"]').tap();
     assert.equal((await draft()).frames[0].positions[0].facing,0);
     assert.deepEqual((await draft()).frames[0].positions[0].shadow,{length:25,width:20});
     for (const label of ['Body shape','Cover shadow']) {
-      const name = addOns.getByText(label,{exact:true}), choice = addOns.getByRole('checkbox',{name:label,exact:true});
+      const choice = addOns.getByRole('checkbox',{name:label,exact:true}), name = choice.locator('..');
       await name.tap(); assert.equal(await choice.isChecked(),false);
       await name.tap(); assert.equal(await choice.isChecked(),true);
     }

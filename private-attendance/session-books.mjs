@@ -1,4 +1,4 @@
-import {bookingAmounts} from './booking-display.mjs';
+import {billingTerms,bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 import coachGroups from './web/workspace-groups.js';
 import {sessionRateCutover} from './session-rate.mjs';
 
@@ -10,7 +10,7 @@ const fields = {
   attendance: booksAttendanceFields,
   players: ['Player', 'Family', 'Attendance', 'Bookings'],
   bookings: ['Source booking ID', 'Player', 'Family', 'Attendance', 'First session', 'Start date', 'Covered dates', 'Booking status', 'Booking type',
-    'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', 'Fixed-price package'],
+    'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', ...bookingTermsFields],
   families: ['Family', 'Players', 'Bookings', 'Guardian name', 'Email', 'Phone', 'Payments', 'Unverified payment claims CAD', 'Verified family receipts CAD', 'Verified applied CAD'],
   payments: ['Family','Family reference','Players associated (not allocation)','Payment Allocations','Payment date','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD'],
   allocations: ['Payment','Booking','Review status','Amount CAD','Applied CAD']
@@ -168,6 +168,7 @@ function reconciledAmounts(booking, familyId, family, upcoming, receipts, advanc
        charged===null || charged-paid!==Math.round(rawBalance*100) || receipts.familyIssues.has(familyId) || receipts.playerIssues.has(single(booking.Player)))
       return {issue:'Check the advance payment and its booking allocation.'};
     if(advance.credit>0)return {issue:'Review the '+new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(advance.credit)+' credit above the agreed fee.'};
+    if(advance.terms)return {amounts:{amountCharged:charged/100,amountPaid:paid/100,amountOutstanding:0,amountDue:0,amountUpcoming:0}};
     return {amounts:{amountCharged:advance.fee,amountPaid:paid/100,amountOutstanding:advance.remaining,amountDue:0,amountUpcoming:advance.remaining}};
   }
   if (Number.isFinite(rawBalance) && rawBalance < 0 &&
@@ -186,6 +187,9 @@ function reconciledAmounts(booking, familyId, family, upcoming, receipts, advanc
     balance > due && (futureBooked === null ? !upcoming : balance - due > futureBooked)) {
     return {issue:'Check the booking charge, applied payments and due date.'};
   }
+  if (balance > due && (advance?.terms || upcoming && !advance && billingTerms(booking) !== 'booked')) {
+    return {issue:'Verify the terms before counting a future charge.'};
+  }
   // A family-level unapplied receipt or claim cannot be assigned to this booking.
   if (balance > 0 && !family && receipts.playerIssues.has(single(booking.Player))) {
     return {issue:'Reconcile the player’s receipt before collection.'};
@@ -198,6 +202,10 @@ function reconciledAmounts(booking, familyId, family, upcoming, receipts, advanc
       noReceipts && (gross === null || gross !== cents(applied ?? 0))) {
       return {issue:'Reconcile the family’s receipts and payment claims before collection.'};
     }
+  }
+  if (upcoming && advance && !advance.terms && !charged && !paid && futureBooked > 0) {
+    if (futureBooked !== cents(advance.fee)) return {issue:'Verify the booked fee and future amount.'};
+    return {amounts:{amountCharged:advance.fee,amountPaid:0,amountOutstanding:advance.fee,amountDue:0,amountUpcoming:advance.fee}};
   }
   return {amounts:{amountCharged: charged / 100, amountPaid: paid / 100, amountOutstanding: balance / 100,
     amountDue: due / 100, amountUpcoming: (balance - due) / 100}};
@@ -345,7 +353,9 @@ export function buildSessionBooks(tables, today, source = {}) {
           Object.assign(row,amounts,{status:'due',attendanceBilled:true,sessionLabel:'Attended sessions'});
         else if (multiple && basis === 'Attendance' && amounts.amountDue === 0)
           Object.assign(row,amounts,{status:amounts.amountUpcoming>0?'upcoming':amounts.amountPaid>0?'paid':'no-charge',attendanceBilled:true,sessionLabel:'Attended sessions'});
-        else if ((upcoming || amounts.amountUpcoming > 0) && amounts.amountDue === 0) Object.assign(row, amounts, {status: 'upcoming'});
+        else if (advance?.terms && a['Attendance status'] === 'Absent' && amounts.amountCharged === 0)
+          Object.assign(row, amounts, {status: amounts.amountPaid > 0 ? 'paid' : 'no-charge'});
+        else if ((upcoming || amounts.amountUpcoming > 0 || advance?.terms && ['Not marked','Unmarked'].includes(row.attendanceStatus) && amounts.amountCharged===0) && amounts.amountDue === 0) Object.assign(row, amounts, {status: 'upcoming'});
         else if (amounts.amountDue > 0) {
           if (attended && (basis === 'Historical' || a['Attended billing session'] === sessionId)) Object.assign(row, amounts, {status: 'due'});
         } else if (amounts.amountPaid > 0) Object.assign(row, amounts, {status: 'paid'});
@@ -355,9 +365,14 @@ export function buildSessionBooks(tables, today, source = {}) {
         }
       }
       if(advance?.status && amounts && row.status!=='review')row.prepayment=advance;
-      if(upcoming && basis==='Attendance' && row.status==='upcoming' && a['Attendance status']!=='Absent' && row.amountOutstanding===0 && row.amountPaid===0 &&
-        cents(advance?.fee)>0 && !receipts.familyIssues.has(row.familyId) && !receipts.playerIssues.has(row.playerId))
-        row.advanceAvailable=advance.fee;
+      if(advance?.terms && row.status==='upcoming'){
+        row.billingTerms=advance.terms;
+        if(advance.terms==='attendance' && Number.isFinite(advance.fee))row.conditionalRate=advance.fee;
+      }
+      const available=advance?.terms?advance.advanceAvailable:advance?.remaining;
+      if(basis==='Attendance' && row.status==='upcoming' && a['Attendance status']!=='Absent' && row.amountOutstanding===0 &&
+        cents(available)>0 && !receipts.familyIssues.has(row.familyId) && !receipts.playerIssues.has(row.playerId))
+        row.advanceAvailable=available;
       if (row.status === 'review') review(row, booking, issue || 'Confirm the player’s attendance before collecting this charge.');
       if (row.status === 'due') {
         if (/^app[A-Za-z0-9]{14}$/.test(source.baseId) && /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(bookingId)) {

@@ -214,7 +214,7 @@ test('the refreshed family statement matches the corrected receipt, reopened cha
   tables.attendance.push({id:seat,fields:{Session:[session],Player:[rid(20+i)],Booking:[b.id],'Session date':date,'Coverage state':'Active',
    'Attendance status':future?'Unmarked':'Present',...(!future?{'Attended billing session':session}:{})}});
   Object.assign(b.fields,{Attendance:[seat],'First session':[session],'Start date':date,'Covered dates':date,'Charge CAD':future?25:10,
-   'Attendance-adjusted charge CAD':future?0:10,'Billing basis':'Attendance','Booking type':'Drop-in','Unresolved price count':0,
+   'First session source ID':[future?'SS-20261127-FR':'SS-20261120-FR'],'Attendance-adjusted charge CAD':future?0:10,'Billing basis':'Attendance','Booking type':'Drop-in','Unresolved price count':0,
    'Verified applied CAD':future?0:10,'Balance CAD':0,'Payment Allocations':future?[]:[rid(81)]});
  }
  const source={familyId,receiptId,fromBookingId:rid(12)},options=await service.allocationOptions(source);
@@ -223,7 +223,7 @@ test('the refreshed family statement matches the corrected receipt, reopened cha
  const {readSessionBooks}=await import('../private-attendance/session-books.mjs');
  const report=await readSessionBooks(db.list,new Date('2026-11-22'),'UTC');
  const original=report.rows.find(r=>r.bookingId===rid(12)),next=report.rows.find(r=>r.bookingId===rid(11));
- assert.deepEqual([original.amountDue,original.amountPaid,next.amountDue,next.amountPaid,next.amountUpcoming],[6,4,0,6,19]);
+ assert.deepEqual([original.amountDue,original.amountPaid,next.amountDue,next.amountPaid,next.amountUpcoming,next.advanceAvailable],[6,4,0,6,0,19]);
  assert.equal(report.receipts.length,1);assert.equal(report.receipts[0].unapplied,0);
  assert.deepEqual(report.receipts[0].allocations,[{bookingId:rid(12),amount:4},{bookingId:rid(11),amount:6}]);
  await save({id:randomUUID(),familyId,receiptId,fromBookingId:rid(11),fromCents:600,returnCents:600});

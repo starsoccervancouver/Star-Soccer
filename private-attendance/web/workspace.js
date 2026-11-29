@@ -1197,6 +1197,10 @@
  }
  function bookPaymentLabel(row){
   if(row.prepayment)return row.prepayment.status;
+  if(row.status==='upcoming'&&row.billingTerms){
+   if(row.billingTerms==='unconfirmed')return 'Billing terms to confirm';
+   return Number.isFinite(row.conditionalRate)?'Pay on attendance · '+familyMoney(row.conditionalRate)+' session rate':'Pay on attendance';
+  }
   const amounts=[];
   if(row.amountDue>0)amounts.push(familyMoney(row.amountDue)+' due now');
   if(row.amountUpcoming>0)amounts.push(familyMoney(row.amountUpcoming)+' due later');
@@ -1545,7 +1549,7 @@
   const byDate=(a,b)=>(a||'9999').localeCompare(b||'9999');
   due.sort((a,b)=>byDate(a.date,b.date));
   upcoming.sort((a,b)=>byDate(nextDate(a)||a.date,nextDate(b)||b.date));
-  function section(title,items,field,empty,caption){
+  function section(title,items,field,empty,caption,payAhead=false){
    const section=node('section','','statement-section'),heading=node('div','','statement-heading');
    if(!complete&&!items.length)return section;
    heading.append(node('h3',title));section.append(heading);
@@ -1560,7 +1564,7 @@
     for(const row of items){
      const amount=caption?caption(row):bookPaymentLabel(row);
      const entry=bookRecord(row,'family',amount,!seen.has(row));
-     if(field==='amountUpcoming'&&advanceLimit(row)>0&&canRecordPayment()&&(row.familyId||row.playerId)){
+     if((field==='amountUpcoming'||payAhead)&&advanceLimit(row)>0&&canRecordPayment()&&(row.familyId||row.playerId)){
       entry.append(bookPaymentAction('booking-'+row.bookingId,[row],bookSessionLabel(row),'statement-pay','Pay ahead'));
      }
      list.append(entry);seen.add(row);
@@ -1570,7 +1574,9 @@
    panel.append(section);return section;
   }
   section('Sessions owing',due,'amountDue','No confirmed charges due.',row=>familyMoney(row.amountDue)+' due now');
-  section('Upcoming bookings',upcoming,'amountUpcoming','No upcoming bookings.',row=>
+  const scheduled=upcoming.filter(row=>row.billingTerms);
+  if(scheduled.length)section('Scheduled sessions',scheduled,null,null,bookPaymentLabel,true);
+  section('Upcoming bookings',upcoming.filter(row=>!row.billingTerms),'amountUpcoming','No upcoming bookings.',row=>
    row.amountUpcoming>0?familyMoney(row.amountUpcoming)+' upcoming':row.advanceAvailable>0?familyMoney(row.advanceAvailable)+' session rate':row.prepayment?.status||
    (row.amountPaid>0&&row.amountOutstanding===0?'Paid in full':row.status==='package'?'Package':'Scheduled'));
   const history=section('Already paid',paid,'amountPaid',receipts.length?null:'No verified payments to show.',row=>
@@ -2326,7 +2332,10 @@
   section.append(node('h2',title));$('family-results').append(section);return section;
  }
  function prepaidFigures(u,paid){
-  const figures=['Fee '+familyMoney(u.fee),'Paid '+familyMoney(paid),'Remaining '+familyMoney(u.remaining),'Due today '+familyMoney(u.dueToday)];
+  const figures=u.terms?[
+   u.terms==='attendance'?'Pay on attendance · Rate '+familyMoney(u.fee):'Billing terms to confirm',
+   'Applied '+familyMoney(paid),'Due today '+familyMoney(u.dueToday)
+  ]:['Fee '+familyMoney(u.fee),'Paid '+familyMoney(paid),'Remaining '+familyMoney(u.remaining),'Due today '+familyMoney(u.dueToday)];
   if(u.credit>0)figures.push('Credit '+familyMoney(u.credit));
   return figures;
  }

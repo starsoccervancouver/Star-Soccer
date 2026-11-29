@@ -140,6 +140,12 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
   const root='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mailbox);
   const result={items:[],resolved:[],next:null,inbox:root+'#inbox'};
   const known=new Map(), policy=inboxPolicy(labels);
+  // A page can contain several handled password replies. Share each ledger read within this request.
+  const paymentReads=new Map();
+  const paymentLedger={list(name,fields){
+    if(!paymentReads.has(name))paymentReads.set(name,ledger.list(name,fields));
+    return paymentReads.get(name);
+  }};
   function add(key,title,status,id,date) {
     result.items.push({key,title,status,date,messageId:id||'',href:mailId(id)?root+'#all/'+id:result.inbox});
   }
@@ -211,7 +217,7 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
         const full=await read('messages/'+id,[['format','full']]);
         const previousSent=msgs.find(m=>sent(m)&&Number(m.internalDate)<Number(latest.internalDate));
         disposition=inquiryDisposition(full,previousSent);
-        if(disposition.paymentPassword&&await paymentReplyHandled(ledger,full,msgs))disposition={automaticCompletion:'Payment reply matched to a verified, fully allocated transfer'};
+        if(disposition.paymentPassword&&await paymentReplyHandled(paymentLedger,full,msgs))disposition={automaticCompletion:'Payment reply matched to a verified, fully allocated transfer'};
       }
       add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion|| (latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
       Object.assign(result.items[result.items.length-1],disposition.category?{category:disposition.category}:disposition.automaticCompletion?{automaticCompletion:disposition.automaticCompletion}:{});

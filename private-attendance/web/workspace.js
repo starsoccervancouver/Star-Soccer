@@ -932,6 +932,7 @@
   return [...new Set([...type,dates,row.time].filter(Boolean))].join(' · ')||'Session to confirm';
  }
  function bookPaymentLabel(row){
+  if(row.prepayment)return row.prepayment.status;
   const amounts=[];
   if(row.amountDue>0)amounts.push(familyMoney(row.amountDue)+' due now');
   if(row.amountUpcoming>0)amounts.push(familyMoney(row.amountUpcoming)+' due later');
@@ -957,8 +958,11 @@
   details.addEventListener('toggle',()=>{
    if(!details.open||details.children.length>1)return;
    const body=node('div','','book-detail'),amounts=[];
-   if(Number.isFinite(row.amountCharged))amounts.push('Charged '+familyMoney(row.amountCharged));
-   if(Number.isFinite(row.amountPaid))amounts.push('Applied '+familyMoney(row.amountPaid));
+   if(row.prepayment)amounts.push(...prepaidFigures(row.prepayment,row.amountPaid));
+   else{
+    if(Number.isFinite(row.amountCharged))amounts.push('Charged '+familyMoney(row.amountCharged));
+    if(Number.isFinite(row.amountPaid))amounts.push('Applied '+familyMoney(row.amountPaid));
+   }
    if(amounts.length)body.append(node('span',amounts.join(' · ')));
    if(row.coveredDates?.length>2&&Array.isArray(row.coveredDates))body.append(node('span',row.coveredDates.map(familyDate).join(', ')));
    if(row.location)body.append(node('span',row.location));
@@ -1048,6 +1052,7 @@
    else if(totals.upcoming===totals.outstanding)figures.push('due later');
    else if(totals.due>0)figures.push(familyMoney(totals.due)+' due now');
   }
+  if(rows.length===1 && rows[0].prepayment)figures.unshift(rows[0].prepayment.status);
   if(totals.review)figures.push(totals.review+' to review');
   summary.append(label,node('span',figures.join(' · '),'book-amount'));details.append(summary);li.append(details);
   details.addEventListener('toggle',()=>{
@@ -1541,6 +1546,11 @@
   const section=node('section','','family-record-section');
   section.append(node('h2',title));$('family-results').append(section);return section;
  }
+ function prepaidFigures(u,paid){
+  const figures=['Fee '+familyMoney(u.fee),'Paid '+familyMoney(paid),'Remaining '+familyMoney(u.remaining),'Due today '+familyMoney(u.dueToday)];
+  if(u.credit>0)figures.push('Credit '+familyMoney(u.credit));
+  return figures;
+ }
  function familyList(parent,title,rows,format,emptyMessage,level='h3') {
   parent.append(node(level,title));
   if(!rows?.length){parent.append(node('p',emptyMessage,'muted'));return;}
@@ -1593,8 +1603,7 @@
    const parts=[(b.players||[]).join(', '),b.type,b.dates,b.status];
    const u=b.upcoming;
    if(u){
-    parts.push(u.status,'Fee '+familyMoney(u.fee),'Paid '+familyMoney(b.applied),'Remaining '+familyMoney(u.remaining),'Due today '+familyMoney(u.dueToday));
-    if(u.credit>0)parts.push('Credit '+familyMoney(u.credit));
+    parts.push(u.status,...prepaidFigures(u,b.applied));
    }else{
     parts.push('Applied: '+familyMoney(b.applied),b.balance<0?'Credit '+familyMoney(-b.balance):'Balance: '+familyMoney(b.balance));
    }

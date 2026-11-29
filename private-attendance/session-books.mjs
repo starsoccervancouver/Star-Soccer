@@ -1,3 +1,4 @@
+import {bookingAmounts} from './booking-display.mjs';
 import coachGroups from './web/workspace-groups.js';
 import {sessionRateCutover} from './session-rate.mjs';
 
@@ -66,13 +67,14 @@ export const playerPaymentReference=id=>'player:'+id;
 // A family can carry an unapplied receipt and a claim for the same transfer.
 // Surface both signals together; only verified training money has an amount.
 function receiptReviews(tables, families, bookings) {
+  const verifiedAllocations = new Map();
   const applied = new Map(), reviews = new Map(), familyIssues = new Set(), playerIssues = new Set();
-  for (const {fields:a} of tables.allocations) {
+  for (const {id,fields:a} of tables.allocations) {
     const pid = single(a.Payment);
     if (!pid || a['Review status'] !== 'Verified allocation') continue;
     const entries = applied.get(pid) || [];
     const booking=bookings.get(single(a.Booking));
-    entries.push({family:single(booking?.Family),player:single(booking?.Player), amount:cents(a['Applied CAD'])});
+    entries.push({id,fields:a,family:single(booking?.Family),player:single(booking?.Player), amount:cents(a['Applied CAD'])});
     applied.set(pid,entries);
   }
   function item(fid,pid) {
@@ -100,6 +102,9 @@ function receiptReviews(tables, families, bookings) {
       continue;
     }
     const remainder = training - entries.reduce((sum,a)=>sum+a.amount,0);
+    if(remainder>=0 && gross!==null && linked){
+      for(const a of entries)verifiedAllocations.set(a.id,a.fields);
+    }
     if (remainder < 0) item(linked,id).check = true;
     if (remainder > 0) item(linked,id).unapplied += remainder;
   }
@@ -116,12 +121,24 @@ function receiptReviews(tables, families, bookings) {
       playerId:null, playerName:null, sessionId:null, sessionLabel:null, date:null, time:null, location:null,
       sessionGroupKey:'payment-review',sessionGroupLabel:'Family payment reviews'};
   });
-  return {rows, familyIssues, playerIssues, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
+  return {rows, verifiedAllocations, familyIssues, playerIssues, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
 }
 
-function reconciledAmounts(booking, familyId, family, upcoming, receipts) {
+function reconciledAmounts(booking, familyId, family, upcoming, receipts, advance) {
   if (booking['Charge review'] !== 'Agreed' || booking['Unresolved price count'] !== 0) return {issue:'Confirm the agreed price.'};
   const rawBalance = booking['Balance CAD'];
+  if(advance?.status && Number.isFinite(rawBalance) && rawBalance<=0 && advance.dueToday===0){
+    const charged=cents(booking['Attendance-adjusted charge CAD']), paid=cents(booking['Verified applied CAD']);
+    const ids=links(booking['Payment Allocations']);
+    const verified=ids.map(id=>receipts.verifiedAllocations.get(id));
+    if(!familyId || !ids.length || new Set(ids).size!==ids.length ||
+       !verified.every(a=>single(a?.Booking)===advance.bookingId && cents(a['Applied CAD'])>0) ||
+       verified.reduce((sum,a)=>sum+cents(a['Applied CAD']),0)!==paid ||
+       charged===null || charged-paid!==Math.round(rawBalance*100) || receipts.familyIssues.has(familyId))
+      return {issue:'Check the advance payment and its booking allocation.'};
+    if(advance.credit>0)return {issue:'Review the '+new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(advance.credit)+' credit above the agreed fee.'};
+    return {amounts:{amountCharged:advance.fee,amountPaid:paid/100,amountOutstanding:advance.remaining,amountDue:0,amountUpcoming:advance.remaining}};
+  }
   if (Number.isFinite(rawBalance) && rawBalance < 0 &&
       Math.abs(Math.round(rawBalance*100)-rawBalance*100)<0.000001) {
     const charged = cents(booking['Attendance-adjusted charge CAD']);
@@ -273,7 +290,8 @@ export function buildSessionBooks(tables, today, source = {}) {
         rows.push(review(row,booking,'Review the session rate and booking before collecting.'));
         continue;
       }
-      const {amounts, issue} = reconciledAmounts(booking, single(player?.Family), family, upcoming, receipts);
+      const advance=bookingAmounts(booking,today).upcoming;
+      const {amounts, issue} = reconciledAmounts(booking, single(player?.Family), family, upcoming, receipts, advance && {...advance,bookingId});
       if (amounts) {
         const attended = a['Attendance status'] === 'Present';
         if(historicalMatches && amounts.amountDue>0) Object.assign(row,amounts,{status:'due',attendanceBilled:true,sessionLabel:'Attended sessions'});
@@ -293,6 +311,7 @@ export function buildSessionBooks(tables, today, source = {}) {
           Object.assign(row, amounts, {status: 'no-charge'});
         }
       }
+      if(advance?.status && amounts && row.status!=='review')row.prepayment=advance;
       if (row.status === 'review') review(row, booking, issue || 'Confirm the player’s attendance before collecting this charge.');
       if (row.status === 'due') {
         if (/^app[A-Za-z0-9]{14}$/.test(source.baseId) && /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(bookingId)) {

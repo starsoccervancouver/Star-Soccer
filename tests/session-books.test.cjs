@@ -323,3 +323,23 @@ test('a player-linked receipt fully allocated to that player clears the receipt 
  assert.equal(buildSessionBooks(t,today).rows.find(r=>r.scope==='session').status,'review');
  t.allocations[0].fields['Applied CAD']=20;t.bookings[0].fields.Player=['different child'];assert.equal(reviews().length,1);
 });
+test('Books recognizes reconciled advance payments and retains genuine review reasons',async()=>{
+ for(const [paid,change] of [[30,''],[15,''],[40,'credit'],[30,'unverified'],[30,'roster'],[30,'rate']]){
+  const [row]=await project(t=>{
+   const date='2026-11-29', b=t.bookings[0].fields;
+   Object.assign(b,{'Start date':date,'Covered dates':date,'Booking status':'Accepted','Billing basis':'Attendance','Charge CAD':30,'Attendance-adjusted charge CAD':0,'Verified applied CAD':paid,'Balance CAD':-paid,'Due now CAD':0,'Payment Allocations':['alloc']});
+   Object.assign(t.sessions[0].fields,{Date:date,'Session status':'Planned'});
+   Object.assign(t.attendance[0].fields,{'Session date':date,'Attendance status':'Unmarked'});
+   t.families[0].fields.Payments=['pay'];
+   t.payments=[{id:'pay',fields:{Family:['f'],Direction:'Incoming',Verification:change==='unverified'?'Pending':'Verified',Method:'E-transfer','Amount CAD':paid}}];
+   t.allocations=[{id:'alloc',fields:{Booking:['b'],Payment:['pay'],'Review status':'Verified allocation','Applied CAD':paid}}];
+   if(change==='roster')t.sessions[0].fields.Attendance=[];
+   if(change==='rate')b['Charge review']='Needs clarification';
+  });
+  if(change){assert.equal(row.status,'review',change);if(change==='credit')assert.match(row.reviewReason,/\$10\.00 credit/);}
+  else{
+   assert.equal(row.prepayment.status,paid===30?'Prepaid':'Partially prepaid');
+   assert.equal(row.reviewReason,null);assert.equal(row.amountDue,0);assert.equal(row.amountUpcoming,30-paid);
+  }
+ }
+});

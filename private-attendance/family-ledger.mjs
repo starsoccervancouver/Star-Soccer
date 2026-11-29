@@ -1,3 +1,4 @@
+import {bookingAmounts} from './booking-display.mjs';
 // The ledger is read on demand after the staff permission check. Monetary totals
 // come from the ledger's reconciliation fields, including sibling allocations.
 const recordId = /^rec[A-Za-z0-9]{14}$/;
@@ -14,25 +15,6 @@ const balanceFields = ['Balance CAD','Due now total CAD','Verified family receip
 const balancesOf = fields => ({
   balance:money(fields[balanceFields[0]]),dueNow:money(fields[balanceFields[1]]),verifiedReceipts:money(fields[balanceFields[2]])
 });
-function bookingAmounts(b, today) {
-  const applied = money(b['Verified applied CAD']);
-  const balance = money(b['Balance CAD']);
-  const amounts = {applied, balance};
-  const dates = String(b['Covered dates'] || b['Start date'] || '').match(/\b\d{4}-\d{2}-\d{2}\b/g) || [];
-  if (b['Booking status'] !== 'Accepted' || !dates.some(date => date >= today)) return amounts;
-
-  const fee = b['Charge review'] === 'Agreed' ? money(b['Charge CAD']) : null;
-  const dueToday = money(b['Due now CAD']);
-  const difference = fee !== null && fee >= 0 && applied !== null && applied >= 0
-    ? (Math.round(fee * 100) - Math.round(applied * 100)) / 100 : null;
-  const remaining = difference === null ? null : Math.max(0, difference);
-  const credit = difference === null ? null : Math.max(0, -difference);
-  const status = difference !== null && applied > 0 ? (remaining > 0 ? 'Partially prepaid' : 'Prepaid') : null;
-  if (balance !== null && balance < 0 && applied > 0 && difference !== null && b['Billing basis'] === 'Attendance') {
-    amounts.balance = Math.min(0, Math.max(balance, difference));
-  }
-  return {...amounts, upcoming: {status, fee, remaining, dueToday, credit}};
-}
 function familyName(fields, players) {
   const guardian = fields['Guardian name']?.trim();
   const child = players.find(player => player.name)?.name;

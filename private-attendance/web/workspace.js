@@ -922,8 +922,14 @@
   return li;
  }
  function setBooksMode(mode){
+  if((mode==='unapplied')!==(booksMode==='unapplied'))$('books-search').value='';
   booksMode=mode;$('books-list').dataset.mode=mode;
-  $('books-register-title').textContent=mode==='family'?'Family accounts':mode==='session'?'Session balances':'Booking records';
+  const credit=mode==='unapplied';
+  $('books-register-title').textContent=credit?'Unassigned receipts':mode==='family'?'Family accounts':mode==='session'?'Session balances':'Booking records';
+  $('books-filter').closest('label').hidden=credit;
+  $('books-search').placeholder=credit?'Family or player':'Name or session';
+  $('books-search').setAttribute('aria-label',credit?'Search by family or player':'Search by family, player or session');
+  $('books-list').setAttribute('aria-label',credit?'Receipts awaiting allocation by account':'Booking and session balances');
   $('books-columns').hidden=!booksRows||!['family','session'].includes(mode);
   $('books-account-column').textContent=mode==='session'?'Session':'Family / player';
   for(const button of $('books-modes').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.booksMode===mode));
@@ -1160,7 +1166,7 @@
   if(editable)attachReceiptAllocation(item,receipt,payerName);
   return item;
  }
- function attachReceiptAllocation(item,receipt,familyName,from=null,toggle=node('button',familyMoney(receipt.unapplied)+' awaiting allocation','receipt-allocate secondary')){
+ function attachReceiptAllocation(item,receipt,familyName,from=null,toggle=node('button',familyMoney(receipt.unapplied)+' awaiting allocation','receipt-allocate secondary'),onCreditBalance=null){
   const payer=receipt.familyId?{familyId:receipt.familyId}:{playerId:receipt.playerId},payerId=receipt.familyId||receipt.playerId;
   const action=from?'Move amount':'Apply to sessions';
   toggle.type='button';toggle.setAttribute('aria-expanded','false');item.append(toggle);
@@ -1188,6 +1194,7 @@
     if(!form.isConnected||flow!==generation)return;
     available=from?options.fromCents:options.unappliedCents;
     if(from)toggle.querySelector('.book-amount').textContent=familyMoney(available/100);
+    else if(onCreditBalance)onCreditBalance(available,false);
     else toggle.textContent=familyMoney(available/100)+' awaiting allocation';
     if(from){
      const caption=node('span');caption.append(node('strong','Awaiting allocation'),node('small','Choose the session later'));
@@ -1233,6 +1240,7 @@
     if(flow!==generation||!canRecordPayment())return;
     if(result?.allocationSaved!==true)throw Error('Allocation confirmation is unavailable.');
     paymentSaves.delete(command.id);toggle.disabled=true;form.hidden=true;
+    if(onCreditBalance&&form.isConnected)onCreditBalance(command.unappliedCents-command.items.reduce((sum,i)=>sum+i.applyCents,0),true);
     notice(command.returnCents?'Amount returned to awaiting allocation.':from?'Amount moved.':'Allocation saved.');refreshReceiptBalances();
    }catch(error){
     if(flow!==generation)return;
@@ -1367,9 +1375,69 @@
    default:return true;
   }
  }
+ function renderUnappliedReceipts(query){
+  const accounts=indexBookAccounts(booksRows),groups=[],seen=new Set();
+  for(const [key,receipts] of booksReceipts){
+   const available=receipts.filter(receipt=>{
+    if(!receipt.id||(!receipt.familyId&&!receipt.playerId)||seen.has(receipt.id))return false;
+    seen.add(receipt.id);return Number.isFinite(receipt.unapplied)&&receipt.unapplied>0;
+   });
+   if(!available.length)continue;
+   const rows=accounts.get(key)||[],players=[...new Set(rows.map(row=>row.playerName?.trim()).filter(Boolean))];
+   const receipt=available[0],familyName=rows.find(row=>row.familyName?.trim())?.familyName;
+   const guardian=rows.find(row=>row.contact?.guardian)?.contact.guardian;
+   const name=receipt.accountName||familyName||guardian||players.join(' & ')||(receipt.familyId?'Family ':'Player ')+(receipt.familyId||receipt.playerId).slice(-6);
+   if(query&&![name,familyName,guardian,...players].some(value=>value?.toLocaleLowerCase().includes(query)))continue;
+   const cents=available.reduce((n,r)=>n+Math.round(r.unapplied*100),0);
+   groups.push({name,players,receipts:available,cents,key});
+  }
+  groups.sort((a,b)=>b.cents-a.cents||a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
+  const shown=groups.slice(0,booksLimit);
+  $('books-more').hidden=groups.length<=booksLimit;
+  function showCreditTotal(){
+   const sum=groups.reduce((n,g)=>n+g.cents,0);
+   $('books-status').textContent=groups.length?familyMoney(sum/100)+' to assign across '+groups.length+(groups.length===1?' account':' accounts')+
+    (shown.length<groups.length?' · Showing '+shown.length:''):query?'No matching families or players.':'No receipts awaiting allocation.';
+  }
+  $('books-list').replaceChildren(...shown.map(group=>creditAccount(group,showCreditTotal)));showCreditTotal();
+ }
+ function creditAccount(group,showCreditTotal){
+  const item=node('li','','credit-account'),heading=node('div','','credit-heading'),label=node('div','','book-label');
+  label.append(node('h3',group.name));
+  const children=group.players.filter(name=>name!==group.name);
+  if(children.length)label.append(node('small',children.join(' · ')));
+  const total=node('strong',familyMoney(group.cents/100),'credit-total');heading.append(label,total);
+  const list=node('ul','','credit-receipts');
+  const receiptLabelKey=r=>[r.date,r.method,r.amount].join('|'),labels=new Set(),repeatedLabels=new Set();
+  for(const receipt of group.receipts){
+   const key=receiptLabelKey(receipt);
+   if(labels.has(key))repeatedLabels.add(key);else labels.add(key);
+  }
+  for(const receipt of group.receipts){
+   const entry=node('li'),editable=canRecordPayment(),row=node(editable?'button':'div','','credit-receipt');
+   const description=node('span','','book-label'),amount=node('span','','credit-value');
+   const note=[familyDate(receipt.date)||'Date unrecorded'];
+   if(receipt.amount>receipt.unapplied)note.push(familyMoney(receipt.amount)+' training total');
+   if(repeatedLabels.has(receiptLabelKey(receipt)))note.push('Ref …'+receipt.id.slice(-6));
+   description.append(node('strong',receipt.method||'Payment'),node('small',note.join(' · ')));
+   const balance=node('strong',familyMoney(receipt.unapplied));
+   amount.append(balance,node('small',editable?'Choose sessions':'Left to assign'));
+   row.append(description,amount);
+   if(editable)attachReceiptAllocation(entry,receipt,group.name,null,row,(cents,saved)=>{
+    group.cents+=cents-Math.round(receipt.unapplied*100);receipt.unapplied=cents/100;
+    if(saved){renderBooks();return;}
+    balance.textContent=familyMoney(receipt.unapplied);total.textContent=familyMoney(group.cents/100);showCreditTotal();
+   });else entry.append(row);
+   list.append(entry);
+  }
+  item.append(heading,list);return item;
+ }
  function renderBooks(keepAccounts=false){
   if(!canViewBooks()||tab!=='books'||!booksRows)return;
   const filter=$('books-filter').value,query=$('books-search').value.trim().toLocaleLowerCase();
+  const credit=booksMode==='unapplied';
+  for(const tile of $('books-summary').querySelectorAll('[data-book-filter]'))tile.setAttribute('aria-pressed',String(!credit&&tile.dataset.bookFilter===filter));
+  if(credit){renderUnappliedReceipts(query);return;}
   const visible=booksRows.filter(row=>matchesBookFilter(row,filter)&&(!query||
    [row.familyName,row.contact?.guardian,row.playerName,row.sessionGroupLabel,bookSessionLabel(row),row.coveredDates,row.date,row.location].filter(Boolean).join(' ').toLocaleLowerCase().includes(query)));
   const grouped=booksMode==='family'||booksMode==='session';
@@ -1385,7 +1453,6 @@
   const payers=canPay?new Map(unpaidByFamily(booksRows,true).map(family=>[payerOf(family),family])):null;
   $('books-register').dataset.payments=String(canPay);
   $('books-columns').hidden=!grouped||!shown.length;
-  for(const tile of $('books-summary').querySelectorAll('[data-book-filter]'))tile.setAttribute('aria-pressed',String(tile.dataset.bookFilter===filter));
   $('books-list').replaceChildren(...shown.map(item=>grouped?bookGroup(item,booksMode,payers,accounts,openKeys):bookRecord(item,booksMode)));
   $('books-more').hidden=items.length<=booksLimit;
   const displayed=grouped?shown.reduce((n,g)=>n+g.rows.length,0):shown.length;
@@ -1929,6 +1996,7 @@
  $('books-filter').addEventListener('change',filterBooks);
  $('books-summary').addEventListener('click',event=>{
   const tile=event.target.closest('[data-book-filter]');if(!tile)return;
+  if(booksMode==='unapplied')setBooksMode('family');
   $('books-filter').value=tile.dataset.bookFilter;filterBooks();
   if(window.matchMedia('(max-width:700px)').matches)$('books-status').focus();
  });

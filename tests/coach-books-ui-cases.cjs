@@ -791,6 +791,79 @@ module.exports = async function checkBooks(fixture) {
       assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }
+  for(const role of ['owner','admin']){
+    const first={id:recordId(950),familyId:due.familyId,date:'2026-10-15',method:'Cash',amount:60,unapplied:30};
+    const second={...first,id:recordId(951),unapplied:5};
+    const namesake={...first,id:recordId(952),familyId:otherParent.familyId,amount:11.25,unapplied:11.25};
+    const individual={...first,id:recordId(953),familyId:null,playerId:noParent.playerId,accountName:noParent.playerName,amount:7.5,unapplied:7.5};
+    const settled={...first,id:recordId(954),unapplied:0};
+    const receipts=[first,first,second,namesake,individual,settled],rows=[due,siblingPackage,otherParent,receiptReview];
+    const f=await fixture({...emptyHome,role,familyAccess:true,hash:'#view=books',books:rows,receipts,paymentRecording:true});
+    try{
+      const {page}=f,list=page.locator('#books-list'),status=page.locator('#books-status'),search=page.locator('#books-search');
+      await page.locator('#books-list .books-group').first().waitFor();
+      const before=reads(f).length;
+      await selectMode(page,'unapplied');
+      assert.equal(await list.locator('.credit-account').count(),3,'Namesakes remain separate and an account can have only receipts');
+      assert.equal(await list.locator('.credit-receipt').count(),4,'Only distinct receipts with a balance appear');
+      assert.equal(await status.innerText(),'$53.75 to assign across 3 accounts');
+      assert.deepEqual(await list.locator('.credit-total').allTextContents(),['$35.00','$11.25','$7.50']);
+      assert(await page.locator('#books-columns').isHidden());assert(await page.locator('#books-filter').isHidden());
+      for(const width of [320,1280]){
+        await page.setViewportSize({width,height:900});
+        assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        assert(await page.locator('#books-modes').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await checkBookContrast(list,width);
+      }
+      await search.fill('Jordan');assert.equal(await list.locator('.credit-account').count(),1);assert.match(await status.innerText(),/\$35\.00/);
+      await search.fill('sam example');assert.equal(await list.locator('.credit-heading h3').innerText(),noParent.playerName);
+      await search.fill('missing name');assert.equal(await status.innerText(),'No matching families or players.');
+      await search.fill('');assert.equal(reads(f).length,before,'Opening and searching reuse the Books read');
+      if(role==='admin'){
+        assert.equal(await list.getByRole('button').count(),0,'Read-only accounts can see the credit amounts');
+      }else{
+        await page.setViewportSize({width:320,height:900});
+        const options=[],writes=[];
+        await f.context.route('**/workspace/api/receipt-allocation-options',route=>{
+          const cmd=route.request().postDataJSON();options.push(cmd);
+          const receipt=receipts.find(r=>r.id===cmd.receiptId);
+          if(receipt===individual)assert.deepEqual(cmd,{receiptId:individual.id,playerId:individual.playerId});
+          else assert.deepEqual(cmd,{receiptId:first.id,familyId:due.familyId});
+          return route.fulfill({json:{rows:receipt===individual?[noParent]:[due,siblingPackage],unappliedCents:Math.round(receipt.unapplied*100)}});
+        });
+        await f.context.route('**/workspace/api/booking-payment',route=>{
+          const cmd=route.request().postDataJSON();writes.push(cmd);
+          const receipt=receipts.find(r=>r.id===cmd.receiptId);
+          assert.equal(cmd.unappliedCents,Math.round(receipt.unapplied*100));
+          assert.equal(cmd.items.length,1);assert.equal(cmd.items[0].timing,'advance');
+          assert.equal(cmd.items[0].bookingId,receipt===individual?noParent.bookingId:siblingPackage.bookingId);
+          receipt.unapplied-=cmd.items[0].applyCents/100;
+          return route.fulfill({json:{saved:true,allocationSaved:true}});
+        });
+        const firstRow=list.getByRole('button',{name:/Ref …000950/});
+        await firstRow.click();let form=list.locator('form:visible');
+        await form.getByRole('checkbox',{name:/Jordan Fictional/}).check();
+        await form.getByRole('spinbutton').fill('12.50');await form.getByRole('button',{name:'Apply to sessions'}).click();
+        await firstRow.getByText('$17.50',{exact:true}).waitFor();
+        await page.waitForFunction(()=>!document.querySelector('#books-refresh').disabled);
+        assert.equal(await list.locator('.credit-total').first().innerText(),'$22.50');assert.equal(await status.innerText(),'$41.25 to assign across 3 accounts');
+        await list.locator('.credit-account').filter({has:page.getByRole('heading',{name:noParent.playerName})}).getByRole('button',{name:/Choose sessions/}).click();
+        form=list.locator('form:visible');await form.getByRole('checkbox').check();await form.getByRole('button',{name:'Apply to sessions'}).click();
+        await list.getByRole('heading',{name:noParent.playerName}).waitFor({state:'detached'});
+        await page.waitForFunction(()=>!document.querySelector('#books-refresh').disabled);
+        assert.equal(await status.innerText(),'$33.75 to assign across 2 accounts');
+        assert.equal(options.length,2);assert.equal(writes.length,2);
+      }
+      await page.locator('#books-summary [data-book-filter="due"]').click();
+      assert.equal(await bookMode(page,'family').getAttribute('aria-pressed'),'true');assert.equal(await page.locator('#books-filter').inputValue(),'due');
+      await selectMode(page,'unapplied');await selectMode(page,'session');
+      assert(await page.locator('#books-filter').isVisible());assert.deepEqual(f.errors,[]);
+      receipts.forEach(r=>{r.unapplied=0;});
+      await selectMode(page,'unapplied');await page.locator('#books-refresh').click();
+      await status.getByText('No receipts awaiting allocation.',{exact:true}).waitFor();
+      assert.equal(await list.locator('.credit-account').count(),0);
+    }finally{await f.context.close();}
+  }
   const grouped=await fixture({hash:'#view=books',books:allBooks,receipts:[
     {familyId:due.familyId,method:'E-transfer',date:'2026-10-15',amount:82.50,unapplied:0},
     {familyId:otherParent.familyId,method:'Cash',date:null,amount:20.25,unapplied:19.75}

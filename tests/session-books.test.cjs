@@ -234,7 +234,7 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
     t.payments.push({id,fields:{...receipt.fields,...overrides}});
     if(id!=='unlinked')t.families[0].fields.Payments.push(id);
   }
-  assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:'f',playerId:null,date:'2026-11-18',method:'Cash',amount:55,unapplied:35,allocations:[{bookingId:'b',amount:20}]}]);
+  assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:'f',playerId:null,accountName:'Test parent',date:'2026-11-18',method:'Cash',amount:55,unapplied:35,allocations:[{bookingId:'b',amount:20}]}]);
   assert.equal(rows.length,2);
   const unmatched=rows.find(row=>row.scope==='family'),held=rows.find(row=>row.scope==='session');
   assert.deepEqual([unmatched.familyId,unmatched.amountUnapplied,unmatched.amountOutstanding,unmatched.reviewBalance],['f',35,null,null]);
@@ -250,6 +250,18 @@ test('family receipt reviews sum unapplied training money once, exclude gifts an
   assert.ok(unlinked.some(r=>r.paymentId==='receipt' && r.familyId===null && r.contact===null && r.amountUnapplied===null));
 });
 
+test('unassigned receipts carry the payer name even when there are no bookings in the register',async()=>{
+ const {buildSessionBooks}=await books,t=fixture();
+ t.bookings=[];t.sessions=[];t.attendance=[];
+ const family=t.families[0].fields,fields={Verification:'Verified',Direction:'Incoming',Method:'Cash','Amount CAD':12.5};
+ family.Payments=['family-receipt'];family.Family='Example household';
+ t.players.push({id:'separate',fields:{Player:'Separate player'}});
+ t.payments=[{id:'family-receipt',fields:{...fields,Family:['f']}},{id:'player-receipt',fields:{...fields,'Family reference':'player:separate','Players associated (not allocation)':['separate']}}];
+ const names=()=>buildSessionBooks(t,today).receipts.map(r=>[r.id,r.accountName,r.unapplied]);
+ assert.deepEqual(names(),[['family-receipt','Example household',12.5],['player-receipt','Separate player',12.5]]);
+ delete family.Family;delete family['Guardian name'];family.Players.push('separate');
+ assert.equal(names()[0][1],'Test player','Only players linked back to this household identify its credit');
+});
 test('each receipt carries its own verified booking split, including historical bookings and unassigned money',async()=>{
  const {buildSessionBooks}=await books,t=fixture();
  t.families[0].fields.Payments=['first','second','third'];

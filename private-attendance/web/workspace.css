@@ -2731,6 +2731,7 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 #books-register .books-tools { display:grid; grid-template-columns:minmax(0,2fr) minmax(9rem,1fr); margin-top:14px; }
 #books-register .books-tools label { font-size:.82rem; color:var(--desk-muted); }
 #books-register .books-tools :is(input,select) { display:block; margin:5px 0 0; min-height:44px; }
+#books-register .books-tools:has(label[hidden]) { grid-template-columns:minmax(0,1fr); }
 :is(#books-list,#unpaid-booking-list) small, #books-status, .book-detail { color:var(--desk-muted); font-size:.84rem; }
 #panel-books :is(button, summary, input, select, a):focus-visible { outline: 2px solid var(--desk-accent); outline-offset: 2px; }
 #books-status { margin: .65rem 0 .4rem; }
@@ -2738,6 +2739,19 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 #books-list, .book-members { list-style: none; margin: 0; padding: 0; }
 #books-list { display: grid; align-items: start; gap: 0; }
 #books-list > li { min-width: 0; border-bottom: 1px solid var(--desk-line); }
+#books-list[data-mode="unapplied"] { gap:.7rem; }
+#books-list > .credit-account { padding:clamp(.6rem,2vw,1rem); border:1px solid var(--desk-line); border-radius:10px; background:var(--desk-surface); }
+.credit-heading,.credit-receipt { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:.65rem; }
+.credit-heading { margin-bottom:.5rem; }
+.credit-heading h3 { margin:0; font-size:1.03rem; overflow-wrap:anywhere; }
+.credit-total,.credit-value { text-align:end; font-variant-numeric:tabular-nums; }
+.credit-total { color:var(--desk-accent); }
+.credit-receipts { list-style:none; margin:0; padding:0; }
+.credit-receipts > li + li { margin-top:.35rem; }
+.credit-receipts .credit-receipt { box-sizing:border-box; width:100%; min-height:44px; margin:0; padding:.5rem .7rem; border:1px solid var(--desk-line); border-radius:8px; background:var(--desk-field); color:var(--desk-ink); text-align:start; }
+.credit-value { display:grid; }
+.credit-receipts button.credit-receipt:is(:hover,[aria-expanded="true"]) { background:var(--desk-option-hover); border-color:var(--desk-option-hover-border); }
+#books-list button.credit-receipt .credit-value small { color:var(--desk-accent); }
 :is(#books-list,#unpaid-booking-list) summary {
   display: grid; grid-template-columns: .6rem minmax(0,1fr) auto;
   align-items: baseline; gap: .55rem; min-height: 44px; padding: .5rem .4rem;
@@ -2835,6 +2849,11 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 }
 @container book-register (max-width:27rem) {
   .books-register-heading #books-modes { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); justify-self:stretch; }
+  #books-modes [data-books-mode="unapplied"] { grid-column:1/-1; }
+  .credit-receipts button .credit-value { display:inline-flex; align-items:center; gap:.5rem; }
+  .credit-receipts button .credit-value small { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .credit-receipts button .credit-value::after { content:''; width:.42rem; height:.42rem; border:solid var(--desk-accent); border-width:1.5px 1.5px 0 0; transform:rotate(45deg); }
+  .credit-receipts button[aria-expanded="true"] .credit-value::after { transform:rotate(135deg); }
   #books-modes button { min-height:44px; padding:.25rem; font-size:.79rem; }
   #books-register .books-tools { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); gap:.5rem; }
 }

@@ -36,10 +36,10 @@ async function fixture(t,original=[32.5,28],future=new Map(),useLedgerRows=false
  function write(table,fields,options){
   let r=tables[table].find(r=>options.id?r.id===options.id:r.fields[options.key]===fields[options.key]);
   if(!r){r={id:rid(seq++),fields:{}};tables[table].push(r);}
-  Object.assign(r.fields,fields);
+  const previousPayment=r.fields.Payment?.[0];Object.assign(r.fields,fields);
   if(table==='allocations'){
-   const booking=tables.bookings.find(b=>b.id===r.fields.Booking[0]),payment=tables.payments.find(p=>p.id===r.fields.Payment[0]);
-   r.fields['Applied CAD']=booking.fields['Family reference']&&booking.fields['Family reference']===payment.fields['Family reference']?r.fields['Amount CAD']:0;
+   const booking=tables.bookings.find(b=>b.id===r.fields.Booking[0]),payment=tables.payments.find(p=>p.id===(r.fields.Payment[0]||previousPayment));
+   r.fields['Applied CAD']=r.fields['Review status']==='Verified allocation'&&booking?.fields['Family reference']&&booking.fields['Family reference']===payment.fields['Family reference']?r.fields['Amount CAD']:0;
    payment.fields['Payment Allocations']=tables.allocations.filter(a=>a.fields.Payment[0]===payment.id).map(a=>a.id);
    for(const [i,b] of tables.bookings.entries()){
     const linked=tables.allocations.filter(a=>a.fields.Booking[0]===b.id);
@@ -84,6 +84,7 @@ test('moving a receipt split restores one balance and credits the other once, ev
   const receipt=tables.payments[0].fields;
   receipt['Amount CAD']=20; // $10 training, $10 gift. All the training money is assigned.
   if(mode==='player'){
+   tables.players=[{id:rid(22),fields:{Player:'Fixture player',Bookings:[rid(11),rid(12)]}}];
    delete receipt.Family;receipt['Players associated (not allocation)']=[rid(22)];receipt['Family reference']='player:'+rid(22);
    for(const b of tables.bookings.slice(1)){delete b.fields.Family;b.fields.Player=[rid(22)];b.fields['Family reference']=receipt['Family reference'];}
   }
@@ -106,6 +107,48 @@ test('moving a receipt split restores one balance and credits the other once, ev
   assert.equal(tables.allocations.reduce((n,a)=>n+Math.round(a.fields['Applied CAD']*100),0),1000);
   assert.equal(tables.payments.length,1);assert.equal(calls.filter(c=>c.table==='payments'&&c.operation==='write').length,0);
   assert.deepEqual(service.pending(),[]);
+ }
+});
+test('full and partial returns leave the original receipt available for later allocation after reload or retry',async t=>{
+ for(const owner of ['family','player'])for(const returnCents of [625,1000]){
+  const {tables,service,input,db,fail,save,calls}=await fixture(t,[32.5,0,28],new Map([[1,{fee:45,earned:45}]]));
+  const {receiptId,familyId}=existingReceipt(tables,input.familyId),p=tables.payments[0].fields;
+  const payer=owner==='family'?{familyId}:{playerId:rid(22)};
+  p['Amount CAD']=owner==='family'?22:20; // Includes the original $10 gift.
+  if(owner==='player'){
+   delete p.Family;p['Players associated (not allocation)']=[rid(22)];p['Family reference']='player:'+rid(22);
+   tables.players=[{id:rid(22),fields:{Player:'Fixture child',Bookings:[rid(11),rid(12)]}}];
+   for(const b of tables.bookings.slice(1)){delete b.fields.Family;b.fields.Player=[rid(22)];b.fields['Family reference']=p['Family reference'];}
+  }
+  const before=structuredClone(p),source=tables.bookings[2].fields;
+  Object.assign(source,{'Balance CAD':18,'Verified applied CAD':10,'Payment Allocations':[rid(81)]});
+  const credit={...payer,receiptId},command={...credit,id:randomUUID(),fromBookingId:rid(12),fromCents:1000,returnCents};
+  for(const change of [{fromCents:1400},{returnCents:1001},{returnCents:-5},{returnCents:2.5},{returnCents:0},{items:[]},{method:'Cash'},
+    {unappliedCents:500},{fromBookingId:rid(10)},{receiptId:rid(91)},owner==='player'?{playerId:rid(20)}:{familyId:rid(2)}]){
+   await assert.rejects(save({...command,...change}));
+  }
+  assert.equal(calls.filter(c=>c.operation==='write').length,0);
+  fail();await assert.rejects(save(command),/response lost/);
+  assert.equal((await save({id:command.id})).allocationSaved,true);assert.equal((await save(command)).alreadySaved,true);
+  assert.deepEqual(service.pending(),[]);
+  assert.equal(source['Balance CAD'],(1800+returnCents)/100);assert.equal(source['Due now CAD'],source['Balance CAD']);
+  const {readSessionBooks}=await import('../private-attendance/session-books.mjs');
+  const report=await readSessionBooks(db.list,new Date('2026-11-22'),'UTC');
+  const receipt=report.receipts.find(r=>r.id===receiptId),available=returnCents+(owner==='family'?200:0);
+  assert.equal(Math.round(receipt.unapplied*100),available);
+  assert.deepEqual(receipt.allocations,returnCents===1000?[]:[{bookingId:rid(12),amount:3.75}]);
+  if(returnCents===1000){
+   const line=tables.allocations[0].fields;
+   assert.deepEqual([line['Review status'],line['Payment reference'],line['Booking reference'],line['Amount CAD']],['Rejected',receiptId,rid(12),10]);
+   assert.deepEqual(source['Payment Allocations'],[]);
+  }
+  const choices=await service.allocationOptions(credit);assert.equal(choices.unappliedCents,available);
+  assert.ok(choices.rows.some(row=>row.bookingId===rid(11)));
+  await save({...credit,id:randomUUID(),unappliedCents:available,items:[{bookingId:rid(11),dueCents:4500,applyCents:available,timing:'advance'}]});
+  assert.equal(tables.bookings[1].fields['Verified applied CAD'],available/100);
+  assert.deepEqual({...p,'Payment Allocations':before['Payment Allocations']},before);
+  assert.equal(tables.payments.length,1);assert.equal(calls.filter(c=>c.operation==='write'&&c.table==='payments').length,0);
+  await assert.rejects(save({...command,id:randomUUID()}));
  }
 });
 test('moves only money from the selected receipt, including multiple allocations to the same session',async t=>{
@@ -138,6 +181,26 @@ test('correcting an advance restores the prepaid session’s credit and keeps it
  assert.equal(tables.bookings[0].fields['Due now CAD'],26);
  assert.equal((await service.allocationOptions({familyId,receiptId,fromBookingId:rid(12)})).fromCents,350);
 });
+test('returning several source lines resumes after the first debit and preserves another receipt on the booking',async t=>{
+ const {tables,service,input,fail,save}=await fixture(t,[32.5,0,28]);
+ const {receiptId,familyId}=existingReceipt(tables,input.familyId),p=tables.payments[0].fields,source=tables.bookings[2].fields;
+ const line=tables.allocations[0].fields;
+ line['Payment reference']='Transfer evidence';line['Booking reference']='Original Friday';
+ tables.allocations.push({id:rid(82),fields:{...line,'Allocation ID':'second allocation'}});
+ p['Payment Allocations'].push(rid(82));
+ const otherPay={id:rid(83),fields:{...p,'Amount CAD':3,'Thank-you gift CAD':0,'Payment Allocations':[rid(84)]}};
+ const otherLine={id:rid(84),fields:{...line,Payment:[rid(83)],'Allocation ID':'other','Amount CAD':3,'Applied CAD':3}};
+ tables.payments.push(otherPay);tables.allocations.push(otherLine);tables.families[0].fields.Payments.push(rid(83));
+ const originals=structuredClone([otherPay,otherLine]);
+ Object.assign(source,{'Balance CAD':5,'Due now CAD':5,'Verified applied CAD':23,'Payment Allocations':[rid(81),rid(82),rid(84)]});
+ const cmd={id:randomUUID(),familyId,receiptId,fromBookingId:rid(12),fromCents:2000,returnCents:1550};
+ fail();await assert.rejects(save(cmd),/response lost/);
+ await assert.rejects(save({...cmd,id:randomUUID()}),/PAYMENT_PENDING/);
+ await save({id:cmd.id});assert.deepEqual([otherPay,otherLine],originals);
+ assert.equal(source['Verified applied CAD'],7.5);assert.equal(source['Balance CAD'],20.5);
+ const options=await service.allocationOptions({familyId,receiptId});assert.equal(options.unappliedCents,5550);
+ assert.deepEqual([line['Payment reference'],line['Booking reference']],['Transfer evidence','Original Friday']);
+});
 test('the refreshed family statement matches the corrected receipt, reopened charge and optional future fee',async t=>{
  const {service,input,tables,db,save}=await fixture(t,[0,0,10],new Map([[1,{fee:25,earned:0}]]),true);
  const {familyId,receiptId}=existingReceipt(tables,input.familyId);
@@ -163,6 +226,12 @@ test('the refreshed family statement matches the corrected receipt, reopened cha
  assert.deepEqual([original.amountDue,original.amountPaid,next.amountDue,next.amountPaid,next.amountUpcoming],[6,4,0,6,19]);
  assert.equal(report.receipts.length,1);assert.equal(report.receipts[0].unapplied,0);
  assert.deepEqual(report.receipts[0].allocations,[{bookingId:rid(12),amount:4},{bookingId:rid(11),amount:6}]);
+ await save({id:randomUUID(),familyId,receiptId,fromBookingId:rid(11),fromCents:600,returnCents:600});
+ const refreshed=await readSessionBooks(db.list,new Date('2026-11-22'),'UTC');
+ assert.deepEqual(refreshed.receipts[0].allocations,[{bookingId:rid(12),amount:4}]);assert.equal(refreshed.receipts[0].unapplied,6);
+ assert.equal(tables.bookings[1].fields['Due now CAD'],0);
+ const credit=await service.allocationOptions({receiptId,familyId});
+ assert.equal(credit.rows.find(row=>row.bookingId===rid(11)).advanceAvailable,25);
 });
 test('existing receipt can fund current and future sessions, resume a partial write and keep a remainder',async t=>{
  const {input,service,tables,save,fail,calls}=await fixture(t,[32.5,0,28],new Map([[1,{fee:95.25,earned:95.25}]]));

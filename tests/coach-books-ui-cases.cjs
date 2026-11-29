@@ -749,6 +749,48 @@ module.exports = async function checkBooks(fixture) {
       assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }
+  for(const start of ['books','home']){
+    const full=start==='home',returned=full?10.50:6.25;
+    const receipt={id:recordId(916),familyId:due.familyId,method:'Cash',date:'2026-10-15',amount:12.50,unapplied:2,
+      allocations:[{bookingId:due.bookingId,amount:10.50}]};
+    const rows=[{...due}],f=await fixture({...emptyHome,hash:'#view='+start,books:rows,receipts:[receipt],paymentRecording:true});
+    try{
+      const {page}=f,writes=[];
+      await page.setViewportSize({width:full?320:1280,height:900});
+      await f.context.route('**/workspace/api/receipt-allocation-options',route=>{
+        const cmd=route.request().postDataJSON();
+        assert.equal(cmd.receiptId,receipt.id);
+        return route.fulfill({json:cmd.fromBookingId?{rows:full?[]:[siblingPackage],fromCents:1050}:{rows:[siblingPackage],unappliedCents:Math.round(receipt.unapplied*100)}});
+      });
+      await f.context.route('**/workspace/api/booking-payment',route=>{
+        const cmd=route.request().postDataJSON();writes.push(cmd);
+        assert.deepEqual({...cmd,id:'test'},{id:'test',familyId:due.familyId,receiptId:receipt.id,fromBookingId:due.bookingId,
+          fromCents:1050,returnCents:Math.round(returned*100),payerName:due.familyName});
+        if(!full&&writes.length===1)return route.fulfill({status:503,json:{error:'PAYMENT_PENDING'}});
+        if(writes.length===2)assert.deepEqual(writes[0],cmd);
+        receipt.unapplied+=returned;receipt.allocations=full?[]:[{bookingId:due.bookingId,amount:10.5-returned}];
+        rows[0].amountDue+=returned;rows[0].amountOutstanding+=returned;rows[0].amountPaid-=returned;
+        return route.fulfill({json:{saved:true,allocationSaved:true}});
+      });
+      if(full)await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
+      else await page.locator('[data-account="family:'+due.familyId+'"] > details > summary').click();
+      const history=page.locator('.statement-receipts:visible');
+      await history.locator('summary').click();await history.getByRole('button',{name:/Taylor Fictional.*Move amount/i}).click();
+      const form=history.locator('form:visible'),option=form.getByRole('radio',{name:/Awaiting allocation/});
+      if(full){await option.waitFor();assert(await option.isChecked());}else await option.check();
+      const amount=form.getByRole('spinbutton',{name:'Amount to return'}),save=form.getByRole('button',{name:'Return to awaiting allocation',exact:true});
+      assert.equal(await amount.inputValue(),'10.50');await amount.fill('11');assert(await save.isDisabled());
+      await amount.fill(returned.toFixed(2));assert.match(await form.innerText(),full?/0\.00 stays/:/4\.25 stays/);
+      assert(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await save.click();if(!full)await form.getByRole('button',{name:'Retry allocation'}).click();
+      const credit=history.getByRole('button',{name:full?'$12.50 awaiting allocation':'$8.25 awaiting allocation'});
+      await credit.waitFor();assert(await history.locator('details').evaluate(el=>el.open));
+      assert.equal(await history.locator('summary .book-amount').innerText(),'$12.50');
+      assert.equal(await history.locator('.receipt-session-action').count(),full?0:1);
+      await credit.click();await history.getByRole('checkbox',{name:/Jordan Fictional/}).waitFor();
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
   const grouped=await fixture({hash:'#view=books',books:allBooks,receipts:[
     {familyId:due.familyId,method:'E-transfer',date:'2026-10-15',amount:82.50,unapplied:0},
     {familyId:otherParent.familyId,method:'Cash',date:null,amount:20.25,unapplied:19.75}

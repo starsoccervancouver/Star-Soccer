@@ -348,6 +348,10 @@ test('only owners can allocate a saved receipt, and confirmation refreshes balan
  assert.deepEqual(await (await request(owner,'booking-payment',move)).json(),{saved:true,allocationSaved:true});
  assert.deepEqual(calls.at(-1),['record-booking-payment',move]);
  assert.deepEqual(refreshes,['books','family','books','family']);
+ const release={...moveOptions,id:require('node:crypto').randomUUID(),fromCents:1000,returnCents:650};
+ assert.equal((await request(admin,'booking-payment',release)).status,403);
+ assert.deepEqual(await (await request(owner,'booking-payment',release)).json(),{saved:true,allocationSaved:true});
+ assert.deepEqual(calls.at(-1),['record-booking-payment',release]);assert.deepEqual(coaches.pendingPayments(owner),[]);
 });
 test('the owner can reopen a durable pending payment and recover the original submission by receipt ID',async t=>{
  const entered=Promise.withResolvers(),interrupted=Promise.withResolvers(),calls=[];

@@ -13,6 +13,7 @@
   let scopeBySession = new Map(), rosterSource = null;
   let registered = [], loadVersion = 0, directoryError = false;
   const deletedProfiles = new Set();
+  let visibilitySource = null, deletedView = null;
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
   let composer = null, saving = false, removal = null;
   const dirty = () => !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
@@ -25,13 +26,22 @@
   const count = node('p', '', 'small'); count.id = 'profiles-count'; count.setAttribute('role', 'status');
   const cards = node('div', '', 'profiles-grid'); cards.id = 'profiles-list';
   const detail = node('section', '', 'profile-detail'); detail.id = 'player-profile-detail'; detail.hidden = true;
-  toolbar.append(searchLabel, groupLabel); host.append(toolbar, count, cards, detail);
+  const views = node('div', '', 'profile-directory-views'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Profile directory'); views.hidden = true;
+  const activeTab = button('Active profiles', () => switchDirectory(false)), deletedTab = button('Deleted profiles', () => switchDirectory(true));
+  const deletedPanel = node('section', '', 'deleted-profiles-panel'); deletedPanel.hidden = true; deletedPanel.setAttribute('aria-label', 'Deleted profiles');
+  const deletedStatus = node('p', '', 'small'); deletedStatus.setAttribute('role', 'status');
+  const deletedList = node('ul', '', 'deleted-profile-list'); deletedList.id = 'profiles-deleted-list';
+  const retryList = button('Try again', () => loadDeletedProfiles(deletedView)); retryList.hidden = true;
+  views.append(activeTab, deletedTab); deletedPanel.append(deletedStatus, retryList, deletedList);
+  toolbar.append(searchLabel, groupLabel); host.append(views, toolbar, count, cards, detail, deletedPanel);
   function buildDirectory() {
     scopeBySession = new Map(); for (const group of window.CoachGroups.groups(context.sessions || [])) for (const id of group.sessionIds) scopeBySession.set(id, group);
     const players = new Map();
+    const newRoster = visibilitySource !== context.sessions;
+    if (newRoster) { deletedProfiles.clear(); visibilitySource = context.sessions; }
     for (const session of context.sessions || []) for (const player of session.players || []) {
       if (!player.playerId || !session.id) continue;
-      if (player.profileRemoved) deletedProfiles.add(player.playerId);
+      if (newRoster && player.profileRemoved) deletedProfiles.add(player.playerId);
       if (!players.has(player.playerId)) players.set(player.playerId, { id: player.playerId, name: player.name || 'Named player', rows: [] });
       const entry = players.get(player.playerId);
       if (!entry.rows.some(row => row.session.id === session.id)) entry.rows.push({ session, player });
@@ -71,6 +81,93 @@
         search.value = ''; filter.value = ''; renderList(); search.focus();
       }));
       cards.append(empty);
+    }
+  }
+  function loadRegisteredPlayers() {
+    const version = ++loadVersion;
+    new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:registered-players', {detail:{resolve,reject}})))
+      .then(players => {
+        if (version !== loadVersion) return;
+        registered = players; directoryError = false; buildDirectory(); render();
+      }, () => { if (version === loadVersion) { directoryError = true; render(); } });
+  }
+  function switchDirectory(showDeleted) {
+    if (!context?.profile?.familyAccess || selected || saving || showDeleted === !!deletedView) return;
+    if (showDeleted) {
+      deletedView = {players:[], loading:false, listError:'', message:'', restoreError:null, restoring:''};
+      loadDeletedProfiles(deletedView);
+    } else {
+      deletedView = null; render(); loadRegisteredPlayers();
+    }
+  }
+  async function loadDeletedProfiles(view) {
+    if (!view || view !== deletedView || view.loading || saving) return;
+    view.loading = true; view.listError = ''; view.restoreError = null; render();
+    try {
+      const players = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:deleted-player-profiles', {detail:{resolve,reject}})));
+      if (view !== deletedView) return;
+      view.players = players;
+      deletedProfiles.clear();
+      for (const player of players) deletedProfiles.add(player.id);
+      visibilitySource = context.sessions; buildDirectory();
+    } catch (error) {
+      if (view === deletedView) view.listError = error.message || 'Could not load deleted profiles.';
+    } finally {
+      if (view === deletedView) { view.loading = false; render(); }
+    }
+  }
+  async function restoreProfile(view, player) {
+    if (view !== deletedView || !context?.profile?.familyAccess || context.busy || saving || view.loading) return;
+    saving = true; view.restoring = player.id; view.message = ''; view.restoreError = null; render();
+    try {
+      await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:restore-player-profile', {
+        detail:{playerId:player.id, removalKey:player.removalKey, resolve, reject}
+      })));
+      if (view !== deletedView) return;
+      deletedProfiles.delete(player.id); buildDirectory();
+      view.players = view.players.filter(row => row.id !== player.id);
+      view.message = player.name ? player.name + ' restored.' : 'Deletion cleared for ' + player.id + '.';
+    } catch (error) {
+      if (view !== deletedView) return;
+      if (error.code === 'PROFILE_DELETION_CHANGED') {
+        view.message = 'This profile was deleted again. Review the latest deletion before restoring.';
+        view.restoring = ''; saving = false; await loadDeletedProfiles(view);
+        return;
+      }
+      view.restoreError = {id:player.id, text:error.message || 'Could not restore this player. Try again.'};
+    } finally {
+      if (view === deletedView) {
+        saving = false; view.restoring = ''; render();
+        const failed = view.restoreError && deletedList.querySelector('[data-profile-id="' + CSS.escape(player.id) + '"] button');
+        (failed || activeTab).focus();
+      }
+    }
+  }
+  function renderDeleted(view) {
+    deletedStatus.textContent = view.loading ? 'Loading deleted profiles…' : view.listError ||
+      [view.message, !view.players.length && 'No deleted profiles.'].filter(Boolean).join(' ');
+    retryList.hidden = !view.listError; deletedList.replaceChildren();
+    if (view.loading || view.listError) return;
+    const names = new Set(), repeated = new Set();
+    for (const player of view.players) {
+      const key = player.name.trim().toLowerCase(); if (names.has(key)) repeated.add(key); names.add(key);
+    }
+    for (const player of view.players) {
+      const item = node('li'), description = node('div', '', 'deleted-profile-description');
+      item.dataset.profileId = player.id;
+      description.id = 'deleted-profile-' + player.id;
+      description.append(node('strong', player.name || 'Player name unavailable'));
+      if (player.context) description.append(node('span', player.context, 'small'));
+      if (!player.name || repeated.has(player.name.trim().toLowerCase())) description.append(node('span', 'Player ID ' + player.id, 'small'));
+      const date = dateLabel(clubDateFormat.format(new Date(player.removedAt)));
+      description.append(node('span', 'Deleted ' + date + (player.removedBy ? ' by ' + player.removedBy : ''), 'small'));
+      const restore = button(view.restoring === player.id ? 'Restoring…' : 'Restore', () => restoreProfile(view, player));
+      restore.setAttribute('aria-describedby', description.id);
+      restore.disabled = saving || context.busy;
+      if (view.restoreError?.id === player.id) {
+        const error = node('span', view.restoreError.text, 'small'); error.setAttribute('role', 'alert'); description.append(error);
+      }
+      item.append(description, restore); deletedList.append(item);
     }
   }
   function observations(entry, rows) {
@@ -302,18 +399,30 @@
   function render() {
     if (!context?.profile) return;
     const entry = directory.find(row => row.id === selected); if (!entry) selected = '';
-    toolbar.hidden = count.hidden = cards.hidden = !!entry; detail.hidden = !entry;
+    views.hidden = !!entry || !context.profile.familyAccess;
+    activeTab.setAttribute('aria-pressed', String(!deletedView)); deletedTab.setAttribute('aria-pressed', String(!!deletedView));
+    activeTab.disabled = deletedTab.disabled = saving;
+    deletedPanel.hidden = !deletedView;
+    toolbar.hidden = count.hidden = cards.hidden = !!entry || !!deletedView; detail.hidden = !entry;
+    if (deletedView) { cards.replaceChildren(); detail.replaceChildren(); renderDeleted(deletedView); return; }
+    deletedList.replaceChildren(); deletedStatus.textContent = '';
     if (entry) { renderDetail(entry); renderDeleteAction(entry); }
     else { detail.replaceChildren(); renderList(); }
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
   window.addEventListener('coach:context', event => {
     const next = event.detail, key = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion].join(':') : '';
-    if (key !== identity) { deletedProfiles.clear(); removal = null; }
-    if (key !== identity) { epoch++; discard(); saving = false; identity = key; selected = group = ''; directory = []; scopeBySession.clear(); rosterSource = null; search.value = ''; filter.replaceChildren(); cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; pending = false; }
+    const identityChanged = key !== identity || context?.profile?.familyAccess !== next?.profile?.familyAccess;
+    if (identityChanged) {
+      deletedProfiles.clear(); visibilitySource = null; epoch++; discard(); saving = false; identity = key;
+      selected = group = ''; directory = []; scopeBySession.clear(); rosterSource = null; search.value = '';
+      filter.replaceChildren(); cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; pending = false;
+    }
     const enteringProfiles=context?.tab!=='profiles' && next?.tab==='profiles';
     const leavingProfiles=context?.tab==='profiles' && next?.tab!=='profiles';
-    if (leavingProfiles || context?.profile?.familyAccess!==next?.profile?.familyAccess || context?.profile?.email!==next?.profile?.email) {
+    if (leavingProfiles || identityChanged) {
+      if (deletedView?.restoring) saving = false;
+      deletedView = null; deletedList.replaceChildren(); deletedStatus.textContent = ''; views.hidden = deletedPanel.hidden = true;
       removal = null;
       registered=[]; loadVersion++; directoryError=false; rosterSource=null;
     }
@@ -331,12 +440,8 @@
       buildDirectory(); rosterSource = next.sessions;
       if (selected && !directory.some(entry=>entry.id===selected)) { epoch++; discard(); detail.replaceChildren(); pending=false; }
     }
-    if(next.profile.familyAccess && (enteringProfiles || refreshProfiles)){
-      const version=++loadVersion;
-      new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:registered-players',{detail:{resolve,reject}})))
-        .then(players=>{if(version===loadVersion){registered=players;directoryError=false;buildDirectory();render();}},
-          ()=>{if(version===loadVersion){directoryError=true;render();}});
-    }
+    if (next.profile.familyAccess && (enteringProfiles || refreshProfiles)) loadRegisteredPlayers();
+    if (deletedView && refreshProfiles && !saving) loadDeletedProfiles(deletedView);
     render();
   });
   window.dispatchEvent(new CustomEvent('coach:request-context'));

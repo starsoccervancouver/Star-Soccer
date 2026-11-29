@@ -2482,6 +2482,20 @@
   if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));
   api('registered-players').then(result=>resolve(result.players),reject);
  });
+ window.addEventListener('coach:deleted-player-profiles',event=>{
+  const {resolve,reject}=event.detail;
+  if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));
+  api('deleted-player-profiles').then(result=>resolve(result.players),reject);
+ });
+ window.addEventListener('coach:restore-player-profile',async event=>{
+  const {playerId,removalKey,resolve,reject}=event.detail;
+  if(!profile?.familyAccess||tab!=='profiles'||saveBusy||loadingDesk)return reject(Error('Profile restoration is unavailable right now.'));
+  try{
+   const result=await api('restore-player-profile',{playerId,removalKey});
+   if(result.playerId!==playerId)throw Error('Restoration could not be confirmed. Try again.');
+   resolve();
+  }catch(error){reject(error);}
+ });
  window.addEventListener('coach:delete-player-profile',async event=>{
   const {playerId,resolve,reject}=event.detail;
   if(!profile?.familyAccess||tab!=='profiles'||saveBusy||loadingDesk)return reject(Error('Profile deletion is unavailable right now.'));

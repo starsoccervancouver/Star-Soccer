@@ -177,7 +177,7 @@ module.exports = async function checkBooks(fixture) {
   const historical={...paid,scope:'booking',playerId:null,playerName:null,attendanceId:null,sessionId:null,date:null,
     time:null,location:null,attendanceStatus:null,coveredDates:[],pastSessionReceipt:true,
     sessionLabel:'Past Session',sessionGroupKey:'past-sessions',sessionGroupLabel:'Past Session'};
-  const history=await fixture({...emptyHome,hash:'#view=books',books:[historical]});
+  const history=await fixture({homeQueues:true,roster:[],openInquiry:false,hash:'#view=books',books:[historical]});
   try{
     await history.page.locator('#books-filter').selectOption('paid');
     await selectMode(history.page,'list');

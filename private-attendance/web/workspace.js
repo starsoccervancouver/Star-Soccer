@@ -44,6 +44,7 @@
    headers['X-CSRF-Token']=csrf;
    options.method='POST';
    options.body=JSON.stringify(body);
+   if(path==='booking-payment'&&new Blob([options.body]).size<64000)options.keepalive=true;
   }
   const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
  const plannerDirty=()=>!!window.CoachPlanner?.isDirty()||!!window.CoachLibrary?.isDirty()||!!window.CoachResources?.isDirty()||!!window.CoachProfiles?.isDirty();
@@ -827,6 +828,7 @@
  let bookTarget='',expandPayment=false,selectedDetail=null;
  let unpaidFamilies=[],displayedUnpaid=null,paymentFamily=null,paymentAmountEdited=false;
  const paymentSaves=new Map();
+ const observedPayments=new Set();
  let newestReceiptTime=0;
  const payerOf=family=>family.id||family.rows[0]?.playerId;
  const savingFor=payer=>Array.from(paymentSaves.values()).find(save=>save.payer===payer);
@@ -840,7 +842,7 @@
  function resetBooks(keepBalances=false){
   closeOpeningView();
   selectedDetail=null;
-  if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();newestReceiptTime=0;}
+  if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();newestReceiptTime=0;}
   $('home-unpaid-retry').hidden=true;
   paymentFamily=null;$('booking-payment-form').reset();$('payment-split').textContent='';$('payment-result').textContent='';$('payment-target').replaceChildren();$('payment-entry').hidden=true;
   unpaidFamilies=[];bookTarget='';expandPayment=false;$('unpaid-bookings').hidden=true;$('books-directory').hidden=false;$('selected-balance').textContent='';$('selected-balance-status').textContent='';$('selected-balance-retry').hidden=true;
@@ -1202,20 +1204,23 @@
    if(tab==='books'&&bookTarget)loadBooks();
   }
  }
- async function submitBookingPayment(command,payer,name){
+ async function submitBookingPayment(command,payer,name,recover=false,attempt=0){
   if(!canRecordPayment())return;
   const existing=savingFor(payer);
   if(existing&&(existing.command.id!==command.id||existing.state!=='retry'))return;
   const save={command,payer,name,state:'saving'};
   paymentSaves.set(command.id,save);
-  const snapshot=displayedUnpaid||{rows:paymentFamily?.rows||[]};
-  $('home-unpaid').open=true;
-  if(openingView?.target)returnToOpeningOverview(true);
-  if(!openingView&&tab!=='home'){data.unpaid={...snapshot,refresh:!displayedUnpaid};go('home');}
-  else showUnpaid(snapshot);
-  $('home-unpaid-list').querySelector('[data-payment-id="'+command.id+'"]')?.focus({preventScroll:true});
+  observedPayments.add(command.id);
+  if(!recover){
+   const snapshot=displayedUnpaid||{rows:paymentFamily?.rows||[]};
+   $('home-unpaid').open=true;
+   if(openingView?.target)returnToOpeningOverview(true);
+   if(!openingView&&tab!=='home'){data.unpaid={...snapshot,refresh:!displayedUnpaid};go('home');}
+   else showUnpaid(snapshot);
+   $('home-unpaid-list').querySelector('[data-payment-id="'+command.id+'"]')?.focus({preventScroll:true});
+  }
   try{
-   const receipt=await api('booking-payment',command);
+   const receipt=await api('booking-payment',command.items?{...command,payerName:name}:command);
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(receipt?.saved!==true)throw Error('Payment confirmation is unavailable.');
    const snapshot=Array.isArray(receipt.balanceSnapshot?.rows)?receipt.balanceSnapshot:null;
@@ -1230,7 +1235,14 @@
   }catch(error){
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
-   const uncertain=!error.status||error.status>=500;
+   const uncertain=!error.status||error.status>=500||error.status===429;
+   if(recover&&uncertain&&attempt<2){
+    setTimeout(()=>{
+     if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
+     save.state='retry';submitBookingPayment(command,payer,name,true,attempt+1);
+    },attempt===0?2000:6000);
+    return;
+   }
    if(uncertain)save.state='retry';
    else paymentSaves.delete(command.id);
    notice(uncertain?'Payment confirmation is unavailable. Retry the same payment from Overview.':error.message,true);
@@ -1361,6 +1373,7 @@
   const families=new Map(unpaidFamilies.map(family=>[payerOf(family)||familyBalanceTarget(family),family]));
   if(canRecordPayment()){
    for(const pending of displayedUnpaid?.pendingPayments||[]){
+    if(pending.resumeOnOpen&&observedPayments.has(pending.id))continue;
     const payer=pending.familyId||pending.playerId||pending.id;
     families.set(payer,{name:pending.name,save:{payer,name:pending.name,command:{id:pending.id},state:'resume'}});
    }
@@ -1400,6 +1413,9 @@
  }
  function showUnpaid(result){
   displayedUnpaid=result;unpaidFamilies=unpaidByFamily(result.rows);homeUnpaidState='ready';$('home-unpaid-retry').hidden=true;
+  if(canRecordPayment())for(const pending of result.pendingPayments||[]){
+   if(pending.resumeOnOpen&&!observedPayments.has(pending.id))submitBookingPayment({id:pending.id},pending.familyId||pending.playerId,pending.name,true);
+  }
   renderUnpaidRows(true);$('home-unpaid-status').textContent=balanceStatus(result,'');
  }
  // Only a live balance check started after the receipt was saved can clear its placeholder.
@@ -1407,6 +1423,14 @@
  function finishBalanceCheck(saves){
   for(const save of saves)if(paymentSaves.get(save.command.id)===save)paymentSaves.delete(save.command.id);
  }
+ window.addEventListener('pageshow',event=>{
+  if(!event.persisted||!canRecordPayment()||(!paymentSaves.size&&tab!=='home'))return;
+  for(const save of [...paymentSaves.values()]){
+   if(save.state==='checking')continue;
+   save.state='retry';submitBookingPayment(save.command,save.payer,save.name,true);
+  }
+  refreshPaymentBalances(null);
+ });
  function hideRestrictedBooks(){
   if(openingView)openingView.denied=true;
   booksDenied=true;resetBooks();

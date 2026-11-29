@@ -4,6 +4,7 @@ import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
+import {validateBookingPayment} from './booking-payments.mjs';
 import {requestId,logFailure,mailConnectionError} from './coach-diagnostics.mjs';
 import {validateWorkspaceOrigin} from './deployment-config.mjs';
 import {validateCoachPath,normalizeCoachPath} from './coach-path.mjs';
@@ -54,12 +55,19 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      !(actor.role==='owner'||actor.role==='admin'&&actor.familyAccess))return null;
   coaches.requireFamilyAccess(actor);
   const paymentRecordingAvailable=!!bookingPayments&&actor.role==='owner';
+  const pending=paymentRecordingAvailable?coaches.pendingPayments(actor):[];
   // A missing or unreadable saved summary falls back to a fresh Books read.
   try{
    const snapshot=sessionBooks.lastUnpaid?.();
-   if(Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt))return {balanceSnapshot:snapshot,paymentRecordingAvailable};
+   if(Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt))return {balanceSnapshot:pending.length?{...snapshot,pendingPayments:pending}:snapshot,paymentRecordingAvailable};
   }catch{}
-  return {balanceSnapshot:null,paymentRecordingAvailable};
+  return {balanceSnapshot:pending.length?{rows:[],pendingPayments:pending}:null,paymentRecordingAvailable};
+ }
+ function pendingForOverview(actor,ledger){
+  if(actor.role!=='owner'||!bookingPayments)return [];
+  const pending=new Map(ledger.map(p=>[p.id,p]));
+  for(const p of coaches.pendingPayments(actor))pending.set(p.id,p);
+  return [...pending.values()];
  }
  async function openingDesk(request,raw,signed){
   const actor=signed.actor;
@@ -72,7 +80,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),checkedAt:report.checkedAt??clock()})),
     actor.role==='owner'&&bookingPayments?bookingPayments('pending-booking-payments'):[]
    ]);
-   return {...result,pendingPayments,refresh:!!summary};
+   return {...result,pendingPayments:pendingForOverview(actor,pendingPayments),refresh:!!summary};
   }
   const [desk,unpaid]=await Promise.all([readDesk(raw,signed),balances().catch(()=>null)]);
   const current=currentSession(raw,signed).actor;
@@ -82,7 +90,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
 
  function anon(request){const raw=cookie(request,'__Host-ss_coach_browser');if(!raw)return null;const p=raw.split('.');if(p.length!==3||!/^\d{13}$/.test(p[1])||+p[1]<=clock()||+p[1]>clock()+1800000||!/^[A-Za-z0-9_-]{43}$/.test(p[0])||!same(p[2],sign('staff-browser:'+p[0]+'.'+p[1])))return null;return {browser:p[0],csrf:sign('staff-csrf:'+raw)};}
  async function body(request,allowed){if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))deny('INVALID_CONTENT_TYPE',415);const reader=request.body?.getReader();if(!reader)deny('INVALID_REQUEST',400);const parts=[];let size=0;for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>64000){await reader.cancel();deny('REQUEST_TOO_LARGE',413);}parts.push(value);}let v;try{v=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{deny('INVALID_JSON',400);}if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))deny('INVALID_REQUEST',400);return v;}
- return async request=>{const id=requestId(),json=(status,body,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json','X-Request-ID':id,...extra}});try{
+ return async (request,paymentAccepted)=>{const id=requestId(),json=(status,body,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json','X-Request-ID':id,...extra}});try{
   const url=new URL(request.url),path=normalizeCoachPath(url.pathname,basePath),isGoogleCallback=path==='/workspace/api/auth/google/callback';if(url.origin!==origin||!path||url.search&&!isGoogleCallback)deny('NOT_FOUND',404);
   const ip=request.headers.get('CF-Connecting-IP')||'unknown',now=clock(),old=rates.get(ip),rate=old&&now-old.at<60000?old:{at:now,count:0};rate.count++;if(path.startsWith('/workspace/api/auth/'))rate.auth=(rate.auth||0)+1;rates.set(ip,rate);for(const [key,r]of rates)if(now-r.at>=60000)rates.delete(key);if(rate.count>100||(rate.auth||0)>20||rates.size>5000)deny('RATE_LIMITED',429);
   if(path==='/workspace/operations-preview'||path==='/workspace/operations-preview/sign-in'){
@@ -192,17 +200,30 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/booking-payment'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.owner(actor);if(!bookingPayments)deny('PAYMENT_DISABLED',403);
-   const input=await body(request,['id','familyId','playerId','date','method','reference','items']);
+   const {payerName,...submitted}=await body(request,['id','familyId','playerId','date','method','reference','items','payerName']);
    const current=currentSession(raw,signed).actor;coaches.owner(current);
+   const resume=Object.keys(submitted).length===1&&typeof submitted.id==='string';
+   const input=resume?submitted:{id:submitted.id,...validateBookingPayment(submitted,new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone}).format(new Date(clock())))};
+   const name=typeof payerName==='string'&&payerName.trim()?payerName.trim().slice(0,160):input.familyId?'Family':'Player';
+   const original=coaches.rememberPayment(current,input,name);
    let saved;
    try{
-    saved=await bookingPayments('record-booking-payment',{actor:current.email,input});
+    await paymentAccepted?.();
+    coaches.owner(currentSession(raw,signed).actor);
+    saved=await bookingPayments('record-booking-payment',{actor:current.email,input:original});
     if(saved.alreadySaved){
      const last=sessionBooks?.lastUnpaid?.();
      const balanceSnapshot=last&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
      saved={saved:true,balanceSnapshot};
     }
+   }catch(error){
+    if(error.status>=400&&error.status<500&&['INVALID_PAYMENT','PAYMENT_CONFLICT','PAYMENT_ALREADY_EXISTS','PAYMENT_LEDGER_CHANGED','PAYMENT_PENDING'].includes(error.code))coaches.forgetPayment(current,input.id);
+    throw error;
    }finally{sessionBooks?.invalidate?.({balanceSnapshot:saved?.balanceSnapshot});}
+   if(saved?.saved===true){
+    if(Array.isArray(saved.balanceSnapshot?.rows))coaches.forgetPayment(current,input.id);
+    else coaches.awaitPaymentBalance(current,input.id);
+   }
    coaches.owner(currentSession(raw,signed).actor);
    return json(200,saved);
   }
@@ -239,10 +260,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    checkAccess();
    if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
    const unpaid=input.view==='unpaid';
+   const freshUnpaid=unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid';
+   const checking=freshUnpaid&&bookingPayments&&actor.role==='owner'?coaches.paymentsAwaitingBalance(actor):[];
    let report,pendingPayments;
    try{
     [report,pendingPayments]=await Promise.all([
-     sessionBooks(selection||unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid'?{unpaid:true,refresh:true}:{unpaid}),
+     sessionBooks(selection||freshUnpaid?{unpaid:true,refresh:true}:{unpaid}),
      unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
     ]);
    }finally{
@@ -257,7 +280,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    }
    if(unpaid){
     const rows=unpaidSessionRows(report);
-    checkAccess();return json(200,{rows,checkedAt:report.checkedAt??clock(),...(pendingPayments.length?{pendingPayments}:{})});
+    checkAccess();for(const {id} of checking)coaches.forgetPayment(actor,id);
+    const pending=pendingForOverview(actor,pendingPayments);
+    return json(200,{rows,checkedAt:report.checkedAt??clock(),...(pending.length?{pendingPayments:pending}:{})});
    }
    const decisions=coaches.bookDecisions();
    const rows=report.rows.flatMap(row=>{

@@ -13,7 +13,8 @@ const bookingFields=['Family','Player','Family reference','Booking status','Char
 const receiptFields=['Source payment ID','Payment reference','Evidence reference','Payment date','Direction','Method','Verification','Family','Family reference','Amount CAD','Payment context','Payment Allocations','Players associated (not allocation)'];
 const allocationFields=['Allocation ID','Payment','Booking','Amount CAD','Applied CAD','Review status'];
 
-function validate(input,today){
+export function validateBookingPayment(input,today){
+ if(typeof input.id!=='string'||!commandId.test(input.id))deny('INVALID_PAYMENT',400);
  const {familyId,playerId,date,method,reference,items}=input;
  const target=familyId!==undefined?{familyId}:{playerId};
  if((familyId!==undefined&&playerId!==undefined)||typeof (familyId??playerId)!=='string'||!recordId.test(familyId??playerId)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today||
@@ -134,10 +135,10 @@ export function createBookingPayments({store,db,books,today}){
   return report;
  }
  async function save(actor,input){
-  if(!commandId.test(input.id))deny('INVALID_PAYMENT',400);
+  if(typeof input.id!=='string'||!commandId.test(input.id))deny('INVALID_PAYMENT',400);
   const old=store.get('SELECT * FROM booking_payment_commands WHERE id=?',input.id);
   const resume=Object.keys(input).length===1;
-  const payload=resume?null:JSON.stringify(validate(input,today()));
+  const payload=resume?null:JSON.stringify(validateBookingPayment(input,today()));
   if(old&&(actor!==old.actor||(!resume&&payload!==old.payload)))deny('PAYMENT_CONFLICT',409);
   if(resume&&!old)deny('PAYMENT_CONFLICT',409);
   if(old?.done)return {saved:true,alreadySaved:true,confirmedAt:JSON.parse(old.plan).confirmedAt};

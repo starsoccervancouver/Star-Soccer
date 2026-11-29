@@ -31,6 +31,28 @@ test('a background balance check can finish during roster loading and writes ret
  releasePayment.resolve();await Promise.all([payment,nextSignIn]);
  assert.equal(started.at(-1),'bootstrap');
 });
+test('reopening sees all accepted payments while ledger writes remain in order',async()=>{
+ const {AttendanceCoordinator}=await loaded,origin='https://starsoccer.ca',kept=[];
+ const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}},waitUntil:p=>kept.push(p)},{COACH_MAIN_ORIGIN:origin});
+ worker.handler=()=>{};
+ const release=[Promise.withResolvers(),Promise.withResolvers()],accepted=[],writing=[];
+ worker.handle=async(request,onAccepted)=>{
+  if(onAccepted){
+   const i=accepted.length;accepted.push(i);
+   await onAccepted();writing.push(i);await release[i].promise;
+  }
+  return Response.json({accepted,writing});
+ };
+ const payment=()=>worker.fetch(new Request(origin+'/coachdesk/api/booking-payment',{method:'POST'}));
+ const first=payment(),second=payment();
+ const open=()=>worker.fetch(new Request(origin+'/coachdesk/api/bootstrap',{headers:{'X-Coach-Start':'balances-first','X-Coach-Overview':'unpaid','X-Coach-Desk':'full'}}));
+ const snapshot=await (await open()).json();
+ assert.deepEqual(snapshot,{accepted:[0,1],writing:[0]});
+ assert.deepEqual(await (await open()).json(),snapshot);
+ assert.equal(kept.length,2);
+ release[0].resolve();await first;release[1].resolve();await second;
+ assert.deepEqual(writing,[0,1]);
+});
 test('production Worker remains closed without the complete approved configuration',async()=>{const {default:worker}=await loaded;let touched=false;const r=await worker.fetch(new Request('https://attendance.starsoccer.ca/respond'),{ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',ATTENDANCE_COORDINATOR:{idFromName(){touched=true;}}});assert.equal(r.status,503);assert.equal(touched,false);assert.equal((await r.json()).draftOnly,true);});
 test('Durable Object initializes shared SQL schema and exposes no public coach or admin roster',async t=>{
  const {AttendanceCoordinator}=await loaded,db=new DatabaseSync(':memory:');t.after(()=>db.close());const sql={exec(query,...args){let rows=[],written=0;if(!args.length&&query.includes(';'))db.exec(query);else{const stmt=db.prepare(query);if(stmt.columns().length)rows=stmt.all(...args);else written=Number(stmt.run(...args).changes);}return {toArray:()=>rows,rowsWritten:written};}};

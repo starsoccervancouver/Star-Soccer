@@ -1,4 +1,4 @@
-import {bookingAmounts} from './booking-display.mjs';
+import {bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 // The ledger is read on demand after the staff permission check. Monetary totals
 // come from the ledger's reconciliation fields, including sibling allocations.
 const recordId = /^rec[A-Za-z0-9]{14}$/;
@@ -7,7 +7,7 @@ const familyFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players', 'W
 const linkedFields = {
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
-  bookings: ['Source booking ID', 'Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player'],
+  bookings: ['Source booking ID', 'Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player', ...bookingTermsFields],
   payments: ['Payment Allocations','Evidence reference','Payment reference', 'Payment date', 'Method', 'Direction', 'Verification', 'Amount CAD']
 };
 const money = value => Number.isFinite(value) ? value : null;

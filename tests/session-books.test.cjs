@@ -185,7 +185,8 @@ test('cancelled or void coverage cannot create a debt; stale approved booking ba
     t.sessions[0].fields.Date = t.attendance[0].fields['Session date'] = t.bookings[0].fields['Start date'] = t.bookings[0].fields['Covered dates'] = '2026-11-27';
     t.bookings[0].fields['Due now CAD'] = 0;
   });
-  assert.deepEqual([upcoming.status, upcoming.amountDue,upcoming.amountOutstanding,upcoming.amountUpcoming], ['upcoming', 0,25,25]);
+  assert.deepEqual([upcoming.status, upcoming.amountDue,upcoming.amountOutstanding,upcoming.amountUpcoming], ['review', null,null,null]);
+  assert.match(upcoming.reviewReason,/terms/);
   const [absent] = await project(t => {
     Object.assign(t.bookings[0].fields, {'Billing basis': 'Attendance', 'Verified applied CAD': 0, 'Balance CAD': 0,
       'Attendance-adjusted charge CAD': 0, 'Due now CAD': 0});
@@ -410,7 +411,7 @@ test('Books recognizes reconciled advance payments and retains genuine review re
  for(const [paid,change] of [[30,''],[15,''],[40,'credit'],[30,'unverified'],[30,'roster'],[30,'rate']]){
   const [row]=await project(t=>{
    const date='2026-11-29', b=t.bookings[0].fields;
-   Object.assign(b,{'Start date':date,'Covered dates':date,'Booking status':'Accepted','Billing basis':'Attendance','Charge CAD':30,'Attendance-adjusted charge CAD':0,'Verified applied CAD':paid,'Balance CAD':-paid,'Due now CAD':0,'Payment Allocations':['alloc']});
+   Object.assign(b,{'Start date':date,'Covered dates':date,'Booking status':'Accepted','Billing basis':'Attendance','First session source ID':['SS-20261129-SU'],'Charge CAD':30,'Attendance-adjusted charge CAD':0,'Verified applied CAD':paid,'Balance CAD':-paid,'Due now CAD':0,'Payment Allocations':['alloc']});
    Object.assign(t.sessions[0].fields,{Date:date,'Session status':'Planned'});
    Object.assign(t.attendance[0].fields,{'Session date':date,'Attendance status':'Unmarked'});
    t.families[0].fields.Payments=['pay'];
@@ -422,7 +423,8 @@ test('Books recognizes reconciled advance payments and retains genuine review re
   if(change){assert.equal(row.status,'review',change);if(change==='credit')assert.match(row.reviewReason,/\$10\.00 credit/);}
   else{
    assert.equal(row.prepayment.status,paid===30?'Prepaid':'Partially prepaid');
-   assert.equal(row.reviewReason,null);assert.equal(row.amountDue,0);assert.equal(row.amountUpcoming,30-paid);
+   assert.equal(row.reviewReason,null);assert.deepEqual([row.amountCharged,row.amountPaid,row.amountDue,row.amountOutstanding,row.amountUpcoming],[0,paid,0,0,0]);
+   assert.equal(row.prepayment.advanceAvailable,30-paid);
   }
  }
 });
@@ -431,7 +433,7 @@ test('a player can prepay a confirmed attendance fee and later owes only the ear
  const t=fixture(),{buildSessionBooks,unpaidSessionRows}=await books,day='2026-11-29';
  const b=t.bookings[0].fields,a=t.attendance[0].fields;
  delete t.players[0].fields.Family;delete b.Family;
- Object.assign(b,{'Start date':day,'Covered dates':day,'Booking status':'Accepted','Billing basis':'Attendance','Charge CAD':30,
+ Object.assign(b,{'Start date':day,'Covered dates':day,'Booking status':'Accepted','Billing basis':'Attendance','First session source ID':['SS-20261129-SU'],'Charge CAD':30,
   'Attendance-adjusted charge CAD':0,'Verified applied CAD':0,'Balance CAD':0,'Due now CAD':0});
  Object.assign(a,{'Session date':day,'Attendance status':'Unmarked'});
  Object.assign(t.sessions[0].fields,{Date:day,'Session status':'Planned'});
@@ -443,9 +445,52 @@ test('a player can prepay a confirmed attendance fee and later owes only the ear
  t.allocations=[{id:'x',fields:{Payment:['p'],Booking:['b'],'Review status':'Verified allocation','Applied CAD':10}}];
  Object.assign(b,{'Verified applied CAD':10,'Balance CAD':-10,'Payment Allocations':['x']});
  const prepaid=report(today);
- assert.equal(prepaid.rows[0].amountUpcoming,20);assert.deepEqual(unpaidSessionRows(prepaid),[]);
+ assert.deepEqual([prepaid.rows[0].amountUpcoming,prepaid.rows[0].advanceAvailable],[0,20]);assert.deepEqual(unpaidSessionRows(prepaid),[]);
  assert.equal(prepaid.receipts[0].playerId,'child');
  Object.assign(a,{'Attendance status':'Present','Attended billing session':'friday'});
  Object.assign(b,{'Attendance-adjusted charge CAD':30,'Balance CAD':20,'Due now CAD':20});
  assert.equal(unpaidSessionRows(report(day))[0].amountDue,20);
+});
+
+test('scheduled weekly visits become payable once present; only confirmed camp, program and pass fees are upcoming',async()=>{
+ const {buildSessionBooks}=await books;
+ const date='2026-12-01', t=fixture(), a=t.attendance[0].fields, b=t.bookings[0].fields;
+ Object.assign(t.sessions[0].fields,{Date:date,'Session status':'Planned'});
+ Object.assign(a,{'Session date':date,'Attendance status':'Not marked'});
+ Object.assign(b,{'Start date':date,'Covered dates':date,'Booking status':'Accepted','Billing basis':'Attendance',
+  'Charge CAD':30,'Attendance-adjusted charge CAD':0,'Balance CAD':0,'Due now CAD':0,'Verified applied CAD':0,
+  'First session source ID':['SS-20261201-TU-WOMEN'],'Upcoming booked CAD':30});
+ const report=day=>buildSessionBooks(t,day).rows[0];
+ const amounts=r=>[r.amountCharged,r.amountOutstanding,r.amountUpcoming,r.amountDue];
+ for(const day of [today,date]){
+  const row=report(day);
+  assert.deepEqual(amounts(row),[0,0,0,0]);
+  assert.deepEqual([row.status,row.billingTerms,row.conditionalRate,row.advanceAvailable],['upcoming','attendance',30,30]);
+ }
+ a['Attendance status']='Absent';
+ assert.deepEqual([report(date).status,...amounts(report(date))],['no-charge',0,0,0,0]);
+ Object.assign(a,{'Attendance status':'Present','Attended billing session':'friday'});
+ Object.assign(b,{'Attendance-adjusted charge CAD':30,'Balance CAD':30,'Due now CAD':30});
+ for(let replay=0;replay<2;replay++)assert.deepEqual([report(date).status,...amounts(report(date))],['due',30,30,0,30]);
+ Object.assign(a,{'Attendance status':'Not marked','Attended billing session':null});
+ Object.assign(b,{'First session source ID':[],'Charge CAD':60,'Attendance-adjusted charge CAD':0,'Balance CAD':0,'Due now CAD':0,'Upcoming booked CAD':60});
+ const unknown=report(today);assert.deepEqual([unknown.billingTerms,unknown.amountUpcoming,unknown.amountOutstanding],['unconfirmed',0,0]);
+ for(const terms of [
+  {'Linked registration kinds':['SS-CAMP-DROPIN-V1']},
+  {'Linked registration kinds':['SS-DAY-CAMP-V1']},
+  {'First session source ID':['SS-20261201-TH-PROD']},
+  {'First session source ID':['winter-christmas-am:2026-12-01']},
+  {'Fixed-price package':true},
+  {'Billing basis':'Pass or package'},
+  {'Booking type':'Four consecutive sessions'}
+ ]){
+  const original={...b};Object.assign(b,terms);
+  assert.deepEqual(amounts(report(today)),[60,60,60,0],JSON.stringify(terms));
+  for(const k of Object.keys(terms))delete b[k];Object.assign(b,original);
+ }
+ Object.assign(b,{'Linked registration kinds':['SS-CAMP-DROPIN-V1'],'Payment Allocations':['alloc'],'Verified applied CAD':15,'Balance CAD':-15});
+ t.families[0].fields.Payments=['pay'];
+ t.payments=[{id:'pay',fields:{Family:['f'],Direction:'Incoming',Verification:'Verified',Method:'Cash','Amount CAD':15}}];
+ t.allocations=[{id:'alloc',fields:{Booking:['b'],Payment:['pay'],'Review status':'Verified allocation','Applied CAD':15}}];
+ assert.deepEqual([report(today).amountPaid,...amounts(report(today))],[15,60,45,45,0]);
 });

@@ -228,6 +228,10 @@
       const data=configuredData(inquiry,isPrivate?'Star Soccer private coaching inquiry':'Star Soccer inquiry');
       if(!reference)reference='SS-INQUIRY-'+(window.crypto?.randomUUID?window.crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
       data.set('Client reference',reference);
+      if(isPrivate) {
+        data.set('Intake version','SS-PRIVATE-V1');
+        window.StarCampaignSource?.appendPrivate?.(data);
+      }
       data.set('_url','https://starsoccer.ca/'+location.pathname.split('/').pop());
       if(isPrivate) {
         const n=inquiry.elements.namedItem('Players').value,minutes=inquiry.elements.namedItem('Minutes').value;

@@ -76,7 +76,31 @@
       return append(data,current?.values);
     }});
   }
-  const api=Object.freeze({slug,parseSearch,readStored,append,create,storageKey,maxAge,fields,isLandingPath,visitPattern});
+  const channels=Object.freeze(['Google organic','Paid','Google Maps','Other campaign','Other referral','Google referral (unverified)','Unknown']);
+  function firstSource(search,referrer,origin) {
+    const params=new URLSearchParams(search), parsed=parseSearch(search);
+    if(['gclid','gbraid','wbraid','dclid','msclkid'].some(key=>params.has(key)))return 'Paid';
+    if(parsed.present){
+      if(!parsed.values)return 'Unknown';
+      const source=parsed.values.utm_source?.toLowerCase(),medium=parsed.values.utm_medium?.toLowerCase();
+      if(/^(cpc|ppc|paid|paid[-_](search|social)|display|cpm)$/.test(medium))return 'Paid';
+      if(/(?:^|[-_])(?:gbp|gmb|maps)(?:$|[-_])/.test((parsed.values.utm_campaign||'').toLowerCase()))return 'Google Maps';
+      if(source==='google' && medium==='organic')return 'Google organic';
+      return source && medium?'Other campaign':'Unknown';
+    }
+    let url;
+    try{url=new URL(referrer);}catch{return 'Unknown';}
+    if(!['https:','http:'].includes(url.protocol)||url.username||url.password)return 'Unknown';
+    if(url.origin===origin || ['starsoccer.ca','www.starsoccer.ca'].includes(url.hostname))return 'Unknown';
+    // Google sometimes strips the referring path. An origin alone cannot distinguish Maps or Ads.
+    if(/^(www\.)?google\.(ca|com|co\.uk|com\.au|de|fr)$/.test(url.hostname)){
+      if(/^\/maps(?:\/|$)/.test(url.pathname))return 'Google Maps';
+      if(/^\/(?:aclk|pagead)(?:\/|$)/.test(url.pathname))return 'Paid';
+      return /^\/search\/?$/.test(url.pathname)?'Google organic':'Google referral (unverified)';
+    }
+    return 'Other referral';
+  }
+  const api=Object.freeze({firstSource,channels,slug,parseSearch,readStored,append,create,storageKey,maxAge,fields,isLandingPath,visitPattern});
   if(typeof module!=='undefined' && module.exports){module.exports=api;return;}
   let storage;
   try{storage=root.sessionStorage;}catch{/* The getter can also be denied. */}
@@ -92,18 +116,33 @@
   function readLanding(now) {
     try {
       const raw=storage?.getItem(landingKey);
-      if(raw) {
+      const referrer=root.document?.referrer || '';
+      let newEntry=false;
+      try {
+        const previous=new URL(referrer);
+        const nav=root.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+        newEntry=previous.origin!==root.location.origin && !['starsoccer.ca','www.starsoccer.ca'].includes(previous.hostname) && nav==='navigate';
+      } catch { /* Empty or unavailable referrer. */ }
+      if(raw && !newEntry) {
         const record=JSON.parse(raw);
         if(Number.isSafeInteger(record?.time) && record.time<=now && now-record.time<maxAge)
           return withVisit(record);
       }
       const pathname=root.location.pathname;
-      const record={path:isLandingPath(pathname)?pathname:null,time:now};
+      let source='Unknown';
+      if(isLandingPath(pathname))source=firstSource(root.location.search,referrer,root.location.origin);
+      const record={path:isLandingPath(pathname)?pathname:null,time:now,source};
       return storage?withVisit(record):null;
     } catch { return null; }
   }
   const landing=readLanding(Date.now());
-  root.StarCampaignSource=Object.freeze({append(data) {
+  root.StarCampaignSource=Object.freeze({appendPrivate(data) {
+    this.append(data);
+    const age=landing?Date.now()-landing.time:maxAge;
+    const source=age>=0 && age<maxAge && channels.includes(landing?.source)?landing.source:'Unknown';
+    data.set('Original traffic source',source);
+    return data;
+  },append(data) {
     campaign.append(data);
     const age=landing?Date.now()-landing.time:maxAge;
     if(landing && age>=0 && age<maxAge && isLandingPath(landing.path))

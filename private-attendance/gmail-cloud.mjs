@@ -95,7 +95,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     const params=[['maxResults','50']];if(scan.page)params.push(['pageToken',scan.page]);
     if(scan.phase!=='history'){
       if(scan.phase==='recent'){
-        const incoming=followupEnabled||campPlacementSince?'{-in:sent (in:sent subject:confirmed)}':'-in:sent';
+        const incoming=followupEnabled||campPlacementSince?'{-in:sent (in:sent subject:confirmed)}': '{-in:sent (in:sent subject:"private lesson confirmed")}';
         params.push(['q','after:'+Math.floor((scan.start-300000)/1000)+' '+incoming+' -in:drafts -in:spam -in:trash']);
       }
       else params.push(['labelIds',labels[depositLabel]]);

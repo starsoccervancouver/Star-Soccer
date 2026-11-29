@@ -1,0 +1,26 @@
+<!doctype html><html lang="en-CA"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Private coaching · Local preview</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#122941;font:16px/1.55 Arial,sans-serif}header{background:#10283c;color:white;padding:15px max(5%,calc((100% - 960px)/2));display:flex;align-items:center;justify-content:space-between}header img{width:43px;height:43px}header span{font-weight:700;font-size:15px}main{max-width:960px;margin:auto;padding:40px 20px 60px}h1,h2,h3,p{margin:0 0 12px}h1{font-size:clamp(32px,6vw,54px);letter-spacing:-.045em;line-height:1.1}h2{font-size:24px;letter-spacing:-.025em}h3{font-size:17px}section{padding:24px;margin:18px 0;background:white;border:1px solid #d5e1eb;border-radius:15px}label{display:grid;gap:4px;font-weight:600}select,button,a.button{font:inherit;min-height:44px;border:1px solid #adc1d4;border-radius:7px;padding:8px 13px;background:white;color:#132d45}button,a.button{font-weight:700;cursor:pointer}a.button{display:inline-flex;align-items:center;text-decoration:none}button.primary,a.primary{background:#123f69;color:white;border-color:#123f69}form,.actions{display:flex;gap:14px;align-items:end;flex-wrap:wrap}.card{border-top:1px solid #dfe8ef;padding:16px 0 6px;overflow-wrap:anywhere}.card small{display:block;font:14px/1.5 monospace;margin-bottom:8px}p,small{color:#39536a}header p{color:white}details{margin:5px 0 12px}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #db8b12}#status{font-weight:700}
+</style><header><img src="/logo-sm.svg" alt="Star Soccer"><span>Local preview · Sample data</span></header><main>
+<h1>Private coaching bookings</h1><p>Follow a sample visit from the parent’s request to the coach’s confirmation and Search HQ. All submissions stay on this computer.</p>
+<section><h2>Try the parent form</h2><form id="start"><label>Sample traffic source<select name="source"><option value="organic">Google organic · tagged link</option><option value="paid">Google paid search</option><option value="unknown">Unknown</option></select></label><label>Original landing page<select name="page"><option value="/programs.html">Weekly training page</option><option value="/program-private-small-group.html">Private coaching page</option></select></label><button class="primary">Start sample visit</button></form></section>
+<section><h2>Coach confirmation</h2><p>After agreeing the time and field, the coach emails the family with the inquiry reference in the confirmation subject. Try that step here.</p><div id="inquiries"></div><p role="status" id="status"></p></section>
+<section><h2>Search HQ</h2><p>Review the confirmed booking references, original pages and sources. Choose “Google organic only” to see those bookings together.</p><a class="button primary" href="http://127.0.0.1:4392/#action-items">Open local Search HQ</a></section></main>
+<script>
+const display=document.getElementById('inquiries'),status=document.getElementById('status');
+function node(tag,text){const n=document.createElement(tag);n.textContent=text;return n;}
+async function paint(){
+ const {inquiries}=await (await fetch('/preview/state')).json();display.replaceChildren();
+ for(const i of inquiries){
+  const a=document.createElement('article');a.className='card';a.append(node('h3',i.confirmed?'Confirmed lesson':'Awaiting coach confirmation'),node('p',(i.path||'Unknown landing page')+' · '+i.source));
+  const d=node('details','');d.append(node('summary','Confirmation subject'),node('small',i.subject));a.append(d);
+  if(!i.confirmed){const b=node('button','Confirm sample lesson');b.onclick=async()=>{b.disabled=true;const r=await fetch('/preview/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref:i.ref})});status.textContent=r.ok?'Sample confirmation saved to the local ledger.':'Confirmation could not be saved.';await paint();};a.append(b);}
+  display.append(a);
+ }
+}
+document.getElementById('start').onsubmit=e=>{
+ e.preventDefault();const f=e.target.elements;
+ for(const key of ['star-soccer-landing-v1','star-soccer-campaign-v1'])sessionStorage.removeItem(key);
+ const tags={organic:'?utm_source=google&utm_medium=organic',paid:'?utm_source=google&utm_medium=cpc&gclid=preview',unknown:''};
+ location.href=f.page.value+tags[f.source.value]+(f.page.value.includes('private')?'#private-inquiry':'');
+};paint();</script></html>

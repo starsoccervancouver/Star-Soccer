@@ -185,7 +185,7 @@
     });
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
-    header.append(name, node('p', entry.age ? 'Age ' + entry.age : 'Player profile', 'small')); detail.append(header);
+    header.append(name); detail.append(header);
     if (!entry.rows.length) {
       const family=node('a','Open family profile');
       family.href='#view=families&family='+encodeURIComponent(entry.familyId);
@@ -194,19 +194,20 @@
     }
     const groups = new Map(); for (const row of entry.rows) groups.set(scopeKey(row.session), scopeLabel(row.session));
     if (!groups.has(group)) { const next = entry.rows.find(row => row.session.status !== 'Cancelled' && row.session.date >= today()) || entry.rows.at(-1); group = scopeKey(next.session); }
-    detail.append(node('p', groups.get(group), 'small'));
+    header.append(node('p', [entry.age && 'Age ' + entry.age, groups.get(group)].filter(Boolean).join(' · '), 'small'));
     const rows = entry.rows.filter(row => scopeKey(row.session) === group), history = rows.filter(row => row.session.status !== 'Cancelled' && row.session.date <= today());
     const stats = node('div', '', 'profile-stats');
     for (const [value, label] of [['Present', 'Marked present'], ['Absent', 'Marked absent'], ['Not marked', 'Not marked']]) {
       const stat = node('div'); stat.append(node('strong', String(history.filter(row => (row.player.actualAttendance || 'Not marked') === value).length)), node('span', label)); stats.append(stat);
     }
-    detail.append(parentContact(entry.id,rows[0].session.id));
-    detail.append(stats, node('p', 'Recorded dates through today. Parent RSVPs are separate from attendance.', 'small'));
     const status = node('p'); status.setAttribute('role', 'status');
     const open = button('Open player notes', () => openNotes(entry, rows)); open.id = 'profile-open-notes'; open.disabled = pending || saving || context.busy || !rows.some(row => row.session.status !== 'Cancelled');
     const add = button('Add private note', () => openComposer(entry, rows, 'General'), 'button'); add.id = 'profile-add-note'; add.disabled = open.disabled;
     const goalAction = button('Add development goal', () => openComposer(entry, rows, 'Goal')); goalAction.id = 'profile-add-goal'; goalAction.disabled = open.disabled;
-    const actions = node('div', '', 'profile-actions'); actions.append(add, goalAction, open); detail.append(actions, status); renderComposer();
+    const actions = node('div', '', 'profile-actions'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'Player notes and goals');
+    actions.append(add, goalAction, open, status); detail.append(actions); renderComposer();
+    detail.append(parentContact(entry.id,rows[0].session.id));
+    detail.append(stats, node('p', 'Attendance through today.', 'small'));
     const notes = observations(entry, rows), columns = node('div', '', 'profile-columns');
     const goals = notes.filter(note => note.category === 'Goal'), progress = node('div', '', 'profile-goal-progress');
     progress.setAttribute('aria-label', 'Development goal progress');

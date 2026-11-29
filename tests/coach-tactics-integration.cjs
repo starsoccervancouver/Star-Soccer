@@ -70,7 +70,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   assert.equal(await f.page.evaluate(()=>CoachTactics.isDirty()),false);
   await f.page.setViewportSize({width:1440,height:1000});
   await f.page.locator('#tactics-mode-record').click();
-  assert.match(await f.page.locator('#tactics-phases-toggle').textContent(),/Phase 2 \/ 2/,'Session Movement prepares a phase to record');
+  assert.match(await f.page.locator('#tactics-phases-toggle').textContent(),/Step 2 \/ 2/,'Session Movement prepares a step to record');
   await f.page.locator('#tactics-item').selectOption('home_1');
   await reveal(f,'#tactics-body-direction');await f.page.locator('#tactics-body-direction').check();await f.page.locator('#tactics-cover-shadow').check();
   await f.page.locator('#tactics-pitch-board').press('ArrowRight');

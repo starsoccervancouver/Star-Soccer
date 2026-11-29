@@ -10,6 +10,7 @@
   const emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   const club = window.CoachClub || { timeZone: 'America/Vancouver', trainingDays: [3, 4, 5, 0] };
   const sessionDateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', weekday: 'long', month: 'short', day: 'numeric' });
+  const groupDateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' });
   const clockFormat = new Intl.DateTimeFormat('en-CA', { timeZone: club.timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const noteDateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: club.timeZone, month: 'short', day: 'numeric' });
   const weekday = date => new Date(date + 'T12:00:00Z').getUTCDay();
@@ -65,7 +66,7 @@
   const sameGroup = (a, b) => !!window.CoachGroups?.sameGroup(a, b);
   const selectedGroup = () => context?.selectedGroup || window.CoachGroups?.groups(context?.sessions || []).find(group => group.key === window.CoachGroups.key(current())) || null;
   const groupHistory = () => (context?.groupSessions || context?.sessions || []).filter(row => sameGroup(current(), row));
-  const groupTarget = group => nextSession(group.sessions) || sortSessions(group.sessions.filter(row => row && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') && row.date <= localNow().date && String(row.status).toLowerCase() !== 'cancelled')).at(-1) || sortSessions(group.sessions.filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row?.date || '') && String(row.status).toLowerCase() === 'cancelled')).at(-1) || null;
+  const lastGroupSession = group => sortSessions(group.sessions.filter(row => row && /^\d{4}-\d{2}-\d{2}$/.test(row.date || '') && row.date <= localNow().date && String(row.status).toLowerCase() !== 'cancelled')).at(-1) || sortSessions(group.sessions.filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row?.date || '') && String(row.status).toLowerCase() === 'cancelled')).at(-1) || null;
 
   function closeDatePicker() {
     if (pane === 'dates') closeDrawer(true);
@@ -76,7 +77,7 @@
     end.setUTCDate(end.getUTCDate() + 7);
     const cutoff = end.toISOString().slice(0, 10), month = $('planner-dates-month').value;
     $('planner-dates-month').max = cutoff.slice(0, 7);
-    $('planner-dates-detail').textContent = 'Dates through ' + label(cutoff) + '. All available past sessions are accessible.';
+    $('planner-dates-detail').textContent = 'Showing sessions through ' + label(cutoff) + '.';
     const rows = sortSessions((selectedGroup()?.sessions || []).filter(s => /^\d{4}-\d{2}-\d{2}$/.test(s.date || '') && s.date <= cutoff && (!month || s.date.startsWith(month))));
     const upcoming = rows.filter(s => s.date >= today), past = rows.filter(s => s.date < today).reverse();
     const row = session => {
@@ -90,10 +91,15 @@
       button.addEventListener('click', () => requestSession(session.id));
       return button;
     };
-    $('planner-dates-upcoming').replaceChildren(...(upcoming.length ? upcoming.map(row) : [make('p', 'No sessions in the next seven days' + (month ? ' for this month.' : '.'), 'planner-dates-empty')]));
-    $('planner-dates-past').replaceChildren(...(past.length ? past.slice(0, dateLimit).map(row) : [make('p', 'No past sessions' + (month ? ' for this month.' : ' available.'), 'planner-dates-empty')]));
+    $('planner-dates-upcoming-section').hidden = !upcoming.length;
+    $('planner-dates-past-section').hidden = !past.length;
+    $('planner-dates-upcoming').replaceChildren(...upcoming.map(row));
+    $('planner-dates-past').replaceChildren(...past.slice(0, dateLimit).map(row));
     $('planner-dates-more').hidden = past.length <= dateLimit;
-    $('planner-dates-count').textContent = past.length > dateLimit ? 'Showing ' + dateLimit + ' of ' + past.length + ' past sessions.' : past.length + ' past session' + (past.length === 1 ? '' : 's') + '.';
+    const count = $('planner-dates-count');
+    count.textContent = !rows.length ? (month ? 'No sessions in this month.' : 'No sessions available through this date.')
+      : past.length > dateLimit ? 'Showing ' + dateLimit + ' of ' + past.length + ' past sessions.' : '';
+    count.hidden = !count.textContent;
     for (const id of ['planner-dates-month', 'planner-dates-clear', 'planner-dates-more']) $(id).disabled = locked();
     $('planner-dates-clear').hidden = !month;
   }
@@ -141,12 +147,20 @@
     $('planner-other-date').hidden = true;
     document.querySelector('.planner-session-summary').hidden = true;
     const cards = groups.map(item => {
-      const next = groupTarget(item), button = make('button', '', 'planner-day');
+      const upcoming = nextSession(item.sessions), next = upcoming || lastGroupSession(item);
+      const button = make('button', '', 'planner-day');
       button.type = 'button'; button.dataset.weekday = String(item.weekday ?? ''); button.dataset.groupKey = item.key;
       button.setAttribute('aria-pressed', String(item.key === group?.key));
       button.disabled = locked() || !next;
-      button.append(make('strong', item.label), make('span', item.kind === 'camp' ? 'Choose a day and morning or afternoon session' : item.verified ? 'Attendance, plans and player notes' : 'Separate dates · no shared group history'));
-      button.append(make('span', next ? inProgress(next) ? 'In progress · ' + label(next.date) : nextSession(item.sessions) ? 'Next · ' + label(next.date) : 'Recorded dates · ' + label(next.date) : 'No available dates', 'planner-day-time'));
+      button.append(make('strong', item.label));
+      if (item.kind === 'camp') button.append(make('span', 'Choose a day and time'));
+      else if (!item.verified) button.append(make('span', 'Separate dates · no shared group history'));
+      let timing = 'No available dates';
+      if (next) {
+        const state = inProgress(next) ? 'In progress' : upcoming ? 'Next session' : String(next.status).toLowerCase() === 'cancelled' ? 'Cancelled' : 'Last session';
+        timing = state + ' · ' + groupDateFormat.format(new Date(next.date + 'T12:00:00Z'));
+      }
+      button.append(make('span', timing, 'planner-day-time'));
       button.addEventListener('click', () => { if (next) requestSession(next.id, item.kind === 'camp'); });
       return button;
     });

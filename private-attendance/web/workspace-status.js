@@ -13,6 +13,7 @@
     roster.hidden = false;
     const pending = Number.isSafeInteger(state.pendingSync) && state.pendingSync > 0 ? state.pendingSync : 0;
     const at = date(state.observedAt), stale = !at || Date.now() - Date.parse(state.observedAt) > 15 * 60 * 1000;
+    roster.dataset.current = String(!stale && !pending && !state.refreshing && !state.refreshFailed);
     roster.classList.toggle('needs-attention', !!state.refreshFailed || !!pending);
     roster.textContent = state.refreshing ? 'Updating roster…' : state.refreshFailed ? 'Refresh failed · last loaded roster' + (at ? ' from ' + at : '') : 'Roster' + (at ? ' checked at ' + at : ' time unavailable') + (stale ? ' · refresh before relying on changes' : '');
     if (pending) roster.textContent += ' · ' + pending + ' update' + (pending === 1 ? '' : 's') + ' awaiting ledger confirmation';

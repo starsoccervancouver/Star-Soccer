@@ -781,7 +781,15 @@
    if(item.completedAt)date.title='Completed '+completedDateFormat.format(new Date(item.completedAt));
    row.append(category,info,date);if(item.completionToken)row.append(action);list.append(row);
   }
-  if(!visible.length)list.append(node('p',attentionRunning?'Checking reports…':problems.length?'No matching items in the available results.':query?'No reports match your search.':completed?'No completed reports here yet.':'Nothing to review.','report-empty'));
+  if(!visible.length){
+   const empty=node('div','','report-empty');
+   empty.append(node('p',attentionRunning?'Checking reports…':problems.length?'No matching items in the available results.':query?'No reports match your search.':completed?'No completed reports here yet.':'Nothing to review.'));
+   if(query&&!attentionRunning){
+    const clear=node('button','Clear search','secondary');clear.type='button';
+    clear.onclick=()=>{$('report-search').value='';renderReports();$('report-search').focus();};empty.append(clear);
+   }
+   list.append(empty);
+  }
   $('attention-refresh').disabled=attentionRunning||pendingReports.size>0;
   $('attention-status').textContent=[reportSaved,attentionRunning?'Checking reports…':problems.length?'Could not load every item in '+problems.join(', ')+'. Refresh to retry.':''].filter(Boolean).join(' ');
  }
@@ -1094,7 +1102,7 @@
   $('unpaid-booking-list').replaceChildren();$('unpaid-bookings-title').textContent='';
   booksRequest++;booksRows=null;booksReceipts.clear();booksAsOf='';booksLimit=booksPageSize;homeUnpaidState='idle';
   $('home-unpaid').hidden=true;$('home-unpaid-label').textContent='Unpaid sessions';updateHomeAttention();
-  $('books-search').value='';$('books-more').hidden=true;
+  $('books-search').value='';$('books-clear-search').hidden=true;$('books-more').hidden=true;
   $('home-unpaid').open=true;$('books-filter').value='attention';$('books-refresh').disabled=false;
   setBooksMode('family');clearBookTotals();
   for(const id of ['books-list','home-unpaid-list','books-status','home-unpaid-status'])$(id).replaceChildren();
@@ -1650,9 +1658,16 @@
   details.append(summary);li.append(details);
   const {familyId,playerId}=rows[0],payer=familyId||playerId;
   const family=payers?.get(payer);
-  if(payer&&family)li.append(bookPaymentAction((familyId?'family-':'player-')+payer,family.rows,group.label,'book-pay'));
+  const pay=family&&bookPaymentAction((familyId?'family-':'player-')+payer,family.rows,group.label,'book-pay');
+  if(pay)li.append(pay);
+  let statementLoaded=false;
   details.addEventListener('toggle',()=>{
-   if(!details.open||details.children.length>1)return;
+   if(pay){
+    if(details.open)summary.after(pay);
+    else li.append(pay);
+   }
+   if(!details.open||statementLoaded)return;
+   statementLoaded=true;
    if(mode==='family'){
     const statement=familyStatement(accounts.get(group.key),booksReceipts.get(group.key)||[]);
     for(const receipt of statement.querySelectorAll('.statement-receipt[data-record]')){
@@ -1698,6 +1713,7 @@
   }
   groups.sort((a,b)=>b.cents-a.cents||a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
   const shown=groups.slice(0,booksLimit);
+  $('books-clear-search').hidden=!!shown.length||!query;
   $('books-more').hidden=groups.length<=booksLimit;
   function showCreditTotal(){
    const sum=groups.reduce((n,g)=>n+g.cents,0);
@@ -1750,6 +1766,7 @@
   if(filter==='attention')for(const group of groups)group.rows.sort((a,b)=>Number(b.amountDue>0)-Number(a.amountDue>0)||Number(b.amountUpcoming>0)-Number(a.amountUpcoming>0));
   const items=grouped?groups:groups.flatMap(group=>group.rows);
   const shown=items.slice(0,booksLimit);
+  $('books-clear-search').hidden=!!shown.length||!query;
   const decisions=filter==='review'||filter==='resolved';
   const canPay=booksMode==='family'&&!decisions&&canRecordPayment();
   const accounts=booksMode==='family'?indexBookAccounts(booksRows):null;
@@ -2310,10 +2327,11 @@
  $('books-summary').addEventListener('click',event=>{
   const tile=event.target.closest('[data-book-filter]');if(!tile)return;
   if(booksMode==='unapplied')setBooksMode('family');
-  $('books-filter').value=tile.dataset.bookFilter;filterBooks();
+  $('books-search').value='';$('books-filter').value=tile.dataset.bookFilter;filterBooks();
   if(window.matchMedia('(max-width:700px)').matches)$('books-status').focus();
  });
  $('books-search').addEventListener('input',filterBooks);
+ $('books-clear-search').addEventListener('click',()=>{$('books-search').value='';filterBooks();$('books-search').focus();});
  $('books-more').addEventListener('click',()=>{booksLimit+=booksPageSize;renderBooks();});
  function resetFamilyRecords() {
   familyRequest++;familyDirectory=[];familyDirectoryLoaded=false;activeFamilyId=null;lastFamilyLink=null;

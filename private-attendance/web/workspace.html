@@ -47,8 +47,8 @@
 <link rel="stylesheet" href="/workspace/assets/profiles.css">
 </head>
 <body>
-<a class="desk-skip" href="#desk-main">Skip to coach workspace</a>
 <div id="login" class="signin" hidden>
+<a class="desk-skip" href="#signin-title">Skip to sign-in</a>
 <a class="return-site" data-club-site href="https://starsoccer.ca/"><span aria-hidden="true">←</span><span><span data-club-name>Star Soccer</span> website</span></a>
 <div class="signin-layout">
 <section class="signin-story">
@@ -57,7 +57,7 @@
 </section>
 <section class="card signin-card">
 <p class="desk-wordmark"><img src="/workspace/assets/coach-desk-mark.svg" width="32" height="32" alt="">Coach Desk</p>
-<h1 id="signin-title">Sign in to your workspace</h1>
+<h1 id="signin-title" tabindex="-1">Sign in to your workspace</h1>
 <p id="signin-copy">Use the email approved by Star Soccer and your device’s passkey.</p>
 <div id="google-signin" hidden>
 <button id="google-signin-button" class="google-signin-button" type="button">
@@ -92,6 +92,7 @@
 </div>
 </div>
 <div id="app" hidden>
+<a class="desk-skip" href="#desk-main">Skip to coach workspace</a>
 <header class="desk-header">
 <a data-club-site href="https://starsoccer.ca/" aria-label="Club website">
 <img data-club-logo src="/assets/logo.svg" alt="Star Soccer Vancouver">
@@ -165,27 +166,19 @@
 </div>
 </div>
 <p class="profile-role" id="profile-role"></p>
+<details class="account-access-details">
+<summary>Account access and sign-in</summary>
 <dl class="profile-details">
 <div><dt>What you can access</dt><dd id="profile-scope"></dd></div>
 <div><dt>Sign-in options</dt><dd id="profile-signin"></dd></div>
 </dl>
-<p class="profile-help">Account details and access are managed by the club owner. Your display preferences below never change your permissions.</p>
+<p class="profile-help">The club owner manages account access.</p>
+</details>
 <button type="button" class="secondary" id="copy-workspace-link">Copy Coach Desk link</button>
 </section>
-<section class="card" id="gmail-sync-settings" hidden>
-<h2>Gmail and Airtable</h2>
-<p>Capture inquiries and registrations. Mark an incoming e-transfer as Deposited to reconcile it with the family ledger.</p>
-<p id="gmail-sync-status" role="status"></p>
-<button type="button" class="button" id="gmail-sync-connect">Connect Star Soccer Gmail</button>
-<button type="button" class="secondary" id="calendar-sync-connect">Connect read-only club Calendar</button>
-<button type="button" class="secondary" id="gmail-sync-labels">Enable verified Gmail labels</button>
-<button type="button" class="secondary" id="gmail-sync-check">Check connection</button>
-<button type="button" class="secondary" id="gmail-sync-disconnect" hidden>Disconnect Gmail</button>
-</section>
 <section class="card preferences-card" aria-labelledby="preferences-title">
-<p class="eyebrow">Make it yours</p>
 <h2 id="preferences-title">Workspace preferences</h2>
-<p class="small">Choose how you read and browse Coach Desk. Saved in this browser.</p>
+<p class="small">Saved in this browser.</p>
 <form id="preferences-form">
 <label>Open Coach Desk to<select id="preference-start">
 <option value="home">Overview</option>
@@ -207,6 +200,16 @@
 <button type="button" class="secondary" id="reset-preferences">Restore display defaults</button>
 </form>
 <p id="preferences-status" class="preferences-status" role="status" aria-live="polite"></p>
+</section>
+<section class="card" id="gmail-sync-settings" hidden>
+<h2>Gmail and Airtable</h2>
+<p>Capture inquiries and registrations. Mark an incoming e-transfer as Deposited to reconcile it with the family ledger.</p>
+<p id="gmail-sync-status" role="status"></p>
+<button type="button" class="button" id="gmail-sync-connect">Connect Star Soccer Gmail</button>
+<button type="button" class="secondary" id="calendar-sync-connect">Connect read-only club Calendar</button>
+<button type="button" class="secondary" id="gmail-sync-labels">Enable verified Gmail labels</button>
+<button type="button" class="secondary" id="gmail-sync-check">Check connection</button>
+<button type="button" class="secondary" id="gmail-sync-disconnect" hidden>Disconnect Gmail</button>
 </section>
 <section class="card settings-guide" aria-labelledby="settings-guide-title">
 <div><p class="eyebrow">Private by design</p><h2 id="settings-guide-title">A workspace for your team</h2></div>
@@ -322,7 +325,8 @@
 <label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name, session"></label>
 <label>Status <select id="books-filter"><option value="attention">Open items</option><option value="all">All records</option><option value="outstanding">All outstanding</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="review">Needs review</option><option value="resolved">Resolved</option><option value="paid">Paid</option><option value="booking">Whole bookings</option></select></label>
 </div>
-<p id="books-status" role="status" tabindex="-1"></p>
+<div class="books-result-tools"><p id="books-status" role="status" tabindex="-1"></p>
+<button type="button" id="books-clear-search" class="secondary" hidden>Clear search</button></div>
 <div id="books-columns" aria-hidden="true" hidden><span id="books-account-column">Family / player</span><span>Outstanding</span><span>Due now</span><span>Upcoming</span></div>
 <ul id="books-list" class="books-list" data-mode="family" aria-label="Booking and session balances"></ul>
 <button type="button" id="books-more" class="secondary" hidden>Show more records</button>
@@ -698,10 +702,10 @@
 <section id="planner-dates-pane" hidden>
 <p id="planner-dates-detail" class="small"></p>
 <div class="planner-dates-filter"><label for="planner-dates-month">Find a month<input id="planner-dates-month" type="month"></label><button id="planner-dates-clear" type="button" class="secondary" hidden>Clear filter</button></div>
-<h3>Upcoming</h3>
-<div id="planner-dates-upcoming" class="planner-date-list"></div>
-<h3>Past sessions</h3>
-<div id="planner-dates-past" class="planner-date-list"></div>
+<section id="planner-dates-upcoming-section" hidden><h3>Upcoming</h3>
+<div id="planner-dates-upcoming" class="planner-date-list"></div></section>
+<section id="planner-dates-past-section" hidden><h3>Past sessions</h3>
+<div id="planner-dates-past" class="planner-date-list"></div></section>
 <p id="planner-dates-count" class="small" role="status"></p>
 <button id="planner-dates-more" type="button" class="secondary" hidden>Show older sessions</button>
 </section>

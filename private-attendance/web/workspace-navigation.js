@@ -1,6 +1,14 @@
 /* Shareable private workspace locations; access is checked by the authenticated app. */
 (() => {
   'use strict';
+  for (const link of document.querySelectorAll('.desk-skip')) {
+    link.addEventListener('click', event => {
+      const target = document.getElementById(link.hash.slice(1));
+      if (!target) return;
+      event.preventDefault();
+      target.focus();
+    });
+  }
   const views = new Set(['home','plan','profiles','families','books','attention','library','coaches','settings','team','activity','legacy']);
   const parse = hash => {
     const p = new URLSearchParams(hash.replace(/^#/, '')), view = p.get('view')==='reports'?'attention':p.get('view');

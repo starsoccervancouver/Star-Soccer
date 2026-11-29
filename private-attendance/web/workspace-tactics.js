@@ -60,7 +60,7 @@
     libraryBinding = binding; libraryLocked = librarySaveBlocked = false; binding.host.append(mount);
     record = { ...blank(), title: binding.title || 'Drill diagram' }; if (binding.diagram) record.content = clone(binding.diagram);
     baseline = snapshot(); editMode = record.content.frames.length > 1 ? 'record' : 'place'; frameIndex = 0; selectPiece(''); currentPlayerColor = null; undo = []; redo = []; loaded = true; recoveryNeeded = false; lastAttempt = null;
-    resetCamera(); setPanelHidden(false); tell('Diagram and phase notes save with this drill.'); render(); return true;
+    resetCamera(); setPanelHidden(false); tell('Diagram and step notes save with this drill.'); render(); return true;
   }
   function closeLibrary() {
     if (!libraryBinding) return;
@@ -74,7 +74,7 @@
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt, showDiagram, showSession, canPresent,
+    previewAt, showDiagram, showDrill, showSession, canPresent,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -84,7 +84,7 @@
   }
 
   const intro = el('div', '', 'tactics-intro');
-  intro.append(el('p', 'Map the setup. Show the movement.', 'tactics-kicker'), el('p', 'Place players and equipment, add the next phase, then move the pieces to show what happens next. Diagrams are shared with coaches assigned to this session.', 'small'));
+  intro.append(el('p', 'Map the setup. Show the movement.', 'tactics-kicker'), el('p', 'Place players and equipment, add the next step, then move the pieces to show what happens next. Diagrams are shared with coaches assigned to this session.', 'small'));
   const library = el('div', '', 'tactics-library');
   const librarySelect = select('tactics-library', [['', 'New unsaved setup']]);
   librarySelect.addEventListener('change', () => { if (!editable()) return; const chosen = diagrams.find(d => d.id === librarySelect.value); if (!chosen) { librarySelect.value = record.id || ''; return; } if (dirty() && !confirm('Open this saved diagram and discard unsaved diagram changes?')) { librarySelect.value = record.id || ''; return; } clear(chosen); tell('Saved diagram opened.'); });
@@ -156,7 +156,7 @@
     if (!editable()) return;
     if(editMode==='arrow')editMode='place';
     const target = destination && record.content.items.filter(i=>['home','away'].includes(i.kind)).map(i=>({id:i.id,distance:routeDistance(destination,positionIn(currentFrame(),i.id))})).filter(i=>i.distance<=5).sort((a,b)=>a.distance-b.distance)[0];
-    if (target) { mutate(()=>{selectPiece(target.id);const p=currentFrame().positions.find(p=>p.id===target.id);if(!Number.isFinite(p.facing))p.facing=0;if(tool==='shadow')p.shadow={...defaultCoverShadow};},'Player tool attached for this phase. It moves with the player.'); }
+    if (target) { mutate(()=>{selectPiece(target.id);const p=currentFrame().positions.find(p=>p.id===target.id);if(!Number.isFinite(p.facing))p.facing=0;if(tool==='shadow')p.shadow={...defaultCoverShadow};},'Player tool attached for this step. It moves with the player.'); }
     else tell('Select a player on the field, then choose Body shape or Cover shadow under Player add-ons.');
   }
   topActions.append(addGroup, viewOptions);
@@ -181,9 +181,9 @@
       if (!frameIndex && record.content.frames.length === 1) return mutate(addMovementPhase, 'Starting positions kept. Drag a player or ball to record its movement.');
       if (!frameIndex) frameIndex = 1;
     }
-    render(); tell(mode === 'place' ? 'Move the layout: selected pieces shift in every phase, preserving their routes.' : 'Drag a player or ball to record its route into this phase.');
-  }); control.title = mode === 'place' ? 'Reposition pieces across every phase' : 'Record a route into this phase'; editModes.append(control); }
-  const arrowTool = button('Arrow', 'tactics-draw-arrow', () => { if (!editable()) return; editMode = editMode === 'arrow' ? 'place' : 'arrow'; multiSelect.checked = false; selectPiece(''); render(); tell(editMode === 'arrow' ? 'Draw any route on the field; it follows your curve and ends with an arrowhead. For a straight path, focus the field and press Enter. Drawings belong to this phase.' : 'Select and move pieces.'); }); arrowTool.setAttribute('aria-label', 'Draw curved arrow'); arrowTool.title = 'Draw an arrow directly on the field'; editModes.append(arrowTool);
+    render(); tell(mode === 'place' ? 'Move the layout: selected pieces shift in every step, preserving their routes.' : 'Drag a player or ball to record its route into this step.');
+  }); control.title = mode === 'place' ? 'Reposition pieces across every step' : 'Record a route into this step'; editModes.append(control); }
+  const arrowTool = button('Arrow', 'tactics-draw-arrow', () => { if (!editable()) return; editMode = editMode === 'arrow' ? 'place' : 'arrow'; multiSelect.checked = false; selectPiece(''); render(); tell(editMode === 'arrow' ? 'Draw any route on the field; it follows your curve and ends with an arrowhead. For a straight path, focus the field and press Enter. Drawings belong to this step.' : 'Select and move pieces.'); }); arrowTool.setAttribute('aria-label', 'Draw curved arrow'); arrowTool.title = 'Draw an arrow directly on the field'; editModes.append(arrowTool);
   const shapes = el('details', '', 'tactics-shapes'); shapes.append(el('summary','Shape'));
   const shapeChoices = el('div', '', 'tactics-shape-choices');
   for (const [shape, label] of [['rect','▭ Rectangle'],['ellipse','◯ Oval'],['triangle','△ Triangle'],['diamond','◇ Diamond']]) shapeChoices.append(button(label,'tactics-shape-add-'+shape,()=>{addPiece('zone',undefined,undefined,{shape,outline:true});shapes.open=false;}));
@@ -201,8 +201,8 @@
   const board = svg('svg', { id: 'tactics-pitch-board', viewBox: '-60 -60 1120 770', role: 'group', 'aria-label': 'Tactics field. Use Select multiple or Shift-click to select a group. Drag pieces or route handles, or use arrow keys to move.', tabindex: '0' });
   canvasWrap.append(board);
   const pathCaption = el('p', '', 'tactics-path-caption'); pathCaption.id = 'tactics-path-caption';
-  const emptyHint = el('div', 'Add players, then build your first phase.', 'tactics-empty-hint'); emptyHint.id = 'tactics-empty-hint'; canvasWrap.append(emptyHint);
-  const help = el('p', 'Place the starting pieces, add a next phase, then drag players and balls along their route. The full drag is recorded, including curves. Paths show movement into the selected phase; during playback they show the next movement. Dashed: player. Solid: ball. Equipment and zones have no paths. Drag an attached ball to release it. Arrows: move · Shift: farther · Ctrl/⌘ Z: undo · Delete: remove from all steps · Escape: deselect.', 'tactics-board-help');
+  const emptyHint = el('div', 'Add players, then build your first step.', 'tactics-empty-hint'); emptyHint.id = 'tactics-empty-hint'; canvasWrap.append(emptyHint);
+  const help = el('p', 'Place the starting pieces, add the next step, then drag players and balls along their route. The full drag is recorded, including curves. Paths show movement into the selected step; during playback they show the next movement. Dashed: player. Solid: ball. Equipment and zones have no paths. Drag an attached ball to release it. Arrows: move · Shift: farther · Ctrl/⌘ Z: undo · Delete: remove from all steps · Escape: deselect.', 'tactics-board-help');
   const side = el('div', '', 'tactics-piece-panel');
   const itemSelect = select('tactics-item', [['', 'Choose a piece']]);
   const selectionHint = el('p', 'Select a player or object on the field to edit it.', 'tactics-selection-hint');
@@ -211,8 +211,8 @@
   const pieceLabel = field('Shirt label', labelInput);
   const playerColorSelect = select('tactics-player-color', Object.keys(playerColors).map(color => [color, color[0].toUpperCase() + color.slice(1)]));
   const playerColorField = field('Player colour', playerColorSelect);
-  playerColorSelect.addEventListener('change', () => mutate(() => { for (const item of record.content.items) if (selection().includes(item.id) && ['home', 'away'].includes(item.kind)) item.color = playerColorSelect.value; currentPlayerColor = playerColorSelect.value; }, 'Player colour updated in every phase.'));
-  const removeArrow = button('Delete arrow', 'tactics-remove-arrow', () => mutate(() => { currentFrame().arrows = (currentFrame().arrows || []).filter(arrow => arrow.id !== selectedArrow); selectedArrow = ''; }, 'Arrow removed from this phase.'));
+  playerColorSelect.addEventListener('change', () => mutate(() => { for (const item of record.content.items) if (selection().includes(item.id) && ['home', 'away'].includes(item.kind)) item.color = playerColorSelect.value; currentPlayerColor = playerColorSelect.value; }, 'Player colour updated in every step.'));
+  const removeArrow = button('Delete arrow', 'tactics-remove-arrow', () => mutate(() => { currentFrame().arrows = (currentFrame().arrows || []).filter(arrow => arrow.id !== selectedArrow); selectedArrow = ''; }, 'Arrow removed from this step.'));
   let labelEditing = false;
   labelInput.addEventListener('input', () => { if (!editable()) return; const item = record.content.items.find(i => i.id === selectedItem); if (!item) return; if (!labelEditing) { remember(); labelEditing = true; } item.label = labelInput.value.trim(); draw(); editedText(); });
   labelInput.addEventListener('blur', () => { labelEditing = false; });
@@ -223,17 +223,17 @@
   const carrierField = field('Ball carrier · this step', carrier);
   const straighten = button('Straighten path', 'tactics-straighten', () => mutate(() => { const transition = shownTransition(); if (!transition) return; delete transition.from.positions.find(p => p.id === selectedItem).curve; delete transition.to.positions.find(p => p.id === selectedItem).trail; }, 'Path straightened. Undo restores the recorded route.'));
   const redrawRoute = button('Redraw route', 'tactics-redraw-route', () => mutate(() => { const transition = shownTransition(); if (!transition || !selectedItem) return; const start = positionIn(transition.from, selectedItem); delete transition.from.positions.find(p => p.id === selectedItem).curve; delete transition.to.positions.find(p => p.id === selectedItem).trail; frameIndex = transition.index + 1; editMode = 'record'; placePiece(currentFrame(), selectedItem, { x: start.x, y: start.y }); }, 'Back at the start of this movement. Drag the piece along its new route.'));
-  redrawRoute.title = 'Start this movement again from the previous phase';
+  redrawRoute.title = 'Start this movement again from the previous step';
   const routeActions = el('div', '', 'tactics-route-actions'); routeActions.append(redrawRoute, straighten);
   const zoneControls = el('div', '', 'tactics-zone-controls');
   const zoneShape = select('tactics-zone-shape', [['rect', 'Rectangle'], ['ellipse', 'Oval'], ['triangle', 'Triangle'], ['diamond', 'Diamond']]);
   const zoneColor = select('tactics-zone-color', [['blue', 'Blue'], ['gold', 'Gold'], ['green', 'Green']]);
   const zoneWidth = input('tactics-zone-width', 'range'), zoneHeight = input('tactics-zone-height', 'range');
   const zoneOutline = input('tactics-zone-outline','checkbox'), outlineLabel=field('Outline only',zoneOutline);outlineLabel.className='tactics-check';
-  zoneOutline.addEventListener('change',()=>mutate(()=>{const item=record.content.items.find(i=>i.id===selectedItem);if(!item?.zone)return;if(zoneOutline.checked)item.zone.outline=true;else delete item.zone.outline;},'Zone appearance updated in every phase.'));
+  zoneOutline.addEventListener('change',()=>mutate(()=>{const item=record.content.items.find(i=>i.id===selectedItem);if(!item?.zone)return;if(zoneOutline.checked)item.zone.outline=true;else delete item.zone.outline;},'Zone appearance updated in every step.'));
   for (const control of [zoneWidth, zoneHeight]) { control.min = '5'; control.max = '90'; control.step = '1'; }
-  for (const [control, key] of [[zoneShape, 'shape'], [zoneColor, 'color'], [zoneWidth, 'width'], [zoneHeight, 'height']]) control.addEventListener('change', () => mutate(() => { const item = record.content.items.find(i => i.id === selectedItem); if (!item?.zone) return; item.zone[key] = ['width', 'height'].includes(key) ? Number(control.value) : control.value; for (const f of record.content.frames) constrainZone(f, item); }, 'Zone updated in every phase.'));
-  zoneControls.append(field('Zone shape', zoneShape), field('Zone colour', zoneColor), outlineLabel, field('Zone width', zoneWidth), field('Zone height', zoneHeight), el('p', 'Drag to move. Use the corner handle to resize any shape. Shape and size apply to every phase.', 'small'));
+  for (const [control, key] of [[zoneShape, 'shape'], [zoneColor, 'color'], [zoneWidth, 'width'], [zoneHeight, 'height']]) control.addEventListener('change', () => mutate(() => { const item = record.content.items.find(i => i.id === selectedItem); if (!item?.zone) return; item.zone[key] = ['width', 'height'].includes(key) ? Number(control.value) : control.value; for (const f of record.content.frames) constrainZone(f, item); }, 'Zone updated in every step.'));
+  zoneControls.append(field('Zone shape', zoneShape), field('Zone colour', zoneColor), outlineLabel, field('Zone width', zoneWidth), field('Zone height', zoneHeight), el('p', 'Drag to move. Use the corner handle to resize any shape. Shape and size apply to every step.', 'small'));
   side.append(field('Selected piece', itemSelect), pieceLabel, button('Duplicate piece', 'tactics-duplicate-item', duplicatePiece), button('Remove from all steps', 'tactics-remove-item', () => mutate(() => { const ids = selection(); for (const f of record.content.frames) { for (const p of f.positions) if (ids.includes(p.attachedTo)) detachBall(f, p); f.positions = f.positions.filter(p => !ids.includes(p.id)); } record.content.items = record.content.items.filter(i => !ids.includes(i.id)); selectPiece(''); }, 'Piece removed from every step. Undo restores it.')));
   side.append(zoneControls, selectionHint);
   side.insertBefore(playerColorField, pieceLabel.nextSibling); side.prepend(removeArrow);
@@ -247,7 +247,7 @@
     if (!item || selection().length !== 1 || !Number.isFinite(degrees)) return;
     const p = currentFrame().positions.find(p => p.id === item.id), key = angleKey(item.kind);
     const angle = relative ? (p[key] || 0) + degrees : degrees;
-    mutate(() => { p[key] = ((angle % 360) + 360) % 360; }, 'Rotation updated for this phase.');
+    mutate(() => { p[key] = ((angle % 360) + 360) % 360; }, 'Rotation updated for this step.');
   }
   rotation.addEventListener('change', () => {
     if (Number.isFinite(rotation.valueAsNumber)) turnSelected(rotation.valueAsNumber);
@@ -256,7 +256,7 @@
   const turnLeft = button('↶ 15°', 'tactics-turn-left', () => turnSelected(-15, true));
   const turnRight = button('↷ 15°', 'tactics-turn-right', () => turnSelected(15, true));
   turnLeft.setAttribute('aria-label', 'Rotate left 15 degrees'); turnRight.setAttribute('aria-label', 'Rotate right 15 degrees');
-  turnTools.append(field('Rotation this phase (°)', rotation), turnLeft, turnRight); side.append(turnTools);
+  turnTools.append(field('Rotation this step (°)', rotation), turnLeft, turnRight); side.append(turnTools);
   const bodyTools = el('div', '', 'tactics-body-tools'), addOnContext = el('span'), addOnHint = el('p');
   bodyTools.id = 'tactics-player-tools'; bodyTools.setAttribute('role', 'group'); bodyTools.setAttribute('aria-label', 'Player add-ons');
   addOnContext.id = 'tactics-addon-player'; bodyTools.setAttribute('aria-describedby', addOnContext.id);
@@ -427,9 +427,9 @@
     event.preventDefault(); control.focus({preventScroll:true}); control.click();
   }, {passive:false});
   canvasWrap.append(pathCaption); boardLayout.append(canvasWrap, side);
-  const phases = el('section', '', 'tactics-phases'); phases.setAttribute('aria-label', 'Movement phases');
+  const phases = el('section', '', 'tactics-phases'); phases.setAttribute('aria-label', 'Movement steps');
   const phaseHeading = el('div', '', 'tactics-phase-heading'); phaseHeading.append(el('h3', 'Movement sequence'), el('span', '', 'small')); phaseHeading.lastChild.id = 'tactics-sequence-summary';
-  const frameButtons = el('div', '', 'tactics-frame-list'); frameButtons.id = 'tactics-frames'; frameButtons.setAttribute('role', 'group'); frameButtons.setAttribute('aria-label', 'Choose a movement phase');
+  const frameButtons = el('div', '', 'tactics-frame-list'); frameButtons.id = 'tactics-frames'; frameButtons.setAttribute('role', 'group'); frameButtons.setAttribute('aria-label', 'Choose a movement step');
   const frameSettings = el('div', '', 'tactics-frame-settings');
   const frameTitle = input('tactics-frame-title'); frameTitle.maxLength = 80; let frameEditing = false;
   frameTitle.addEventListener('input', () => { if (!editable()) return; if (!frameEditing) { remember(); frameEditing = true; } currentFrame().title = frameTitle.value.trim() || 'Step ' + (frameIndex + 1); const selected = $('tactics-frame-' + frameIndex); if (selected) selected.lastChild.textContent = (frameIndex + 1) + '. ' + currentFrame().title; editedText(); });
@@ -443,17 +443,17 @@
   frameSettings.append(field('Step name', frameTitle), durationField);
   const phaseActions = el('div', '', 'tactics-toolbar');
   function addMovementPhase() {
-    if (record.content.frames.length >= 12) return tell('Use up to 12 phases in one setup.', true);
-    const next = clone(currentFrame()); next.id = uid('phase_'); next.title = 'Phase ' + (record.content.frames.length + 1);
+    if (record.content.frames.length >= 12) return tell('Use up to 12 steps in one setup.', true);
+    const next = clone(currentFrame()); next.id = uid('phase_'); next.title = 'Step ' + (record.content.frames.length + 1);
     for (const p of next.positions) delete p.trail;
     record.content.frames.splice(frameIndex + 1, 0, next); frameIndex++; editMode = 'record'; pathToggle.checked = true;
   }
-  phaseActions.append(button('+ Next phase', 'tactics-add-frame', () => mutate(addMovementPhase, 'Phase copied. Drag players and balls along the route you want to record.')), button('Remove phase', 'tactics-remove-frame', () => mutate(() => { if (record.content.frames.length <= 1) return; record.content.frames.splice(frameIndex, 1); frameIndex = Math.min(frameIndex, record.content.frames.length - 1); }, 'Phase removed.')));
+  phaseActions.append(button('+ Next step', 'tactics-add-frame', () => mutate(addMovementPhase, 'Step copied. Drag players and balls along the route you want to record.')), button('Remove step', 'tactics-remove-frame', () => mutate(() => { if (record.content.frames.length <= 1) return; record.content.frames.splice(frameIndex, 1); frameIndex = Math.min(frameIndex, record.content.frames.length - 1); }, 'Step removed.')));
   const playback = el('div', '', 'tactics-playback');
   playback.append(button('Play movement', 'tactics-play', togglePlayback, true), button('Back to start', 'tactics-reset', () => { if (!active() || pending) return; stopPlayback(); frameIndex = 0; render(); }), el('span', '', 'small'));
   playback.lastChild.id = 'tactics-playback-status'; playback.lastChild.setAttribute('aria-live', 'off');
   phaseActions.append(button('Move step earlier', 'tactics-step-earlier', () => reorderStep(-1)), button('Move step later', 'tactics-step-later', () => reorderStep(1)));
-  const phaseOptions = el('details', '', 'tactics-phase-options'); phaseOptions.id = 'tactics-phase-options'; phaseOptions.append(el('summary', 'Phase options'), durationField, ...[...phaseActions.children].slice(1)); phaseActions.append(phaseOptions);
+  const phaseOptions = el('details', '', 'tactics-phase-options'); phaseOptions.id = 'tactics-phase-options'; phaseOptions.append(el('summary', 'Step options'), durationField, ...[...phaseActions.children].slice(1)); phaseActions.append(phaseOptions);
   const speed = select('tactics-speed', [['0.5', '0.5×'], ['1', '1×'], ['2', '2×']]); speed.value = '1';
   speed.addEventListener('change', () => { if (running) pause(); playbackSpeed = Number(speed.value); renderPlayback(); });
   const loop = input('tactics-loop', 'checkbox'); loop.addEventListener('change', () => { loopPlayback = loop.checked; });
@@ -488,7 +488,7 @@
   for (const [control, icon, name] of [[undoControl, '↶', 'Undo'], [redoControl, '↷', 'Redo']]) { control.textContent = icon; control.setAttribute('aria-label', name); control.title = name; }
   const editTools = el('div', '', 'tactics-edit-tools'); editModes.replaceWith(editTools); editTools.append(editModes, editHistory);
   const modeHint = el('p', '', 'tactics-mode-hint'); modeHint.id = 'tactics-mode-hint';
-  const sequenceActions = el('div', '', 'tactics-sequence-actions'); sequenceActions.setAttribute('role', 'group'); sequenceActions.setAttribute('aria-label', 'Playback and phases');
+  const sequenceActions = el('div', '', 'tactics-sequence-actions'); sequenceActions.setAttribute('role', 'group'); sequenceActions.setAttribute('aria-label', 'Playback and steps');
   const phasePicker = el('div', '', 'tactics-phase-picker');
   phases.id = 'tactics-phase-popover'; phases.hidden = true;
   function closePhases(returnFocus = false) { phases.hidden = true; phaseToggle.setAttribute('aria-expanded', 'false'); if (returnFocus) phaseToggle.focus(); }
@@ -500,7 +500,7 @@
     phases.style.left = Math.max(12, Math.min(innerWidth - width - 12, anchor.right - width)) + 'px';
     phases.style.top = Math.max(8, useAbove ? anchor.top - phases.offsetHeight - 6 : anchor.bottom + 6) + 'px';
   }
-  const phaseToggle = button('Phase 1 ▾', 'tactics-phases-toggle', () => { phases.hidden = !phases.hidden; phaseToggle.setAttribute('aria-expanded', String(!phases.hidden)); if (!phases.hidden) placePhaseMenu(); });
+  const phaseToggle = button('Step 1 ▾', 'tactics-phases-toggle', () => { phases.hidden = !phases.hidden; phaseToggle.setAttribute('aria-expanded', String(!phases.hidden)); if (!phases.hidden) placePhaseMenu(); });
   phaseToggle.setAttribute('aria-controls', phases.id); phaseToggle.setAttribute('aria-expanded', 'false');
   phasePicker.append(phaseToggle, phases);
   phasePicker.addEventListener('keydown', event => { if (event.key === 'Escape' && !phases.hidden) { event.preventDefault(); event.stopPropagation(); closePhases(true); } });
@@ -513,7 +513,7 @@
   // Preserve existing controls and IDs while bringing the board and main actions forward.
   extras.append(help);
   const fieldColumn = el('div', '', 'tactics-field-column'), inspector = el('aside', '', 'tactics-inspector'), phaseEditor = el('section', '', 'tactics-phase-editor');
-  phaseEditor.append(el('h3', 'Phase notes'), frameSettings, phaseNotes.parentElement, phaseActions);
+  phaseEditor.append(el('h3', 'Step notes'), frameSettings, phaseNotes.parentElement, phaseActions);
   inspector.id = 'tactics-inspector';
   const paletteHeading = el('h3', 'Add to field', 'tactics-palette-heading');
   topActions.replaceChildren(paletteHeading, addGroup);
@@ -553,7 +553,7 @@
     if (innerWidth <= 600 && viewMenu.open && !viewMenu.contains(event.target)) viewMenu.open = false;
   });
   const notesMenu = el('details', '', 'tactics-notes-menu'); notesMenu.id = 'tactics-notes-menu';
-  const notesSummary = el('summary', 'Phase notes');
+  const notesSummary = el('summary', 'Step notes');
   notesMenu.append(notesSummary, phaseEditor);
   function placeNotesMenu() {
     if (!notesMenu.open) return;
@@ -652,7 +652,7 @@
         for (const f of record.content.frames) { const p = f.positions.find(v => v.id === id), at = positionIn(f, id), next = { ...clone(p), id: copy.id, x: clamp(at.x + 5), y: clamp(at.y + 5) }; if (copies.has(p.attachedTo)) next.attachedTo = copies.get(p.attachedTo); else delete next.attachedTo; if (next.trail) next.trail = next.trail.map(p => ({ x: clamp(p.x + 5), y: clamp(p.y + 5) })); f.positions.push(next); if (copy.zone) constrainZone(f, copy); }
       }
       selectedIds = new Set(copies.values()); selectedItem = [...selectedIds].at(-1);
-    }, 'Selection copied into every phase. Possession within the copied group is preserved.');
+    }, 'Selection copied into every step. Possession within the copied group is preserved.');
   }
   function reorderStep(direction) {
     const next = frameIndex + direction; if (next < 0 || next >= record.content.frames.length) return;
@@ -921,7 +921,10 @@
     } catch { return null; }
   }
   function showDiagram(content, title, origin = document.activeElement) {
-    return openPresentation([{diagram:content, title}], 0, origin);
+    return showDrill({diagram:content, title}, origin);
+  }
+  function showDrill(drill, origin = document.activeElement) {
+    return openPresentation([drill], 0, origin);
   }
   function showSession(activities, startIndex, origin = document.activeElement, onNavigate) {
     if (!Array.isArray(activities) || context?.tab !== 'plan' || !context.planReady || context.selected !== context.session?.id) return false;
@@ -941,7 +944,7 @@
   }
   function openPresentation(drills, drillIndex, origin, session) {
     if (!context?.profile || presentation || !drills[drillIndex]) return false;
-    const startIndex = drillIndex, sourceDialog = session && origin?.closest('dialog');
+    const startIndex = drillIndex, sourceDialog = origin?.closest('dialog');
     let diagram, frames, starts, total, geometry;
     function loadDrill() {
       const content = drills[drillIndex].diagram;
@@ -952,7 +955,7 @@
       geometry = starts ? pitchGeometry(diagram.pitch) : null;
     }
     loadDrill();
-    if (!session && !starts) return false;
+    if (!session && !starts && !drills[drillIndex].instructions?.trim()) return false;
     const dialog = el('dialog'), header = el('header'), headingGroup = el('div', '', 'presentation-heading');
     const heading = el('h2'), drillCount = el('span', '', 'presentation-drill-count');
     const picker = session && drills.length > 1 ? select('presentation-drill-picker', drills.map((drill, index) =>
@@ -1209,8 +1212,8 @@
     phaseOptions.hidden = previewControls.hidden = playback.hidden = record.content.frames.length < 2;
     for (const mode of ['place', 'record']) $('tactics-mode-' + mode).setAttribute('aria-pressed', String(editMode === mode));
     arrowTool.setAttribute('aria-pressed', String(editMode === 'arrow')); board.dataset.editMode = editMode; board.style.cursor = editMode === 'arrow' ? 'crosshair' : '';
-    modeHint.textContent = multiSelect.checked ? 'Tap pieces to select or deselect' : editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? (record.content.frames.length > 1 ? 'Moves every phase' : 'Drag a piece or tap its new spot') : frameIndex ? 'Drag to record this phase' : 'Set starting positions';
-    modeHint.title = multiSelect.checked ? 'Drag a selected piece to move the group.' : editMode === 'place' ? 'Moving a piece adjusts its position in every phase and preserves its route.' : 'Add a next phase, then drag players and balls to record their movement.';
+    modeHint.textContent = multiSelect.checked ? 'Tap pieces to select or deselect' : editMode === 'arrow' ? 'Draw on the field' : editMode === 'place' ? (record.content.frames.length > 1 ? 'Moves every step' : 'Drag a piece or tap its new spot') : frameIndex ? 'Drag to record this step' : 'Set starting positions';
+    modeHint.title = multiSelect.checked ? 'Drag a selected piece to move the group.' : editMode === 'place' ? 'Moving a piece adjusts its position in every step and preserves its route.' : 'Add the next step, then drag players and balls to record their movement.';
     const toolbarColor = currentPlayerColor || 'blue';
     if (currentColor.dataset.color !== toolbarColor) {
       currentColor.replaceChildren(playerArtwork('home', toolbarColor));
@@ -1372,7 +1375,7 @@
     for (const [kind, color] of [...Object.entries(playerColors), ['ball', '#303b42']]) { const marker = svg('marker', { id: 'tactics-arrow-' + kind, viewBox: '0 0 10 10', refX: 24, refY: 5, markerWidth: 5, markerHeight: 5, orient: 'auto' }); marker.append(svg('path', { d: 'M0 0 L10 5 L0 10z', fill: kind === 'white' ? '#68747b' : color })); defs.append(marker); }
     scene.append(defs);
     const transition = shownTransition();
-    pathCaption.textContent = editMode === 'arrow' ? 'Drag to draw · Select an arrow to adjust its ends · Delete removes it from this phase' : transition ? 'Movement: ' + transition.from.title + ' → ' + transition.to.title + ' · Dashed: player · Solid: ball' : 'Starting positions · Add a next phase, then drag players and balls to record their route.';
+    pathCaption.textContent = editMode === 'arrow' ? 'Drag to draw · Select an arrow to adjust its ends · Delete removes it from this step' : transition ? 'Movement: ' + transition.from.title + ' → ' + transition.to.title + ' · Dashed: player · Solid: ball' : 'Starting positions · Add the next step, then drag players and balls to record their route.';
     if (pathToggle.checked && transition) {
       const { from, to } = transition;
       for (const item of record.content.items) {
@@ -1524,7 +1527,7 @@
       board.setPointerCapture(event.pointerId); event.preventDefault(); renderPointerSelection(event); return;
     }
     if (editMode === 'arrow') {
-      if ((currentFrame().arrows?.length || 0) >= 24) return tell('Use up to 24 drawn arrows per phase.',true);
+      if ((currentFrame().arrows?.length || 0) >= 24) return tell('Use up to 24 drawn arrows per step.',true);
       const start = point(event); if (!start) return; const before = capture(); selectPiece(''); selectedArrow = uid('arrow_');
       currentFrame().arrows ||= []; currentFrame().arrows.push({id:selectedArrow,x1:start.x,y1:start.y,x2:start.x,y2:start.y,color:'charcoal'});
       pointer = {id:event.pointerId,before,history:{undo:undo.slice(),redo:redo.slice()},moved:false,start,arrowId:selectedArrow,arrowHandle:'end',arrowNew:true,trace:[start]};
@@ -1678,7 +1681,7 @@
       (end?board.querySelector('[data-tactics-arrow="'+selectedArrow+'"] [data-arrow-end="'+end+'"]'):board)?.focus();return;
     }
     if (editMode==='arrow' && event.key==='Enter' && event.target===board && !selectedArrow) {
-      event.preventDefault(); if((currentFrame().arrows?.length||0)>=24)return tell('Use up to 24 drawn arrows per phase.',true);
+      event.preventDefault(); if((currentFrame().arrows?.length||0)>=24)return tell('Use up to 24 drawn arrows per step.',true);
       mutate(()=>{selectPiece('');selectedArrow=uid('arrow_');const {unitX,unitY}=pitchGeometry(),start=cameraPoint({x:viewCenter.x-100/zoom,y:viewCenter.y}),end=cameraPoint({x:viewCenter.x+100/zoom,y:viewCenter.y});currentFrame().arrows||=[];currentFrame().arrows.push({id:selectedArrow,x1:clamp(start.x/unitX),y1:clamp(start.y/unitY),x2:clamp(end.x/unitX),y2:clamp(end.y/unitY),color:'charcoal'});},'Arrow added. Use arrow keys to move it, or drag either end.');board.focus();return;
     }
     const target = event.target.closest('[data-tactics-item]');
@@ -1703,9 +1706,9 @@
     if (!$('tactics-play')) return;
     $('tactics-play').textContent = running ? 'Pause movement' : elapsed ? 'Resume movement' : 'Play movement';
     $('tactics-play').setAttribute('aria-label', $('tactics-play').textContent); $('tactics-play').title = $('tactics-play').textContent;
-    phaseToggle.textContent = 'Phase ' + (frameIndex + 1) + ' / ' + record.content.frames.length + ' ▾'; phaseToggle.title = currentFrame().title;
+    phaseToggle.textContent = 'Step ' + (frameIndex + 1) + ' / ' + record.content.frames.length + ' ▾'; phaseToggle.title = currentFrame().title;
     $('tactics-play').setAttribute('aria-pressed', String(running));
-    $('tactics-playback-status').textContent = record.content.frames.length < 2 ? 'Add a next phase to animate movement.' : (running ? 'Playing · ' : elapsed ? 'Paused · ' : '') + 'Phase ' + (frameIndex + 1) + ' of ' + record.content.frames.length;
+    $('tactics-playback-status').textContent = record.content.frames.length < 2 ? 'Add the next step to animate movement.' : (running ? 'Playing · ' : elapsed ? 'Paused · ' : '') + 'Step ' + (frameIndex + 1) + ' of ' + record.content.frames.length;
     scrub.value = String(record.content.frames.slice(0, frameIndex).reduce((sum, f) => sum + f.duration, 0) + elapsed / 1000);
     for (const b of frameButtons.children) b.setAttribute('aria-pressed', String(Number(b.dataset.tacticsFrame) === frameIndex));
     if (running) { frameTitle.value = currentFrame().title; phaseNotes.value = currentFrame().notes || ''; duration.value = currentFrame().duration; }

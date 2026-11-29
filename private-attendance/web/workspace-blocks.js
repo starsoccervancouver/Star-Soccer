@@ -171,8 +171,7 @@
         if (!canEdit()) return;
         window.CoachTactics?.showSession?.(draft, index, show, nextIndex => {
           const target = list.querySelector('[data-block-index="' + nextIndex + '"]');
-          const nextShow = target?.querySelector('.plan-block-show');
-          return nextShow?.closest('details:not([open])') ? target.querySelector('summary') : nextShow;
+          return target?.querySelector('.plan-block-show:not([hidden])') || target?.querySelector('summary');
         });
       });
       show.classList.add('plan-block-show');
@@ -201,8 +200,7 @@
       attach.id = 'plan-block-' + index + '-attach-diagram'; diagramActions.append(attach);
       if (block.diagram) diagramActions.append(button('Remove diagram', () => { if (!canEdit() || !confirm('Remove this activity’s diagram? This takes effect when you save the shared plan.')) return; delete block.diagram; render(index, 'Diagram removed from this draft.', 'attach-diagram'); changed(); }, 'Remove diagram from activity ' + (index + 1)));
       diagram.append(diagramActions); editor.append(diagram, actions);
-      if (preview && window.CoachTactics?.canPresent?.(block.diagram)) item.append(show);
-      else summary.after(show);
+      item.append(show);
       list.append(item);
     });
     mount.append(list);

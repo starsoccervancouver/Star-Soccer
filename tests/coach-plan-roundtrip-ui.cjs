@@ -159,7 +159,8 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await page.locator('#planner-close-drawer').click();
 
  // A written activity is also a valid entry point, including when it is last in the draft.
- if (!await showInPlan(2).isVisible()) await page.locator('#plan-block-2-summary').click();
+ assert.equal(await page.locator('#plan-block-2-summary').evaluate(summary => summary.parentElement.open),false);
+ assert(await showInPlan(2).isVisible(),'Written activities can be shown directly from the running order');
  await showInPlan(2).click();
  assert.equal(await title.innerText(), 'Water and regroup');
  assert(await nextDrill.isHidden() || await nextDrill.isDisabled());

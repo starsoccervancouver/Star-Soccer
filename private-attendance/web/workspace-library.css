@@ -129,6 +129,12 @@ body.drill-creator-focus .library-editor-header :is(button,input):focus-visible{
 #app .library-card .library-pitch-preview:hover:not(:disabled) { background:var(--desk-option-hover); border-color:var(--desk-accent); }
 .library-standalone .library-card { border-color:var(--desk-line); border-radius:12px; }
 #library-view-present { margin-block:8px 0; }
+.library-results-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; }
+#app #library-clear-filters { min-height:44px; padding:6px 10px; font-size:.82rem; }
+.library-viewer:has(.library-view-written) { width:min(42rem,calc(100% - 1rem)); }
+.library-view-written { display:block; }
+.library-view-written .library-view-instructions { padding-top:0; border:0; }
+.library-view-written #library-view-present { margin:0; }
 .library-editor-header .library-status:has(#library-use-saved) { display:flex; align-items:center; gap:10px; }
 .library-editor-header #library-use-saved { padding:4px 10px; background:transparent; color:var(--desk-accent); border-color:var(--desk-control-line); }
 @media (max-width:650px) {

@@ -103,10 +103,20 @@ assets['/workspace/assets/planner.js'] = { body: fs.readFileSync('private-attend
     const chooseDay = async (f, number) => { await f.page.locator('#planner-back').click(); await day(f, number).click(); await f.page.waitForFunction(() => !document.getElementById('plan-focus').disabled); };
     const clean = f => assert.deepEqual(f.errors, []);
 
-    const f = await fixture(); await enter(f);
+    const f = await fixture();
+    await f.page.locator('#navigation [data-tab="plan"]').click();
+    assert.match(await card(f, sessions[4]).innerText(), /Cancelled/, 'A cancelled group date is identified before opening its roster');
+    await enterSelected(f);
     assert.equal(await f.page.locator('#session-toolbar').isVisible(), false, 'Planner has one focused date chooser');
     assert.equal(await current(f), rid(2), 'Opening the planner starts at the nearest upcoming session');
     assert.equal(await f.page.locator('#planner-drawer').isVisible(), false);
+    await f.page.locator('#planner-focus-date').click();
+    assert(await f.page.locator('#planner-dates-past-section').isHidden());
+    assert(await f.page.locator('#planner-dates-count').isHidden(), 'A group with only one upcoming date skips the empty history summary');
+    await f.page.locator('#planner-dates-month').fill('2020-01');
+    assert(await f.page.locator('#planner-dates-upcoming-section').isHidden());
+    assert.match(await f.page.locator('#planner-dates-count').innerText(), /No sessions in this month/);
+    await f.page.locator('#planner-close-drawer').click();
     assert.equal(count(f, '/notes/save') + count(f, '/diagrams/list'), 0, 'Entering the planner does not write notes or fetch a closed board');
     const currentSelection = await f.page.evaluate(() => {
       const future = { id: 'future', date: '2026-10-29', time: '4:00–5:00 PM', status: 'Scheduled' };

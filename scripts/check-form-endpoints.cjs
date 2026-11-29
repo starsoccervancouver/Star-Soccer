@@ -1,7 +1,7 @@
 /* Publishing must wait for the owner's real, verified Formspree endpoint. */
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const pages=['contact.html','program-private-small-group.html','registration.html','christmas-camp-registration.html','boxing-camp-registration.html'];
+const pages=['contact.html','selectivo.html','program-private-small-group.html','registration.html','christmas-camp-registration.html','boxing-camp-registration.html'];
 const endpoints=pages.map(file=>{
   const html=fs.readFileSync(path.join(root,file),'utf8');
   const action=html.match(/<form\b[^>]*\baction="([^"]*)"/i)?.[1];
@@ -10,4 +10,4 @@ const endpoints=pages.map(file=>{
   return action;
 });
 if(new Set(endpoints).size!==1)throw new Error('All Star Soccer forms must use the approved business inbox endpoint.');
-console.log('Five forms use the same configured Formspree endpoint.');
+console.log(endpoints.length+' forms use the same configured Formspree endpoint.');

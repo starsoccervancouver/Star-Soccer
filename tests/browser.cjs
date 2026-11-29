@@ -217,6 +217,8 @@ async function checkFootballNews(page, base) {
     const failures=await page.locator('.fail').allTextContents();
     if(failures.length){console.error(failures.join('\n'));process.exitCode=1;}
     else {
+      await require('./selectivo-ui.cjs')(browser,'http://127.0.0.1:'+server.address().port);
+      console.log('Selectivo interest, session requests, recovery and staff routing passed');
       await checkPublicHover(browser,page,'http://127.0.0.1:'+server.address().port);
       console.log('Public hover, selection, keyboard and touch checks passed');
       await checkFootballNews(page,'http://127.0.0.1:'+server.address().port);

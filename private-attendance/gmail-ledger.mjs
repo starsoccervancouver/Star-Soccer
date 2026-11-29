@@ -107,8 +107,13 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     }
     const players=family?await db.list('players',['Player','Family','Player status'],campFlow?undefined:exact('Player',e.child)):[];
     children=players.filter(p=>family&&p.fields.Family?.includes(family.id)&&normalize(p.fields.Player)===normalize(e.child));
+    const childName=normalize(e.child);
+    const newFirstName=weekly && e.playerHistory==='First-time verified' &&
+      /^\p{L}[\p{L}\p{M}]{1,99}$/u.test(e.child) &&
+      !players.some(({fields:p})=>(!p.Family?.length||p.Family.includes(family?.id)) &&
+        normalize(p.Player).split(' ')[0]===childName);
     if(request&&family&&children.length===0&&!registration?.fields.Player?.length&&
-       e.child.length<=100&&normalize(e.child).includes(' ')&&!/[\r\n]/.test(e.child)){
+       e.child.length<=100&&(childName.includes(' ')||newFirstName)&&!/[\r\n]/.test(e.child)){
       const key=createHash('sha256').update(family.id+'\n'+normalize(e.child)).digest('hex');
       const player=await db.save('players',{Player:e.child,Family:[family.id],Age:Number(e.age),
         'Player status':'Active','Source player ID':'gmail-player:'+key},{key:'Source player ID'});

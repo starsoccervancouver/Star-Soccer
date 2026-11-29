@@ -477,3 +477,20 @@ test('replaying a historically documented hold cannot create or apply a receipt'
  db.tables.intake.push({id:'hold',fields:{'Message ID':e.id,Kind:'Payment claim',Review:'Needs clarification',Family:['familyA'],'Next action':'Historical notice. Verify settlement in the actual bank and match sender, amount and booking before adding a verified payment.'}});
  await syncLedgerEvent(db,e);assert.equal(db.tables.payments.length,0);assert.equal(db.tables.allocations.length,0);
 });
+
+test('first-time weekly signup with only a given name gets one family-linked seat on replay; uncertain identity stays in review',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const seed=await campEvent(),options={...placementOptions,confirmedDraftFlow:true};
+ for(const scenario of ['new','similar name','returning']){
+  const db=campLedger();
+  db.tables.sessions=[{id:'sun',fields:{Session:'Sunday training','Source session ID':'SS-20261129-SU',Date:'2026-11-29',Time:'9:00 am – 10:30 am',Venue:'Kitsilano Turf','Weekly program':['weekly'],'Session status':'Planned',Capacity:20,Attendance:[]}}];
+  if(scenario==='similar name')db.tables.players[0].fields.Player='Alex Example';
+  const event={...seed,child:'Alex',version:'SS-WEEKLY-V2',sessionId:'sunday',age:'7',received:'2026-11-28T20:18:28Z',dates:'2026-11-29',quotedPrice:'30',option:'Drop-in',playerHistory:scenario==='returning'?'Returning':'First-time verified'};
+  for(let i=0;i<2;i++)await syncLedgerEvent(db,event,options);
+  const seats=db.tables.attendance,children=db.tables.players.filter(p=>p.fields.Player==='Alex');
+  assert.equal(seats.length,scenario==='new'?1:0,scenario);
+  assert.equal(children.length,seats.length);
+  if(children.length)assert.deepEqual(children[0].fields.Family,['familyA']);
+  assert.equal(db.tables.payments.length,0);
+ }
+});

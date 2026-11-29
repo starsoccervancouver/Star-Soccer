@@ -269,23 +269,32 @@
   shadowEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (shadowEnabled.checked) p.shadow = { ...defaultCoverShadow }; else delete p.shadow; }));
   const visionEnabled = input('tactics-vision', 'checkbox'), visionLabel = field('Field of view', visionEnabled); visionLabel.className = 'tactics-check';
   visionEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (!p) return; if (visionEnabled.checked) { p.facing ??= 0; p.vision = { angle: 150, length: 20 }; } else delete p.vision; }));
-  const allSteps = select('tactics-addons-all-steps', [
-    ['', 'All steps'],
+  const addOnActions = [
     ['both', 'Turn on both'], ['body', 'Turn on body shape'], ['shadow', 'Turn on cover shadow'],
     ['remove-body', 'Turn off body shape'], ['remove-shadow', 'Turn off cover shadow'], ['remove-both', 'Turn off both']
-  ]);
-  allSteps.setAttribute('aria-label', 'All steps');
-  allSteps.options[0].disabled = true;
-  allSteps.selectedIndex = 0;
-  allSteps.addEventListener('change', () => {
-    const option = allSteps.selectedOptions[0];
+  ];
+  function addOnPicker(id, label) {
+    const picker = select(id, [['', label], ...addOnActions]);
+    picker.setAttribute('aria-label', label);
+    picker.options[0].disabled = true;
+    picker.selectedIndex = 0;
+    picker.addEventListener('change', applyAddOns);
+    return picker;
+  }
+  const thisStep = addOnPicker('tactics-addons-this-step', 'This step');
+  const allSteps = addOnPicker('tactics-addons-all-steps', 'All steps');
+  function applyAddOns(event) {
+    const picker = event.currentTarget, option = picker.selectedOptions[0];
     if (!option || option.disabled) return;
     const turnOff = option.value.startsWith('remove-');
     const addOn = option.value.replace(/^remove-/, '');
-    allSteps.selectedIndex = 0;
+    picker.selectedIndex = 0;
     const players = playersInSelection(selection());
-    if (!editable() || !players.length) return;
-    const {frames} = record.content, edits = [];
+    if (!editable() || picker.hidden || picker.disabled || !players.length) return;
+    const currentStepOnly = picker === thisStep;
+    const frames = currentStepOnly ? [currentFrame()] : record.content.frames;
+    const sourceIndex = currentStepOnly ? 0 : frameIndex;
+    const edits = [];
     for (const player of players) {
       const positions = frames.map(frame => frame.positions.find(p => p.id === player.id));
       if (positions.some(p => !p)) return tell('A selected player is missing from a step. Check the drill before applying add-ons.', true);
@@ -293,12 +302,12 @@
         ? positions.filter(p => turnOff ? Object.hasOwn(p, 'facing') : !Number.isFinite(p.facing)) : [];
       const shadowPositions = addOn === 'both' || addOn === 'shadow'
         ? positions.filter(p => turnOff ? Object.hasOwn(p, 'shadow') : !p.shadow) : [];
-      if (bodyPositions.length || shadowPositions.length) edits.push({bodyPositions, shadowPositions, source:positions[frameIndex]});
+      if (bodyPositions.length || shadowPositions.length) edits.push({bodyPositions, shadowPositions, source:positions[sourceIndex]});
     }
-    const scope = frames.length === 1 ? 'this step' : 'all ' + frames.length + ' steps';
-    const targets = players.length === 1 ? scope : players.length + ' players' + (frames.length > 1 ? ' across ' + scope : '');
+    const scope = currentStepOnly || frames.length === 1 ? 'in step ' + (frameIndex + 1) : 'across all ' + frames.length + ' steps';
+    const playerCount = players.length === 1 ? '1 player' : players.length + ' players';
     const label = {body:'Body shape', shadow:'Cover shadow', both:'Body shape & cover shadow'}[addOn];
-    const result = label + (edits.length ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + targets + '.';
+    const result = label + (edits.length ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + playerCount + ' ' + scope + '.';
     if (edits.length) {
       mutate(() => {
         for (const {bodyPositions, shadowPositions, source} of edits) {
@@ -316,14 +325,15 @@
       tell(result);
     }
     addOnHint.textContent = result; addOnHint.hidden = false;
-  });
-  addOnHeading.append(allSteps);
+  }
+  addOnHeading.append(thisStep, allSteps);
   bodyTools.append(addOnHeading, bodyLabel, shadowLabel, visionLabel, addOnHint);
   // Redrawing a touched SVG player can suppress the browser's next synthetic click.
   // Activate a stationary finger tap directly; swipes and other inputs keep their native behavior.
   let addOnTouch = null;
   bodyTools.addEventListener('touchstart', event => {
-    const control = event.target === allSteps ? allSteps : event.target.closest('label')?.control;
+    const target = event.target;
+    const control = target === thisStep || target === allSteps ? target : target.closest('label')?.control;
     const touch = event.touches[0];
     addOnTouch = event.touches.length === 1 && control && !control.disabled
       ? { control, x:touch.clientX, y:touch.clientY } : null;
@@ -336,12 +346,12 @@
   bodyTools.addEventListener('touchend', event => {
     const control = addOnTouch?.control;
     addOnTouch = null;
-    if (!control || control.disabled || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
-    if (control === allSteps) {
-      if (typeof allSteps.showPicker !== 'function') return;
+    if (!control || control.hidden || control.disabled || !event.cancelable || event.touches.length || !editable() || bodyTools.hidden) return;
+    if (control.tagName === 'SELECT') {
+      if (typeof control.showPicker !== 'function') return;
       try {
-        allSteps.focus({preventScroll:true});
-        allSteps.showPicker();
+        control.focus({preventScroll:true});
+        control.showPicker();
       } catch { return; } // Let the browser handle the tap if the picker cannot open here.
       event.preventDefault();
       return;
@@ -1153,7 +1163,10 @@
     turnTools.hidden = !selectedKind || selection().length !== 1; rotation.value = String(position?.[angleKey(selectedKind)] || 0);
     const selectedPieces = selection(), players = playersInSelection(selectedPieces);
     const singlePlayer = selectedPieces.length === 1 && players[0]?.id === selectedItem;
+    const group = players.length > 0 && !singlePlayer;
     bodyTools.hidden = !players.length;
+    addOnHeading.dataset.group = String(group);
+    thisStep.hidden = !group;
     bodyLabel.hidden = shadowLabel.hidden = visionLabel.hidden = !singlePlayer;
     visionEnabled.checked = !!position?.vision;
     bodyEnabled.checked = Number.isFinite(position?.facing);
@@ -1192,6 +1205,7 @@
     const disabled = !editable();
     for (const control of mount.querySelectorAll('button,input,select,textarea')) control.disabled = disabled;
     bodyEnabled.disabled = shadowEnabled.disabled = visionEnabled.disabled = disabled || !singlePlayer;
+    thisStep.disabled = disabled || !group;
     $('tactics-play').disabled = !active() || !loaded || pending || context.busy || record.content.frames.length < 2;
     presentDrill.hidden = !canPresent(record.content);
     presentDrill.disabled = !active() || !loaded || pending || context.busy;

@@ -176,6 +176,24 @@ const { chromium } = require('playwright');
     assert(await addOns.getByRole('checkbox',{name:'Body shape',exact:true}).isVisible(),'Tapping a selected player removes them from the group');
     await phonePlayer(0).tap();
     assert(await addOns.getByText('2 players selected',{exact:true}).isVisible());
+    const thisStep = addOns.getByRole('combobox',{name:'This step',exact:true});
+    for (const control of [thisStep, allSteps]) {
+      assert(await control.evaluate(select => {
+        const box = select.getBoundingClientRect();
+        return box.width >= 44 && box.height >= 44 && box.left >= 0 && box.right <= innerWidth &&
+          select.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+      }), 'Both scopes have reachable touch targets after selecting players');
+    }
+    await thisStep.tap();
+    assert(await thisStep.evaluate(select=>select.matches(':open')),'A tap opens the current-step picker on the phone');
+    await thisStep.getByRole('option',{name:'Turn on cover shadow',exact:true}).tap();
+    const expectedStep = structuredClone(beforeGroup);
+    for (const pose of expectedStep.frames[1].positions.filter(p=>phonePlayers.slice(0,2).includes(p.id))) {
+      pose.shadow = {length:25,width:20};
+    }
+    assert.deepEqual(await draft(),expectedStep,'A phone tap changes shadows on the selected step for both picked players');
+    await page.locator('#tactics-undo').tap();
+    assert.deepEqual(await draft(),beforeGroup);
     await allSteps.tap();
     await allSteps.getByRole('option',{name:'Turn on both',exact:true}).tap();
     const expectedGroup = structuredClone(beforeGroup);

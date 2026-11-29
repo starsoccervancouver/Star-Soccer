@@ -3,6 +3,94 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 
+async function checkStepLoop(context, origin) {
+  const page = await context.newPage();
+  try {
+    await page.clock.install({time:new Date('2026-01-01T12:00:00Z')});
+    await page.clock.pauseAt(new Date('2026-01-01T12:00:01Z'));
+    await page.goto(origin + '/workspace');
+    const diagram = {
+      schemaVersion:1, pitch:'full', items:[{id:'ball',kind:'ball',label:''},{id:'defender',kind:'away',label:'4'}],
+      frames:[10,35,75,95].map((x,index) => ({
+        id:'step' + index, title:['Set up','Pass across','Finish','Reset'][index],
+        notes:index === 1 ? 'Keep the pass on the ground.' : '', duration:.8,
+        positions:[{id:'ball', x, y:50},{id:'defender',x:55,y:35,facing:index*40,shadow:{length:25,width:20}}]
+      }))
+    };
+    assert(await page.evaluate(diagram => {
+      window.dispatchEvent(new CustomEvent('coach:context', {detail:{
+        profile:{email:'loop@example.test',role:'owner',sessionVersion:1}, tab:'library', selected:'', sessions:[]
+      }}));
+      return CoachTactics.showDiagram(diagram, 'Pass and finish');
+    }, diagram));
+    const view = page.locator('#tactics-presentation'), loop = view.locator('#presentation-loop-step');
+    const pick = view.getByRole('combobox',{name:'Choose a step'});
+    const ballX = () => view.locator('[data-preview-piece="ball"]').evaluate(ball => ball.transform.baseVal.consolidate().matrix.e);
+    const click = control => control.evaluate(button => button.click());
+    const samplePositions = async () => {
+      const positions = [await ballX()];
+      for (let i = 0; i < 36; i++) {
+        await page.clock.runFor(80);
+        positions.push(await ballX());
+      }
+      return positions;
+    };
+    await pick.selectOption('1');
+    await click(loop);
+    assert.equal(await loop.getAttribute('aria-pressed'),'true');
+    assert.equal(await loop.textContent(),'Stop loop');
+    const positions = await samplePositions();
+    const defender = view.locator('[data-preview-piece="defender"]');
+    const facing = Number(await defender.locator('[data-facing]').getAttribute('data-facing'));
+    assert(facing > 40 && facing <= 80, 'Body shape follows the selected movement');
+    assert(await defender.locator('[data-body-direction]').isVisible());
+    assert(await view.locator('[data-cover-shadow="defender"] path').isVisible());
+    assert.equal(positions[0],350);
+    assert(positions.every(x => x >= 350 && x <= 750), 'Only the selected pass is shown');
+    assert(Math.abs(positions[5] - 550) < 40, 'The pass is halfway across after half its saved duration');
+    assert.equal(positions[11],750,'The ball reaches the destination before the movement repeats');
+    assert(positions.filter((x,i) => i && positions[i-1] - x > 150).length >= 2, 'The selected movement starts again at least twice');
+    assert.equal(await pick.inputValue(),'1');
+    assert.equal(await view.locator('.presentation-phase strong').innerText(),'Pass across');
+    assert.equal(await view.locator('.presentation-phase p').innerText(),'Keep the pass on the ground.');
+    const stopped = await ballX();
+    await click(loop);
+    assert.equal(await loop.getAttribute('aria-pressed'),'false');
+    await page.clock.runFor(1200);
+    assert.equal(await ballX(),stopped,'Stopping the loop holds the displayed position');
+    await click(view.getByRole('button',{name:'Play',exact:true}));
+    await page.clock.runFor(900);
+    assert.notEqual(await pick.inputValue(),'1','Ordinary playback advances beyond the selected step');
+
+    await pick.selectOption('1');
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await click(loop);
+    const stills = [...new Set(await samplePositions())].sort((a,b) => a-b);
+    assert.deepEqual(stills,[350,750],'Reduced motion alternates the two saved poses');
+    await pick.selectOption('0');
+    assert.equal(await loop.getAttribute('aria-pressed'),'false');
+    await click(loop);
+    await click(view.locator('#presentation-next'));
+    assert.equal(await pick.inputValue(),'1');
+    assert.equal(await loop.getAttribute('aria-pressed'),'false','Next step exits the loop');
+    await click(loop);
+    await click(view.getByRole('button',{name:'Play drill',exact:true}));
+    assert.equal(await loop.getAttribute('aria-pressed'),'false');
+    await page.clock.runFor(900);
+    assert.notEqual(await pick.inputValue(),'1','Play drill exits the loop and advances');
+    await pick.selectOption('1');
+    await click(loop);
+    await page.evaluate(() => {
+      Object.defineProperty(document,'hidden',{configurable:true,value:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+      delete document.hidden;
+    });
+    assert.equal(await loop.getAttribute('aria-pressed'),'false','Leaving player view in the background stops the loop');
+    await pick.selectOption('3');
+    assert(await loop.isDisabled(),'The final pose has no outgoing movement');
+  } finally { await page.close(); }
+}
+
 (async () => {
   const origin = 'https://pitch-geometry.example.test', assets = {};
   const styles = ['workspace', 'workspace-session', 'workspace-tactics', 'workspace-library'];
@@ -160,6 +248,7 @@ const { chromium } = require('playwright');
     },oneStep));
     assert(await screenView.getByRole('button',{name:'Play',exact:true}).isHidden());
     assert(await stepPicker.isHidden(), 'A single-step diagram has no step picker');
+    assert(await screenView.locator('#presentation-loop-step').isHidden(), 'A single pose has no movement to loop');
     await screenView.getByText('Face the next pass.').waitFor();
     await screenView.getByRole('button',{name:'Done'}).click(); assert.equal(await screenView.count(),0);
     assert(await page.locator('#fixture-show').evaluate(b=>b===document.activeElement && b.parentElement.open));
@@ -170,6 +259,7 @@ const { chromium } = require('playwright');
     await show.click();
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('coach:context',{detail:null})));
     assert(await screenView.count()===0,'Signing out clears the private presentation');
+    await checkStepLoop(context, origin);
     await context.close();
     console.log('Pitch geometry and presentation passed: phone and desktop sizing, upright labels, manual steps, playback, reduced motion, nested dialogs, draft preservation and private cleanup. Mock data only.');
   } finally { await browser.close(); }

@@ -333,12 +333,14 @@ const { chromium } = require('playwright');
     const bodySaved=await save();
     assert.equal(bodySaved.diagram.purpose,'team-pattern');assert.deepEqual(validateDiagram(bodySaved.diagram),bodySaved.diagram);
     assert.notEqual(JSON.stringify(bodySaved.diagram),JSON.stringify(await page.evaluate(()=>builderRecords[0].diagram)),'Fixture verifies a real server-normalized property order');
-    for (const selector of ['#library-drill-details', '#tactics-phase-options', '#tactics-playback-options','#tactics-player-tools']) { const details = page.locator(selector); if (await details.evaluate(n => n.open)) await details.locator(':scope > summary').click(); }
+    for (const selector of ['#library-drill-details', '#tactics-phase-options', '#tactics-playback-options']) { const details = page.locator(selector); if (await details.evaluate(n => n.open)) await details.locator(':scope > summary').click(); }
     fs.mkdirSync('outputs', { recursive: true });
-    await page.locator('#tactics-player-tools > summary').click();
+    const addOns = page.getByRole('group', {name:'Player add-ons',exact:true});
+    assert(await addOns.getByRole('checkbox', {name:'Body shape',exact:true}).isChecked());
+    assert(await addOns.getByRole('checkbox', {name:'Cover shadow',exact:true}).isChecked());
+    assert(await addOns.getByRole('checkbox', {name:'Field of view',exact:true}).isVisible());
     await page.evaluate(() => { window.scrollTo(0,0); document.getElementById('library-form').scrollTop=0; });
     await page.screenshot({ path: 'outputs/coach-player-tools-desktop.png', fullPage: true });
-    await page.locator('#tactics-player-tools > summary').click();
     await page.evaluate(() => window.scrollTo(0,0));
     await page.locator('#library-form').screenshot({ path: 'outputs/coach-builder-simplified-desktop.png' });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -363,6 +365,12 @@ const { chromium } = require('playwright');
     assert.equal(await page.locator('#tactics-pitch').inputValue(), 'facing-goal', 'Reopened drill restores the field orientation');
     assert.equal(await page.locator('#tactics-purpose').inputValue(),'team-pattern','Reopening preserves the activity purpose');
     assert.deepEqual(await draft(),bodySaved.diagram,'Body direction and cover shadows survive saving and reopening');
+    await page.locator('#tactics-show-players').click();
+    await page.locator('#presentation-next').click();
+    const pitchView = page.locator('#tactics-presentation .presentation-stage');
+    assert.equal(await pitchView.locator('[data-preview-piece="'+home+'"] [data-facing]').getAttribute('data-facing'),'10');
+    assert.equal(await pitchView.locator('[data-cover-shadow="'+home+'"]').count(),1);
+    await page.locator('#presentation-done').click();
     // Choosing a saved drill must wait for the selected session and never write a session automatically.
     await publish({ ...standalone, sessions: [session, { ...session, id: 'cancelled-session', status: 'Cancelled' }] });
     await page.evaluate(({ profile, session }) => {

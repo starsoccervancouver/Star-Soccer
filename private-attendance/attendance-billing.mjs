@@ -108,12 +108,13 @@ export async function prepareAttendedVisit(db, {playerId, attendanceId, sessionI
     one(e['Weekly program'],session.programId));
   const active = related.filter(({fields:e}) => e['Enrollment status'] === 'Active' &&
     e['Effective from'] <= session.date && (!e['Effective until'] || e['Effective until'] >= session.date));
-  const pass = active.some(({fields:e}) => e['Billing schedule'] === 'Four-session prepaid' && e['Billing approval'] === 'Approved' &&
+  const passes = active.filter(({fields:e}) => e['Billing schedule'] === 'Four-session prepaid' && e['Billing approval'] === 'Approved' &&
     e['Prepaid covered from'] <= session.date && e['Prepaid covered until'] >= session.date);
-  if (pass) {
-    if (linkedBooking) return review();
-    if (a['Billing schedule at date'] !== 'Four-session prepaid' || !a['Coverage approved'] || a['Billing review'] !== 'Approved coverage') {
-      await db.save('attendance',{'Billing schedule at date':'Four-session prepaid','Coverage approved':true,'Billing review':'Approved coverage'},{id:attendanceId});
+  if (passes.length) {
+    const pass = passes.length === 1 ? passes[0] : passes.find(p => one(a.Enrollment,p.id));
+    if (!pass || linkedBooking) return review();
+    if (!one(a.Enrollment,pass.id) || a['Billing schedule at date'] !== 'Four-session prepaid' || !a['Coverage approved'] || a['Billing review'] !== 'Approved coverage') {
+      await db.save('attendance',{Enrollment:[pass.id],'Billing schedule at date':'Four-session prepaid','Coverage approved':true,'Billing review':'Approved coverage'},{id:attendanceId});
     }
     return;
   }

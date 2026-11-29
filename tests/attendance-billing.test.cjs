@@ -185,7 +185,10 @@ test('a known expiry bills once unless replacement coverage includes the visit',
   }
   await prepareAttendedVisit(db,input,session);await prepareAttendedVisit(db,input,session);
   assert.equal(rows.bookings.length,replacement?0:1);
-  if(replacement)assert.equal(rows.attendance[0].fields['Billing review'],'Approved coverage');
+  if(replacement){
+   assert.equal(rows.attendance[0].fields['Billing review'],'Approved coverage');
+   assert.deepEqual(rows.attendance[0].fields.Enrollment,[id(9)]);
+  }
   else assert.equal(rows.bookings[0].fields['Charge CAD'],30);
  }
 });

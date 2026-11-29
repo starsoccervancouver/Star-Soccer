@@ -628,6 +628,7 @@
   }catch(e){notice(e.message,true);}
  }
  $('calendar-sync-connect').addEventListener('click',()=>connectMail('connect-calendar'));
+ $('calendar-sync-write').addEventListener('click',()=>connectMail('connect-calendar-write'));
  $('gmail-sync-connect').addEventListener('click',()=>connectMail($('gmail-sync-labels').dataset.on==='true'?'connect-labels':'connect'));
  $('gmail-sync-labels').addEventListener('click',async()=>{
   if($('gmail-sync-labels').dataset.on!=='true')return connectMail('connect-labels');

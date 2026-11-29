@@ -394,10 +394,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(!gmailSync)deny('NOT_FOUND',404);
    const action=path.slice('/workspace/api/gmail-sync/'.length);
    if(action==='status'&&request.method==='GET')return json(200,await gmailSync('status'));
-   if(request.method!=='POST'||!['connect','disconnect','connect-labels','stop-labels','connect-calendar'].includes(action))deny('NOT_FOUND',404);
+   if(request.method!=='POST'||!['connect','disconnect','connect-labels','stop-labels','connect-calendar','connect-calendar-write'].includes(action))deny('NOT_FOUND',404);
    await body(request,[]);
    if(action==='disconnect'||action==='stop-labels')return json(200,await gmailSync(action));
-   const consent=await gmailSync('start',{ownerAddress:actor.displayEmail||actor.email,labelFiling:action==='connect-labels',...(action==='connect-calendar'?{calendar:true}:{})});
+   const consent=await gmailSync('start',{ownerAddress:actor.displayEmail||actor.email,labelFiling:action==='connect-labels',...(action==='connect-calendar'?{calendar:true}:{}),...(action==='connect-calendar-write'?{calendarWrite:true}:{})});
    return json(200,{url:consent.url},{'Set-Cookie':'__Host-ss_mail_consent='+consent.browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});
   }
   if(path==='/workspace/api/family-followups'&&['GET','POST'].includes(request.method)){

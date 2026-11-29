@@ -3,6 +3,7 @@ import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypt
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
+import {syncSessionCalendar} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
 import {runDraftJob,observeDraftSend} from './draft-job.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
@@ -18,6 +19,7 @@ import {STAR_SOCCER_OWNER} from './deployment-config.mjs';
 
 const scope='https://www.googleapis.com/auth/gmail.readonly';
 const calendarScope='https://www.googleapis.com/auth/calendar.events.readonly';
+const calendarWriteScope='https://www.googleapis.com/auth/calendar.events.owned';
 const labelScope='https://www.googleapis.com/auth/gmail.modify';
 const root='https://gmail.googleapis.com/gmail/v1/users/me/';
 const pollInterval=120000, retryDelay=300000, googleToken='https://oauth2.googleapis.com/token';
@@ -128,6 +130,10 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       const credentials=await token({grant_type:'refresh_token',refresh_token:open(encrypted,env.COOKIE_KEY)});
       if(credentials.refresh_token)await storage.put('refresh',seal(credentials.refresh_token,env.COOKIE_KEY));
       const access=credentials.access_token,labels=await ensureLabels(access);
+      if(await storage.get('calendar:write')&&clock()-(await storage.get('club-calendar:last')||0)>=300000){
+        try{await syncSessionCalendar({ledger,storage,access,fetchFn,now:clock()});await storage.put('club-calendar:last',clock());}
+        catch{await storage.put('club-calendar:issues',[{reason:'Calendar sync could not complete. Check the Calendar connection.'}]);}
+      }
       const filing=await storage.get('filing:enabled')?outcomeFiling({storage,ledger,labels,clock,owners:[STAR_SOCCER_OWNER,await storage.get('ownerAddress')],read:(path,params)=>gmail(access,path,params),modify:async(id,addLabelIds)=>{
        const r=await fetchFn(new URL('messages/'+id+'/modify',root),{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify({addLabelIds})});
        if(!r.ok)throw Error('GMAIL_'+r.status);
@@ -286,6 +292,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       }
       const drafts=await storage.list({prefix:'confirmation:booking:'});
       const result=ownerWorkflows(data,{published:await readPublished().catch(()=>null),now:clock(),notices,desk:payload.desk,calendar,calendarReason,draftStates:[...drafts.values()],draftError:await storage.get('confirmation:error')});
+      if(await storage.get('calendar:write'))for(const issue of await storage.get('club-calendar:issues')||[])result.items.push({group:'Sessions',title:'Calendar sync needs review',action:issue.reason,link:issue.id?'https://airtable.com/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B/'+issue.id:'https://starsoccer.ca/coachdesk#view=settings'});
       for(const entry of (await storage.list({prefix:'finance:pending:'})).values()){
         if(clock()-Date.parse(entry.requestedAt)>=3600000)result.items.push({group:'Payments',title:'Financial write needs verification',
           action:'Compare the original message and ledger record before resolving this unfinished operation.',
@@ -366,7 +373,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     if(op==='start'){
       const state='ledger.'+random(),browser=random(),verifier=random();
       const ownerAddress=payload.ownerAddress?.toLowerCase()||STAR_SOCCER_OWNER;
-      const requested=payload.calendar===true?labelScope+' '+calendarScope:payload.labelFiling===true?labelScope:scope;
+      const requested=payload.calendarWrite===true?labelScope+' '+calendarWriteScope:payload.calendar===true?labelScope+' '+calendarScope:payload.labelFiling===true?labelScope:scope;
       await storage.put('consent',{state:hash(state),browser:hash(browser),verifier,ownerAddress,requested,expires:clock()+600000});
       const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
       url.search=new URLSearchParams({client_id:env.GOOGLE_CLIENT_ID,redirect_uri:redirect,response_type:'code',scope:requested,state,code_challenge:hash(verifier),code_challenge_method:'S256',access_type:'offline',prompt:'consent',login_hint:ownerAddress}).toString();
@@ -384,7 +391,9 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         await tx.put('refresh',seal(grant.refresh_token,env.COOKIE_KEY));
         await tx.put('ownerAddress',pending.ownerAddress);
         await tx.put('filing:enabled',(pending.requested||scope).split(' ').includes(labelScope));
-        await tx.put('calendar:enabled',(pending.requested||scope).split(' ').includes(calendarScope));
+        const writable=(pending.requested||scope).split(' ').includes(calendarWriteScope);
+        await tx.put('calendar:enabled',writable||(pending.requested||scope).split(' ').includes(calendarScope));
+        await tx.put('calendar:write',writable);
         if(!await tx.get('scan'))await tx.put('scan',initial);
         await tx.put('report',{error:null});
         await tx.setAlarm(clock()+1000);

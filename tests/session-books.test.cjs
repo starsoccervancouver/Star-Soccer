@@ -352,3 +352,26 @@ test('Books recognizes reconciled advance payments and retains genuine review re
   }
  }
 });
+
+test('a player can prepay a confirmed attendance fee and later owes only the earned remainder',async()=>{
+ const t=fixture(),{buildSessionBooks,unpaidSessionRows}=await books,day='2026-11-29';
+ const b=t.bookings[0].fields,a=t.attendance[0].fields;
+ delete t.players[0].fields.Family;delete b.Family;
+ Object.assign(b,{'Start date':day,'Covered dates':day,'Booking status':'Accepted','Billing basis':'Attendance','Charge CAD':30,
+  'Attendance-adjusted charge CAD':0,'Verified applied CAD':0,'Balance CAD':0,'Due now CAD':0});
+ Object.assign(a,{'Session date':day,'Attendance status':'Unmarked'});
+ Object.assign(t.sessions[0].fields,{Date:day,'Session status':'Planned'});
+ const report=date=>buildSessionBooks(t,date);
+ assert.equal(report(today).rows[0].advanceAvailable,30);assert.deepEqual(unpaidSessionRows(report(today)),[]);
+ b['Charge review']='Unconfirmed';assert.equal(report(today).rows[0].advanceAvailable,undefined);
+ b['Charge review']='Agreed';
+ t.payments=[{id:'p',fields:{Direction:'Incoming',Verification:'Verified',Method:'Cash','Amount CAD':10,'Family reference':'player:child','Players associated (not allocation)':['child']}}];
+ t.allocations=[{id:'x',fields:{Payment:['p'],Booking:['b'],'Review status':'Verified allocation','Applied CAD':10}}];
+ Object.assign(b,{'Verified applied CAD':10,'Balance CAD':-10,'Payment Allocations':['x']});
+ const prepaid=report(today);
+ assert.equal(prepaid.rows[0].amountUpcoming,20);assert.deepEqual(unpaidSessionRows(prepaid),[]);
+ assert.equal(prepaid.receipts[0].playerId,'child');
+ Object.assign(a,{'Attendance status':'Present','Attended billing session':'friday'});
+ Object.assign(b,{'Attendance-adjusted charge CAD':30,'Balance CAD':20,'Due now CAD':20});
+ assert.equal(unpaidSessionRows(report(day))[0].amountDue,20);
+});

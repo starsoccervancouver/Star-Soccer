@@ -124,20 +124,29 @@ test('a selected balance refresh returns only the current unpaid bookings for th
  const unlinked={...row,bookingId:rid(12),familyId:null};
  const checkedAt=1760000000000;
  const rows=[row,sibling,unlinked,{...row,status:'paid'}, {...row,amountDue:'25'}, {...row,scope:'family'}];
+ const receipts=[{familyId:row.familyId,amount:40},{familyId:null,playerId:row.playerId,amount:15},{familyId:rid(99),amount:50}];
  const {auth,handler,owner,one}=await setup(t,{sessionBooks:async options=>{
-  assert.deepEqual(options,{unpaid:true,refresh:true});return {rows,checkedAt};
+  assert.deepEqual(options,{unpaid:true,refresh:true});return {rows,receipts,checkedAt};
  }});
- async function select(target,actor=owner){
+ async function select(target,actor=owner,payload={}){
   const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';
   return handler(new Request(origin+'/workspace/api/session-books',{method:'POST',headers:{
    origin,cookie:'__Host-ss_staff='+session.token,'X-CSRF-Token':session.csrf,'Content-Type':'application/json','X-Coach-Balance':target
-  },body:'{}'}));
+  },body:JSON.stringify(payload)}));
  }
  for(const [target,expected] of [['family-'+row.familyId,[row,sibling]],['booking-'+row.bookingId,[row]],['player-'+row.playerId,[unlinked]],['booking-'+rid(88),[]]]){
   const response=await select(target);
   assert.equal(response.status,200);assert.deepEqual(await response.json(),{rows:expected,checkedAt});
  }
  assert.equal((await select('family-invalid')).status,400);
+ for(const [target,expectedRows,expectedReceipts] of [
+  ['family-'+row.familyId,rows.filter(r=>r.familyId===row.familyId),[receipts[0]]],
+  ['player-'+row.playerId,[unlinked],[receipts[1]]]]){
+  const report=await (await select(target,owner,{view:'statement'})).json();
+  assert.deepEqual(report.rows.map(r=>r.status),expectedRows.map(r=>r.status));
+  assert.deepEqual(report.receipts,expectedReceipts);
+ }
+ assert.equal((await select('family-'+row.familyId,one,{view:'statement'})).status,403);
  assert.equal((await select('family-'+row.familyId,one)).status,403);
 });
 

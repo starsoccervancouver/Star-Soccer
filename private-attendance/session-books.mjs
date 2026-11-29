@@ -107,7 +107,7 @@ function receiptReviews(tables, families, bookings) {
       history.push({familyId:linked, playerId:linked?null:player, date:validDate(p['Payment date'])?p['Payment date']:null,
         method:p.Method, amount:training/100, unapplied:remainder/100});
     }
-    if(remainder>=0 && gross!==null && linked){
+    if(remainder>=0 && gross!==null && (linked||playerReceipt)){
       for(const a of entries)verifiedAllocations.set(a.id,a.fields);
     }
     if (remainder < 0) item(linked,id).check = true;
@@ -137,10 +137,10 @@ function reconciledAmounts(booking, familyId, family, upcoming, receipts, advanc
     const charged=cents(booking['Attendance-adjusted charge CAD']), paid=cents(booking['Verified applied CAD']);
     const ids=links(booking['Payment Allocations']);
     const verified=ids.map(id=>receipts.verifiedAllocations.get(id));
-    if(!familyId || !ids.length || new Set(ids).size!==ids.length ||
+    if(!ids.length || new Set(ids).size!==ids.length ||
        !verified.every(a=>single(a?.Booking)===advance.bookingId && cents(a['Applied CAD'])>0) ||
        verified.reduce((sum,a)=>sum+cents(a['Applied CAD']),0)!==paid ||
-       charged===null || charged-paid!==Math.round(rawBalance*100) || receipts.familyIssues.has(familyId))
+       charged===null || charged-paid!==Math.round(rawBalance*100) || receipts.familyIssues.has(familyId) || receipts.playerIssues.has(single(booking.Player)))
       return {issue:'Check the advance payment and its booking allocation.'};
     if(advance.credit>0)return {issue:'Review the '+new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(advance.credit)+' credit above the agreed fee.'};
     return {amounts:{amountCharged:advance.fee,amountPaid:paid/100,amountOutstanding:advance.remaining,amountDue:0,amountUpcoming:advance.remaining}};
@@ -318,6 +318,9 @@ export function buildSessionBooks(tables, today, source = {}) {
         }
       }
       if(advance?.status && amounts && row.status!=='review')row.prepayment=advance;
+      if(upcoming && basis==='Attendance' && row.status==='upcoming' && a['Attendance status']!=='Absent' && row.amountOutstanding===0 && row.amountPaid===0 &&
+        cents(advance?.fee)>0 && !receipts.familyIssues.has(row.familyId) && !receipts.playerIssues.has(row.playerId))
+        row.advanceAvailable=advance.fee;
       if (row.status === 'review') review(row, booking, issue || 'Confirm the player’s attendance before collecting this charge.');
       if (row.status === 'due') {
         if (/^app[A-Za-z0-9]{14}$/.test(source.baseId) && /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(bookingId)) {
@@ -361,10 +364,12 @@ export function buildSessionBooks(tables, today, source = {}) {
     } else if (voided || cancelled) reason = 'Check the recorded balance on this cancelled session or void roster place.';
     else if (identity && !linked.length && validDate(date) && dates[0] === date && (!first.length ||
       first.length === 1 && recognizedSession.has(firstSession?.['Session status']) && firstSession.Date === date)) {
-      const {amounts,issue} = reconciledAmounts(booking, single(player?.Family), family, date > today, receipts);
+      const advance=bookingAmounts(booking,today).upcoming;
+      const {amounts,issue} = reconciledAmounts(booking, single(player?.Family), family, date > today, receipts,advance&&{...advance,bookingId});
       if (amounts && (isPackage(booking) || booking['Billing basis'] === 'Historical')) {
         Object.assign(row, amounts);
         row.status = isPackage(booking) ? 'package' : amounts.amountDue > 0 ? 'due' : amounts.amountUpcoming > 0 ? 'upcoming' : amounts.amountPaid > 0 ? 'paid' : 'no-charge';
+        if(advance?.status)row.prepayment=advance;
       } else reason = issue || 'Confirm attendance and its booking link.';
     }
     if(source.outcomes && identity && !linked.length && validDate(date) && date>today && !cancelled && booking['Booking status']==='Accepted' && !links(booking['Payment Allocations']).length && !(booking['Verified applied CAD']||0))row.canCancel=true;

@@ -261,6 +261,30 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(!report.rows.some(row=>bookReviewKey(row)===key))deny('BOOK_REVIEW_CHANGED',409);
    return json(200,coaches.decideBookReview(currentSession(raw,signed).actor,key,decision));
   }
+  if(path==='/workspace/api/review-visit-balance'&&request.method==='POST'){
+   coaches.requireFamilyAccess(actor);
+   if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
+   const {sessionId,attendanceId,playerId}=await body(request,['sessionId','attendanceId','playerId']);
+   if(![sessionId,attendanceId,playerId].every(id=>typeof id==='string'&&/^rec[A-Za-z0-9]{14}$/.test(id)))deny('INVALID_REQUEST',400);
+   const checking=actor.role==='owner'?coaches.paymentsAwaitingBalance(actor):[];
+   let report,pending;
+   try{
+    [report,pending]=await Promise.all([sessionBooks({unpaid:true,refresh:true}),
+     actor.role==='owner'&&bookingPayments?bookingPayments('pending-booking-payments'):[]]);
+   }finally{coaches.requireFamilyAccess(currentSession(raw,signed).actor);}
+   const visits=report.rows.filter(r=>r.playerId===playerId&&(r.scope==='session'?
+    r.attendanceId===attendanceId&&r.sessionId===sessionId&&r.attendanceStatus==='Present':
+    r.attendanceOptions?.some(v=>v.id===attendanceId&&v.sessionId===sessionId&&v.status==='Present')));
+   for(const p of checking)coaches.forgetPayment(actor,p.id);
+   if(visits.length!==1)return json(200,{state:'review'});
+   const row=visits[0],payer=row.familyId||playerId;
+   if(pendingForOverview(actor,pending).some(p=>(p.familyId||p.playerId)===payer))return json(200,{state:'pending'});
+   if(row.status==='package')return json(200,{state:row.scope==='session'||row.sessionLabel==='Pass or package'?'package':'review'});
+   if(row.status==='paid'||row.status==='no-charge')return json(200,{state:row.status});
+   if(!isUnpaidSession(row)||!row.bookingId)return json(200,{state:'review'});
+   return json(200,{state:row.scope==='booking'?'shared':'due',dueCents:Math.round(row.amountDue*100),bookingId:row.bookingId,
+    ...(row.familyId?{familyId:row.familyId}:{playerId}),payerName:row.familyName||row.playerName});
+  }
   if(path==='/workspace/api/session-books'){
    coaches.requireFamilyAccess(actor);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);

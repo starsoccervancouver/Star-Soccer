@@ -205,6 +205,7 @@ module.exports = async function checkBooks(fixture) {
     const f=await fixture({...emptyHome,hash:'#view=books',books:[pending],paymentRecording:true});
     try{
       const {page,context}=f,submitted=[];let updated=false;
+      await context.route('**/workspace/api/review-visit-balance',route=>route.fulfill({json:{state:'due',dueCents:3150,bookingId:due.bookingId,familyId:due.familyId,payerName:due.familyName}}));
       await context.route('**/workspace/api/session-books',route=>updated?route.fulfill({json:{rows:decision==='Attended'?[due]:[{...pending,status:'no-charge',amountDue:0}],asOf:'2026-10-29'}}):route.fallback());
       await context.route('**/workspace/api/attendance',route=>{
         const command=route.request().postDataJSON();submitted.push(command);updated=true;
@@ -215,13 +216,70 @@ module.exports = async function checkBooks(fixture) {
       const issue=page.locator('#books-list .books-record');
       await issue.getByRole('button',{name:decision,exact:true}).click();
       if(decision==='Attended'){
-        await page.locator('#payment-entry > summary').waitFor();await page.locator('#payment-entry > summary').click();
-        assert.equal(await page.locator('#payment-amount').inputValue(),'31.50');
+        const card=page.locator('#books-visit-payments');
+        await card.getByRole('button',{name:'Paid',exact:true}).click();
+        assert.equal(await card.getByLabel('Amount received (CAD)').inputValue(),'31.50');
+        await card.getByRole('button',{name:'Back'}).click();await card.getByRole('button',{name:'Still owing'}).click();
+        assert.equal(new URL(page.url()).hash,'#view=books');
+        assert(await page.locator('#books-directory').isVisible());
       }else await page.getByText('No payment issues need review.',{exact:true}).waitFor();
       assert.deepEqual(submitted.map(c=>[c.sessionId,c.playerId,c.attendanceId,c.status,c.expectedStatus]),
         [[due.sessionId,due.playerId,due.attendanceId,decision==='Attended'?'Present':'Absent','Not marked']]);
       assert(!f.requests.some(r=>r.path.endsWith('/booking-payment')),'Attendance alone never records a payment');
       assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
+  for(const result of ['Still owing','Cash','E-transfer','shared','package','read only']){
+    const player={playerId:due.playerId,attendanceId:due.attendanceId,name:due.playerName,kind:'dropin',actualAttendance:'Not marked',response:'yes',status:'Attending'};
+    const session={id:due.sessionId,date:due.date,time:due.time,location:due.location,status:'Completed',label:due.sessionLabel,capacity:15,capacityUsed:1,expected:1,counts:{yes:1},issues:[],players:[player]};
+    const f=await fixture({...emptyHome,roster:[session],role:result==='read only'?'admin':'owner',familyAccess:true,paymentRecording:true,
+      hash:'#view=reports&section=roster&filter=attendance',viewport:{width:360,height:820}});
+    try{
+      const {page,context}=f,receipts=[],lookups=[];let cents=3150;
+      await context.route('**/workspace/api/attendance',route=>route.fulfill({json:{saved:true,status:'Present'}}));
+      await context.route('**/workspace/api/review-visit-balance',route=>{
+        lookups.push(route.request().postDataJSON());return route.fulfill({json:result==='package'?{state:'package'}:
+         cents?{state:result==='shared'?'shared':'due',dueCents:cents,bookingId:due.bookingId,playerId:due.playerId,payerName:due.playerName}:{state:'paid'}});
+      });
+      await context.route('**/workspace/api/booking-payment',route=>{
+        const receipt=route.request().postDataJSON();receipts.push(receipt);
+        if(result==='E-transfer'&&receipts.length===1)return route.fulfill({status:503,json:{error:'PAYMENT_PENDING',message:'Pending'}});
+        cents-=receipt.items[0].applyCents;
+        return route.fulfill({json:{saved:true,balanceSnapshot:{rows:cents?[{...due,familyId:null,amountDue:cents/100}]:[],checkedAt:Date.now()}}});
+      });
+      await page.locator('#roster-review-list').getByRole('button',{name:'Attended',exact:true}).click();
+      const card=page.locator('#roster-visit-payments .visit-payment');
+      if(result==='package'||result==='read only'){
+        await card.getByRole('button',{name:'Done'}).waitFor();assert.equal(await card.getByRole('button',{name:'Paid',exact:true}).count(),0);
+        if(result==='package')assert.match(await card.innerText(),/Covered by a pass/);
+      }else if(result==='shared'){
+        await card.getByRole('button',{name:'Record booking payment'}).click();
+        assert.equal(await card.getByLabel('Amount received (CAD)').inputValue(),'');
+        await card.getByRole('button',{name:'Cash',exact:true}).click();assert.equal(receipts.length,0);
+        await card.getByLabel('Amount received (CAD)').fill('5.50');await card.getByRole('button',{name:'Cash',exact:true}).click();
+        await card.getByText(/26\.00 owing across this booking/).waitFor();assert.equal(receipts[0].items[0].applyCents,550);
+      }else if(result==='Still owing'){
+        await card.getByRole('button',{name:'Still owing'}).click();assert.equal(await card.count(),0);
+      }else{
+        await card.getByRole('button',{name:'Paid',exact:true}).click();
+        const amount=card.getByLabel('Amount received (CAD)'),date=card.getByLabel('Date received');
+        assert.equal(await amount.inputValue(),'31.50');await date.fill('2026-10-23');
+        if(result==='E-transfer')await amount.fill('10.50');
+        await card.getByRole('button',{name:result,exact:true}).click();
+        if(result==='E-transfer'){
+          await card.getByRole('button',{name:'Record e-transfer'}).click();assert.equal(receipts.length,0);
+          await card.getByLabel('Interac reference').fill('abc12345');await card.getByRole('button',{name:'Record e-transfer'}).click();
+          await card.getByRole('button',{name:'Retry same payment'}).click();
+          assert.deepEqual(receipts[0],receipts[1]);await card.getByText(/21\.00 still owing/).waitFor();
+        }else await card.getByText(/Already paid for this session/).waitFor();
+        const {id,...receipt}=receipts[0];assert(id);
+        assert.deepEqual(receipt,{playerId:due.playerId,payerName:due.playerName,method:result,date:'2026-10-23',reference:result==='Cash'?'':'ABC12345',
+          items:[{bookingId:due.bookingId,dueCents:3150,applyCents:result==='Cash'?3150:1050}]});
+      }
+      if(!['Cash','E-transfer','shared'].includes(result))assert.equal(receipts.length,0);
+      assert.deepEqual(lookups[0],{attendanceId:due.attendanceId,sessionId:due.sessionId,playerId:due.playerId});
+      assert(await page.locator('#report-roster-panel').isVisible());assert(!new URL(page.url()).hash.includes('books'));
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }
   const multi = {...due,scope:'booking',attendanceBilled:true,attendanceId:null,sessionId:null,

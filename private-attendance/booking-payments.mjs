@@ -22,6 +22,12 @@ export function validateBookingPayment(input,today){
   !Array.isArray(items)||!items.length||items.some(i=>!i||i.timing!==undefined&&i.timing!=='advance'||typeof i.bookingId!=='string'||!recordId.test(i.bookingId)||!validCents(i.applyCents)||!validCents(i.dueCents)||i.applyCents>i.dueCents)||
   new Set(items.map(i=>i.bookingId)).size!==items.length||!validCents(items.reduce((n,i)=>n+i.applyCents,0)))deny('INVALID_PAYMENT',400);
  const split=items.map(({bookingId,dueCents,applyCents,timing})=>({bookingId,dueCents,applyCents,...(timing?{timing}:{})}));
+ if(input.fromBookingId!==undefined||input.fromCents!==undefined){
+  if(typeof input.fromBookingId!=='string'||!recordId.test(input.fromBookingId)||typeof input.receiptId!=='string'||!recordId.test(input.receiptId)||
+   !validCents(input.fromCents)||items.length!==1||items[0].bookingId===input.fromBookingId||items[0].applyCents>input.fromCents||
+   [method,date,reference,input.unappliedCents].some(v=>v!==undefined))deny('INVALID_PAYMENT',400);
+  return {...target,receiptId:input.receiptId,fromBookingId:input.fromBookingId,fromCents:input.fromCents,items:split};
+ }
  if(input.receiptId!==undefined){
   if(!familyId||typeof input.receiptId!=='string'||!recordId.test(input.receiptId)||!validCents(input.unappliedCents)||
    items.reduce((sum,i)=>sum+i.applyCents,0)>input.unappliedCents||[method,date,reference].some(v=>v!==undefined))deny('INVALID_PAYMENT',400);
@@ -49,6 +55,69 @@ function matchesBalance(fields,item,posted){
  // Attendance can still have zero earned charges. Its advance is capped by the agreed fee.
  const available=item.feeBased?(fee===null?null:fee-paid):cents(fields['Balance CAD']);
  return available===item.dueCents-applied;
+}
+
+// Each original allocation has a known starting and ending state. A partial move can
+// also be between its debit and credit if an Airtable response was interrupted.
+function prepareMove(report,p,receipt){
+ const from=report.preflight.bookings.get(p.fromBookingId);
+ const fromPaid=cents(from?.['Verified applied CAD']),fromBalance=cents(from?.['Balance CAD']);
+ if(from?.Player?.length!==1||!familyMatches(from.Family,p.familyId)||p.playerId&&!one(from.Player,p.playerId)||
+   from['Family reference']!==report.preflight.original['Family reference']||fromPaid<p.fromCents||fromBalance===null||
+   cents(receipt.allocations.find(a=>a.bookingId===p.fromBookingId)?.amount)!==p.fromCents||report.preflight.moveKeys.length)conflict();
+ let remaining=p.items[0].applyCents;
+ const lines=report.preflight.receiptAllocations.map(({id,fields:a})=>({id,bookingId:a.Booking[0],amount:cents(a['Applied CAD'])}))
+  .sort((a,b)=>a.id.localeCompare(b.id));
+ for(const line of lines){
+  if(line.bookingId!==p.fromBookingId||!remaining)continue;
+  line.take=Math.min(line.amount,remaining);remaining-=line.take;
+ }
+ if(remaining)conflict();
+ return {lines,fromPaid,fromBalance,fromPlayer:from.Player[0],unassigned:cents(receipt.unapplied)};
+}
+
+function receiptMoveState(report,plan){
+ const {preflight}=report,item=plan.items[0],move=plan.move;
+ const receipt=report.receipts.find(r=>r.id===plan.receiptId&&payerMatches(r,plan)),f=preflight.original;
+ if(!report.allocationEligible||!receipt||receipt.method!==plan.method||cents(receipt.amount)!==plan.training||
+   cents(f['Amount CAD'])!==plan.gross||(f['Payment date']||null)!==plan.originalDate||f['Family reference']!==plan.familyRef)conflict();
+ const origin=preflight.bookings.get(plan.fromBookingId),target=preflight.bookings.get(item.bookingId);
+ if(!origin||!target||!one(origin.Player,move.fromPlayer)||!one(target.Player,item.playerId)||
+   !familyMatches(origin.Family,plan.familyId)||!familyMatches(target.Family,plan.familyId)||origin['Family reference']!==plan.familyRef||
+   (target['Family reference']?target['Family reference']!==plan.familyRef:target['Payment Allocations']?.length)||
+   !['Accepted','Completed'].includes(target['Booking status'])||target['Charge review']!=='Agreed')conflict();
+ const splitKey=plan.source+'-split',current=new Map(preflight.receiptAllocations.map(a=>[a.id,a.fields]));
+ const split=preflight.moveKeys[0];
+ if(preflight.moveKeys.length>1||split&&!current.has(split.id)||current.size!==move.lines.length+Number(!!split))conflict();
+ const pending=[];
+ let debited=0,credited=0,splitAmount=0;
+ for(const line of move.lines){
+  const a=current.get(line.id),booking=a?.Booking?.[0],amount=cents(a?.['Applied CAD']);
+  if(!a||!preflight.bookings.get(booking)?.['Payment Allocations']?.includes(line.id))conflict();
+  if(!line.take){
+   if(booking!==line.bookingId||amount!==line.amount)conflict();
+  }else if(booking===plan.fromBookingId&&amount===line.amount){
+   pending.push(line);
+  }else if(line.take===line.amount&&booking===item.bookingId&&amount===line.amount){
+   debited+=line.take;credited+=line.take;
+  }else if(line.take<line.amount&&booking===plan.fromBookingId&&amount===line.amount-line.take){
+   debited+=line.take;
+  }else conflict();
+  if(line.take&&line.take<line.amount)splitAmount=line.take;
+ }
+ if(split){
+  if(!splitAmount||!one(split.fields.Booking,item.bookingId)||cents(split.fields['Applied CAD'])!==splitAmount||
+   !target['Payment Allocations']?.includes(split.id))conflict();
+  credited+=splitAmount;
+ }
+ if(credited>debited||cents(receipt.unapplied)!==move.unassigned+debited-credited||
+  cents(origin['Verified applied CAD']??(origin['Payment Allocations']?.length?null:0))!==move.fromPaid-debited||cents(origin['Balance CAD'])!==move.fromBalance+debited||
+  cents(target['Verified applied CAD']??0)!==item.paidBefore+credited||!matchesBalance(target,{...item,applyCents:credited},true))conflict();
+ if(credited<plan.total){
+  const row=report.rows.find(r=>r.bookingId===item.bookingId&&payerMatches(r,plan));
+  if(!row||availableCents(row,item,true)!==item.dueCents-credited)conflict();
+ }
+ return {pending,splitKey,splitAmount:split?0:splitAmount,needsReference:!target['Family reference']};
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
@@ -114,20 +183,23 @@ export function createBookingPayments({store,db,books,today}){
   if(training-existing!==plan.unappliedCents||posted>plan.total)conflict();
   if(after&&posted!==plan.total)deny('PAYMENT_PENDING',503);
  }
- async function allocationOptions({familyId,receiptId}){
-  if(typeof familyId!=='string'||typeof receiptId!=='string'||!recordId.test(familyId)||!recordId.test(receiptId))deny('INVALID_PAYMENT',400);
-  const report=await books({source:'OPTIONS',items:[],familyId,receiptId});
-  const receipt=report.receipts.find(r=>r.id===receiptId&&r.familyId===familyId);
-  if(!report.allocationEligible||!receipt?.unapplied)conflict();
+ async function allocationOptions({familyId,playerId,receiptId,fromBookingId}){
+  const payer={familyId,playerId};
+  if((familyId!==undefined&&playerId!==undefined)||typeof (familyId??playerId)!=='string'||!recordId.test(familyId??playerId)||
+   typeof receiptId!=='string'||!recordId.test(receiptId)||fromBookingId!==undefined&&(typeof fromBookingId!=='string'||!recordId.test(fromBookingId))||playerId&&!fromBookingId)deny('INVALID_PAYMENT',400);
+  const report=await books({source:'OPTIONS',items:[],...payer,receiptId,fromBookingId});
+  const receipt=report.receipts.find(r=>r.id===receiptId&&payerMatches(r,payer));
+  const fromCents=cents(receipt?.allocations.find(a=>a.bookingId===fromBookingId)?.amount);
+  if(!report.allocationEligible||!receipt||(fromBookingId?!fromCents:!receipt.unapplied))conflict();
   const ref=report.preflight.original?.['Family reference'];
   const rows=report.rows.filter(row=>{
    const b=report.preflight.bookings.get(row.bookingId);
-   return row.familyId===familyId&&b&&one(b.Family,familyId)&&one(b.Player,row.playerId)&&
+   return row.bookingId!==fromBookingId&&payerMatches(row,payer)&&b&&familyMatches(b.Family,familyId)&&one(b.Player,row.playerId)&&
     (!ref||!b['Family reference']||b['Family reference']===ref)&&(b['Family reference']||!b['Payment Allocations']?.length)&&
     (availableCents(row,{},true)>0||availableCents(row,{timing:'advance'})>0);
   });
   rows.sort((a,b)=>Number(b.amountDue>0)-Number(a.amountDue>0)||String(a.date||'9999').localeCompare(String(b.date||'9999')));
-  return {rows,unappliedCents:cents(receipt.unapplied)};
+  return fromBookingId?{rows,fromCents}:{rows,unappliedCents:cents(receipt.unapplied)};
  }
  const readAllocations=source=>db.list('allocations',allocationFields,"LEFT({Allocation ID},"+(source.length+1)+")='"+source+"-'");
  async function checkTransfer(reference,source){
@@ -141,6 +213,22 @@ export function createBookingPayments({store,db,books,today}){
  const pending=()=>store.all('SELECT id,plan FROM booking_payment_commands WHERE done=0').map(({id,plan})=>{
   const p=JSON.parse(plan);return {id,...(p.playerId?{playerId:p.playerId}:{familyId:p.familyId}),name:p.name,amount:p.total/100};
  });
+ async function commitMove(plan){
+  const read=()=>books(plan);
+  const {pending,splitKey,splitAmount,needsReference}=receiptMoveState(await read(),plan);
+  if(!pending.length&&!splitAmount)return;
+  const item=plan.items[0];
+  store.run('UPDATE booking_payment_commands SET started=1 WHERE id=?',plan.id);
+  if(needsReference)await db.save('bookings',{'Family reference':plan.familyRef},{id:item.bookingId});
+  for(const line of pending){
+   const fields=line.take===line.amount?{Booking:[item.bookingId]}:{'Amount CAD':(line.amount-line.take)/100};
+   await db.save('allocations',fields,{id:line.id});
+  }
+  if(splitAmount)await db.save('allocations',{'Allocation ID':splitKey,Payment:[plan.receiptId],Booking:[item.bookingId],
+   'Amount CAD':splitAmount/100,'Review status':'Verified allocation'},{key:'Allocation ID'});
+  const final=receiptMoveState(await read(),plan);
+  if(final.pending.length||final.splitAmount)deny('PAYMENT_PENDING',503);
+ }
  async function commit(plan,retry,report){
   const {source,familyId,familyRef,items,total}=plan;
   const preflight=report?.preflight;
@@ -232,15 +320,16 @@ export function createBookingPayments({store,db,books,today}){
   else{
    const p=JSON.parse(payload),payerKey=p.familyId||playerPaymentReference(p.playerId);
    if(store.get('SELECT id FROM booking_payment_commands WHERE family=? AND done=0',payerKey))deny('PAYMENT_PENDING',409);
-   const source=p.receiptId?'ALLOC-'+input.id:p.method==='Cash'?'COACH-'+input.id:'INTERAC-'+p.reference;
+   const source=p.fromBookingId?'MOVE-'+input.id:p.receiptId?'ALLOC-'+input.id:p.method==='Cash'?'COACH-'+input.id:'INTERAC-'+p.reference;
    if(p.method==='E-transfer'&&store.get('SELECT id FROM booking_payment_commands WHERE source=?',source))deny('PAYMENT_ALREADY_EXISTS',409);
-   report=await books({source,items:p.items,...(p.receiptId?{receiptId:p.receiptId,familyId:p.familyId}:{})});
+   report=await books({...p,source});
    const {rows}=report,items=[],references=new Set();
    let original;
    if(p.receiptId){
-    const receipt=report.receipts.find(r=>r.id===p.receiptId&&r.familyId===p.familyId),f=report.preflight.original;
-    if(!report.allocationEligible||!receipt||!f||cents(receipt.unapplied)!==p.unappliedCents)conflict();
+    const receipt=report.receipts.find(r=>r.id===p.receiptId&&payerMatches(r,p)),f=report.preflight.original;
+    if(!report.allocationEligible||!receipt||!f||!p.fromBookingId&&cents(receipt.unapplied)!==p.unappliedCents)conflict();
     original={gross:cents(f['Amount CAD']),training:cents(receipt.amount),method:receipt.method,originalDate:f['Payment date']||null};
+    if(p.fromBookingId)original.move=prepareMove(report,p,receipt);
     if(f['Family reference'])references.add(f['Family reference']);
    }
    let name;
@@ -254,17 +343,20 @@ export function createBookingPayments({store,db,books,today}){
     const advance=item.timing==='advance'?{paidBefore:cents(row.amountPaid),dueBefore:cents(row.amountDue),
      feeBased:!!row.advanceAvailable||!!row.prepayment&&f['Balance CAD']<=0}:{};
     if(item.timing==='advance'&&(advance.paidBefore===null||advance.dueBefore===null))conflict();
-    items.push({...item,playerId:row.playerId,...advance});
+    items.push({...item,playerId:row.playerId,...(p.fromBookingId?{paidBefore:cents(row.amountPaid)}:{}),...advance});
    }
    if(references.size>1||(p.playerId&&references.size&&!references.has(payerKey)))conflict();
    if(p.method==='E-transfer')await checkTransfer(p.reference,source);
    plan={...p,...original,id:input.id,actor,source,name,items,familyRef:p.playerId?payerKey:[...references][0]||name,total:items.reduce((n,i)=>n+i.applyCents,0)};
    store.run('INSERT INTO booking_payment_commands(id,actor,family,source,payload,plan) VALUES(?,?,?,?,?,?)',input.id,actor,payerKey,source,payload,JSON.stringify(plan));
   }
-  try{report=await commit(plan,!!old,report);}
+  try{if(plan.move)await commitMove(plan);else report=await commit(plan,!!old,report);}
   catch(error){
    // A rejected preflight has no remote writes. Once a write was attempted, keep the original command for recovery.
-   if(error.code==='PAYMENT_LEDGER_CHANGED')store.run('DELETE FROM booking_payment_commands WHERE id=? AND started=0',input.id);
+   if(error.code==='PAYMENT_LEDGER_CHANGED'){
+    if(plan.move&&store.get('SELECT id FROM booking_payment_commands WHERE id=? AND started=1',input.id))deny('PAYMENT_PENDING',503);
+    store.run('DELETE FROM booking_payment_commands WHERE id=? AND started=0',input.id);
+   }
    throw error;
   }
   plan.confirmedAt=Date.now();

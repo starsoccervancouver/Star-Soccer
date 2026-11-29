@@ -435,6 +435,16 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
    return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})}));
   }
+  if(path==='/workspace/api/player-paid-bookings'&&request.method==='POST'){
+   coaches.requireFamilyAccess(actor);
+   const {playerId}=await body(request,['playerId']);
+   if(typeof playerId!=='string'||!/^rec[A-Za-z0-9]{14}$/.test(playerId))deny('INVALID_PLAYER',400);
+   const bookings=await familyLedger.paidPlayerBookings(playerId);
+   const fresh=currentSession(raw,signed).actor;
+   coaches.requireFamilyAccess(fresh);
+   if(coaches.playerProfileRemoved(fresh,playerId))deny('PROFILE_REMOVED',404);
+   return json(200,{bookings});
+  }
   if(path==='/workspace/api/registered-players'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);
    const players=await familyLedger.registeredPlayers();

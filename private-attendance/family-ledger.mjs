@@ -55,6 +55,27 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   return {
+    async paidPlayerBookings(playerId) {
+      if (!recordId.test(playerId)) throw Error('INVALID_PLAYER');
+      const [player] = await read('players', ['Bookings'], [playerId]);
+      if (player?.id !== playerId) throw Error('PLAYER_NOT_FOUND');
+      const ids = [...new Set(player.fields.Bookings || [])];
+      const result = [];
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const batch = ids.slice(offset, offset + 100);
+        if (!batch.every(id => recordId.test(id))) throw Error('INVALID_BOOKING_LINK');
+        const rows = await read('bookings', ['Player','Booking reference','Booking type','Covered dates','Start date','Verified applied CAD','Balance CAD'], batch);
+        const byId = new Map(rows.map(row => [row.id, row.fields]));
+        for (const id of batch) {
+          const b = byId.get(id);
+          if (!b?.Player?.includes(playerId)) throw Error('INCONSISTENT_BOOKING_LINK');
+          const applied = b['Verified applied CAD'];
+          if (Number.isFinite(applied) && applied > 0 && Number.isFinite(b['Balance CAD']) && b['Balance CAD'] <= 0)
+            result.push({reference:b['Booking reference'],type:b['Booking type'],dates:b['Covered dates'] || b['Start date'],applied, shared:b.Player.length > 1});
+        }
+      }
+      return result;
+    },
     async familyLabels(ids) {
       const labels = new Map();
       if (ids.some(id => !recordId.test(id))) throw Error('INVALID_FAMILY');

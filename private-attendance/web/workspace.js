@@ -2479,16 +2479,11 @@
  }
  function savePreferences(reset=false){if(!profile||saveBusy||loadingDesk)return;preferences=reset?preferenceDefaults():cleanPreferences({start:$('preference-start').value,textSize:$('preference-text-size').value,sessionView:$('preference-session-view').value});applyPreferences();if(reset)window.CoachViews?.setDefaultView(preferences.sessionView);renderSettings();try{if(reset)localStorage.removeItem(preferenceKey);else localStorage.setItem(preferenceKey,JSON.stringify(preferences));$('preferences-status').textContent=reset?'Display preferences restored to defaults.':'Reading size and session view applied. Saved in this browser; your starting page applies next visit.';}catch{$('preferences-status').textContent='Applied for this visit. This browser could not save your preferences.';}}
  window.addEventListener('coach:paid-player-bookings',async event=>{
-  const {playerId,familyId,resolve,reject}=event.detail;
+  const {playerId,resolve,reject}=event.detail;
   try{
    if(!profile?.familyAccess||tab!=='profiles')throw Error('Family access required');
-   const {family}=await api('family',{familyId});
-   const onlyPlayer=family.playerProfiles?.length===1 && family.playerProfiles[0].id===playerId ? family.playerProfiles[0] : null;
-   resolve(family.bookings.filter(b=>{
-    const linked=b.playerIds ? b.playerIds.length===1 && b.playerIds[0]===playerId :
-     onlyPlayer && b.players?.length===1 && b.players[0]===onlyPlayer.name;
-    return linked && b.applied>0 && b.balance===0;
-   }));
+   const {bookings}=await api('player-paid-bookings',{playerId});
+   resolve(bookings);
   }catch(error){reject(error);}
  });
  window.addEventListener('coach:registered-players',event=>{

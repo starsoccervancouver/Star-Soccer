@@ -329,10 +329,10 @@
       const content = node('div', 'Loading paid bookings…'); section.append(content);
       try {
         const bookings = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:paid-player-bookings',
-          {detail:{playerId:entry.id, familyId:entry.familyId, resolve, reject}})));
+          {detail:{playerId:entry.id, resolve, reject}})));
         content.textContent = bookings.length ? '' : 'No paid bookings linked to this player.';
         for (const b of bookings) {
-          content.append(node('p', [b.dates, b.type || 'Booking', '$' + b.applied.toFixed(2) + ' paid', b.reference].filter(Boolean).join(' · ')));
+          content.append(node('p', [b.dates, b.type || 'Booking', '$' + b.applied.toFixed(2) + (b.shared ? ' paid for shared booking' : ' paid'), b.reference].filter(Boolean).join(' · ')));
         }
       } catch {
         content.textContent = 'Could not load paid bookings. Close and reopen to retry.';
@@ -353,7 +353,7 @@
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
-    if (entry.familyId && context.profile.familyAccess) detail.append(paidBookings(entry));
+    if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       const family=node('a','Open family profile');
       family.href='#view=families&family='+encodeURIComponent(entry.familyId);

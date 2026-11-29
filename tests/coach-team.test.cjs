@@ -316,6 +316,52 @@ test('only a signed-in owner can submit a booking payment',async t=>{
  assert.equal((await request(owner,'booking-payment',{id:'test'})).status,200);
  assert.deepEqual(calls,[['record-booking-payment',{actor:owner.email,input:{id:'test'}}]]);
 });
+test('the owner can reopen a durable pending payment and recover the original submission by receipt ID',async t=>{
+ const entered=Promise.withResolvers(),interrupted=Promise.withResolvers(),calls=[];
+ const sessionBooks=Object.assign(async()=>({rows:[]}),{lastUnpaid:()=>null});
+ const {owner,admin,coaches,request,handler,auth,store}=await setup(t,{sessionBooks,bookingPayments:async(op,{input}={})=>{
+  if(op==='pending-booking-payments')return [];
+  calls.push(input);
+  if(calls.length===1){entered.resolve();await interrupted.promise;throw Error('connection interrupted');}
+  return {saved:true,balanceSnapshot:{rows:[],checkedAt:45}};
+ }});
+ const command={id:require('node:crypto').randomUUID(),playerId:rid(22),method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(30),applyCents:500,dueCents:1000}]};
+ const submit=request(owner,'booking-payment',{...command,payerName:'Sample player'});await entered.promise;
+ const open=async actor=>{
+  const token=actor&&auth.createVerifiedSession(actor.email).token;
+  return (await handler(new Request('https://attendance.starsoccer.ca/workspace/api/bootstrap',{headers:{
+   'X-Coach-Desk':'full','X-Coach-Overview':'unpaid','X-Coach-Start':'balances-first',...(token?{cookie:'__Host-ss_staff='+token}:{})
+  }}))).json();
+ };
+ const pending={id:command.id,playerId:command.playerId,name:'Sample player',resumeOnOpen:true};
+ assert.deepEqual((await open(owner)).balanceSnapshot,{rows:[],pendingPayments:[pending]});
+ assert.equal((await open(null)).balanceSnapshot,undefined);
+ coaches.saveUser(owner,{email:admin.email,name:admin.name,role:'super_admin',expectedVersion:1});
+ assert.equal((await open(admin)).balanceSnapshot,null);
+ interrupted.resolve();assert.equal((await submit).ok,false);
+ const [{createCoachStore}]=await mods;
+ assert.deepEqual(createCoachStore({store,ownerEmail:owner.email,ownerName:owner.name}).pendingPayments(owner),[pending]);
+ assert.equal((await request(owner,'booking-payment',{...command,items:[{...command.items[0],applyCents:600}]})).status,409);
+ assert.equal((await request(owner,'booking-payment',{...command,id:require('node:crypto').randomUUID()})).status,409);
+ assert.equal((await request(owner,'booking-payment',{id:command.id})).status,200);
+ assert.deepEqual(calls,[command,command]);
+ assert.deepEqual(coaches.pendingPayments(owner),[]);
+});
+test('a confirmed receipt remains recoverable until a fresh unpaid read checks its balance',async t=>{
+ const oldRead=Promise.withResolvers(),started=Promise.withResolvers();let reads=0;
+ const sessionBooks=async()=>{if(++reads===1){started.resolve();await oldRead.promise;}return {rows:[]};};
+ const {owner,coaches,request,auth,handler}=await setup(t,{sessionBooks,bookingPayments:async op=>op==='pending-booking-payments'?[]:{saved:true}});
+ const fresh=async()=>{
+  const session=auth.createVerifiedSession(owner.email),origin='https://attendance.starsoccer.ca';
+  return handler(new Request(origin+'/workspace/api/session-books',{method:'POST',headers:{origin,cookie:'__Host-ss_staff='+session.token,'content-type':'application/json','X-CSRF-Token':session.csrf,'X-Coach-Refresh':'unpaid'},body:'{"view":"unpaid"}'}));
+ };
+ const stale=fresh();await started.promise;
+ const input={id:require('node:crypto').randomUUID(),familyId:rid(33),payerName:'Test Family',method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(42),applyCents:1000,dueCents:1000}]};
+ assert.equal((await request(owner,'booking-payment',input)).status,200);
+ oldRead.resolve();await stale;assert.equal(coaches.pendingPayments(owner).length,1);
+ await request(owner,'session-books',{view:'unpaid'});assert.equal(coaches.pendingPayments(owner).length,1);
+ assert.equal((await fresh()).status,200);assert.deepEqual(coaches.pendingPayments(owner),[]);
+});
 test('retrying a saved receipt returns only an Overview checked after the payment',async t=>{
  let last={checkedAt:10,rows:[{amountDue:25}]};
  const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{

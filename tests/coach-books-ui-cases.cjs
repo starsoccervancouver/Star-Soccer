@@ -773,6 +773,52 @@ module.exports = async function checkBooks(fixture) {
     assert.deepEqual(overlap.errors,[]);
   }finally{earlier.resolve();later.resolve();await overlap.context.close();}
 
+  for(const reopen of [false,true]){
+    const row=reopen?{...walkIn}:{...due},remaining=reopen?0:10;
+    const f=await fixture({...emptyHome,books:[row],paymentRecording:true});
+    const accepted=Promise.withResolvers(),confirm=Promise.withResolvers(),resumed=Promise.withResolvers();
+    let command,saved=false,resumes=0;
+    try{
+      let page=f.page;
+      const name=row.familyName||row.playerName;
+      const balances=()=>({rows:saved?(remaining?[{...row,amountDue:remaining}]:[]):[row],checkedAt:Date.now()});
+      await f.context.route('**/workspace/api/booking-payment',async route=>{
+        const input=route.request().postDataJSON();
+        if(input.items){
+          assert.equal(command,undefined,'Only the original tap submits payment details');
+          command=input;accepted.resolve();
+        }else{
+          assert.deepEqual(input,{id:command.id});resumes++;resumed.resolve();
+        }
+        await confirm.promise;saved=true;
+        await route.fulfill({json:{saved:true,balanceSnapshot:balances()}}).catch(()=>{}); // The originating document may have closed.
+      });
+      await page.locator('#home-unpaid-list a').first().click();
+      await page.locator('#payment-entry summary').click();
+      await page.locator('#payment-amount').fill(String(row.amountDue-remaining));
+      await page.getByRole('radio',{name:'Cash'}).check();
+      await page.locator('#payment-submit').click();await accepted.promise;
+      assert.equal(command.payerName,name);
+      const pending={id:command.id,name,resumeOnOpen:true,...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId})};
+      await f.context.route('**/workspace/api/bootstrap',route=>route.fulfill({json:{profile:f.state.profile,csrfToken:'fixture-csrf',
+        paymentRecordingAvailable:true,balanceSnapshot:{...balances(),pendingPayments:[pending]}}}));
+      await f.context.route('**/workspace/api/session-books',route=>route.fulfill({json:balances()}));
+      if(reopen){
+        const url=page.url();await page.close();page=await f.context.newPage();page.setDefaultTimeout(6000);await page.goto(url);
+      }else await page.reload();
+      const line=page.locator('#home-unpaid-list .payment-saving-row');
+      await line.getByText('Saving…').waitFor();await resumed.promise;
+      await page.locator('#app').waitFor();
+      assert(await line.getByText(name,{exact:true}).isVisible());
+      assert.equal(await page.locator('#home-unpaid-list a').count(),0);
+      confirm.resolve();
+      if(remaining)await page.locator('#home-unpaid-list a').getByText('$10.00',{exact:true}).waitFor();
+      else await page.locator('#home-unpaid').waitFor({state:'hidden'});
+      assert.equal(resumes,1,'Reopening automatically follows the same receipt once');
+      assert.deepEqual(f.errors,[]);
+    }finally{confirm.resolve();await f.context.close();}
+  }
+
   const uncertain=await fixture({...emptyHome,books:[{...walkIn}],paymentRecording:true});
   const verify=Promise.withResolvers(),retryResponse=Promise.withResolvers();
   try{

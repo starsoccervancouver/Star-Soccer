@@ -71,7 +71,30 @@ export class AttendanceCoordinator{
     url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
    request.method==='POST'&&url.pathname===base+'/api/session-books'&&
     (request.headers.get('X-Coach-Refresh')==='unpaid'||request.headers.has('X-Coach-Balance')));
-  return this.schedule(()=>this.handle(request),displayRead).catch(error=>{
+  const payment=base!==null&&url.pathname===base+'/api/booking-payment'&&request.method==='POST';
+  const opening=displayRead&&url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Overview')==='unpaid'&&request.headers.get('X-Coach-Desk')==='full';
+  let run;
+  if(payment){
+   // The cached opening can read the durable marker as soon as it exists.
+   // Other operations still wait for the complete payment in the normal queue.
+   const gate=Promise.withResolvers(),beforeWrite=this.tail;
+   const beforeAcceptance=this.paymentOpening?.promise||beforeWrite;
+   this.displayStart=null;
+   this.paymentOpening=gate;
+   run=beforeAcceptance.then(()=>this.handle(request,()=>{
+    gate.resolve();return beforeWrite;
+   })).finally(()=>{
+    gate.resolve();if(this.paymentOpening===gate)this.paymentOpening=null;
+   });
+   this.tail=Promise.all([beforeWrite,run.catch(()=>{})]).then(()=>{});
+   this.ctx.waitUntil?.(run.catch(()=>{}));
+  }else if(opening&&this.paymentOpening){
+   run=this.paymentOpening.promise.then(()=>this.handle(request));
+  }else{
+   if(!displayRead)this.paymentOpening=null;
+   run=this.schedule(()=>this.handle(request),displayRead);
+  }
+  return run.catch(error=>{
    const id=requestId(),failure=logFailure(error,id,'coordinator');
    return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});
   });
@@ -107,7 +130,7 @@ export class AttendanceCoordinator{
     body:JSON.stringify({changed:result.added>0,issues:result.issues||[]})});
   });
  }
- async handle(request){
+ async handle(request,paymentAccepted){
   if(!active(this.env))return disabled();
   if(new URL(request.url).hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();
@@ -242,8 +265,8 @@ export class AttendanceCoordinator{
    const liveHTML=html.replace(/<p class="demo-note">[\s\S]*?<\/p>/,'');
    this.handler=createProductionHandler({service:this.service,origin,adminKey:env.ADMIN_KEY,cookieKey:env.COOKIE_KEY,refreshRoster,flush,ownerAuth,ownerData,legacyOwnerEnabled:!coachEnabled,coachBootstrap:coachAuth?()=>coachAuth.bootstrapOwner():null,assets:{'/email-preview':{body:emailPreview,type:'text/html; charset=utf-8'},'/assets/email-preview.js':{body:emailPreviewJS,type:'text/javascript; charset=utf-8'},'/overview':{body:overview,type:'text/html; charset=utf-8'},'/assets/overview.css':{body:overviewCSS,type:'text/css; charset=utf-8'},'/assets/overview.js':{body:overviewJS,type:'text/javascript; charset=utf-8'},'/':{body:landing,type:'text/html; charset=utf-8'},'/respond':{body:liveHTML,type:'text/html; charset=utf-8'},'/assets/app.css':{body:css,type:'text/css; charset=utf-8'},'/assets/parent.js':{body:parentJS,type:'text/javascript; charset=utf-8'},'/assets/logo.svg':{body:logo,type:'image/svg+xml'}}});
   }
-  if(this.mainCoachHandler&&new URL(request.url).origin===this.env.COACH_MAIN_ORIGIN)return this.mainCoachHandler(request);
-  if(this.coachHandler&&new URL(request.url).pathname.startsWith('/workspace'))return this.coachHandler(request);
+  if(this.mainCoachHandler&&new URL(request.url).origin===this.env.COACH_MAIN_ORIGIN)return this.mainCoachHandler(request,paymentAccepted);
+  if(this.coachHandler&&new URL(request.url).pathname.startsWith('/workspace'))return this.coachHandler(request,paymentAccepted);
   if(this.coachOnly&&!['/assets/app.css','/assets/logo.svg'].includes(new URL(request.url).pathname))return new Response(null,{status:new URL(request.url).pathname==='/'?303:404,headers:{...(new URL(request.url).pathname==='/'?{Location:'/workspace'}:{}),'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
   return this.handler(request);
  }

@@ -2593,6 +2593,8 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .roster-issue .small { margin:2px 0 0; }
 .review-choices { display:flex; flex-wrap:wrap; gap:.45rem; }
 .visit-payments:not(:empty) { display:grid; gap:.65rem; margin:.75rem 0; }
+.roster-slot:empty, #roster:has(.roster-slot:not([hidden]) > .visit-payment) > .empty-state { display:none; }
+.roster-slot > .roster-row + .visit-payment { margin-top:.4rem; }
 #roster-visit-payments:not(:empty) ~ #roster-review-list > .empty-state:only-child { display:none; }
 .visit-payment { display:grid; gap:.5rem; padding:.9rem 1rem; background:var(--desk-surface); border:1px solid var(--desk-line); border-inline-start:3px solid var(--desk-accent); border-radius:.7rem; }
 .visit-payment h3,.visit-payment p { margin:0; }

@@ -29,7 +29,11 @@
  function groupRows(){const group=selectedGroup();if(group?.verified)return group.sessions;const row=session();if(!row)return EMPTY_ROWS;if(fallbackRow!==row){fallbackRow=row;fallbackRows=[row];}return fallbackRows;}
  const EMPTY_ROWS=Object.freeze([]);let fallbackRow=null,fallbackRows=EMPTY_ROWS;
  function folderNotes(){const ids=new Set(groupRows().map(s=>s.id));return notes.filter(n=>ids.has(n.session_id)&&(n.player_id||'')===noteFolder);}
- function renderWorkspaceView(){const active=tab==='plan'&&!!window.CoachPlanner?.isFocused();$('panel-attendance').hidden=!active||workspaceView!=='attendance';$('panel-notes').hidden=!active||workspaceView!=='notes';$('session-plan-section').hidden=!active||workspaceView!=='plan';$('planner-save').hidden=workspaceView!=='plan';syncSessionPlayerControl(active);document.querySelectorAll('[data-session-view]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.sessionView===workspaceView));b.disabled=saveBusy||loadingDesk||plannerBusy()||tacticsBusy();});}
+ function renderWorkspaceView(){
+  const active=tab==='plan'&&!!window.CoachPlanner?.isFocused();
+  $('panel-attendance').hidden=!active||workspaceView!=='attendance';
+  if($('panel-attendance').hidden)for(const card of $('roster').querySelectorAll('.visit-payment'))card.remove();
+  $('panel-notes').hidden=!active||workspaceView!=='notes';$('session-plan-section').hidden=!active||workspaceView!=='plan';$('planner-save').hidden=workspaceView!=='plan';syncSessionPlayerControl(active);document.querySelectorAll('[data-session-view]').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.sessionView===workspaceView));b.disabled=saveBusy||loadingDesk||plannerBusy()||tacticsBusy();});}
  function setWorkspaceView(view){if(!['attendance','plan','notes'].includes(view)||saveBusy||loadingDesk||plannerBusy()||tacticsBusy())return false;stopDictation();workspaceView=view;if(view==='attendance')renderAttendance();if(view==='notes')renderNotes();if(view==='plan')loadPlan();renderWorkspaceView();publishCoachContext();document.dispatchEvent(new Event('coach:dictation-state'));return true;}
  function notice(text,error=false){if(!error){$('global-error').hidden=true;$('global-error').textContent='';}const el=error?$('global-error'):$('notice');el.textContent=text;el.hidden=false;if(!error)setTimeout(()=>{el.hidden=true;},5000);}
  async function api(path,body,includeDesk=false,openingOverview=false,balanceTarget=''){
@@ -279,7 +283,65 @@
   updateHomeAttention();
 
  }
- function renderAttendance(){renderAttendanceNavigation();const s=session(),query=$('roster-search').value.trim().toLocaleLowerCase(),players=s?.players||[],statusFilter=$('roster-status-filter').value,filtered=!!query||statusFilter!=='all',visible=players.filter(p=>(!query||String(p.name||'').toLocaleLowerCase().includes(query))&&(statusFilter==='all'||(p.actualAttendance||'Not marked')===statusFilter||attendancePending.has(s.id+'|'+p.attendanceId)||attendanceErrors.has(s.id+'|'+p.attendanceId)));$('roster-search').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;$('roster-status-filter').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;$('roster-search-clear').hidden=!query;$('roster-search-clear').disabled=saveBusy&&!attendancePending.size;$('roster-search-count').textContent=filtered?visible.length+' of '+players.length+' players shown':players.length+' '+(players.length===1?'player':'players');$('attendance-stats').hidden=!s;$('attendance-stats').replaceChildren(stat('Expected roster',s?.expected||0),stat('Parent replied Yes',s?.counts.yes||0),stat('Registered pass / camp',s?.counts.confirmed||0),stat('Marked present',s?.players.filter(p=>p.actualAttendance==='Present').length||0),stat('Marked absent',s?.players.filter(p=>p.actualAttendance==='Absent').length||0));$('roster-title').textContent=s?day(s.date)+' roster':attendanceView==='past'?'No past session selected':'No upcoming session recorded';$('roster-details').textContent=s?s.time+' · '+s.location:'';$('marking-help').textContent=s?.status==='Cancelled'?'This session was cancelled. Its attendance record is read-only.':s&&s.date>today()?'Attendance marking opens on the session day. You can prepare notes and the plan now.':'Parent replies help you prepare. Mark Present or Absent only after checking the player is there.';$('roster').replaceChildren(...visible.map(p=>{const rowKey=s.id+'|'+p.attendanceId,pending=attendancePending.has(rowKey);const row=node('div','','roster-row'),info=node('div'),controls=node('div','','attendance-controls');controls.setAttribute('role','group');controls.setAttribute('aria-label','Attendance for '+p.name);info.append(node('strong',p.name),node('span',(p.actualAttendance||'Not marked')+(pending?' · Saving…':''),'attendance-status '+({Present:'status-present',Absent:'status-absent','Not marked':'status-unmarked'}[p.actualAttendance]||'status-unmarked')),node('p',(p.age?'Age '+p.age+' · ':'')+({dropin:'Weekly drop-in',pass:'Four-session pass',camp:'Camp',unknown:'Booking type to review'})[p.kind]+' · '+p.status));for(const [label,status]of [['Present','Present'],['Absent','Absent'],['Not marked','Not marked']]){const b=node('button',label,p.actualAttendance===status?'current'+(status==='Absent'?' absent':status==='Not marked'?' unmarked':''):'');b.type='button';b.disabled=(saveBusy&&!attendancePending.size)||pending||loadingDesk||s.status==='Cancelled'||status!=='Not marked'&&s.date>today();b.setAttribute('aria-pressed',String(p.actualAttendance===status));b.addEventListener('click',()=>markAttendance(p,status));controls.append(b);}row.dataset.attendanceId=p.attendanceId;row.setAttribute('aria-busy',String(pending));if(attendanceErrors.has(rowKey))info.append(node('p','Save not confirmed. Tap a status to retry.','attendance-save-error'));row.append(info,controls);return row;}));if(filtered&&!visible.length)$('roster').append(empty('No players match these filters. Clear the search or choose All players to see the full roster.'));else if(!s?.players.length)$('roster').append(empty(!s?(attendanceView==='past'?'Choose a previous session above to review its attendance.':'The next seven days only appear here. Previous sessions are in Past attendance.'):s.capacityUsed?'Expected players still need individual roster records.':'No named players recorded for this session.'));}
+ function renderAttendance(){
+  renderAttendanceNavigation();
+  const s=session(),query=$('roster-search').value.trim().toLocaleLowerCase(),players=s?.players||[],statusFilter=$('roster-status-filter').value,filtered=!!query||statusFilter!=='all',visible=players.filter(p=>(!query||String(p.name||'').toLocaleLowerCase().includes(query))&&(statusFilter==='all'||(p.actualAttendance||'Not marked')===statusFilter||attendancePending.has(s.id+'|'+p.attendanceId)||attendanceErrors.has(s.id+'|'+p.attendanceId)));
+  $('roster-search').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;
+  $('roster-status-filter').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;
+  $('roster-search-clear').hidden=!query;
+  $('roster-search-clear').disabled=saveBusy&&!attendancePending.size;
+  $('roster-search-count').textContent=filtered?visible.length+' of '+players.length+' players shown':players.length+' '+(players.length===1?'player':'players');
+  $('attendance-stats').hidden=!s;
+  $('attendance-stats').replaceChildren(stat('Expected roster',s?.expected||0),stat('Parent replied Yes',s?.counts.yes||0),stat('Registered pass / camp',s?.counts.confirmed||0),stat('Marked present',s?.players.filter(p=>p.actualAttendance==='Present').length||0),stat('Marked absent',s?.players.filter(p=>p.actualAttendance==='Absent').length||0));
+  $('roster-title').textContent=s?day(s.date)+' roster':attendanceView==='past'?'No past session selected':'No upcoming session recorded';
+  $('roster-details').textContent=s?s.time+' · '+s.location:'';
+  $('marking-help').textContent=s?.status==='Cancelled'?'This session was cancelled. Its attendance record is read-only.':s&&s.date>today()?'Attendance marking opens on the session day. You can prepare notes and the plan now.':'Parent replies help you prepare. Mark Present or Absent only after checking the player is there.';
+  renderRosterPlayers(s,players,new Set(visible),query);
+  if(filtered&&!visible.length)$('roster').append(empty('No players match these filters. Clear the search or choose All players to see the full roster.'));
+  else if(!s?.players.length)$('roster').append(empty(!s?(attendanceView==='past'?'Choose a previous session above to review its attendance.':'The next seven days only appear here. Previous sessions are in Past attendance.'):s.capacityUsed?'Expected players still need individual roster records.':'No named players recorded for this session.'));
+ }
+ function renderRosterPlayers(session,players,visible,query){
+  const roster=$('roster'),sessionId=session?.id||'';
+  roster.querySelector(':scope > .empty-state')?.remove();
+  const slots=Array.from(roster.children);
+  if(roster.dataset.session!==sessionId||slots.length!==players.length||players.some((p,i)=>
+   slots[i].dataset.seat!==(p.attendanceId||'')||slots[i].dataset.player!==(p.playerId||''))){
+   roster.dataset.session=sessionId;
+   roster.replaceChildren(...players.map(p=>{
+    const slot=node('div','','roster-slot');slot.dataset.seat=p.attendanceId||'';slot.dataset.player=p.playerId||'';return slot;
+   }));
+  }
+  players.forEach((p,i)=>{
+   const slot=roster.children[i],oldRow=slot.querySelector('.roster-row'),card=slot.querySelector('.visit-payment');
+   if(card&&(p.actualAttendance!=='Present'||session.status==='Cancelled'||!canViewBooks()))card.remove();
+   slot.hidden=!!query&&!String(p.name||'').toLocaleLowerCase().includes(query);
+   if(!visible.has(p)){oldRow?.remove();return;}
+   const row=node('div','','roster-row'),info=node('div'),controls=node('div','','attendance-controls');
+   const rowKey=sessionId+'|'+p.attendanceId,pending=attendancePending.has(rowKey);
+   controls.setAttribute('role','group');controls.setAttribute('aria-label','Attendance for '+p.name);
+   const badgeClass={Present:'status-present',Absent:'status-absent','Not marked':'status-unmarked'}[p.actualAttendance]||'status-unmarked';
+   info.append(node('strong',p.name),node('span',(p.actualAttendance||'Not marked')+(pending?' · Saving…':''),'attendance-status '+badgeClass),
+    node('p',(p.age?'Age '+p.age+' · ':'')+({dropin:'Weekly drop-in',pass:'Four-session pass',camp:'Camp',unknown:'Booking type to review'})[p.kind]+' · '+p.status));
+   for(const status of ['Present','Absent','Not marked']){
+    const current=p.actualAttendance===status,b=node('button',status,current?'current'+(status==='Absent'?' absent':status==='Not marked'?' unmarked':''):'');
+    b.type='button';b.disabled=(saveBusy&&!attendancePending.size)||pending||loadingDesk||session.status==='Cancelled'||status!=='Not marked'&&session.date>today();
+    b.setAttribute('aria-pressed',String(current));
+    b.onclick=async()=>{
+     const result=current&&status==='Present'?{status:'Present'}:await markAttendance(p,status,session);
+     if(status!=='Present'||result?.status!=='Present'||!canViewBooks()||selected!==sessionId||
+        !slot.isConnected||$('panel-attendance').hidden||p.actualAttendance!=='Present')return;
+     const open=slot.querySelector('.visit-payment');
+     if(open){open.scrollIntoView({block:'nearest'});return;}
+     reviewVisitPayment(slot,p,session);
+    };
+    controls.append(b);
+   }
+   row.dataset.attendanceId=p.attendanceId;row.setAttribute('aria-busy',String(pending));
+   if(attendanceErrors.has(rowKey))info.append(node('p','Save not confirmed. Tap a status to retry.','attendance-save-error'));
+   row.append(info,controls);
+   if(oldRow)oldRow.replaceWith(row);else slot.prepend(row);
+  });
+ }
  let addPlayerSession='',addPlayerLoaded=false,addPlayerRequest=0,addPlayerCommand=null,addPlayerBusy=false;
  function resetSessionPlayer(){
   addPlayerRequest++;addPlayerLoaded=false;addPlayerCommand=null;
@@ -860,7 +922,10 @@
   card.dataset.visit=key;heading.tabIndex=-1;status.setAttribute('role','status');
   card.setAttribute('aria-label','Session payment for '+player.name);
   card.append(heading,node('p',['Attended',familyDate(session.date),session.time].filter(Boolean).join(' · '),'small'),status,actions);
-  host.prepend(card);heading.focus({preventScroll:true});card.scrollIntoView({block:'nearest'});
+  host.insertBefore(card,host.querySelector('.visit-payment'));
+  if(!document.activeElement?.closest('#roster .visit-receipt')){
+   heading.focus({preventScroll:true});card.scrollIntoView({block:'nearest'});
+  }
   let balance,receiptMessage='';
   function button(label,run,primary=false){
    const b=node('button',label,primary?'':'secondary');b.type='button';b.onclick=run;actions.append(b);return b;
@@ -1001,7 +1066,10 @@
 
  function resetBooks(keepBalances=false){
   $('books-visit-payments').replaceChildren();$('booking-visit-payments').replaceChildren();
-  if(!keepBalances)$('roster-visit-payments').replaceChildren();
+  if(!keepBalances){
+   $('roster-visit-payments').replaceChildren();
+   for(const card of $('roster').querySelectorAll('.visit-payment'))card.remove();
+  }
   closeOpeningView();
   selectedDetail=null;
   if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();newestReceiptTime=0;}

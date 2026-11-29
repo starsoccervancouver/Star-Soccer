@@ -88,11 +88,12 @@ export const readFields={
 };
 export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedContacts={},timeZone='America/Vancouver',fetchFn=fetch,clock=()=>new Date()}={}){
  if(!/^app[A-Za-z0-9]{14}$/.test(baseId)||!token||!tableMap||Object.keys(readFields).some(name=>!/^tbl[A-Za-z0-9]{14}$/.test(tableMap[name]||'')))throw new Error('PRIVATE_AIRTABLE_CONFIGURATION_REQUIRED');
- async function read(name, fields = readFields[name], ids = null) {
+ async function read(name, fields = readFields[name], ids = null, filter = null) {
   const rows = [], seen = new Set(), offsets = new Set();
   const table = tableMap[name] || ({payments:'Payments', allocations:'Payment Allocations'}[name]) || name;
   const url = new URL('https://api.airtable.com/v0/' + baseId + '/' + encodeURIComponent(table));
   url.searchParams.set('pageSize', '100');
+  if(filter)url.searchParams.set('filterByFormula',filter);
   for (const field of fields) url.searchParams.append('fields[]', field);
   if (ids) {
    const matches = ids.map(id => "RECORD_ID()='" + id + "'");

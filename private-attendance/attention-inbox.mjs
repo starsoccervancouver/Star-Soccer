@@ -104,7 +104,7 @@ async function paymentReplyHandled(ledger,message,threadMessages){
  return applied>=Math.round(booking['Charge CAD']*100);
 }
 const day = time => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(time));
-const intakeFields = ['Message ID','Gmail thread ID','Kind','Review','Reply workflow','Lead stage','Subject','Received date'];
+const intakeFields = ['Message ID','Gmail thread ID','Kind','Review','Reply workflow','Lead stage','Subject','Received date','Source','Next action'];
 const regFields = ['Source Gmail ID','Confirmation Gmail ID','Reference','Received at','Status','Next session date','Parent email'];
 const ignored = f => ['Duplicate','Ignore'].includes(f.Review);
 const settled = f => ['Confirmed','Declined'].includes(f.Status) || !!f['Confirmation Gmail ID'];
@@ -136,7 +136,7 @@ export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {
   });
   return {items:items.filter(Boolean),resolved:[],next:page.nextPageToken||null};
 }
-export async function attentionPage({ledger,read,labels,mailbox,now}, kind, cursor='') {
+export async function attentionPage({ledger,read,labels,mailbox,now,allowOwnerApprovals=false}, kind, cursor='') {
   const root='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mailbox);
   const result={items:[],resolved:[],next:null,inbox:root+'#inbox'};
   const known=new Map(), policy=inboxPolicy(labels);
@@ -146,8 +146,8 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
     if(!paymentReads.has(name))paymentReads.set(name,ledger.list(name,fields));
     return paymentReads.get(name);
   }};
-  function add(key,title,status,id,date) {
-    result.items.push({key,title,status,date,messageId:id||'',href:mailId(id)?root+'#all/'+id:result.inbox});
+  function add(key,title,status,id,date,ownerApproval=false) {
+    result.items.push({key,title,status,date,messageId:id||'',href:mailId(id)?root+'#all/'+id:result.inbox,...(ownerApproval?{ownerApproval:true}:{})});
   }
   async function thread(id) {
     if(!mailId(id))return null;
@@ -172,7 +172,7 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
     const origins=new Set(regs.map(sourceId).filter(Boolean));
     const suppressed=new Set(mail.filter(ignored).map(sourceId));
     const open=regs.filter(r=>!settled(r)&&!suppressed.has(sourceId(r))&&(!r['Next session date']||r['Next session date']>=day(now)));
-    const manual=mail.filter(f=>f.Kind==='Registration candidate'&&!origins.has(sourceId(f))&&!ignored(f)&&!noReply(f)&&f.Review!=='Matched');
+    const manual=mail.filter(f=>f.Kind==='Registration candidate'&&(allowOwnerApprovals||f.Source!=='Accepted inquiry via Gmail')&&!origins.has(sourceId(f))&&!ignored(f)&&!noReply(f)&&f.Review!=='Matched');
     const page=slicePage([...open.sort((a,b)=>a.id.localeCompare(b.id)),...manual],cursor);
     result.next=page.next;
     const confirmed=await readInBatches(page.items,async r=>{
@@ -191,12 +191,14 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
     });
     for(const [index,r] of page.items.entries()){
       if(confirmed[index])continue;
-      if(r.Kind==='Registration candidate')add(sourceId(r)||r.intakeId,r.Subject||'Registration request','Registration needs review',sourceId(r),r['Received date']);
+      if(r.Kind==='Registration candidate')add(sourceId(r)||r.intakeId,r.Subject||'Registration request',r.Source==='Accepted inquiry via Gmail'?r['Next action']:'Registration needs review',sourceId(r),r['Received date'],r.Source==='Accepted inquiry via Gmail');
       else add(r.id,r.Reference||'Website registration','No confirmation recorded',sourceId(r),r['Received at']?.slice(0,10));
     }
   }else if(kind==='inquiries'){
     const candidates=new Map();
-    for(const f of await intake()){
+    const rows=await intake();
+    const acceptanceIds=new Set(rows.filter(f=>f.Source==='Accepted inquiry via Gmail').map(sourceId));
+    for(const f of rows){
       if(f.Kind!=='Question'||ignored(f))continue;
       const key=f['Gmail thread ID']||sourceId(f);
       if(!key)continue;
@@ -211,6 +213,7 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
       const msgs=(value?.messages||[]).filter(m=>live(m)&&!policy.administrative(m)).sort((a,b)=>Number(b.internalDate)-Number(a.internalDate));
       if(value&&!msgs.length||msgs[0]&&sent(msgs[0]))continue;
       const latest=msgs[0], id=latest?.id||sourceId(f);
+      if(acceptanceIds.has(id))continue;
       if(noReply(f)&&(!latest||id===sourceId(f)))continue;
       let disposition={};
       if(latest){

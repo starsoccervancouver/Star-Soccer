@@ -382,12 +382,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(mailbox&&('completionToken' in input||'completed' in input||'receipt' in input))deny();
    if('completionToken' in input||'completed' in input||'receipt' in input){
     if('cursor' in input||'history' in input||('receipt' in input&&(typeof input.receipt!=='string'||input.receipt.length>54000))||typeof input.completed!=='boolean'||typeof input.completionToken!=='string'||!/^([\w-]{43})\.([\w-]{43})$/.test(input.completionToken))deny('INVALID_REQUEST',400);
-    return json(200,await attention({kind,completionToken:input.completionToken,completed:input.completed,receipt:input.receipt}));
+    return json(200,await attention({kind,completionToken:input.completionToken,completed:input.completed,receipt:input.receipt,...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})}));
    }
    const {cursor=''}=input;
    if(typeof cursor!=='string'||cursor.length>512||!/^[a-zA-Z0-9_=-]*$/.test(cursor))deny('INVALID_REQUEST',400);
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
-   return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{})}));
+   return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})}));
   }
   if(path==='/workspace/api/registered-players'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);

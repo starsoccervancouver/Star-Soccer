@@ -56,8 +56,13 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
   }
   return {
     async registeredPlayers() {
-      const players=await read('players',['Player','Family','Website Registrations']);
-      return players.filter(({fields:p})=>p.Player && p.Family?.length===1 && p['Website Registrations']?.length)
+      const [players,leads]=await Promise.all([read('players',['Player','Family','Website Registrations']),
+        read('Email Intake',['Family','Web client reference'],null,"{Source}='Accepted inquiry via Gmail'")]);
+      const accepted=new Set(leads.filter(r=>r.fields.Family?.length===1).map(({fields:f})=>{
+        const id=/^SS-LEAD-[A-F0-9]+-(rec[A-Za-z0-9]{14})$/.exec(f['Web client reference']||'')?.[1];
+        return f.Family[0]+'/'+id;
+      }));
+      return players.filter(({id,fields:p})=>p.Player && p.Family?.length===1 && (p['Website Registrations']?.length||accepted.has(p.Family[0]+'/'+id)))
         .map(({id,fields:p})=>({id,name:p.Player,familyId:p.Family[0]}));
     },
     async balances() {

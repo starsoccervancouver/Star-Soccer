@@ -64,7 +64,7 @@ test('unplaced registered siblings get one family and individual profiles across
   assert.deepEqual(registration.fields.Family,player.fields.Family);
   player.fields['Website Registrations']=[registration.id]; // Airtable's reciprocal link.
  }
- const directory=await createFamilyLedger(name=>db.list(name)).registeredPlayers();
+ const directory=await createFamilyLedger(name=>db.list(name==='Email Intake'?'intake':name)).registeredPlayers();
  assert.deepEqual(directory.map(p=>p.name),['First Player','Second Player']);
  assert.ok(directory.every(p=>p.familyId===db.tables.families[0].id));
 });

@@ -72,6 +72,13 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     return;
   }
   const existingIntake=(await db.list('intake',['Review','Kind','Next action','Family'],exact('Message ID',e.id)))[0];
+  const emailAcceptance=e.type==='accepted-inquiry'||e.acceptanceReview;
+  if(emailAcceptance){
+    if(existingIntake)return;
+    const prefix='LEFT({Web client reference},'+e.reference.length+')='+quote(e.reference);
+    const prior=await db.list('intake',['Web client reference'],'AND('+exact('Source','Accepted inquiry via Gmail')+','+exact('Gmail thread ID',e.thread)+','+prefix+')');
+    if(prior.some(({fields:f})=>f['Web client reference']===e.reference||f['Web client reference']?.startsWith(e.reference+'-')))return;
+  }
   async function intake(kind,review,next,extras={}) {
     const fields={'Message ID':e.id,Source:'Star Soccer Gmail',Sender:e.sender,Subject:e.subject,'Received date':e.received.slice(0,10),Kind:kind,Review:review,'Gmail thread ID':e.thread,'Original message link':'https://mail.google.com/mail/u/?authuser=starsoccervancouver%40gmail.com#all/'+e.id,'Next action':next,...extras};
     if(existingIntake){
@@ -92,9 +99,12 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
   const families=e.contact?await db.list('families',['Email','Secondary guardian email','Guardian name'], 'OR('+exact('Email',e.contact)+','+exact('Secondary guardian email',e.contact)+')'):[];
   let family=families.length===1?families[0]:null;
   const summary={'Parent email':e.contact,'Parent name':e.guardian,'Player name':e.child,'Requested training':e.option,'Web client reference':e.reference,'Body excerpt':e.excerpt,...(family?{Family:[family.id]}:{})};
-  if(e.type==='inquiry')return intake('Question','New','Review the parent inquiry.',summary);
-  if(!e.form||!e.contact||!e.child||!/^SS-[A-Z0-9-]{4,100}$/i.test(e.reference||''))return intake('Registration candidate','Needs clarification','Review this registration message and match it to a child and program.',summary);
-  const matches=await db.list('registrations',registrationFields, 'OR('+exact('Source Gmail ID',e.id)+','+exact('Reference',e.reference)+')');
+  if(e.type==='inquiry')return e.acceptanceReview?
+    intake('Registration candidate','Needs clarification','Confirm the player and session for this parent’s reply.',{...summary,Source:'Accepted inquiry via Gmail'}):
+    e.offerReplyReview?intake('Question','Needs clarification','Read the reply and clarify the offer before approving a booking.',summary):
+    intake('Question','New','Review the parent inquiry.',summary);
+  if((!e.form&&e.type!=='accepted-inquiry')||!e.contact||!e.child||!/^SS-[A-Z0-9-]{4,100}$/i.test(e.reference||''))return intake('Registration candidate','Needs clarification','Review this registration message and match it to a child and program.',summary);
+  const matches=emailAcceptance?[]:await db.list('registrations',registrationFields, 'OR('+exact('Source Gmail ID',e.id)+','+exact('Reference',e.reference)+')');
   if(matches.length>1||matches.some(r=>(r.fields.Child&&normalize(r.fields.Child)!==normalize(e.child))||(r.fields['Parent email']&&r.fields['Parent email'].toLowerCase()!==e.contact)))return intake('Registration candidate','Needs clarification','Conflicting registration reference or identity. Review the existing entries.',summary);
   let registration=matches[0], children=[];
   if(registration&&registration.fields['Source Gmail ID']===e.id&&e.playerHistory&&!registration.fields['Player history at registration'])await db.save('registrations',{'Player history at registration':e.playerHistory},{id:registration.id});
@@ -125,6 +135,12 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     }
   }
   const player=children.length===1&&one(children[0].fields.Family,family?.id)?children[0]:null;
+  if(emailAcceptance){
+    const linked=family&&player&&player.fields['Player status']!=='Inactive';
+    return intake('Registration candidate','Needs clarification',linked?`Parent confirmed ${e.child} for ${e.option}. Check the latest reply and roster. To approve, open that session in Coach Desk, add the existing player and confirm the agreed fee.`:
+      'Parent confirmed. Verify the family and player before approving the booking.',{...summary,Source:'Accepted inquiry via Gmail',
+        ...(family?{Family:[family.id]}:{}),'Web client reference':linked?e.reference+'-'+player.id:e.reference});
+  }
   if(missingProfile&&player&&(!registration.fields.Family?.length||one(registration.fields.Family,family.id))&&
      (!registration.fields.Player?.length||one(registration.fields.Player,player.id))){
     registration=await db.save('registrations',{Family:[family.id],Player:[player.id]},{id:registration.id});

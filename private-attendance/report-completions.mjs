@@ -14,8 +14,8 @@ export function reportCompletions(storage, secret) {
   const tokenFor = (kind, id) => id + '.' + sign('report-completion:' + kind + ':' + id);
   function present(kind, id, item, entry) {
     // The signed copy lets a still-open browser complete a row even after the live queue changes.
-    const {key, messageId, title, status, date, href,category,automaticCompletion} = item;
-    const snapshot = Buffer.from(JSON.stringify({key,messageId,title,status,date,href,category,automaticCompletion})).toString('base64url');
+    const {key, messageId, title, status, date, href,category,automaticCompletion,ownerApproval} = item;
+    const snapshot = Buffer.from(JSON.stringify({key,messageId,title,status,date,href,category,automaticCompletion,ownerApproval})).toString('base64url');
     return {...item, completionToken:tokenFor(kind,id), completed:entry?.completed === true,
       completedAt:entry?.completedAt ?? null, reopened:entry?.completed === false,
       receipt:snapshot + '.' + sign('report-row:' + kind + ':' + id + ':' + snapshot)};
@@ -44,14 +44,14 @@ export function reportCompletions(storage, secret) {
     }
     return {...page,items};
   }
-  async function history(kind,cursor='',pageSize=50) {
+  async function history(kind,cursor='',pageSize=50,allowOwnerApprovals=false) {
     if (cursor && !validId.test(cursor)) throw Error('INVALID_REQUEST');
     const base=prefix(kind);
     const rows=await storage.list({prefix:base,...(cursor?{startAfter:base+cursor}:{}),limit:pageSize+1});
     const items=[...rows].slice(0,pageSize).map(([key,entry])=>present(kind,key.slice(base.length),entry.item,entry));
-    return {items,next:rows.size>pageSize?items[pageSize-1].completionToken.split('.')[0]:null};
+    return {items:items.filter(item=>allowOwnerApprovals||!item.ownerApproval),next:rows.size>pageSize?items[pageSize-1].completionToken.split('.')[0]:null};
   }
-  async function set(kind, token, completed, receipt) {
+  async function set(kind, token, completed, receipt,allowOwnerApprovals=false) {
     if (typeof token!=='string'||!/^[\w-]{43}\.[\w-]{43}$/.test(token)||typeof completed!=='boolean') throw Error('INVALID_REQUEST');
     const id=token.split('.')[0];
     if (!equal(token,tokenFor(kind,id))) throw Error('INVALID_REQUEST');
@@ -64,6 +64,7 @@ export function reportCompletions(storage, secret) {
       if (!equal(mac,sign('report-row:'+kind+':'+id+':'+snapshot))) throw Error('INVALID_REQUEST');
       item=JSON.parse(Buffer.from(snapshot,'base64url').toString('utf8'));
     }
+    if(item?.ownerApproval&&!allowOwnerApprovals)throw Error('INVALID_REQUEST');
     if (item) {
       const completedAt=completed?(previous?.completed?previous.completedAt:new Date().toISOString()):null;
       await storage.put(key,{item,completed,completedAt});

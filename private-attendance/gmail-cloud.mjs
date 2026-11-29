@@ -10,6 +10,7 @@ import {outcomeFiling} from './gmail-outcome-labels.mjs';
 import {reportCompletions} from './report-completions.mjs';
 import {coachInquiryPage,attentionPage,filterReportItems} from './attention-inbox.mjs';
 import {classifyMessage,depositLabel} from './gmail-message.mjs';
+import {acceptedInquiry} from './inquiry-acceptance.mjs';
 import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
 import {createAirtableTransport} from './airtable-transport.mjs';
 import {publishedReader} from './weekly-publication.mjs';
@@ -132,6 +133,10 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
        if(!r.ok)throw Error('GMAIL_'+r.status);
       }}):null;
       const owner=await storage.get('ownerAddress')||STAR_SOCCER_OWNER;
+      let acceptanceSince=await storage.get('inquiry-acceptance:since');
+      if(env.INQUIRY_ACCEPTANCE_ENABLED==='true'){
+        if(acceptanceSince==null){acceptanceSince=clock();await storage.put('inquiry-acceptance:since',acceptanceSince);}
+      }else if(env.INQUIRY_ACCEPTANCE_ENABLED==='false'&&acceptanceSince!=null){await storage.delete('inquiry-acceptance:since');acceptanceSince=null;}
       const mail=draftMailbox({read:(path,params)=>gmail(access,path,params),fetchFn,access,owner});
       const previousSend=await storage.get('mail-drafts:recent-send');
       // Revisit deposited notices received since receipt drafting was activated.
@@ -170,7 +175,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
               await storage.put('mail-drafts:recent-send',message.id);
             }
             const mailbox=campPlacementSince||followupEnabled?(await storage.get('ownerAddress')||STAR_SOCCER_OWNER):undefined;
-            const event=classifyMessage(message,labels,STAR_SOCCER_OWNER,mailbox,followupEnabled||!!campPlacementSince);
+            let event=classifyMessage(message,labels,STAR_SOCCER_OWNER,mailbox,followupEnabled||!!campPlacementSince);
+            if(acceptanceSince!=null&&(!event||event.type==='inquiry'||event.type==='registration'&&!event.form)&&message.payload?.headers?.some(h=>h.name.toLowerCase()==='in-reply-to')){
+              event=await acceptedInquiry(message,{activatedAt:acceptanceSince,owners:[STAR_SOCCER_OWNER,owner],
+                readThread:id=>gmail(access,'threads/'+id,[['format','full']])})||event;
+            }
             const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
             await syncLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock())});
@@ -319,11 +328,12 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         return coachInquiryPage({ledger:context.ledger,labels:await readLabels(context.access),
           read:(path,params)=>gmail(context.access,path,params)},payload.mailbox,payload.cursor);
       }
-      if(!payload.history&&payload.completionToken!==undefined)return completions.set(payload.kind,payload.completionToken,payload.completed,payload.receipt);
+      const allowOwnerApprovals=payload.kind==='registrations'&&payload.allowOwnerApprovals===true;
+      if(!payload.history&&payload.completionToken!==undefined)return completions.set(payload.kind,payload.completionToken,payload.completed,payload.receipt,allowOwnerApprovals);
       // Cap archived metadata reads per request and advance by the underlying storage cursor.
-      const history=payload.history?await completions.history(payload.kind,payload.cursor,12):null;
+      const history=payload.history?await completions.history(payload.kind,payload.cursor,12,allowOwnerApprovals):null;
       if(history&&!history.items.length)return history;
-      const key=payload.kind+'|'+(payload.cursor||'');
+      const key=payload.kind+'|'+allowOwnerApprovals+'|'+(payload.cursor||'');
       const context=await reportContext();
       if(!history&&context.pages.has(key))return completions.include(payload.kind,context.pages.get(key));
       const read=(path,params)=>gmail(context.access,path,params);
@@ -335,7 +345,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         if(context.labelRevision!==labelRevision)context.pages.clear();
         context.labelRevision=labelRevision;
         if(history)return await filterReportItems(history,payload.kind,{read,labels});
-        const value=await attentionPage({ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock()},payload.kind,payload.cursor);
+        const value=await attentionPage({ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals},payload.kind,payload.cursor);
         if(context.pages.size<128)context.pages.set(key,value);
         return completions.include(payload.kind,value);
       }catch(error){
@@ -347,7 +357,10 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       const report=await storage.get('report')||{};
       const scan=await storage.get('scan'),pending=await storage.list({prefix:'q:',limit:1});
       const filing=await storage.get('filing:progress');
-      return {draftAutomations:await storage.get('mail-drafts:report')||null,draftAutomationError:await storage.get('confirmation:error')||null,placementEnabled:Number.isFinite(Date.parse(campPlacementSince)),calendarEnabled:!!await storage.get('calendar:enabled'),confirmationCheckedAt:await storage.get('confirmation:last')||null,connected:!!await storage.get('refresh'),labelFiling:!!await storage.get('filing:enabled'),labelCheckedAt:filing?.checkedAt?new Date(filing.checkedAt).toISOString():null,labelError:filing?.error||null,...report,historyCheckedAt:scan?.lastScan?new Date(scan.lastScan).toISOString():null,caughtUp:!!scan?.lastScan&&scan.phase==='history'&&!scan.page&&!pending.size&&!report.pendingRetries&&!report.error};
+      const since=env.INQUIRY_ACCEPTANCE_ENABLED==='false'?null:await storage.get('inquiry-acceptance:since');
+      const inquiryAcceptanceEnabled=env.INQUIRY_ACCEPTANCE_ENABLED==='true'||Number.isFinite(since);
+      return {inquiryAcceptanceEnabled,inquiryAcceptanceActivatedAt:Number.isFinite(since)?new Date(since).toISOString():null,
+        draftAutomations:await storage.get('mail-drafts:report')||null,draftAutomationError:await storage.get('confirmation:error')||null,placementEnabled:Number.isFinite(Date.parse(campPlacementSince)),calendarEnabled:!!await storage.get('calendar:enabled'),confirmationCheckedAt:await storage.get('confirmation:last')||null,connected:!!await storage.get('refresh'),labelFiling:!!await storage.get('filing:enabled'),labelCheckedAt:filing?.checkedAt?new Date(filing.checkedAt).toISOString():null,labelError:filing?.error||null,...report,historyCheckedAt:scan?.lastScan?new Date(scan.lastScan).toISOString():null,caughtUp:!!scan?.lastScan&&scan.phase==='history'&&!scan.page&&!pending.size&&!report.pendingRetries&&!report.error};
     }
     if(op==='stop-labels'){await storage.put('filing:enabled',false);return {labelFiling:false};}
     if(op==='start'){

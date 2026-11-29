@@ -2777,6 +2777,9 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .receipt-allocations .statement-line,.receipt-unapplied { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:.6rem; padding:.35rem 0; }
 .receipt-unapplied { font-size:.85rem; color:var(--desk-muted); }
 .receipt-allocate.secondary { min-height:40px; margin:.3rem 0 .55rem; color:var(--desk-accent); font-variant-numeric:tabular-nums; }
+.receipt-allocations .receipt-session-action { display:flex; justify-content:space-between; align-items:center; gap:.6rem; width:100%; min-height:44px; padding:.55rem .7rem; text-align:left; }
+.receipt-allocations .receipt-session-action,.receipt-allocations .receipt-allocation-form { grid-column:1/-1; min-width:0; }
+.receipt-session-action .receipt-move-label { color:var(--desk-accent); }
 .receipt-allocation-form { padding:.75rem; margin:.1rem 0 .75rem; background:var(--desk-field); border:1px solid var(--desk-line); border-radius:9px; }
 .receipt-allocation-form fieldset { border:0; min-width:0; padding:0; margin:0; }
 .receipt-allocation-form legend { padding:0; color:var(--desk-ink); font-weight:700; }
@@ -2866,7 +2869,7 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .payment-allocation { display:grid; grid-template-columns:minmax(0,1fr) minmax(5.4rem,7rem); align-items:center; gap:.5rem; padding:.45rem 0; }
 .payment-allocation + .payment-allocation { border-top:1px solid var(--desk-line); }
 :is(#booking-payment-form,.receipt-allocation-form) .payment-allocation label { display:flex; align-items:center; gap:.65rem; min-height:44px; cursor:pointer; }
-:is(#booking-payment-form,.receipt-allocation-form) .payment-allocation input[type="checkbox"] { width:1.15rem; height:1.15rem; margin:0; flex:none; accent-color:var(--desk-accent); }
+:is(#booking-payment-form,.receipt-allocation-form) .payment-allocation :is(input[type="checkbox"],input[type="radio"]) { width:1.15rem; height:1.15rem; margin:0; flex:none; accent-color:var(--desk-accent); }
 .payment-allocation label span { min-width:0; overflow-wrap:anywhere; }
 .payment-allocation small { display:block; color:var(--desk-muted); }
 .payment-allocation input[type="number"] { text-align:end; font-variant-numeric:tabular-nums; }

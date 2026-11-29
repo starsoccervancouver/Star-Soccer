@@ -638,6 +638,7 @@ module.exports = async function checkBooks(fixture) {
       await items.nth(0).locator('summary').press('Enter');
       const first=items.nth(0).locator('.receipt-allocations li');
       await first.first().waitFor();
+      assert.equal(await first.getByRole('button').count(),0,'Read-only statements show the breakdown without move controls');
       assert.equal(await first.count(),2);
       assert.match(await first.nth(0).innerText(),/Friday after-school training[\s\S]*Taylor Fictional[\s\S]*10\.50/);
       assert.match(await first.nth(1).innerText(),/Winter camp[\s\S]*Jordan Fictional[\s\S]*29\.50/i);
@@ -698,6 +699,53 @@ module.exports = async function checkBooks(fixture) {
       await history.getByRole('button',{name:'$9.50 awaiting allocation'}).waitFor();
       await history.locator('summary').click();await history.locator('.receipt-allocations li').first().waitFor();
       assert.equal(await history.locator('.receipt-allocations li').count(),2);assert.equal(writes.length,2);
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
+  for(const start of ['books','home']){
+    const receipt={id:recordId(913),familyId:due.familyId,method:'Cash',date:'2026-10-15',amount:10.50,unapplied:0,
+      allocations:[{bookingId:due.bookingId,amount:10.50}]};
+    const rows=[{...due},{...siblingPackage}],f=await fixture({...emptyHome,hash:'#view='+start,books:rows,receipts:[receipt],paymentRecording:true});
+    try{
+      const {page}=f,writes=[],moving=start==='books'?6.25:10.50;
+      await page.setViewportSize({width:start==='home'?320:1280,height:900});
+      await f.context.route('**/workspace/api/receipt-allocation-options',route=>{
+        assert.deepEqual(route.request().postDataJSON(),{familyId:due.familyId,receiptId:receipt.id,fromBookingId:due.bookingId});
+        return route.fulfill({json:{rows:[siblingPackage],fromCents:1050}});
+      });
+      await f.context.route('**/workspace/api/booking-payment',route=>{
+        const cmd=route.request().postDataJSON();writes.push(cmd);
+        assert.deepEqual(cmd.items,[{bookingId:siblingPackage.bookingId,dueCents:9525,applyCents:Math.round(moving*100),timing:'advance'}]);
+        assert.equal(cmd.fromBookingId,due.bookingId);assert.equal(cmd.receiptId,receipt.id);assert.equal(cmd.fromCents,1050);
+        for(const field of ['method','date','reference','unappliedCents'])assert(!(field in cmd));
+        if(start==='books'&&writes.length===1)return route.fulfill({status:503,json:{error:'PAYMENT_PENDING'}});
+        if(writes.length===2)assert.deepEqual(writes[1],writes[0]);
+        receipt.allocations=moving<10.5?[{bookingId:due.bookingId,amount:10.5-moving}]:[];
+        receipt.allocations.push({bookingId:siblingPackage.bookingId,amount:moving});
+        rows[0].amountDue+=moving;rows[0].amountOutstanding+=moving;rows[0].amountPaid-=moving;
+        rows[1].amountUpcoming-=moving;rows[1].amountOutstanding-=moving;rows[1].amountPaid+=moving;
+        return route.fulfill({json:{saved:true,allocationSaved:true}});
+      });
+      if(start==='home')await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
+      else await page.locator('[data-account="family:'+due.familyId+'"] > details > summary').click();
+      const history=page.locator('.statement-receipts:visible');
+      await history.locator('summary').click();
+      await history.getByRole('button',{name:/Taylor Fictional.*Move amount/i}).click();
+      const form=history.locator('form:visible');
+      await form.getByRole('radio',{name:/Jordan Fictional/}).check();
+      const amount=form.getByRole('spinbutton'),save=form.getByRole('button',{name:'Move amount',exact:true});
+      assert.equal(await amount.inputValue(),'10.50');
+      await amount.fill('12');assert(await save.isDisabled());await amount.fill(moving.toFixed(2));
+      assert.match(await form.innerText(),start==='books'?/4\.25 stays/:/0\.00 stays/);
+      assert(await form.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await save.click();
+      if(start==='books')await form.getByRole('button',{name:'Retry allocation'}).click();
+      await page.waitForFunction(()=>document.querySelector('.receipt-session-action:disabled')===null&&!document.querySelector('.receipt-allocation-form:not([hidden])'));
+      const details=history.locator('.statement-receipt');
+      assert(await details.evaluate(el=>el.open),'The corrected receipt stays open');
+      await history.getByRole('button',{name:/Jordan Fictional.*Move amount/i}).waitFor();
+      assert.equal(await history.locator('.receipt-session-action').count(),start==='books'?2:1);
+      assert.equal(await details.locator('summary .book-amount').innerText(),'$10.50');
       assert.deepEqual(f.errors,[]);
     }finally{await f.context.close();}
   }

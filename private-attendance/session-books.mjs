@@ -66,7 +66,7 @@ export const playerPaymentReference=id=>'player:'+id;
 
 // A family can carry an unapplied receipt and a claim for the same transfer.
 // Surface both signals together; only verified training money has an amount.
-function receiptReviews(tables, families, bookings) {
+function receiptReviews(tables, families, bookings, source) {
   const verifiedAllocations = new Map();
   const history = [], invalidFamilies=new Set();
   const applied = new Map(), reviews = new Map(), familyIssues = new Set(), playerIssues = new Set();
@@ -93,7 +93,8 @@ function receiptReviews(tables, families, bookings) {
     const entries = applied.get(id) || [];
     const player=single(p['Players associated (not allocation)']);
     const playerReceipt=!links(p.Family).length && player && p['Family reference']===playerPaymentReference(player) &&
-      entries.length && entries.every(a=>a.player===player && a.amount>0) && entries.reduce((sum,a)=>sum+a.amount,0)===training;
+      entries.length && entries.every(a=>a.player===player && a.amount>0) && (entries.reduce((sum,a)=>sum+a.amount,0)===training ||
+        source.fromBookingId&&source.receiptId===id&&source.playerId===player&&entries.every(a=>!a.family));
     if ((!linked && !playerReceipt) || !['E-transfer','Cash'].includes(p.Method) || training === null || training < 0 ||
       gross !== null && training > gross || entries.some(a => (!playerReceipt && a.family !== linked) || a.amount === null)) {
       item(linked,id).check = true;
@@ -211,9 +212,11 @@ export function buildSessionBooks(tables, today, source = {}) {
   if (!validDate(today)) throw Error('SESSION_BOOKS_DATE_REQUIRED');
   const sessions = fieldIndex(tables.sessions), players = fieldIndex(tables.players), bookings = fieldIndex(tables.bookings);
   const families = fieldIndex(tables.families), attendance = fieldIndex(tables.attendance);
-  const receipts = receiptReviews(tables,families,bookings);
+  const receipts = receiptReviews(tables,families,bookings,source);
+  const selectedReceipt=source.receiptId&&receipts.history.find(r=>r.id===source.receiptId);
+  const moveForPlayer=source.fromBookingId&&source.playerId&&selectedReceipt?.playerId===source.playerId&&!receipts.playerIssues.has(source.playerId);
   // A verified receipt can be matched to a booking while collection of new money remains on hold.
-  if(source.receiptId&&!receipts.invalidFamilies.has(source.familyId)&&receipts.history.some(r=>r.id===source.receiptId&&r.familyId===source.familyId&&r.unapplied>0)){
+  if(source.familyId&&selectedReceipt?.familyId===source.familyId&&!receipts.invalidFamilies.has(source.familyId)&&(selectedReceipt.unapplied>0||source.fromBookingId)){
     receipts.allocationFamily=source.familyId;receipts.familyIssues.delete(source.familyId);
   }
   const rows = [...receipts.rows], byBooking = new Map(), bySeat = new Map(), groups = sessionGroups(sessions);
@@ -402,7 +405,7 @@ export function buildSessionBooks(tables, today, source = {}) {
     line.booking={scope:'booking',bookingType:booking['Booking type']||null,sessionLabel:session?.Session||null,
       playerName:player.Player||null,date,coveredDates:dates,time:dates.length<=1?session?.Time||null:null};
   }
-  return {asOf:today,...(source.receiptId?{allocationEligible:!!receipts.allocationFamily}:{}),receipts:receipts.history,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+  return {asOf:today,...(source.receiptId?{allocationEligible:!!(receipts.allocationFamily||moveForPlayer)}:{}),receipts:receipts.history,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
     String(a.sessionLabel || '').localeCompare(String(b.sessionLabel || '')) || String(a.playerName || '').localeCompare(String(b.playerName || '')))};
 }
 
@@ -426,16 +429,21 @@ export async function readPaymentBooks(read, now, timeZone, payment) {
   const report = await readSessionBooks(async (name, fields) => {
     const rows = await read(name, extra[name] ? [...fields, ...extra[name]] : fields);
     if (name === 'bookings') {
-      for (const {id, fields} of rows) if (ids.has(id)||payment.receiptId&&single(fields.Family)===payment.familyId) preflight.bookings.set(id, fields);
+      for (const {id, fields} of rows) if (ids.has(id)||payment.receiptId&&(payment.playerId?
+        !links(fields.Family).length&&single(fields.Player)===payment.playerId:single(fields.Family)===payment.familyId)) preflight.bookings.set(id, fields);
     } else if (name === 'payments') {
       if(payment.receiptId)preflight.original=rows.find(row=>row.id===payment.receiptId)?.fields;
       preflight.receiptExists = rows.some(row => String(row.fields['Source payment ID'] || '').trim().toUpperCase() === source);
     } else if (name === 'allocations') {
       preflight.allocationsExist = rows.some(row => String(row.fields['Allocation ID'] || '').trim().toUpperCase().startsWith(source + '-'));
       if(payment.receiptId)receiptAllocations=rows.filter(row=>links(row.fields.Payment).includes(payment.receiptId));
+      if(payment.fromBookingId){
+        preflight.receiptAllocations=receiptAllocations;
+        preflight.moveKeys=rows.filter(row=>row.fields['Allocation ID']===payment.source+'-split');
+      }
     }
     return rows;
-  }, now, timeZone, payment.receiptId?{receiptId:payment.receiptId,familyId:payment.familyId}:undefined);
+  }, now, timeZone, payment.receiptId?payment:undefined);
   if(report.allocationEligible){
     const f=preflight.original,linked=links(f['Payment Allocations']),ids=new Set(linked);
     const gross=cents(f['Amount CAD']),gift=cents(f['Thank-you gift CAD']??0),training=cents(f['Training portion CAD']??(gross-gift)/100);

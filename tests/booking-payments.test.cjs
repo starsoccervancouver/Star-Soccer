@@ -2,12 +2,13 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const rid=n=>'rec'+String(n).padStart(14,'0');
-async function fixture(t,original=[32.5,28]){
+async function fixture(t,original=[32.5,28],future=new Map()){
  const {openStore}=await import('../private-attendance/sqlite-store.mjs'),{createBookingPayments}=await import('../private-attendance/booking-payments.mjs');
  const {readPaymentBooks}=await import('../private-attendance/session-books.mjs');
  const store=openStore();t.after(()=>store.close());
  const familyId=rid(1),tables={bookings:[],allocations:[],payments:[]};
  for(const [i,value] of original.entries())tables.bookings.push({id:rid(10+i),fields:{Family:[familyId],Player:[rid(20+i)],'Family reference':'household','Booking status':'Accepted','Charge review':'Agreed','Due now CAD':value}});
+ for(const [i,{fee,earned}] of future)Object.assign(tables.bookings[i].fields,{'Charge CAD':fee,'Balance CAD':earned,'Verified applied CAD':0});
  let fault=false,seq=50;
  const calls=[];
  const db={async list(table,fields,formula){
@@ -40,14 +41,25 @@ async function fixture(t,original=[32.5,28]){
    const booking=tables.bookings.find(b=>b.id===fields.Booking[0]),payment=tables.payments.find(p=>p.id===fields.Payment[0]);
    r.fields['Applied CAD']=booking.fields['Family reference']&&booking.fields['Family reference']===payment.fields['Family reference']?fields['Amount CAD']:0;
    const receipt=tables.payments.find(p=>p.id===fields.Payment[0]);receipt.fields['Payment Allocations']=tables.allocations.filter(a=>a.fields.Payment[0]===receipt.id).map(a=>a.id);
-   for(const [i,b] of tables.bookings.entries())b.fields['Due now CAD']=original[i]-tables.allocations.filter(a=>a.fields.Booking[0]===b.id).reduce((v,a)=>v+a.fields['Applied CAD'],0);
+   for(const [i,b] of tables.bookings.entries()){
+    const paid=tables.allocations.filter(a=>a.fields.Booking[0]===b.id).reduce((v,a)=>v+a.fields['Applied CAD'],0);
+    b.fields['Due now CAD']=Math.max(0,original[i]-paid);
+    if(future.has(i))Object.assign(b.fields,{'Verified applied CAD':paid,'Balance CAD':future.get(i).earned-paid});
+   }
    if(fault){fault=false;throw Error('response lost');}
   }
   return structuredClone(r);
  }
  const books=async payment=>{
   const report=await readPaymentBooks(db.list,new Date('2026-11-22'),'UTC',payment);
-  return {...report,rows:tables.bookings.map((b,i)=>({status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountPaid:original[i]-b.fields['Due now CAD'],amountDue:b.fields['Due now CAD']}))};
+  return {...report,rows:tables.bookings.map((b,i)=>{
+   const row={status:'due',scope:'session',bookingId:b.id,playerId:b.fields.Player[0],familyId:b.fields.Family?.[0]||null,playerName:'Fixture player',familyName:b.fields.Family?'Fixture household':null,amountPaid:original[i]-b.fields['Due now CAD'],amountDue:b.fields['Due now CAD']};
+   if(!future.has(i))return row;
+   const paid=b.fields['Verified applied CAD'],remaining=b.fields['Charge CAD']-paid;
+   const optional=future.get(i).earned===0&&!paid;
+   return {...row,status:row.amountDue?'due':'upcoming',amountPaid:paid,amountOutstanding:optional?0:remaining,
+    amountUpcoming:optional?0:remaining-row.amountDue,...(optional?{advanceAvailable:remaining}:paid?{prepayment:{status:'Partially prepaid'}}:{})};
+  })};
  };
  const service=createBookingPayments({store,db,books,today:()=>'2026-11-22'});
  const input={id:randomUUID(),familyId,date:'2026-11-21',method:'Cash',reference:'',items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:2800,applyCents:750}]};
@@ -137,6 +149,30 @@ test('a booking that changes after the fresh Books read stops the entire payment
  await assert.rejects(save(input),/PAYMENT_LEDGER_CHANGED/);
  assert.equal(tables.payments.length,0);
  assert.equal(service.pending().length,0);
+});
+
+test('advance payments verify the remaining agreed fee or booking balance without collecting other sessions',async t=>{
+ for(const earned of [0,40]){
+  const {tables,input,save,fail}=await fixture(t,[32.5,0],new Map([[1,{fee:40,earned}]]));
+  const advance={...input,items:[{bookingId:rid(11),dueCents:4000,applyCents:1500,timing:'advance'}]};
+  await assert.rejects(save({...advance,items:[{...advance.items[0],dueCents:4500}]}),/PAYMENT_LEDGER_CHANGED/);
+  await assert.rejects(save({...advance,items:[{...advance.items[0],timing:undefined}]}),/PAYMENT_LEDGER_CHANGED/);
+  fail();await assert.rejects(save(advance),/response lost/);
+  const saved=await save({id:advance.id});
+  assert.deepEqual(saved.balanceSnapshot.rows.map(r=>[r.bookingId,r.amountDue]),[[rid(10),32.5]]);
+  await assert.rejects(save({...advance,id:randomUUID()}),/PAYMENT_LEDGER_CHANGED/);
+  await save({...advance,id:randomUUID(),items:[{...advance.items[0],dueCents:2500,applyCents:2500}]});
+  assert.equal(tables.bookings[1].fields['Due now CAD'],0);
+  assert.equal(tables.bookings[1].fields['Verified applied CAD'],40);
+  assert.equal(tables.payments.length,2);assert.equal(tables.allocations.length,2);
+ }
+});
+
+test('paying a mixed booking clears its current part first and verifies the balance due later',async t=>{
+ const {input,tables,save}=await fixture(t,[10,28],new Map([[0,{fee:40,earned:40}]]));
+ const result=await save({...input,items:[{bookingId:rid(10),dueCents:4000,applyCents:1500,timing:'advance'}]});
+ assert.equal(tables.bookings[0].fields['Due now CAD'],0);assert.equal(tables.bookings[0].fields['Balance CAD'],25);
+ assert.deepEqual(result.balanceSnapshot.rows.map(r=>r.bookingId),[rid(11)]);
 });
 
 test('receipts and allocations already bearing the new command’s keys are checked before any write',async t=>{

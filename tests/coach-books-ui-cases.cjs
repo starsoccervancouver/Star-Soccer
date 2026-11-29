@@ -197,7 +197,7 @@ module.exports = async function checkBooks(fixture) {
   try {
     const link=shared.page.locator('#home-unpaid-list').getByRole('link',{name:/Avery Fictional.*31.50/});
     await link.waitFor();await link.click();
-    await shared.page.locator('#unpaid-booking-list').getByText(multi.playerName).waitFor();
+    await shared.page.locator('#unpaid-booking-list').getByText(multi.playerName).first().waitFor();
     await shared.page.locator('#payment-entry summary').click();
     assert.equal(await shared.page.locator('#payment-amount').inputValue(),'31.50');
     assert.deepEqual(shared.errors,[]);
@@ -225,8 +225,43 @@ module.exports = async function checkBooks(fixture) {
     await record.locator('summary').first().click();
     await record.getByRole('button',{name:'Record a payment for '+due.playerName}).click();
     assert.match(new URL(page.url()).hash,new RegExp('balance=booking-'+due.bookingId+'$'));
+    for(const width of [320,390,1365])await checkLayout(page,page.locator('#unpaid-booking-list > .books-entry').first(),width);
     assert.deepEqual(account.errors,[]);
   }finally{checked.resolve();await account.context.close();}
+  for(const start of ['home','books']){
+    const camp={...siblingPackage},ledger=start==='home'?[due,camp,paid]:[camp];
+    const f=await fixture({...emptyHome,hash:'#view='+start,books:ledger,paymentRecording:true});
+    try{
+      const {page}=f;let writes=0;
+      await f.context.route('**/workspace/api/booking-payment',route=>{
+        const command=route.request().postDataJSON();writes++;
+        assert.equal(command.familyId,camp.familyId);
+        assert.deepEqual(command.items,[{bookingId:camp.bookingId,applyCents:2000,dueCents:9525,timing:'advance'}]);
+        Object.assign(camp,{amountPaid:50,amountUpcoming:75.25,amountOutstanding:75.25});
+        return route.fulfill({json:{saved:true,balanceSnapshot:{rows:start==='home'?[due]:[],checkedAt:Date.now()}}});
+      });
+      if(start==='home'){
+        await page.locator('#home-unpaid-list a').click();
+        const statement=page.locator('#unpaid-booking-list .book-statement');
+        await statement.getByText(paid.playerName,{exact:false}).first().waitFor();
+        await page.locator('#payment-entry summary').click();
+        assert.equal(await page.locator('#payment-amount').inputValue(),'31.50');
+        await statement.getByRole('button',{name:/^Pay ahead/}).click();
+      }else{
+        await page.locator('#books-list').getByRole('button',{name:/Record a payment/}).click();
+      }
+      assert.equal(await page.locator('#payment-target').inputValue(),camp.bookingId);
+      assert.equal(await page.locator('#payment-amount').inputValue(),'95.25');
+      await page.locator('#payment-amount').fill('20');
+      await page.getByRole('radio',{name:'Cash'}).check();
+      await page.locator('#payment-submit').click();await page.waitForLoadState('networkidle');
+      assert.equal(writes,1);assert.equal(new URL(page.url()).hash,'#view=home');
+      if(start==='home')await page.locator('#home-unpaid-list').getByText('$31.50',{exact:true}).waitFor();
+      await openDestination(page,'books');
+      await page.locator('#books-upcoming').getByText('$75.25',{exact:true}).waitFor();
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
   for (const warm of [true,false]) {
     let openRoster,openBooks;
     const deskGate=new Promise(resolve=>{openRoster=resolve;}),booksGate=new Promise(resolve=>{openBooks=resolve;});
@@ -317,7 +352,7 @@ module.exports = async function checkBooks(fixture) {
         await route.fulfill({json:{saved:true,balanceSnapshot:{rows:[],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a').first().click();
-      await page.locator('#unpaid-booking-list').getByText(due.playerName).waitFor();
+      await page.locator('#unpaid-booking-list').getByText(due.playerName).first().waitFor();
       assert((await page.locator('#unpaid-booking-list').innerText()).includes(due.sessionLabel));
       await page.locator('#payment-entry summary').click();
       assert.equal(await page.locator('#payment-amount').inputValue(),'31.50','The current balance is ready to record while the roster loads');
@@ -397,7 +432,7 @@ module.exports = async function checkBooks(fixture) {
     let checks=0;
     await page.locator('#home-unpaid-list a').first().waitFor();
     await tapped.context.route('**/workspace/api/session-books',async route=>{
-      if(route.request().postDataJSON().view!=='unpaid')assert.equal(route.request().headers()['x-coach-balance'],'booking-'+due.bookingId);
+      if(route.request().postDataJSON().view!=='unpaid')assert.equal(route.request().headers()['x-coach-balance'],'family-'+due.familyId);
       await route.fulfill(await releases[checks++].promise);
     });
     const onTap=await page.locator('#home-unpaid-list a').first().evaluate(link=>{
@@ -455,16 +490,23 @@ module.exports = async function checkBooks(fixture) {
     assert.deepEqual(await booking.locator(':scope > *').allTextContents(),[due.familyName,'$31.50']);
     const details=page.locator('#panel-books #unpaid-bookings');
     await booking.click();
-    const entry=details.locator('.books-entry');
+    const entry=details.locator('.book-statement');
+    await page.waitForLoadState('networkidle');
+    await entry.locator('.books-record summary').first().click();
+    await entry.getByText(due.location,{exact:true}).first().waitFor();
     for(const value of [due.playerName,due.sessionLabel,due.time,due.location,due.bookingType,due.attendanceStatus,due.contact.guardian,'42.00','10.50','31.50']){
       assert((await entry.innerText()).includes(value),'In-app details show '+value);
     }
     assert.equal(await details.locator('a[href^="http"]').count(),0);
-    for(const width of [320,390,1365])await checkLayout(page,entry,width);
-    assert.equal(new URL(page.url()).hash,'#view=books&balance=booking-'+due.bookingId);
+    for(const width of [320,390,1365]){
+      await page.setViewportSize({width,height:900});
+      await checkBookContrast(entry,width);
+      assert(await entry.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'Family statement fits at '+width);
+    }
+    assert.equal(new URL(page.url()).hash,'#view=books&balance=family-'+due.familyId);
     assert.equal(await page.getByRole('dialog').count(),0);
     await page.reload();await entry.waitFor();
-    assert.equal(await entry.locator('.books-session strong').innerText(),due.playerName);
+    assert((await entry.innerText()).includes(due.playerName));
     await details.getByRole('link',{name:/All Books/}).click();
     const list = page.locator('#books-list');
     await list.locator('.books-group').first().waitFor();
@@ -491,7 +533,7 @@ module.exports = async function checkBooks(fixture) {
     await page.locator('#books-filter').selectOption('booking');
     assert.match(await list.innerText(),/Casey Fictional/);
     assert.equal(await list.locator('.books-record').count(),1);
-    assert.deepEqual(reads(f).map(r=>r.payload),[{view:'unpaid'},{},{},{}],'Filters reuse the directory read');
+    assert.deepEqual(reads(f).map(r=>r.payload),[{view:'unpaid'},{view:'statement'},{view:'statement'},{}],'Filters reuse the directory read');
     await page.locator('#books-filter').selectOption('all');
 
     await finishReadAfterExit(f,async()=>{await openDestination(page,'home');await page.locator('#panel-home').waitFor();});
@@ -651,13 +693,14 @@ module.exports = async function checkBooks(fixture) {
     const household=rows.getByRole('link',{name:/43\.75/});
     assert.deepEqual(await household.locator(':scope > *').allTextContents(),[due.familyName,'$43.75']);
     await household.click();
-    const chooser=page.locator('#panel-books #unpaid-bookings');await chooser.locator('.books-entry').first().waitFor();
-    assert.deepEqual(await chooser.locator('.books-session strong').allTextContents(),[due.playerName,second.playerName]);
-    assert.deepEqual(await chooser.locator('.books-amount').allTextContents(),['$31.50 owing','$12.25 owing']);
+    const chooser=page.locator('#panel-books #unpaid-bookings'),owing=chooser.locator('.statement-section').first();
+    await owing.locator('.books-record').first().waitFor();
+    for(const name of [due.playerName,second.playerName])assert((await owing.innerText()).includes(name));
+    assert.deepEqual(await owing.locator('.book-amount').allTextContents(),['$31.50 due now','$12.25 due now']);
     assert.equal(await chooser.locator('a[href^="http"]').count(),0);
     await page.goBack();
-    await rows.getByRole('link',{name:/31\.50/}).click();await chooser.locator('.books-entry').first().waitFor();
-    assert.equal(await chooser.locator('.books-entry').count(),1);
+    await rows.getByRole('link',{name:/31\.50/}).click();await owing.locator('.books-record').first().waitFor();
+    assert.equal(await owing.locator('.books-record').count(),1);
     assert.equal(await page.context().pages().length,1);
     assert.deepEqual(homeFamilies.errors,[]);
   }finally{await homeFamilies.context.close();}
@@ -668,7 +711,7 @@ module.exports = async function checkBooks(fixture) {
     const link=unnamed.page.locator('#home-unpaid-list').getByRole('link',{name:/Taylor Fictional/});
     await link.click();
     await unnamed.page.locator('#unpaid-bookings-title').getByText(due.playerName,{exact:true}).waitFor();
-    assert.equal(new URL(unnamed.page.url()).hash,'#view=books&balance=booking-'+due.bookingId);
+    assert.equal(new URL(unnamed.page.url()).hash,'#view=books&balance=player-'+due.playerId);
     assert(await unnamed.page.locator('#payment-entry').isHidden());
   }finally{await unnamed.context.close();}
 
@@ -715,7 +758,7 @@ module.exports = async function checkBooks(fixture) {
     await page.getByText('Unpaid sessions (1 family)',{exact:true}).waitFor();
     await page.locator('#home-unpaid-list a').getByText('$110.00').click();
     await page.locator('#selected-balance').getByText('$110.00 owing').waitFor();
-    assert.equal(await page.locator('#unpaid-booking-list .books-entry').count(),2);
+    assert.equal(await page.locator('#unpaid-booking-list .statement-section').first().locator('.books-record').count(),2);
     await page.locator('#payment-entry summary').click();
     const amount=page.locator('#payment-amount'),target=page.locator('#payment-target');
     assert.equal(await amount.inputValue(),'110.00','All outstanding sessions are included in the default');
@@ -765,7 +808,7 @@ module.exports = async function checkBooks(fixture) {
       const rows=await checks[readIndex++].promise;
       await route.fulfill({json:{rows,checkedAt:Date.now()}});
     });
-    const family=page.locator('#home-unpaid-list a[href$="'+due.bookingId+'"]');
+    const family=page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]');
     await family.click();
     await page.locator('#payment-entry summary').click();
     await page.locator('#payment-amount').fill('10');
@@ -813,7 +856,7 @@ module.exports = async function checkBooks(fixture) {
       await route.fulfill({json:{saved:true,balanceSnapshot:{rows:first?[otherParent]:[],checkedAt:first?100:200}}});
     });
     for(const row of [due,otherParent]){
-      await page.locator('#home-unpaid-list a[href$="'+row.bookingId+'"]').click();
+      await page.locator('#home-unpaid-list a[href$="'+row.familyId+'"]').click();
       await page.locator('#payment-entry summary').click();
       await page.getByRole('radio',{name:'Cash'}).check();
       await page.locator('#payment-submit').click();

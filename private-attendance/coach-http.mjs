@@ -252,10 +252,11 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    coaches.requireFamilyAccess(actor);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    const input=await body(request,['view']);
-   if('view' in input && input.view!=='unpaid')deny('INVALID_REQUEST',400);
+   const statement=input.view==='statement';
+   if('view' in input && !statement && input.view!=='unpaid')deny('INVALID_REQUEST',400);
    const target=request.headers.get('X-Coach-Balance');
    const selection=/^(booking|family|player)-(rec[A-Za-z0-9]{14})$/.exec(target);
-   if(target!==null&&(!selection||input.view))deny('INVALID_REQUEST',400);
+   if(statement&&!selection||target!==null&&(!selection||input.view==='unpaid'))deny('INVALID_REQUEST',400);
    const checkAccess=()=>coaches.requireFamilyAccess(currentSession(raw,signed).actor);
    checkAccess();
    if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
@@ -272,10 +273,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     checkAccess();
    }
    if(!Array.isArray(report?.rows))deny('SESSION_BOOKS_UNAVAILABLE',503);
-   if(selection){
-    const [,kind,id]=selection;
-    const rows=report.rows.filter(row=>isUnpaidSession(row)&&
-     (kind==='booking'?row.bookingId===id:kind==='family'?row.familyId===id:!row.familyId&&row.playerId===id));
+   const matches=row=>!selection||(selection[1]==='booking'?row.bookingId===selection[2]:
+    selection[1]==='family'?row.familyId===selection[2]:!row.familyId&&row.playerId===selection[2]);
+   if(selection&&!statement){
+    const rows=report.rows.filter(row=>isUnpaidSession(row)&&matches(row));
     return json(200,{rows,checkedAt:report.checkedAt??clock()});
    }
    if(unpaid){
@@ -285,14 +286,14 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     return json(200,{rows,checkedAt:report.checkedAt??clock(),...(pending.length?{pendingPayments:pending}:{})});
    }
    const decisions=coaches.bookDecisions();
-   const rows=report.rows.flatMap(row=>{
+   const rows=report.rows.filter(matches).flatMap(row=>{
     const reviewKey=bookReviewKey(row);
     if(!reviewKey)return [row];
     const decision=decisions.get(reviewKey);
     if(decision==='Deleted')return [];
     return [{...row,reviewKey,...(decision?{status:'resolved',decision}:{})}];
    });
-   return json(200,{rows,...(report.asOf?{asOf:report.asOf}:{}),...(report.receipts?{receipts:report.receipts}:{})});
+   return json(200,{rows,...(statement?{checkedAt:report.checkedAt??clock()}:{}),...(report.asOf?{asOf:report.asOf}:{}),...(report.receipts?{receipts:report.receipts.filter(matches)}:{})});
   }
   if(path==='/workspace/api/automation-history'&&request.method==='POST'){
    coaches.owner(actor);if(!automationHistory)deny('NOT_FOUND',404);

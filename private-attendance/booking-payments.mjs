@@ -9,7 +9,7 @@ const familyMatches=(links,id)=>id?one(links,id):!links?.length;
 const payerMatches=(row,payer)=>payer.playerId?!row.familyId&&row.playerId===payer.playerId:row.familyId===payer.familyId;
 const conflict=()=>deny('PAYMENT_LEDGER_CHANGED',409);
 const validCents=v=>Number.isSafeInteger(v)&&v>0;
-const bookingFields=['Family','Player','Family reference','Booking status','Charge review','Due now CAD','Payment Allocations'];
+const bookingFields=['Family','Player','Family reference','Booking status','Charge review','Charge CAD','Balance CAD','Verified applied CAD','Due now CAD','Payment Allocations'];
 const receiptFields=['Source payment ID','Payment reference','Evidence reference','Payment date','Direction','Method','Verification','Family','Family reference','Amount CAD','Payment context','Payment Allocations','Players associated (not allocation)'];
 const allocationFields=['Allocation ID','Payment','Booking','Amount CAD','Applied CAD','Review status'];
 
@@ -19,28 +19,48 @@ export function validateBookingPayment(input,today){
  const target=familyId!==undefined?{familyId}:{playerId};
  if((familyId!==undefined&&playerId!==undefined)||typeof (familyId??playerId)!=='string'||!recordId.test(familyId??playerId)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today||
   !['Cash','E-transfer'].includes(method)||typeof reference!=='string'||(method==='Cash'?reference!=='':!(/^[A-Z0-9]{6,24}$/).test(reference))||
-  !Array.isArray(items)||!items.length||items.some(i=>!i||!recordId.test(i.bookingId)||!validCents(i.applyCents)||!validCents(i.dueCents)||i.applyCents>i.dueCents)||
+  !Array.isArray(items)||!items.length||items.some(i=>!i||i.timing!==undefined&&i.timing!=='advance'||!recordId.test(i.bookingId)||!validCents(i.applyCents)||!validCents(i.dueCents)||i.applyCents>i.dueCents)||
   new Set(items.map(i=>i.bookingId)).size!==items.length||!validCents(items.reduce((n,i)=>n+i.applyCents,0)))deny('INVALID_PAYMENT',400);
- return {...target,date,method,reference,items:items.map(({bookingId,dueCents,applyCents})=>({bookingId,dueCents,applyCents}))};
+ return {...target,date,method,reference,items:items.map(({bookingId,dueCents,applyCents,timing})=>({bookingId,dueCents,applyCents,...(timing?{timing}:{})}))};
+}
+
+function availableCents(row,item){
+ if(item.timing==='advance'){
+  if(!['session','booking'].includes(row.scope)||!['upcoming','package','due'].includes(row.status))return null;
+  return row.amountUpcoming>0?cents(row.amountOutstanding):cents(row.advanceAvailable);
+ }
+ return collectibleBooking(row)&&row.status==='due'?cents(row.amountDue):null;
+}
+function matchesBalance(fields,item,posted){
+ const applied=posted?item.applyCents:0,due=cents(fields['Due now CAD']);
+ if(item.timing!=='advance')return due===item.dueCents-applied;
+ const paid=cents(fields['Verified applied CAD']??(!fields['Payment Allocations']?.length?0:null));
+ const fee=cents(fields['Charge CAD']);
+ if(paid!==item.paidBefore+applied||due!==Math.max(0,item.dueBefore-applied))return false;
+ // Attendance can still have zero earned charges. Its advance is capped by the agreed fee.
+ const available=item.feeBased?(fee===null?null:fee-paid):cents(fields['Balance CAD']);
+ return available===item.dueCents-applied;
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
 // Apply those absolute balances to the display rows from the same payment's ledger read.
 function overviewAfterPayment(report,plan){
  if(!report)return null;
+ if(plan.items.some(item=>item.timing==='advance')&&report.rows.some(row=>row.status==='review'&&payerMatches(row,plan)))return null;
  const rows=unpaidSessionRows(report),items=new Map(plan.items.map(item=>[item.bookingId,item])),seen=new Set();
  for(const row of rows){
   const item=items.get(row.bookingId);
   if(!item)continue;
-  const remaining=item.dueCents-item.applyCents;
+  const originalDue=item.timing==='advance'?item.dueBefore:item.dueCents;
+  const remaining=Math.max(0,originalDue-item.applyCents);
   if(!payerMatches(row,plan)||row.playerId!==item.playerId)return null;
   const before=cents(row.amountDue);
-  if(before!==item.dueCents&&before!==remaining)return null;
-  if(Number.isFinite(row.amountPaid))row.amountPaid=(cents(row.amountPaid)+before-remaining)/100;
+  if(before!==originalDue&&before!==remaining)return null;
+  if(Number.isFinite(row.amountPaid))row.amountPaid=item.timing==='advance'?(item.paidBefore+item.applyCents)/100:(cents(row.amountPaid)+before-remaining)/100;
   row.amountDue=remaining/100;
   seen.add(row.bookingId);
  }
- if(plan.items.some(item=>item.dueCents>item.applyCents&&!seen.has(item.bookingId)))return null;
+ if(plan.items.some(item=>(item.timing==='advance'?item.dueBefore:item.dueCents)>item.applyCents&&!seen.has(item.bookingId)))return null;
  return {rows:rows.filter(row=>row.amountDue>0),checkedAt:plan.confirmedAt};
 }
 
@@ -84,7 +104,7 @@ export function createBookingPayments({store,db,books,today}){
   if(receipt)assertReceipt(receipt);
   if(retry&&!receipt){
    report=await books();
-   if(!items.every(i=>report.rows.some(r=>collectibleBooking(r)&&r.status==='due'&&payerMatches(r,plan)&&r.bookingId===i.bookingId&&cents(r.amountDue)===i.dueCents)))conflict();
+   if(!items.every(i=>report.rows.some(r=>payerMatches(r,plan)&&r.bookingId===i.bookingId&&availableCents(r,i)===i.dueCents)))conflict();
    if(plan.method==='E-transfer')await checkTransfer(plan.reference,source);
   }else if(retry){
    // Receipt recovery can still finish if the optional Overview read is unavailable.
@@ -103,7 +123,7 @@ export function createBookingPayments({store,db,books,today}){
    if(existing.length){
     const a=existing[0].fields;
     if(!receipt||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||a['Review status']!=='Verified allocation'||cents(a['Amount CAD'])!==item.applyCents)conflict();
-   }else if(cents(f['Due now CAD'])!==item.dueCents)conflict();
+   }else if(!matchesBalance(f,item,false))conflict();
    targets.push({item,id,existing:existing.length>0,reference:f['Family reference']});
   }
   store.run('UPDATE booking_payment_commands SET started=1 WHERE id=?',plan.id);
@@ -130,7 +150,7 @@ export function createBookingPayments({store,db,books,today}){
    const a=byId.get(id)?.fields;
    if(!a||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||a['Review status']!=='Verified allocation'||
     cents(a['Amount CAD'])!==item.applyCents||cents(a['Applied CAD'])!==item.applyCents||
-    cents(remaining.get(item.bookingId)['Due now CAD'])!==item.dueCents-item.applyCents)deny('PAYMENT_PENDING',503);
+    !matchesBalance(remaining.get(item.bookingId),item,true))deny('PAYMENT_PENDING',503);
   }
   return report;
  }
@@ -153,13 +173,16 @@ export function createBookingPayments({store,db,books,today}){
    const {rows}=report,items=[],references=new Set();
    let name;
    for(const item of p.items){
-    const row=rows.find(r=>collectibleBooking(r)&&r.status==='due'&&r.bookingId===item.bookingId&&payerMatches(r,p));
-    if(!row||cents(row.amountDue)!==item.dueCents)conflict();
+    const row=rows.find(r=>r.bookingId===item.bookingId&&payerMatches(r,p));
+    if(!row||availableCents(row,item)!==item.dueCents)conflict();
     const f=report.preflight.bookings.get(item.bookingId);
     if(!f||!familyMatches(f.Family,p.familyId)||!one(f.Player,row.playerId)||(!f['Family reference']&&f['Payment Allocations']?.length))conflict();
     if(f['Family reference'])references.add(f['Family reference']);
     name=p.playerId?row.playerName||'Player':row.familyName||row.contact?.guardian||'Family';
-    items.push({...item,playerId:row.playerId});
+    const advance=item.timing==='advance'?{paidBefore:cents(row.amountPaid),dueBefore:cents(row.amountDue),
+     feeBased:!!row.advanceAvailable||!!row.prepayment&&f['Balance CAD']<=0}:{};
+    if(item.timing==='advance'&&(advance.paidBefore===null||advance.dueBefore===null))conflict();
+    items.push({...item,playerId:row.playerId,...advance});
    }
    if(references.size>1||(p.playerId&&references.size&&!references.has(payerKey)))conflict();
    if(p.method==='E-transfer')await checkTransfer(p.reference,source);

@@ -66,6 +66,65 @@ test('authored notes include inactive coaches, exclude archived and other author
  assert.equal((await request(admin,'coaching-team/notes',{email:one.email,role:'owner'})).status,400);
  assert.equal((await request(admin,'coaching-team/notes',{email:'missing@example.test'})).status,404);
 });
+test('only owner and super admin can remove directory profiles, preserving assigned rosters and family history across reloads',async t=>{
+ const byRoster=rid(31),byRegistration=rid(32),other=rid(33),familyId=rid(91);
+ const registered=[{id:byRegistration,name:'Same Name',familyId},{id:other,name:'Same Name',familyId}];
+ const ledgerHistory={balance:40,bookings:[{id:rid(81)}],payments:[{id:rid(82)}]};
+ const attendance={playerId:byRoster,attendanceId:rid(55),name:'Same Name',actualAttendance:'Present'};
+ const roster={sessions:[{id:rid(1),players:[attendance,{playerId:other,name:'Same Name'}]},{id:rid(2),players:[{playerId:byRegistration,name:'Same Name'}]}]};
+ let rosterReads=0,registryReads=0;
+ const {coaches,owner,admin,one,auth,handler,request}=await setup(t,{
+  overview:async()=>{rosterReads++;return roster;},
+  ledger:{registeredPlayers:async()=>{registryReads++;return registered;},detail:async()=>ledgerHistory}
+ });
+ coaches.saveUser(owner,{email:'super@example.test',name:'Supervisor',role:'super_admin'});
+ const elevated=coaches.actor('super@example.test'), path='delete-player-profile';
+ for(const actor of [admin,one])assert.equal((await request(actor,path,{playerId:byRoster})).status,403);
+ for(const input of [{},{playerId:'no'},{playerId:byRoster,role:'owner'}])assert.equal((await request(owner,path,input)).status,400);
+ assert.equal((await request(owner,path)).status,405);
+ const ticket=auth.createVerifiedSession(owner.email),origin='https://attendance.starsoccer.ca';
+ assert.equal((await handler(new Request(origin+'/workspace/api/'+path,{method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+ticket.token},body:JSON.stringify({playerId:byRoster})}))).status,403);
+ assert.equal(rosterReads,0);assert.equal(registryReads,0);
+ assert.equal((await request(owner,path,{playerId:rid(99)})).status,404);
+ // Remove the registration-only player before they appear on a later roster.
+ roster.sessions[1].players=[];
+ for(const [actor,playerId] of [[owner,byRegistration],[elevated,byRoster]]){
+  const removed=await request(actor,path,{playerId});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{playerId});
+ }
+ roster.sessions[1].players=[{playerId:byRegistration,name:'Same Name'}];
+ const beforeRetry=[rosterReads,registryReads];
+ assert.deepEqual(await (await request(owner,path,{playerId:byRoster})).json(),{playerId:byRoster});
+ assert.deepEqual([rosterReads,registryReads],beforeRetry);
+ assert.deepEqual(coaches.audit(owner).filter(row=>row.action==='player-profile-removed').map(row=>[row.target,row.actor_email]).sort(),[[byRoster,elevated.email],[byRegistration,owner.email]]);
+ assert.deepEqual(await (await request(elevated,'registered-players')).json(),{players:[registered[1]]});
+ assert.deepEqual((await (await request(owner,'family',{familyId})).json()).family,ledgerHistory);
+ for(const actor of [owner,elevated,admin,one]){
+  const staff=auth.createVerifiedSession(actor.email);
+  const bootstrap=await handler(new Request(origin+'/workspace/api/bootstrap',{headers:{cookie:'__Host-ss_staff='+staff.token,'X-Coach-Desk':'full'}}));
+  const data=[(await bootstrap.json()).desk,await (await request(actor,'desk')).json(),await (await request(actor,'refresh',{})).json()];
+  for(const view of data){
+   const [first,second]=view.sessions;
+   assert.equal(first.players[0].profileRemoved,true);assert.equal(first.players[0].attendanceId,attendance.attendanceId);
+   assert.equal(first.players[0].actualAttendance,'Present');assert.equal(first.players[1].profileRemoved,undefined);
+   if(actor===one){assert.equal(second,undefined);assert(!JSON.stringify(view).includes(byRegistration));}
+   else assert.equal(second.players[0].profileRemoved,true);
+  }
+ }
+ assert.equal(attendance.profileRemoved,undefined,'shared roster cache remains usable by other operations');
+ assert.equal(registered.length,2);
+});
+test('a removed access grant during a player lookup prevents profile removal',async t=>{
+ let started,release;
+ const lookupStarted=new Promise(resolve=>{started=resolve;}),continueLookup=new Promise(resolve=>{release=resolve;});
+ const playerId=rid(92);
+ const {owner,coaches,request}=await setup(t,{overview:async()=>{started();await continueLookup;return {sessions:[{id:rid(1),players:[{playerId}]}]};}});
+ const account={email:'super@example.test',name:'Supervisor'};
+ coaches.saveUser(owner,{...account,role:'super_admin'});
+ const pending=request(coaches.actor(account.email),'delete-player-profile',{playerId});
+ await lookupStarted;coaches.saveUser(owner,{...account,role:'admin',expectedVersion:1});release();
+ assert.equal((await pending).status,401);
+ assert.equal(coaches.playerProfileRemoved(owner,playerId),false);
+});
 test('family access is owner-granted, checked before reads, and immediately revocable',async t=>{
  const {coaches,owner,admin,one,auth,handler,request,ledgerCalls}=await setup(t);
  const familyId=rid(20), setting={email:admin.email,name:'Admin',role:'super_admin',expectedVersion:1};

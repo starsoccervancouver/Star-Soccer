@@ -12,8 +12,9 @@
   const scopeLabel = session => window.CoachGroups.label(session) + (scopeBySession.get(session.id)?.verified ? '' : ' · ' + dateLabel(session.date));
   let scopeBySession = new Map(), rosterSource = null;
   let registered = [], loadVersion = 0, directoryError = false;
+  const deletedProfiles = new Set();
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
-  let composer = null, saving = false;
+  let composer = null, saving = false, removal = null;
   const dirty = () => !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
   function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; }
   function leaveDraft() { if (saving || context?.busy) return false; if (dirty() && !confirm('Discard this unsaved player note?')) return false; discard(); return true; }
@@ -30,6 +31,7 @@
     const players = new Map();
     for (const session of context.sessions || []) for (const player of session.players || []) {
       if (!player.playerId || !session.id) continue;
+      if (player.profileRemoved) deletedProfiles.add(player.playerId);
       if (!players.has(player.playerId)) players.set(player.playerId, { id: player.playerId, name: player.name || 'Named player', rows: [] });
       const entry = players.get(player.playerId);
       if (!entry.rows.some(row => row.session.id === session.id)) entry.rows.push({ session, player });
@@ -37,7 +39,7 @@
     for (const player of registered) {
       if (!players.has(player.id)) players.set(player.id,{...player,rows:[]});
     }
-    directory = [...players.values()].map(entry => {
+    directory = [...players.values()].filter(entry => !deletedProfiles.has(entry.id)).map(entry => {
       entry.rows.sort((a, b) => a.session.date.localeCompare(b.session.date) || a.session.time.localeCompare(b.session.time));
       const latest = entry.rows.at(-1)?.player; entry.name = latest?.name || entry.name; entry.age = latest?.age;
       return entry;
@@ -176,13 +178,57 @@
     });
     section.append(show,status);return section;
   }
+  async function deleteProfile(entry) {
+    if (removal?.id !== entry.id || !context?.profile?.familyAccess || saving || pending || context.busy) return;
+    const ticket = epoch;
+    saving = true; removal.pending = true; removal.error = ''; render();
+    try {
+      await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:delete-player-profile', {detail:{playerId:entry.id, resolve, reject}})));
+      if (ticket !== epoch) return;
+      deletedProfiles.add(entry.id);
+      discard(); removal = null; selected = group = '';
+      buildDirectory();
+    } catch (error) {
+      if (ticket === epoch && removal?.id === entry.id) {
+        removal.pending = false; removal.error = error.message || 'Could not delete the profile. Try again.';
+      }
+    } finally {
+      if (ticket === epoch) {
+        saving = false; render();
+        (removal ? detail.querySelector('#profile-delete-confirm') : search)?.focus();
+      }
+    }
+  }
+  function renderDeleteAction(entry) {
+    if (!context.profile.familyAccess) return;
+    const area = node('section', '', 'profile-delete-area');
+    const locked = saving || pending || context.busy;
+    if (removal?.id !== entry.id) {
+      const open = button('Delete player profile', () => {
+        removal = {id:entry.id, error:''}; render(); detail.querySelector('#profile-delete-cancel')?.focus();
+      }, 'profile-delete-action');
+      open.id = 'profile-delete-open'; open.disabled = locked; area.append(open);
+    } else {
+      const heading = node('h3', 'Delete the profile for ' + entry.name + '?');
+      heading.id = 'profile-delete-heading'; area.setAttribute('aria-labelledby', heading.id);
+      area.append(heading, node('p', 'This removes the player from every coach’s profile directory. Their registrations, attendance and payment history are kept.'));
+      if (dirty()) area.append(node('p', 'Deleting this profile also discards your unsaved note.'));
+      const cancel = button('Cancel', () => { removal = null; render(); detail.querySelector('#profile-delete-open')?.focus(); });
+      cancel.id = 'profile-delete-cancel'; cancel.disabled = locked;
+      const confirmDelete = button(removal.pending ? 'Deleting…' : 'Delete profile', () => deleteProfile(entry), 'profile-delete-action');
+      confirmDelete.id = 'profile-delete-confirm'; confirmDelete.disabled = locked;
+      const actions = node('div', '', 'profile-delete-buttons'); actions.append(cancel, confirmDelete); area.append(actions);
+      if (removal.error) { const error = node('p', removal.error); error.setAttribute('role', 'alert'); area.append(error); }
+    }
+    detail.append(area);
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     const back = button('←\u00a0All players', () => {
       if (!leaveDraft()) return;
-      selected = ''; group = ''; render();
+      selected = ''; group = ''; removal = null; render();
       (cards.querySelector('[data-profile-id="' + CSS.escape(entry.id) + '"]') || search).focus();
     });
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
@@ -218,11 +264,22 @@
     if (upcoming.length) {
       const list = node('ul', '', 'profile-session-list');
       for (const {session, player} of upcoming) {
-        const item = node('li');
-        item.append(node('strong', [dateLabel(session.date), session.time].filter(Boolean).join(' · ')));
+        const item = node('li'), link = node('a', '', 'profile-session-link'), description = node('span', '', 'profile-session-description');
+        if (saving || pending || context.busy) {
+          link.setAttribute('role', 'link');
+          link.setAttribute('aria-disabled', 'true');
+        } else {
+          link.href = '#view=plan&session=' + encodeURIComponent(session.id) + '&section=attendance';
+          link.addEventListener('click', event => {
+            if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+            if (!leaveDraft()) event.preventDefault();
+          });
+        }
+        description.append(node('strong', [dateLabel(session.date), session.time].filter(Boolean).join(' · ')));
         const info = [session.label, session.location, player.status].filter(Boolean).join(' · ');
-        if (info) item.append(node('span', info, 'small'));
-        list.append(item);
+        if (info) description.append(node('span', info, 'small'));
+        link.append(description, node('span', 'Roster', 'profile-session-action'));
+        item.append(link); list.append(item);
       }
       registrations.append(list);
     } else registrations.append(node('p', 'No upcoming dates on your accessible rosters.', 'small'));
@@ -246,16 +303,18 @@
     if (!context?.profile) return;
     const entry = directory.find(row => row.id === selected); if (!entry) selected = '';
     toolbar.hidden = count.hidden = cards.hidden = !!entry; detail.hidden = !entry;
-    if (entry) renderDetail(entry);
+    if (entry) { renderDetail(entry); renderDeleteAction(entry); }
     else { detail.replaceChildren(); renderList(); }
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
   window.addEventListener('coach:context', event => {
     const next = event.detail, key = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion].join(':') : '';
+    if (key !== identity) { deletedProfiles.clear(); removal = null; }
     if (key !== identity) { epoch++; discard(); saving = false; identity = key; selected = group = ''; directory = []; scopeBySession.clear(); rosterSource = null; search.value = ''; filter.replaceChildren(); cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; pending = false; }
     const enteringProfiles=context?.tab!=='profiles' && next?.tab==='profiles';
     const leavingProfiles=context?.tab==='profiles' && next?.tab!=='profiles';
     if (leavingProfiles || context?.profile?.familyAccess!==next?.profile?.familyAccess || context?.profile?.email!==next?.profile?.email) {
+      removal = null;
       registered=[]; loadVersion++; directoryError=false; rosterSource=null;
     }
     context = next;

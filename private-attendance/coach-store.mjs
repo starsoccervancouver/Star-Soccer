@@ -41,6 +41,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE TABLE IF NOT EXISTS coach_drills(id TEXT PRIMARY KEY,author_email TEXT NOT NULL REFERENCES coach_users(email),request_id TEXT NOT NULL,title TEXT NOT NULL,skill TEXT NOT NULL,minutes INTEGER NOT NULL CHECK(minutes BETWEEN 1 AND 120),target TEXT NOT NULL CHECK(target IN('warmup','technical','game')),setup TEXT NOT NULL,coaching TEXT NOT NULL,progression TEXT NOT NULL,equipment TEXT NOT NULL,diagram TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL,updated_by TEXT NOT NULL REFERENCES coach_users(email),version INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,UNIQUE(author_email,request_id));
  CREATE INDEX IF NOT EXISTS coach_drills_author ON coach_drills(author_email,archived,updated_at);
  CREATE TABLE IF NOT EXISTS coach_review_snoozes(review_key TEXT PRIMARY KEY,snoozed_at TEXT NOT NULL,actor_email TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS removed_player_profiles(player_id TEXT PRIMARY KEY,removed_at TEXT NOT NULL,removed_by TEXT NOT NULL REFERENCES coach_users(email));
  CREATE TABLE IF NOT EXISTS books_review_decisions(review_key TEXT PRIMARY KEY,decision TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer));
  CREATE TABLE IF NOT EXISTS coach_tasks(id TEXT PRIMARY KEY,author_email TEXT NOT NULL,session_id TEXT,title TEXT NOT NULL,due_date TEXT,status TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
@@ -52,6 +53,11 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='display_email'))store.run('ALTER TABLE coach_users ADD COLUMN display_email TEXT');
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='family_access'))store.run('ALTER TABLE coach_users ADD COLUMN family_access INTEGER NOT NULL DEFAULT 0 CHECK(family_access IN (0,1))');
  const stamp=()=>clock().toISOString(),audit=(actor,action,target,detail)=>store.run('INSERT INTO coach_audit VALUES(?,?,?,?,?,?)',token('audit_'),actor.email,action,target,stamp(),JSON.stringify(detail));
+ const removedProfileIds=()=>new Set(store.all('SELECT player_id FROM removed_player_profiles').map(row=>row.player_id));
+ function userProfile(row){
+  if(!row||!row.active)deny('ACCOUNT_NOT_ACTIVE');
+  return {email:row.email,name:row.name,role:row.role,...(row.role==='owner'||row.role==='admin'&&row.family_access?{familyAccess:true}:{}),sessionVersion:row.session_version,...(row.display_email?{displayEmail:row.display_email}:{})};
+ }
  const existingOwners=store.all("SELECT email FROM coach_users WHERE role='owner'");
  if(existingOwners.length>1||existingOwners.some(owner=>owner.email!==ownerEmail))throw Error('COACH_OWNER_CONFIGURATION_MISMATCH');
  const existingOwnerAccount=store.get('SELECT role FROM coach_users WHERE email=?',ownerEmail);if(existingOwnerAccount&&existingOwnerAccount.role!=='owner')throw Error('COACH_OWNER_CONFIGURATION_MISMATCH');
@@ -71,20 +77,49 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
     return {reviewSnoozes:api.reviewSnoozes(actor)};
    });
   },
-  actor(address){const r=store.get('SELECT * FROM coach_users WHERE email=?',email(address));if(!r||!r.active)deny('ACCOUNT_NOT_ACTIVE');return {email:r.email,name:r.name,role:r.role,...(r.role==='owner'||r.role==='admin'&&r.family_access?{familyAccess:true}:{}),sessionVersion:r.session_version,...(r.display_email?{displayEmail:r.display_email}:{})};},
+  actor(address){return userProfile(store.get('SELECT * FROM coach_users WHERE email=?',email(address)));},
   full(actor){return ['owner','admin'].includes(api.actor(actor.email).role);},
   owner(actor){if(api.actor(actor.email).role!=='owner')deny('OWNER_ONLY');},
   requireFamilyAccess(actor){if(!api.actor(actor.email).familyAccess)deny();},
+  playerProfileRemoved(actor,playerId){
+   api.requireFamilyAccess(actor);
+   return !!store.get('SELECT player_id FROM removed_player_profiles WHERE player_id=?',rid(playerId));
+  },
+  removePlayerProfile(actor,playerId){
+   return store.transaction(()=>{
+    if(!api.playerProfileRemoved(actor,playerId)){
+     store.run('INSERT INTO removed_player_profiles(player_id,removed_at,removed_by) VALUES(?,?,?)',playerId,stamp(),actor.email);
+     audit(actor,'player-profile-removed',playerId,{});
+    }
+    return {playerId};
+   });
+  },
+  activeRegisteredPlayers(actor,players){
+   api.requireFamilyAccess(actor);
+   const removed=removedProfileIds();
+   return players.filter(player=>!removed.has(player.id));
+  },
   canSession(actor,sessionId){rid(sessionId);return api.full(actor)||!!store.get('SELECT email FROM coach_assignments WHERE email=? AND session_id=?',actor.email,sessionId);},
   requireSession(actor,sessionId){if(!api.canSession(actor,sessionId))deny();},
   scope(actor,data){
-   const fresh=api.actor(actor.email);
-   if(['owner','admin'].includes(fresh.role))return {...data,sessions:data.sessions.map(s=>({...s,...(!fresh.familyAccess?{issues:(s.issues||[]).map(({player,reason})=>({player,reason}))}:{})})),profile:fresh};
-   const assigned=new Set(store.all('SELECT session_id FROM coach_assignments WHERE email=?',fresh.email).map(row=>row.session_id));
-   const sessions=data.sessions.filter(s=>assigned.has(rid(s.id))).map(s=>({...s,issues:[],players:s.players.map(p=>({
-    attendanceId:p.attendanceId,age:p.age,playerId:p.playerId,name:p.name,kind:p.kind,status:p.status,response:p.response,
-    actualAttendance:p.actualAttendance,updatedAt:p.updatedAt,issues:[]
-   }))}));
+   const row=store.get('SELECT coach_users.*, (SELECT json_group_array(player_id) FROM removed_player_profiles) AS removed_profiles FROM coach_users WHERE email=?',email(actor.email));
+   const fresh=userProfile(row);
+   let sessions;
+   if(['owner','admin'].includes(fresh.role)){
+    sessions=data.sessions.map(s=>({...s,...(!fresh.familyAccess?{issues:(s.issues||[]).map(({player,reason})=>({player,reason}))}:{})}));
+   }else{
+    const assigned=new Set(store.all('SELECT session_id FROM coach_assignments WHERE email=?',fresh.email).map(row=>row.session_id));
+    sessions=data.sessions.filter(s=>assigned.has(rid(s.id))).map(s=>({...s,issues:[],players:s.players.map(p=>({
+     attendanceId:p.attendanceId,age:p.age,playerId:p.playerId,name:p.name,kind:p.kind,status:p.status,response:p.response,
+     actualAttendance:p.actualAttendance,updatedAt:p.updatedAt,issues:[]
+    }))}));
+   }
+   const removed=new Set(JSON.parse(row.removed_profiles));
+   if(removed.size)for(const session of sessions){
+    if(session.players?.some(player=>removed.has(player.playerId))){
+     session.players=session.players.map(player=>removed.has(player.playerId)?{...player,profileRemoved:true}:player);
+    }
+   }
    return {...data,sessions,profile:fresh};
   },
   users(actor){api.owner(actor);return store.all("SELECT email,name,CASE WHEN role='admin' AND family_access=1 THEN 'super_admin' ELSE role END AS role,active,session_version,display_email FROM coach_users ORDER BY role,email").map(({display_email,...u})=>({...u,...(display_email?{displayEmail:display_email}:{}),assignments:store.all('SELECT session_id FROM coach_assignments WHERE email=?',u.email).map(s=>s.session_id)}));},

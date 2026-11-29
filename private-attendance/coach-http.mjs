@@ -391,7 +391,21 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/registered-players'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);
-   return json(200,{players:await familyLedger.registeredPlayers()});
+   const players=await familyLedger.registeredPlayers();
+   return json(200,{players:coaches.activeRegisteredPlayers(currentSession(raw,signed).actor,players)});
+  }
+  if(path==='/workspace/api/delete-player-profile'){
+   if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
+   coaches.requireFamilyAccess(actor);
+   const {playerId}=await body(request,['playerId']);
+   if(coaches.playerProfileRemoved(currentSession(raw,signed).actor,playerId))return json(200,{playerId});
+   const {sessions}=await overview({});
+   if(!sessions.some(session=>session.players?.some(player=>player.playerId===playerId))){
+    coaches.requireFamilyAccess(currentSession(raw,signed).actor);
+    const players=await familyLedger.registeredPlayers();
+    if(!players.some(player=>player.id===playerId))deny('ROSTER_PLAYER_UNAVAILABLE',404);
+   }
+   return json(200,coaches.removePlayerProfile(currentSession(raw,signed).actor,playerId));
   }
   if(path==='/workspace/api/families'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);

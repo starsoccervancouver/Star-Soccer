@@ -31,6 +31,27 @@ test('owners and admins get minimal team fields while account management stays o
  coaches.saveUser(owner,{email:one.email,name:'Disabled',role:'coach',active:false,expectedVersion:1});
  for(const read of [()=>coaches.coachingTeam(one),()=>coaches.coachingNotes(one,one.email)])assert.throws(read,/ACCOUNT_NOT_ACTIVE/);
 });
+test('Review checks the exact attended visit and the confirmed balance before offering to receive money',async t=>{
+ const target={attendanceId:rid(1),sessionId:rid(2),playerId:rid(3)},path='review-visit-balance';
+ const row={...target,scope:'session',status:'due',attendanceStatus:'Present',bookingId:rid(4),familyId:rid(5),familyName:'Parent',amountDue:18.75};
+ const rows=[row,{...row,attendanceId:rid(7),sessionId:rid(8),amountDue:25}],pending=[];
+ const {owner,one,coaches,request}=await setup(t,{sessionBooks:async options=>{assert.deepEqual(options,{unpaid:true,refresh:true});return {rows};},
+  bookingPayments:async op=>{assert.equal(op,'pending-booking-payments');return pending;}});
+ const read=async()=>{const response=await request(owner,path,target);assert.equal(response.status,200);return response.json();};
+ assert.equal((await request(one,path,target)).status,403);
+ assert.equal((await request(owner,path,{...target,sessionId:'bad'})).status,400);
+ const due={state:'due',bookingId:row.bookingId,familyId:row.familyId,payerName:'Parent',dueCents:1875};
+ assert.deepEqual(await read(),due);
+ const command={id:'fictional-payment-12345',familyId:row.familyId};coaches.rememberPayment(owner,command,'Parent');
+ assert.deepEqual(await read(),{state:'pending'});coaches.awaitPaymentBalance(owner,command.id);assert.deepEqual(await read(),due);
+ pending.push({id:rid(10),familyId:row.familyId});assert.deepEqual(await read(),{state:'pending'});pending.pop();
+ row.attendanceStatus='Absent';assert.deepEqual(await read(),{state:'review'});row.attendanceStatus='Present';
+ rows.push({...row});assert.deepEqual(await read(),{state:'review'});rows.pop();
+ for(const state of ['paid','no-charge','review']){row.status=state;assert.deepEqual(await read(),{state});}
+ row.scope='booking';row.attendanceOptions=[{id:target.attendanceId,sessionId:target.sessionId,status:'Present'}];
+ row.status='package';row.sessionLabel='Pass or package';assert.deepEqual(await read(),{state:'package'});
+ row.status='due';row.attendanceBilled=true;assert.deepEqual(await read(),{...due,state:'shared'});
+});
 test('authored notes include inactive coaches, exclude archived and other authors, and cap newest results at 200',async t=>{
  const {store,coaches,owner,one,two,admin,request}=await setup(t);
  for(let n=0;n<203;n++)store.run('INSERT INTO coach_notes(id,author_email,session_id,category,body,created_at,updated_at,version,archived,goal_json) VALUES(?,?,?,?,?,?,?,1,?,?)','note_'+String(n).padStart(3,'0'),n===202?two.email:one.email,rid(1),'Goal','Fictional authored note','2026-10-01',new Date(Date.UTC(2026,9,1,0,n)).toISOString(),n===201?1:0,JSON.stringify({status:'planned'}));

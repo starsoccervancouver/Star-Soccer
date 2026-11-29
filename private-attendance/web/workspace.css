@@ -2592,6 +2592,19 @@ body #app #report-filters .report-filter[aria-pressed=false]:hover:not(:disabled
 .roster-issue { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; padding:12px 0; border-top:1px solid var(--desk-line); }
 .roster-issue .small { margin:2px 0 0; }
 .review-choices { display:flex; flex-wrap:wrap; gap:.45rem; }
+.visit-payments:not(:empty) { display:grid; gap:.65rem; margin:.75rem 0; }
+#roster-visit-payments:not(:empty) ~ #roster-review-list > .empty-state:only-child { display:none; }
+.visit-payment { display:grid; gap:.5rem; padding:.9rem 1rem; background:var(--desk-surface); border:1px solid var(--desk-line); border-inline-start:3px solid var(--desk-accent); border-radius:.7rem; }
+.visit-payment h3,.visit-payment p { margin:0; }
+.visit-status { font-weight:650; }
+.visit-receipt { width:100%; max-width:32rem; display:grid; gap:.75rem; }
+.visit-receipt fieldset { margin:0; padding:0; border:0; min-width:0; }
+.visit-receipt legend,.visit-receipt label { font-weight:650; }
+.visit-receipt legend { margin-bottom:.35rem; }
+.visit-receipt label,.visit-interac { display:grid; gap:.35rem; }
+.visit-receipt input { box-sizing:border-box; min-width:0; width:100%; }
+.visit-receipt button,.visit-payment .review-choices > button { min-height:44px; justify-self:start; }
+.visit-interac[hidden] { display:none; }
 .book-review-actions > strong { flex-basis:100%; font-size:.92rem; }
 .book-review-actions > select { max-width:100%; }
 details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted); padding:.4rem 0; }

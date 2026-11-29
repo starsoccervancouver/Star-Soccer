@@ -651,6 +651,7 @@
  let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportSaved='';
  const reportGroups=new Map(),pendingReports=new Set();
  function clearAttention(keepView=false){
+  $('roster-visit-payments').replaceChildren();
   followupRequest++;$('owner-family-followups').hidden=true;$('family-followup-state').textContent='';$('family-followup-items').replaceChildren();
   attentionRequest++;attentionRunning=false;attentionTime=0;reportGroups.clear();pendingReports.clear();
   if(!keepView){reportView='open';reviewFilter='all';}
@@ -812,7 +813,7 @@
       for(const b of choices.children)b.disabled=true;
       const saved=await markAttendance(player,status,session);
       if(row.isConnected)for(const b of choices.children)b.disabled=data?.attendanceWritesEnabled===false;
-      if(saved?.status==='Present'&&canViewBooks()&&tab==='attention'&&reportView==='roster')showVisitBalanceAction(player,session);
+      if(saved?.status==='Present'&&canViewBooks()&&tab==='attention'&&reportView==='roster')reviewVisitPayment($('roster-visit-payments'),player,session);
      };
      choices.append(button);
     }
@@ -851,21 +852,91 @@
   $('owner-family-followups').hidden=!registrations;
   if(!list.children.length&&!registrations)list.append(empty('No items to review here.'));
  }
- function showVisitBalanceAction(player,session){
-  const row=node('div','','roster-issue'),text=node('span',player.name+' marked attended.'),button=node('button','View booking and payment','secondary');
-  row.append(text,button);$('roster-review-list').prepend(row);
-  button.onclick=async()=>{
-   button.disabled=true;const flow=generation;
+ function reviewVisitPayment(host,player,session){
+  const flow=generation,card=node('section','','visit-payment'),heading=node('h3',player.name),status=node('p','','visit-status'),actions=node('div','','review-choices');
+  const active=()=>card.isConnected&&flow===generation&&canViewBooks();
+  const key=player.attendanceId;
+  for(const previous of host.children)if(previous.dataset.visit===key){previous.remove();break;}
+  card.dataset.visit=key;heading.tabIndex=-1;status.setAttribute('role','status');
+  card.setAttribute('aria-label','Session payment for '+player.name);
+  card.append(heading,node('p',['Attended',familyDate(session.date),session.time].filter(Boolean).join(' · '),'small'),status,actions);
+  host.prepend(card);heading.focus({preventScroll:true});card.scrollIntoView({block:'nearest'});
+  let balance,receiptMessage='';
+  function button(label,run,primary=false){
+   const b=node('button',label,primary?'':'secondary');b.type='button';b.onclick=run;actions.append(b);return b;
+  }
+  function finish(){card.remove();}
+  function showBalance(){
+   actions.replaceChildren();
+   const messages={paid:'Already paid for this session.',package:'Covered by a pass or package. No separate session charge.',
+    'no-charge':'No charge for this session.',
+    review:'The ledger could not confirm a charge for this session.',pending:'A payment for this account is being checked.'};
+   const shared=balance.state==='shared',due=shared||balance.state==='due',owed=due?familyMoney(balance.dueCents/100):'';
+   const label=shared?owed+' owing across this booking.':due?owed+' still owing.':messages[balance.state]||messages.review;
+   status.textContent=[receiptMessage,label].filter(Boolean).join(' ');
+   if(due&&!receiptMessage&&canRecordPayment()){
+    button(shared?'Record booking payment':'Paid',enterReceipt,true);
+    button('Still owing',()=>{notice(player.name+' · '+owed+' still owing.');finish();});
+   }else{
+    if(['pending','review'].includes(balance.state))button('Check balance',check);
+    button('Done',finish);
+   }
+  }
+  async function check(){
+   actions.replaceChildren();status.textContent=[receiptMessage,'Checking the session balance…'].filter(Boolean).join(' ');
+   const checking=paymentsAwaitingBalance();
    try{
-    const report=await api('session-books',{});
-    if(flow!==generation||!row.isConnected||tab!=='attention'||reportView!=='roster')return;
-    const visit=report.rows.find(r=>r.playerId===player.playerId&&(r.attendanceId===player.attendanceId||r.attendanceOptions?.some(v=>v.id===player.attendanceId)));
-    if(!visit){text.textContent='No booking matched this attendance record.';return;}
-    const target=visit.bookingId?'booking-'+visit.bookingId:visit.familyId?'family-'+visit.familyId:'player-'+visit.playerId;
-    const [kind,id]=target.split('-');const rows=report.rows.filter(r=>matchesTarget(r,kind,id));
-    go('books',false,null,{bookTarget:target,bookPreview:{rows,receipts:(report.receipts||[]).filter(r=>matchesTarget(r,kind,id)),asOf:report.asOf,complete:true}});
-   }catch(error){if(flow===generation&&row.isConnected)text.textContent=error.message;}finally{button.disabled=false;}
-  };
+    balance=await api('review-visit-balance',{attendanceId:key,sessionId:session.id,playerId:player.playerId});
+    if(flow!==generation||!canViewBooks())return;
+    finishBalanceCheck(checking);
+    if(!active())return;
+    showBalance();
+   }catch(error){
+    if(!active())return;
+    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
+    status.textContent=[receiptMessage,'Could not check this session’s balance.'].filter(Boolean).join(' ');button('Try again',check);button('Done',finish);
+   }
+  }
+  function enterReceipt(){
+   if(!canRecordPayment())return;
+   actions.replaceChildren();
+   const form=$('visit-receipt-template').content.firstElementChild.cloneNode(true),fields=form.elements;
+   const reference=fields.namedItem('reference'),transferFields=form.querySelector('.visit-interac'),transfer=fields.namedItem('transfer');
+   const amount=fields.namedItem('amount'),date=fields.namedItem('received'),payer=balance.familyId||balance.playerId;
+   amount.max=(balance.dueCents/100).toFixed(2);amount.value=balance.state==='shared'?'':amount.max;date.max=date.value=today();
+   actions.append(form);
+   fields.namedItem('back').onclick=showBalance;
+   transfer.onclick=()=>{transfer.setAttribute('aria-expanded','true');transferFields.hidden=reference.disabled=false;reference.focus();};
+   fields.namedItem('cash').onclick=()=>{
+    transfer.setAttribute('aria-expanded','false');transferFields.hidden=reference.disabled=true;
+    record('Cash');
+   };
+   form.onsubmit=event=>{event.preventDefault();if(!reference.disabled)record('E-transfer');};
+   function record(method){
+    if(!form.isConnected||!canRecordPayment()||!form.reportValidity())return;
+    const command={id:crypto.randomUUID(),...(balance.familyId?{familyId:balance.familyId}:{playerId:balance.playerId}),
+     date:date.value,method,reference:method==='Cash'?'':reference.value.trim().toUpperCase(),
+     items:[{bookingId:balance.bookingId,dueCents:balance.dueCents,applyCents:Math.round(amount.valueAsNumber*100)}]};
+    save(command);
+   }
+   async function save(command){
+    actions.replaceChildren();status.textContent='Saving payment…';
+    const result=await submitBookingPayment(command,payer,balance.payerName||player.name,{inline:true});
+    if(!active())return;
+    if(!result){receiptMessage='Checking the previous payment.';await check();return;}
+    if(result.saved){
+     receiptMessage=familyMoney(command.items[0].applyCents/100)+' recorded by '+command.method.toLowerCase()+'.';
+     const remaining=result.snapshot?.rows.find(row=>row.bookingId===balance.bookingId&&row.playerId===player.playerId&&sessionDue(row));
+     if(remaining){balance={...balance,dueCents:Math.round(remaining.amountDue*100)};showBalance();}
+     else await check();
+    }else if(result.retry){
+     status.textContent='Payment confirmation is pending.';button('Retry same payment',()=>save(command));
+    }else{
+     status.textContent=result.error;button('Check balance',check);button('Done',finish);
+    }
+   }
+  }
+  check();
  }
  let historySearch=0;
  $('automation-history-form').addEventListener('submit',async event=>{
@@ -929,6 +1000,8 @@
  const bookStatuses={resolved:'Resolved',due:'Payment due',paid:'Paid',upcoming:'Upcoming','no-charge':'No charge',package:'Package',review:'Needs review'};
 
  function resetBooks(keepBalances=false){
+  $('books-visit-payments').replaceChildren();$('booking-visit-payments').replaceChildren();
+  if(!keepBalances)$('roster-visit-payments').replaceChildren();
   closeOpeningView();
   selectedDetail=null;
   if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();newestReceiptTime=0;}
@@ -1144,8 +1217,11 @@
         if(!controls.isConnected||tab!=='books'&&!openingView?.target||bookTarget!==startingTarget)return;
         if(!result){message.textContent='Attendance was not confirmed. Refresh or try again.';select.disabled=false;showChoices();return;}
         message.textContent='Attendance saved.';
-        if(result.status==='Present'&&actionable&&(row.bookingId||accountTarget)){
-         go('books',false,null,{bookTarget:row.bookingId?'booking-'+row.bookingId:accountTarget});return;
+        if(result.status==='Present'&&actionable){
+         const host=$(bookTarget?'booking-visit-payments':'books-visit-payments');
+         reviewVisitPayment(host,{name:player,playerId:row.playerId,attendanceId:visit.id},{id:visit.sessionId,date:visit.date,time:visit.time});
+         loadBooks();
+         return;
         }
         await loadBooks();
        };choices.append(button);
@@ -1807,14 +1883,14 @@
    if(tab==='books')loadBooks();
   }
  }
- async function submitBookingPayment(command,payer,name,recover=false,attempt=0){
+ async function submitBookingPayment(command,payer,name,{recover=false,attempt=0,inline=false}={}){
   if(!canRecordPayment())return;
   const existing=savingFor(payer);
-  if(existing&&(existing.command.id!==command.id||existing.state!=='retry'))return;
+  if(existing&&(existing.command.id!==command.id||existing.state!=='retry'))return {error:'Another payment for this account is being checked.'};
   const save={command,payer,name,state:'saving'};
   paymentSaves.set(command.id,save);
   observedPayments.add(command.id);
-  if(!recover){
+  if(!recover&&!inline){
    const snapshot=displayedUnpaid||{rows:paymentFamily?.rows||[]};
    $('home-unpaid').open=true;
    if(openingView?.target)returnToOpeningOverview(true);
@@ -1838,6 +1914,7 @@
    if(openingView)$('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
    notice('Payment recorded in Airtable.');
    refreshPaymentBalances(snapshot);
+   return {saved:true,snapshot};
   }catch(error){
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
@@ -1845,14 +1922,15 @@
    if(recover&&uncertain&&attempt<2){
     setTimeout(()=>{
      if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
-     save.state='retry';submitBookingPayment(command,payer,name,true,attempt+1);
+     save.state='retry';submitBookingPayment(command,payer,name,{recover:true,attempt:attempt+1});
     },attempt===0?2000:6000);
     return;
    }
    if(uncertain)save.state='retry';
    else paymentSaves.delete(command.id);
-   notice(uncertain?'Payment confirmation is unavailable. Retry the same payment from Overview.':error.message,true);
+   if(!inline)notice(uncertain?'Payment confirmation is unavailable. Retry the same payment from Overview.':error.message,true);
    refreshPaymentBalances(null);
+   return {retry:uncertain,error:error.message};
   }
  }
  $('booking-payment-form').addEventListener('submit',event=>{
@@ -2020,7 +2098,7 @@
  function showUnpaid(result){
   displayedUnpaid=result;unpaidFamilies=unpaidByFamily(result.rows);homeUnpaidState='ready';$('home-unpaid-retry').hidden=true;
   if(canRecordPayment())for(const pending of result.pendingPayments||[]){
-   if(pending.resumeOnOpen&&!observedPayments.has(pending.id))submitBookingPayment({id:pending.id},pending.familyId||pending.playerId,pending.name,true);
+   if(pending.resumeOnOpen&&!observedPayments.has(pending.id))submitBookingPayment({id:pending.id},pending.familyId||pending.playerId,pending.name,{recover:true});
   }
   renderUnpaidRows(true);$('home-unpaid-status').textContent=balanceStatus(result,'');
  }
@@ -2033,7 +2111,7 @@
   if(!event.persisted||!canRecordPayment()||(!paymentSaves.size&&tab!=='home'))return;
   for(const save of [...paymentSaves.values()]){
    if(save.state==='checking')continue;
-   save.state='retry';submitBookingPayment(save.command,save.payer,save.name,true);
+   save.state='retry';submitBookingPayment(save.command,save.payer,save.name,{recover:true});
   }
   refreshPaymentBalances(null);
  });
@@ -2322,7 +2400,13 @@
   if(next==='tasks')return;const shortcut=['attendance','notes'].includes(next),reopenGroup=shortcut&&hasOpenedGroup&&!!session();const requestedView=['attendance','notes'].includes(next)?next:next==='plan'&&!preserveSession?'plan':workspaceView;if(['attendance','notes'].includes(next))next='plan';if(saveBusy||loadingDesk||tacticsBusy()||plannerBusy()||!profile||!titles[next]||next==='families'&&!profile.familyAccess||next==='books'&&!canViewBooks()||next==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(next)&&!full())return;if(next!==tab&&tab==='tasks'&&taskDirty()){if(!confirm('Leave follow-ups and discard your unsaved task changes?'))return;resetTaskDraft();}if(next!==tab&&tab==='library'&&(window.CoachLibrary?.isDirty()||window.CoachResources?.isDirty())){if(!confirm('Leave resources and discard your unsaved draft?'))return;window.CoachLibrary?.discard();window.CoachResources?.discard();}if(next!==tab&&tab==='profiles'&&window.CoachProfiles?.isDirty()){if(!confirm('Leave this profile and discard your unsaved note?'))return;window.CoachProfiles.discard();}if(next!==tab)stopDictation();if(next===tab&&next==='plan'&&planDirty())return;if(tab==='plan'&&next!=='plan'&&(noteDirty()||planDirty()||tacticsDirty()||plannerDirty())){if(!confirm('Leave the planner and discard unsaved changes?'))return;resetNote();restorePlanDraft();discardTactics();discardPlanner();}if(next==='plan'&&tab!=='plan'&&!preserveSession){const target=selected&&session()?selected:window.CoachPlanner?.nextSession(data?.sessions)?.id||'';if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;$('show-all').checked=true;}if(next==='attendance'){const target=attendanceDefault(attendanceSessions());if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;}else {
    const current=session();
    if(current&&current.status!=='Cancelled'&&!$('show-all').checked&&!sessionIncluded(current,false,today()))$('show-all').checked=true;
-  }if(next!==tab&&!route?.keepSelection&&(tab==='home'||tab==='books'))resetBooks(true);if(tab==='families'&&next!==tab)resetFamilyRecords();if(next==='books'){bookTarget=route?.bookTarget||'';expandPayment=!!route?.expandPayment;}if(next==='attention'){
+  }if(next!==tab&&!route?.keepSelection&&(tab==='home'||tab==='books'))resetBooks(true);if(tab==='families'&&next!==tab)resetFamilyRecords();
+  if(next==='books'){
+   if(bookTarget!==(route?.bookTarget||'')){$('booking-visit-payments').replaceChildren();$('books-visit-payments').replaceChildren();}
+   bookTarget=route?.bookTarget||'';expandPayment=!!route?.expandPayment;
+  }
+  if(tab==='attention'&&(next!=='attention'||route?.reportView&&route.reportView!==reportView||route?.reviewFilter&&route.reviewFilter!==reviewFilter))$('roster-visit-payments').replaceChildren();
+  if(next==='attention'){
     reportView=(profile.familyAccess||data.personalInquiryInbox)?(route?.reportView||reportView):'roster';
     if(data.personalInquiryInbox&&reportView==='completed')reportView='open';
     reviewFilter=route?.reviewFilter||reviewFilter;

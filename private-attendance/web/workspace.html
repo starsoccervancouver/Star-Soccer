@@ -265,6 +265,7 @@
 <section id="panel-books" class="tab-panel" hidden>
 <section class="card" id="unpaid-bookings" aria-labelledby="unpaid-bookings-title" hidden>
 <a href="#view=books" class="books-return">← All Books</a>
+<div id="booking-visit-payments" class="visit-payments"></div>
 <header><h2 id="unpaid-bookings-title" tabindex="-1">Outstanding sessions</h2><strong id="selected-balance"></strong></header>
 <details id="payment-entry" hidden><summary>Record a payment</summary>
 <form id="booking-payment-form">
@@ -295,6 +296,7 @@
 <ul id="unpaid-booking-list" class="books-list" aria-label="Booking details"></ul>
 </section>
 <section id="books-directory" aria-label="Session books">
+<div id="books-visit-payments" class="visit-payments"></div>
 <section id="books-summary" aria-labelledby="books-overview-title" hidden>
 <div class="books-section-heading"><h2 id="books-overview-title">Balances</h2><span class="books-currency">Amounts in CAD</span></div>
 <div class="books-totals" role="group" aria-label="Totals across all books, filter records">
@@ -356,6 +358,24 @@
 <button id="roster-snooze-visible" class="secondary" type="button">Snooze displayed items</button>
 <p id="roster-snooze-status" role="status"></p>
 </div>
+<div id="roster-visit-payments" class="visit-payments"></div>
+<template id="visit-receipt-template">
+<form class="visit-receipt">
+<div class="payment-fields">
+<label>Amount received (CAD)<input name="amount" type="number" inputmode="decimal" min="0.01" step="0.01" required></label>
+<label>Date received<input name="received" type="date" required></label>
+</div>
+<fieldset><legend>Record payment as</legend><div class="review-choices">
+<button name="cash" type="button" class="secondary">Cash</button>
+<button name="transfer" type="button" class="secondary" aria-expanded="false">E-transfer</button>
+</div></fieldset>
+<div class="visit-interac" hidden>
+<label>Interac reference<input name="reference" maxlength="24" pattern="[A-Za-z0-9]{6,24}" autocomplete="off" required disabled></label>
+<button type="submit">Record e-transfer</button>
+</div>
+<button name="back" type="button" class="secondary">Back</button>
+</form>
+</template>
 <div id="roster-review-list"></div>
 <section id="owner-family-followups" hidden aria-label="Registration follow-ups"><p id="family-followup-state" class="small" role="status"></p><div id="family-followup-items"></div><button id="family-followup-check" type="button" class="secondary">Check registration follow-ups</button></section>
 </section>

@@ -195,9 +195,16 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const input=await body(request,['id','familyId','playerId','date','method','reference','items']);
    const current=currentSession(raw,signed).actor;coaches.owner(current);
    let saved;
-   try{saved=await bookingPayments('record-booking-payment',{actor:current.email,input});}
-   finally{sessionBooks?.invalidate?.();}
-   coaches.owner(currentSession(raw,signed).actor);return json(200,saved);
+   try{
+    saved=await bookingPayments('record-booking-payment',{actor:current.email,input});
+    if(saved.alreadySaved){
+     const last=sessionBooks?.lastUnpaid?.();
+     const balanceSnapshot=last&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
+     saved={saved:true,balanceSnapshot};
+    }
+   }finally{sessionBooks?.invalidate?.({balanceSnapshot:saved?.balanceSnapshot});}
+   coaches.owner(currentSession(raw,signed).actor);
+   return json(200,saved);
   }
   if(path==='/workspace/api/books-outcome'&&request.method==='POST'){
    coaches.owner(actor);if(!bookOutcome)deny('ACCESS_DENIED',403);

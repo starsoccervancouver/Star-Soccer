@@ -1183,11 +1183,13 @@
   const ticket=generation,form=$('booking-payment-form'),inBooks=tab==='books'||!!openingView?.target;
   paymentBusy=true;button.disabled=true;
   if(inBooks){for(const e of form.elements)e.disabled=true;$('payment-result').textContent='Recording payment…';}
-  let saved=false,balanceChanged=false;
+  let saved=false,balanceChanged=false,balanceSnapshot=null;
   try{
-   await api('booking-payment',command);
+   const receipt=await api('booking-payment',command);
    if(ticket!==generation)return;
+   if(receipt?.saved!==true)throw Error('Payment confirmation is unavailable. Retry to check the same payment.');
    saved=true;paymentCommand=null;
+   if(Array.isArray(receipt.balanceSnapshot?.rows))balanceSnapshot=receipt.balanceSnapshot;
    if(data){delete data.unpaid;delete data.openingBalanceRead;}
    resetFamilyRecords();notice('Payment recorded in Airtable.');
   }catch(error){
@@ -1203,18 +1205,30 @@
    paymentBusy=false;
    if(ticket===generation){
     button.disabled=false;
-    if(inBooks&&balanceChanged&&bookTarget)await loadBooks();
+    if(saved)showSavedPaymentOverview(balanceSnapshot);
+    else if(inBooks&&balanceChanged&&bookTarget)await loadBooks();
     else if(openingView){
-     if(openingView.target){if(saved)returnToOpeningOverview(true);}
-     else readOpeningBalances(openingView);
-    }else if(tab==='home'&&(saved||!inBooks||paymentCommand)){
+     if(!openingView.target)readOpeningBalances(openingView);
+    }else if(tab==='home'&&(!inBooks||paymentCommand)){
      homeUnpaidState='idle';await loadBooks(true);
-    }else if(saved&&tab==='books'){
-     go('home');
-     $('home-unpaid').open=true;
     }
    }
   }
+ }
+ function showSavedPaymentOverview(snapshot){
+  $('home-unpaid').open=true;
+  if(!snapshot){displayedUnpaid=null;unpaidFamilies=[];renderUnpaidRows();$('pending-booking-payments').replaceChildren();}
+  if(openingView){
+   if(openingView.target)returnToOpeningOverview(true);
+   $('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
+   if(snapshot)showUnpaid(snapshot);
+   readOpeningBalances(openingView);
+   return;
+  }
+  if(snapshot)data.unpaid={...snapshot,refresh:true};
+  if(tab!=='home'){go('home');return;}
+  homeUnpaidState='idle';
+  loadBooks(true);
  }
  $('booking-payment-form').addEventListener('submit',event=>{
   event.preventDefault();if(!canRecordPayment()||!paymentFamily||paymentBusy)return;
@@ -1306,9 +1320,8 @@
   booksRequest++;state.target='';bookTarget='';selectedDetail=null;paymentFamily=null;paymentCommand=null;
   restoreOpeningBooking();$('unpaid-bookings').hidden=true;
   history.replaceState(null,'','#view=home');
-  if(paid){state.snapshot=null;state.latest=null;displayedUnpaid=null;unpaidFamilies=[];renderUnpaidRows();$('pending-booking-payments').replaceChildren();readOpeningBalances(state);}
-  else if(state.latest)showUnpaid(state.latest);
-  else if(state.error)unpaidFailed(displayedUnpaid);
+  if(!paid&&state.latest)showUnpaid(state.latest);
+  else if(!paid&&state.error)unpaidFailed(displayedUnpaid);
   updateHomeAttention();
  }
  $('unpaid-bookings').querySelector('.books-return').addEventListener('click',event=>{

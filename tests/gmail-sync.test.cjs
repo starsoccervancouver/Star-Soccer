@@ -69,6 +69,18 @@ test('unplaced registered siblings get one family and individual profiles across
  assert.ok(directory.every(p=>p.familyId===db.tables.families[0].id));
 });
 
+test('player cards include named historical players even without an online registration', async () => {
+ const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
+ const players=[
+  {id:'p1',fields:{Player:'Player One',Family:['f1']}},
+  {id:'p2',fields:{Player:'Player Two'}},
+  {id:'p3',fields:{Player:'Test Player','Player status':'Inactive'}},
+  {id:'p4',fields:{Player:'Guest (name pending)'}}
+ ];
+ const directory=await createFamilyLedger(async()=>players).registeredPlayers();
+ assert.deepEqual(directory,[{id:'p1',name:'Player One',familyId:'f1'},{id:'p2',name:'Player Two',familyId:null}]);
+});
+
 function campLedger() {
  const db=ledger();
  db.tables.families[0].fields.Email='parent@example.test';

@@ -847,6 +847,7 @@
  const booksPageSize=40;
  let bookTarget='',expandPayment=false,selectedDetail=null;
  let unpaidFamilies=[],displayedUnpaid=null,paymentFamily=null,paymentAmountEdited=false;
+ const chooseSessions='selected-sessions';
  const paymentSaves=new Map();
  const observedPayments=new Set();
  let newestReceiptTime=0;
@@ -869,6 +870,7 @@
   if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();newestReceiptTime=0;}
   $('home-unpaid-retry').hidden=true;
   paymentFamily=null;$('booking-payment-form').reset();$('payment-split').textContent='';$('payment-result').textContent='';$('payment-target').replaceChildren();$('payment-entry').hidden=true;
+  $('payment-lines').replaceChildren();$('payment-allocations').hidden=true;$('payment-allocations').disabled=true;
   unpaidFamilies=[];bookTarget='';expandPayment=false;$('unpaid-bookings').hidden=true;$('books-directory').hidden=false;$('selected-balance').textContent='';$('selected-balance-status').textContent='';$('selected-balance-retry').hidden=true;
   $('unpaid-booking-list').replaceChildren();$('unpaid-bookings-title').textContent='';
   booksRequest++;booksRows=null;booksReceipts.clear();booksAsOf='';booksLimit=booksPageSize;homeUnpaidState='idle';
@@ -1309,7 +1311,7 @@
    status.textContent='The balance changed. Review the updated amount before recording a payment.';
   }
   const target=$('payment-target').value;
-  const keepDraft=preserveForm&&samePayer&&$('payment-entry').open&&(!target||family.rows.some(row=>row.bookingId===target));
+  const keepDraft=preserveForm&&samePayer&&$('payment-entry').open&&(!target||target===chooseSessions||family.rows.some(row=>row.bookingId===target));
   setupPaymentForm(family,keepDraft);
   if(!keepDraft)$('payment-entry').open=expandPayment&&!$('payment-entry').hidden;
   expandPayment=false;
@@ -1320,6 +1322,14 @@
   const entry=$('payment-entry');entry.hidden=!canRecordPayment()||!(family.id||family.rows[0]?.playerId);
   const form=$('booking-payment-form'),select=$('payment-target');
   const target=keepDraft?select.value:bookTarget.startsWith('booking-')&&advanceLimit(family.rows[0])?family.rows[0].bookingId:'';
+  const draft=new Map();
+  if(keepDraft&&target===chooseSessions){
+   for(const check of $('payment-lines').querySelectorAll('input:checked')){
+    draft.set(check.value,check.closest('.payment-allocation').querySelector('input[type="number"]').value);
+   }
+   if([...draft.keys()].some(id=>!family.rows.some(row=>row.bookingId===id)))paymentAmountEdited=true;
+  }
+  $('payment-lines').replaceChildren();
   if(!keepDraft){form.reset();paymentAmountEdited=false;entry.open=false;}
   $('payment-result').textContent='';
   if(entry.hidden)return;
@@ -1330,16 +1340,62 @@
    select.add(new Option([advance?(row.amountDue>0?'Outstanding':'Pay ahead'):'Due now',row.pastBookingBalance?'Earlier camp':row.sessionLabel,
     familyDate(row.date),row.playerName,familyMoney(advance||row.amountDue)].filter(Boolean).join(' · '),row.bookingId));
   }
-  $('payment-target-label').hidden=family.rows.length===1&&!advanceLimit(family.rows[0]);
+  if(family.rows.length>1||target===chooseSessions)select.add(new Option('Choose sessions',chooseSessions),1);
+  $('payment-target-label').hidden=family.rows.length===1&&!advanceLimit(family.rows[0])&&target!==chooseSessions;
   if([...select.options].some(option=>option.value===target))select.value=target;
+  if(target===chooseSessions)renderPaymentChoices(draft);
   $('payment-date').max=today();if(!keepDraft)$('payment-date').value=today();
   updatePaymentForm(true);
+ }
+ function renderPaymentChoices(draft=new Map()){
+  const list=$('payment-lines');
+  for(const row of paymentFamily.rows){
+   const advance=advanceLimit(row),limit=advance||row.amountDue;
+   const line=node('div','','payment-allocation'),label=node('label'),check=node('input'),name=node('span');
+   const session=bookSessionLabel(row);
+   const timing=advance?(row.amountDue>0?familyMoney(row.amountDue)+' due now · '+familyMoney(limit-row.amountDue)+' due later':'Pay ahead'):'Due now';
+   name.append(node('strong',row.playerName||paymentFamily.name),node('small',session),node('small',advance&&row.amountDue>0?timing:timing+' · '+familyMoney(limit)));
+   check.type='checkbox';check.value=row.bookingId;check.checked=draft.has(row.bookingId);label.append(check,name);
+   const amount=node('input');amount.type='number';amount.inputMode='decimal';amount.min='0.01';amount.max=limit.toFixed(2);amount.step='0.01';
+   amount.required=true;amount.disabled=!check.checked;amount.hidden=!check.checked;amount.value=draft.get(row.bookingId)||'';
+   amount.setAttribute('aria-label','Amount for '+[row.playerName,session].filter(Boolean).join(' · '));
+   if(advance)line.dataset.timing='advance';
+   line.append(label,amount);list.append(line);
+  }
+ }
+ function selectedPaymentItems(total){
+  if(!$('payment-lines').childElementCount)renderPaymentChoices();
+  const items=[];let sum=0,invalid=false;
+  for(const check of $('payment-lines').querySelectorAll('input:checked')){
+   const line=check.closest('.payment-allocation'),amount=line.querySelector('input[type="number"]');
+   if(!amount.validity.valid){invalid=true;continue;}
+   const applyCents=Math.round(amount.valueAsNumber*100);
+   sum+=applyCents;items.push({bookingId:check.value,applyCents,dueCents:Math.round(Number(amount.max)*100),
+    ...(line.dataset.timing?{timing:line.dataset.timing}:{})});
+  }
+  total.removeAttribute('max');
+  if(!paymentAmountEdited)total.value=sum?(sum/100).toFixed(2):'';
+  const difference=Math.round(total.valueAsNumber*100)-sum;
+  let message='';
+  if(invalid)message='Enter an amount within the balance for each selected session.';
+  else if(!items.length)message='Choose at least one session.';
+  else if(!Number.isFinite(difference))message='Enter the total payment received.';
+  else if(difference>0)message=familyMoney(difference/100)+' left to assign.';
+  else if(difference<0)message='Assigned '+familyMoney(-difference/100)+' more than the payment received.';
+  total.setCustomValidity(message);
+  $('payment-submit').disabled=!!message;
+  $('payment-split').textContent=message||familyMoney(sum/100)+' across '+items.length+(items.length===1?' session.':' sessions.');
+  return message?[]:items;
  }
  function updatePaymentForm(fillAmount=false){
   if(!paymentFamily)return [];
   const transfer=$('payment-method').querySelector('input:checked')?.value==='E-transfer';
   $('payment-ref-label').hidden=!transfer;$('payment-reference').required=transfer;
   const target=$('payment-target').value,amount=$('payment-amount');
+  const custom=target===chooseSessions;
+  $('payment-allocations').hidden=!custom;$('payment-allocations').disabled=!custom;
+  if(custom)return selectedPaymentItems(amount);
+  amount.setCustomValidity('');$('payment-submit').disabled=false;
   const rows=paymentFamily.rows.filter(r=>target?r.bookingId===target:sessionDue(r))
    .sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||a.bookingId.localeCompare(b.bookingId));
   const available=r=>Math.round(((target&&advanceLimit(r))||r.amountDue)*100);
@@ -1358,6 +1414,19 @@
   return items;
  }
  $('booking-payment-form').addEventListener('input',event=>{
+  if(event.target.matches('#payment-lines input[type="checkbox"]')){
+   const check=event.target,amount=check.closest('.payment-allocation').querySelector('input[type="number"]');
+   amount.hidden=amount.disabled=!check.checked;
+   if(check.checked&&!amount.value){
+    let available=Number(amount.max);
+    if(paymentAmountEdited&&Number.isFinite($('payment-amount').valueAsNumber)){
+     let remaining=Math.round($('payment-amount').valueAsNumber*100);
+     for(const input of $('payment-lines').querySelectorAll('input[type="number"]:enabled'))if(input!==amount)remaining-=Math.round((input.valueAsNumber||0)*100);
+     available=Math.min(available,remaining/100);
+    }
+    amount.value=available>0?available.toFixed(2):'';
+   }
+  }
   if(event.target===$('payment-amount'))paymentAmountEdited=true;
   updatePaymentForm(event.target===$('payment-target'));
  });

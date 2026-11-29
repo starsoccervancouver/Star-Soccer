@@ -243,6 +243,15 @@
       doc=await load(owenInquiry.getAttribute('href'),320);
       check(doc.querySelector('#private-inquiry [name="Preferred coach"]').value==='owen' && doc.querySelector('#private-info-coach').textContent==='Owen Soroka','Owen’s private inquiry carries his name into the form and its summary');
     }
+    doc=await load('program-private-small-group.html?coach=romeo',320);
+    const coachSelect=doc.querySelector('[name="Preferred coach"]');
+    const visibleCoach=()=>[...doc.querySelectorAll('[data-coach-profile]')].filter(profile=>profile.getClientRects().length).map(profile=>profile.dataset.coachProfile).join(',');
+    check(coachSelect.closest('details').open && visibleCoach()==='romeo','A Romeo inquiry link opens his requested coach profile');
+    for(const id of ['valentinos','evan','romeo','owen','']){
+      coachSelect.value=id;coachSelect.dispatchEvent(new frame.contentWindow.Event('change',{bubbles:true}));
+      const expected=['valentinos','romeo'].includes(id)?id:'';
+      check(visibleCoach()===expected && doc.querySelector('.requested-coach').hidden===!expected,'Coach selection updates the inline profile for '+(id||'no preference'));
+    }
     doc=await load('program-private-small-group.html?format=smallgroup&coach=evan',320);
     const groupForm=doc.querySelector('#private-inquiry'),groupPlayers=groupForm.elements.namedItem('Players');
     const groupChoice=groupForm.querySelector('[value="smallgroup"]'),privateChoice=groupForm.querySelector('[value="private"]');

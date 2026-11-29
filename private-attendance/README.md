@@ -72,6 +72,8 @@ In Coach Desk, the owner grants **Super admin** through **Settings → Team & ac
 
 The family view reads linked players, registrations, bookings and payments from Airtable when opened. Balances, applied payments and verified receipts come from the ledger’s reconciliation fields. The private configuration can map `tables.payments` to the club’s payment table, with `Payments` as the default table name.
 
+An owner can classify an existing verified family receipt as **Past Session** when its historical child split or session date is unrecorded. Use one completed, agreed, fully settled historical booking per receipt, with a `HIST-` booking reference and source ID `past-session-receipt:<payment record ID>`. Link the same family and the existing receipt through a verified allocation. Leave the child, session and date fields empty. Books checks the receipt and allocation before displaying this as paid historical accounting. This classification adds no receipt, attendance, future credit or new amount to collect.
+
 Airtable remains authoritative for dated rosters and coach-marked physical attendance. A parent's response is separate from the coach observing a player at training. Four-session passes and camps are confirmed by registration. Capacity checks stay at 20 for each dated session; no browser view may expand capacity or create bookings.
 
 Session plans are shared with the coaches assigned to a session and approved full-access staff. Individual coach notes remain restricted by author and role. No public-page code should contain operating roster records or parent contact information.

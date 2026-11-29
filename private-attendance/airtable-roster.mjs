@@ -1,4 +1,4 @@
-import {createBooksReader,readSessionBooks} from './session-books.mjs';
+import {booksAttendanceFields,createBooksReader,readSessionBooks} from './session-books.mjs';
 import {createFamilyLedger} from './family-ledger.mjs';
 import {buildOwnerOverview} from './owner-overview.mjs';
 /* On-demand, fully paginated reads. No public counts, payments or bookings are written. */
@@ -126,21 +126,39 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   for(let i=0;i<linkedIds.length;i+=100)linked.push(...await read(name,fields,linkedIds.slice(i,i+100)));
   return linked;
  }
- // A cold Overview has just verified every session, including all fields needed for Books.
- let recentSessions=null, rosterGeneration=0;
+ // The Operations Ledger has billing fields that a roster-only installation can omit.
+ const overviewAttendanceFields=baseId==='appnaG94HQpEaRios'
+  ?[...new Set([...readFields.attendance,...booksAttendanceFields])]:readFields.attendance;
+ const displayFields={sessions:readFields.sessions,attendance:overviewAttendanceFields};
+ const displayReads=new Map();
+ function readDisplay(name){
+  if(displayReads.has(name))return displayReads.get(name);
+  const pending=read(name,displayFields[name]).finally(()=>{
+   if(displayReads.get(name)===pending)displayReads.delete(name);
+  });
+  displayReads.set(name,pending);
+  return pending;
+ }
+ let recentRoster=null, rosterGeneration=0;
  const booksReader=createBooksReader(({unpaid})=>{
-  const snapshot=unpaid&&recentSessions&&clock().getTime()<recentSessions.expires?recentSessions:null;
-  const readForBooks=(name,fields)=>name==='sessions'&&snapshot&&fields.every(field=>readFields.sessions.includes(field))
-   ?snapshot.rows:read(name,fields);
+  const snapshot=unpaid&&recentRoster&&clock().getTime()<recentRoster.expires?recentRoster:null;
+  const readForBooks=(name,fields)=>{
+   if(unpaid&&displayFields[name]&&fields.every(field=>displayFields[name].includes(field))){
+    return snapshot?snapshot[name]:displayReads.get(name)||read(name,fields);
+   }
+   return read(name,fields);
+  };
   return readSessionBooks(readForBooks,clock(),timeZone,{baseId,bookings:tableMap.bookings,outcomes:true});
  },()=>clock().getTime(),summaryStore);
  const sessionBooks=options=>booksReader(options);
  sessionBooks.lastUnpaid=booksReader.lastUnpaid;
- sessionBooks.invalidate=()=>{rosterGeneration++;recentSessions=null;booksReader.invalidate();};
+ sessionBooks.invalidate=()=>{rosterGeneration++;recentRoster=null;displayReads.clear();booksReader.invalidate();};
  async function collect(forOverview=false){
   const generation=rosterGeneration;
   const observedAt=clock().toISOString(),tables={};
-  [tables.sessions,tables.attendance]=await Promise.all([read('sessions'),read('attendance')]);
+  const attendanceFields=forOverview?overviewAttendanceFields:readFields.attendance;
+  const initialRead=forOverview?readDisplay:read;
+  [tables.sessions,tables.attendance]=await Promise.all([initialRead('sessions'),initialRead('attendance')]);
   if(forOverview){
    tables.players=await readLinked('players',readFields.players,tables.attendance,'Player');
    tables.families=await readLinked('families',[...readFields.families,'Roster verified email'],tables.players,'Family');
@@ -151,9 +169,9 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
    for(const name of ['players','families','bookings','enrollments','registrations'])tables[name]=await read(name);
   }
   // A second read rejects changes during collection, rather than blessing an incomplete roster.
-  const [second,sessions]=await Promise.all([read('attendance'),read('sessions')]);if(digest(second)!==digest(tables.attendance)||digest(sessions)!==digest(tables.sessions))throw new Error('ROSTER_CHANGED_DURING_READ');
+  const [second,sessions]=await Promise.all([read('attendance',attendanceFields),read('sessions')]);if(digest(second)!==digest(tables.attendance)||digest(sessions)!==digest(tables.sessions))throw new Error('ROSTER_CHANGED_DURING_READ');
   const allIds=new Set(tables.attendance.map(r=>r.id));for(const s of tables.sessions)if(links(s.fields.Attendance).some(id=>!allIds.has(id)))throw new Error('INCOMPLETE_AIRTABLE_READ');
-  if(forOverview&&generation===rosterGeneration)recentSessions={rows:sessions,expires:clock().getTime()+10000};
+  if(forOverview&&generation===rosterGeneration)recentRoster={sessions,attendance:second,expires:clock().getTime()+10000};
   return {tables,observedAt};
  }
  return {familyLedger:createFamilyLedger(read),sessionBooks,async overview(){const {tables,observedAt}=await collect(true);return buildOwnerOverview(tables,observedAt,verifiedContacts,{baseId,tables:tableMap});},async read(revision,sessionId){if(!/^rec[A-Za-z0-9]{14}$/.test(sessionId||''))throw new Error('EXACT_SESSION_REQUIRED');const {tables,observedAt}=await collect();

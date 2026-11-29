@@ -45,9 +45,10 @@ test('overview scopes supporting tables to linked rows and preserves complete va
   for(let i=0;i<210;i++)tables[name].push(row(1000+i,{}));
  }
  const names=Object.keys(tables), tableMap=Object.fromEntries(names.map((name,i)=>[name,'tbl'+String(i).padStart(14,'0')]));
- const source={baseId:'app00000000000000',tables:tableMap};
+ const source={baseId:'appnaG94HQpEaRios',tables:tableMap};
  const calls=[];
- const reader=createRosterReader({baseId:'app00000000000000',token:'fictional',clock:()=>new Date(observedAt),tableMap,fetchFn:async url=>{
+ let now=Date.parse(observedAt);
+ const reader=createRosterReader({baseId:source.baseId,token:'fictional',clock:()=>new Date(now),tableMap,fetchFn:async url=>{
   const t=names.find(k=>url.pathname.endsWith(tableMap[k]));
   const filter=url.searchParams.get('filterByFormula'),fields=url.searchParams.getAll('fields[]');
   const wanted=new Set(filter?.match(/rec[A-Za-z0-9]{14}/g));
@@ -68,14 +69,19 @@ test('overview scopes supporting tables to linked rows and preserves complete va
  assert.deepEqual(calls.find(c=>c.table==='bookings').fields,['Booking type','Booking status']);
  assert.equal(JSON.stringify(snapshot).includes('fictional@example.com'),false);
  calls.length=0;
- await reader.sessionBooks({unpaid:true});
+ const warmBooks=await reader.sessionBooks({unpaid:true});
  assert.equal(calls.some(c=>c.table==='sessions'),false,'A cold Overview reuses its verified session pages');
+ assert.equal(calls.some(c=>c.table==='attendance'),false,'The Operations Ledger also reuses its verified attendance pages');
  calls.length=0;
  await reader.sessionBooks({unpaid:true});
  assert.equal(calls.length,0,'A repeat Overview skips all ledger reads');
+ assert.deepEqual(await reader.sessionBooks(),warmBooks);
+ assert(calls.some(c=>c.table==='attendance'),'Opening the full Books still reads fresh attendance');
+ calls.length=0;
  reader.sessionBooks.invalidate();
  await reader.sessionBooks({unpaid:true});
  assert(calls.some(c=>c.table==='sessions'),'Invalidation reloads session data too');
+ assert(calls.some(c=>c.table==='attendance'),'Invalidation reloads attendance too');
  tables.attendance[0].fields['Website Registrations']=[];calls.length=0;
  assert.deepEqual(await reader.overview(),buildOwnerOverview(tables,observedAt,{},source));
  assert(!calls.some(c=>c.table==='registrations'));
@@ -87,6 +93,19 @@ test('overview scopes supporting tables to linked rows and preserves complete va
  calls.length=0;
  assert.deepEqual(await reader.overview(),buildOwnerOverview(tables,observedAt,{},source));
  assert.deepEqual(calls.filter(c=>c.table==='players').map(c=>c.count),[100,11]);
+ reader.sessionBooks.invalidate();
+ await reader.overview();
+ now+=11000;
+ calls.length=0;
+ await reader.sessionBooks({unpaid:true});
+ assert.equal(calls.filter(c=>c.table==='attendance').length,2,'Expired attendance is re-read across all pages');
+ assert(!calls.find(c=>c.table==='attendance').fields.includes('RSVP response notes'),'Standalone Books reads request billing fields only');
+ // Sign-in can launch the balance display and roster at the same time.
+ reader.sessionBooks.invalidate();
+ calls.length=0;
+ await Promise.all([reader.sessionBooks({unpaid:true}),reader.overview()]);
+ assert.equal(calls.filter(c=>c.table==='attendance').length,4,'Concurrent displays share the initial attendance pages and the roster still independently verifies both pages');
+ assert.equal(calls.filter(c=>c.table==='sessions').length,2,'Concurrent displays share the initial session read');
  // A missing linked attendance row must still fail rather than cache partial data.
  tables.sessions[0].fields.Attendance.push(id(99999));
  await assert.rejects(()=>reader.overview(),/INCOMPLETE_AIRTABLE_READ/);

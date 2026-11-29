@@ -13,6 +13,14 @@ const coachLogo = await readFile(new URL('../../site-photos/star-soccer-logo-768
 const coachLogoPath = '/workspace/assets/logo.' + digest(coachLogo) + '.webp';
 values.coachLogo = coachLogo.toString('base64');
 const entries=[['/assets/app.css','css','text/css; charset=utf-8'],['/assets/logo.svg','logo','image/svg+xml'],['/workspace/assets/coach-desk-mark.svg','coachDeskMark','image/svg+xml'],['/workspace/assets/club-config.js','clubJS','text/javascript; charset=utf-8'],['/workspace/assets/passkeys.js','passkeysJS','text/javascript; charset=utf-8'],['/workspace/assets/manrope.woff2','workspaceManropeFont','font/woff2'],['/workspace/assets/instrument-serif.woff2','workspaceInstrumentSerifFont','font/woff2'],['/workspace/assets/manrope-OFL.txt','workspaceManropeLicense','text/plain; charset=utf-8'],['/workspace/assets/instrument-serif-OFL.txt','workspaceInstrumentSerifLicense','text/plain; charset=utf-8']];
+// Keep the preload and CSS on the same cacheable font URL.
+for (const [path,key,type] of entries.filter(entry => entry[2] === 'font/woff2')) {
+ const hash = digest(Buffer.from(values[key],'base64'));
+ const versioned = path.replace('.woff2','.' + hash + '.woff2');
+ entries.push([versioned,key,type]);
+ values.workspaceCSS = values.workspaceCSS.replaceAll(path,versioned);
+ values.workspace = values.workspace.replaceAll(path,versioned);
+}
 entries.push([coachLogoPath,'coachLogo','image/webp']);
 for(const [key,file]of Object.entries(files))if(file.startsWith('workspace')&&/\.(js|css)$/.test(file))entries.push(['/workspace/assets/'+file.replace('workspace-',''),key,file.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8']);
 const assets=Object.fromEntries(entries.map(([path,key,type])=>[path,{body:type==='image/webp'||type.startsWith('font/')?Buffer.from(values[key],'base64'):values[key],type}]));

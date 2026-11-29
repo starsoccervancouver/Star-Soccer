@@ -14,8 +14,8 @@ export function reportCompletions(storage, secret) {
   const tokenFor = (kind, id) => id + '.' + sign('report-completion:' + kind + ':' + id);
   function present(kind, id, item, entry) {
     // The signed copy lets a still-open browser complete a row even after the live queue changes.
-    const {key, messageId, title, status, date, href} = item;
-    const snapshot = Buffer.from(JSON.stringify({key,messageId,title,status,date,href})).toString('base64url');
+    const {key, messageId, title, status, date, href,category,automaticCompletion} = item;
+    const snapshot = Buffer.from(JSON.stringify({key,messageId,title,status,date,href,category,automaticCompletion})).toString('base64url');
     return {...item, completionToken:tokenFor(kind,id), completed:entry?.completed === true,
       completedAt:entry?.completedAt ?? null, reopened:entry?.completed === false,
       receipt:snapshot + '.' + sign('report-row:' + kind + ':' + id + ':' + snapshot)};
@@ -35,6 +35,10 @@ export function reportCompletions(storage, secret) {
         entry={item,completed:true,completedAt:null};
         await storage.put(key,entry);
         saved.set(key,entry);
+      }
+      if(item.automaticCompletion&&!entry){
+        entry={item,completed:true,completedAt:new Date().toISOString()};
+        await storage.put(key,entry);
       }
       items.push(present(kind,id,item,entry));
     }

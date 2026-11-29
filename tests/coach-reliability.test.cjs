@@ -4,7 +4,7 @@ const origin='https://attendance.starsoccer.ca',actor={email:'fictional@example.
 test('disabled physical attendance stops before network, roster reads or command storage; reads and sign-in remain available',async t=>{
  const {createCoachAttendance}=await import('../private-attendance/coach-attendance.mjs'),{createCoachHandler}=await import('../private-attendance/coach-http.mjs');
  let reads=0,net=0,writes=0;
- const coaches={requireSession(){},scope:(_,v)=>v,notes:()=>[],tasks:()=>[]};
+ const coaches={requireSession(){},scope:(_,v)=>v,reviewSnoozes:()=>[],notes:()=>[],tasks:()=>[]};
  const attendance=createCoachAttendance({store:{get(){writes++;},run(){writes++;}},coaches,baseId:'app00000000000000',tableId:'tbl00000000000000',token:'fictional',writesEnabled:false,fetchFn:async()=>{net++;throw Error('Unexpected request');}});
  t.mock.method(console,'warn',()=>{});
  const handler=createCoachHandler({coaches,attendance,auth:{session:()=>({actor,csrf:'csrf'})},cookieKey:'fictional-key',assets:{},overview:async()=>{reads++;return {sessions:[],observedAt:'2026-10-30T18:00:00Z',pendingSync:0};}});

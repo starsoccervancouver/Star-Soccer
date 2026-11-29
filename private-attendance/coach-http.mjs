@@ -1,3 +1,4 @@
+import {rosterReviewKey} from './owner-overview.mjs';
 import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
@@ -36,6 +37,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   finally{session=currentSession(raw,initial);}
   const {actor}=session;
   const data=coaches.scope(actor,roster);
+  if(actor.role==='owner'){
+   data.reviewSnoozes=coaches.reviewSnoozes(actor);
+   data.sessions=data.sessions.map(session=>({...session,issues:(session.issues||[]).map(issue=>({...issue,reviewKey:rosterReviewKey(session,issue)}))}));
+  }
   if(!full)return data;
   return {...data,
    ...(familyFollowups&&data.profile.role==='owner'?{familyFollowupsAvailable:true}:{}),
@@ -322,6 +327,16 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(!familyFollowups)deny('NOT_FOUND',404);
    if(request.method==='POST')await body(request,[]);
    return json(200,await familyFollowups(request.method==='POST'));
+  }
+  if(path==='/workspace/api/roster-review/snooze'&&request.method==='POST'){
+   coaches.owner(actor);
+   const {keys,snoozed}=await body(request,['keys','snoozed']);
+   if(!Array.isArray(keys)||keys.length>256)deny('INVALID_REQUEST',400);
+   const snapshot=await overview({});
+   const available=new Set(snapshot.sessions.flatMap(session=>(session.issues||[]).map(issue=>rosterReviewKey(session,issue))));
+   const existing=new Set(coaches.reviewSnoozes(actor));
+   if(keys.some(key=>!available.has(key)&&!(snoozed===false&&existing.has(key))))deny('REVIEW_CHANGED',409);
+   return json(200,coaches.snoozeReviews(actor,keys,snoozed));
   }
   if(path.startsWith('/workspace/api/needs-attention/')&&request.method==='POST'){
    const mailbox=coachMailbox(actor);

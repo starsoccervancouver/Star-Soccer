@@ -204,12 +204,21 @@
  function reviewDueNote(note){if(saveBusy||loadingDesk)return;if(!note||!openCoachingSession(note.session_id,'notes'))return;noteFolder=note.player_id||'';resetNote();renderSelector();$('note-review-filter').checked=true;$('note-category-filter').value='all';$('note-search').value='';renderNotes();publishCoachContext();
   const card=[...$('note-list').querySelectorAll('.note-card')].find(el=>el.dataset.noteId===note.id);
   if(card){card.tabIndex=-1;card.focus();}}
+ function reviewSnoozed(issue){return !!issue.reviewKey&&data?.reviewSnoozes?.includes(issue.reviewKey);}
+ function reviewVisible(issue){return $('roster-show-snoozed').checked||!reviewSnoozed(issue);}
+ async function snoozeReviews(keys,snoozed){
+  if(!keys.length||profile.role!=='owner')return;
+  $('roster-snooze-visible').disabled=true;
+  try{const result=await api('roster-review/snooze',{keys:[...new Set(keys)],snoozed});data.reviewSnoozes=result.reviewSnoozes;renderHome();renderRosterReviews();$('roster-snooze-status').textContent=snoozed?'Snoozed until you restore these items.':'Restored to review.';}
+  catch{notice('Could not save snoozing. Refresh and try again.',true);}
+  finally{$('roster-snooze-visible').disabled=false;}
+ }
  function rosterReviews(){
   const date=today(),sessions=new Set(data.sessions.map(s=>s.id));
   return {
    past:attendanceSessions('past','all').filter(s=>s.status!=='Cancelled'&&s.date>=addDate(date,-28)&&s.players.some(p=>!p.actualAttendance||p.actualAttendance==='Not marked')),
    due:notes.filter(n=>n.review_date&&n.review_date<=date&&sessions.has(n.session_id)).sort((a,b)=>a.review_date.localeCompare(b.review_date)),
-   groups:full()?allGroups().filter(g=>g.sessions.some(s=>s.issues?.length)):[],
+   groups:full()?allGroups().filter(g=>g.sessions.some(s=>s.issues?.some(issue=>!reviewSnoozed(issue)))):[],
   };
  }
  function openReview(filter){go('attention',false,null,{reportView:'roster',reviewFilter:filter});if(tab==='attention')$('roster-review-type').focus();}
@@ -594,7 +603,7 @@
   }finally{if(ticket===followupRequest){button.disabled=false;updateHomeAttention();}}
  }
  $('family-followup-check').addEventListener('click',()=>loadOwnerFollowups(true));
- const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other email'};
+ const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other email',advertising:'Advertising'};
  let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportSaved='';
  const reportGroups=new Map(),pendingReports=new Set();
  function clearAttention(keepView=false){
@@ -614,7 +623,7 @@
   const counts=[];
   for(const [kind,group] of reportGroups){
    if(group.liveOK&&group.historyOK){
-    const count=[...group.rows.values()].filter(item=>!item.completed).length;
+    const count=[...group.rows.values()].filter(item=>!item.completed&&item.category!=='advertising').length;
     const label=count===1?{inquiries:'inquiry',registrations:'registration',payments:'payment',other:'other'}[kind]:kind;
     if(count)counts.push(count+' '+label);
    }else if(group.finished)counts.push(categories[kind]+' unavailable');
@@ -629,15 +638,15 @@
    if(group.finished&&(!group.historyOK||(!completed&&!group.liveOK)))problems.push(categories[kind]);
   }
   const filters=$('report-filters');filters.replaceChildren();
-  for(const [key,label] of [['all','All'],...[...reportGroups.keys()].map(k=>[k,categories[k]])]){
+  for(const [key,label] of [['all','All'],...[...reportGroups.keys(),...(profile.role==='owner'&&reportGroups.has('inquiries')?['advertising']:[])].map(k=>[k,categories[k]])]){
    const b=node('button',label,'report-filter');b.type='button';b.setAttribute('aria-pressed',String(reportKind===key));
    if(key!=='all'){
-    const group=reportGroups.get(key),ready=group.historyOK&&(completed||group.liveOK);
-    b.append(node('span',ready?String(rows.filter(r=>r.kind===key).length):'—','report-total'));
+    const groups=key==='advertising'?[reportGroups.get('inquiries'),reportGroups.get('other')].filter(Boolean):[reportGroups.get(key)],ready=groups.every(group=>group.historyOK&&(completed||group.liveOK));
+    b.append(node('span',ready?String(rows.filter(r=>(r.item.category||r.kind)===key).length):'—','report-total'));
    }
    b.addEventListener('click',()=>{reportKind=key;renderReports();filters.querySelector('[aria-pressed="true"]').focus();});filters.append(b);
   }
-  const visible=rows.filter(({kind,item})=>(reportKind==='all'||reportKind===kind)&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
+  const visible=rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
   const sortDate=item=>completed?(item.completedAt||item.date||''):(item.date||'');
   visible.sort((a,b)=>sortDate(b.item).localeCompare(sortDate(a.item))||a.item.title.localeCompare(b.item.title));
   const list=$('attention-groups');list.replaceChildren();
@@ -646,7 +655,7 @@
    const action=node('button',completed?'Reopen':'✓','report-action'+(completed?' report-reopen':''));
    action.type='button';action.title=completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
    action.disabled=!reportGroups.get(kind).finished||pendingReports.has(item.completionToken);action.addEventListener('click',()=>saveReport(kind,item));
-   const info=node('div','','report-info'),category=node('span',categories[kind],'report-tag report-'+kind);
+   const info=node('div','','report-info'),category=node('span',categories[item.category||kind],'report-tag report-'+kind);
    const link=node('a',item.title,'report-subject');
    if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
@@ -696,7 +705,7 @@
    return;
   }
   const request=++attentionRequest;attentionRunning=true;reportSaved='';reportGroups.clear();
-  for(const kind of Object.keys(categories))if(data.personalInquiryInbox?kind==='inquiries':kind!=='other'||profile.role==='owner')reportGroups.set(kind,{rows:new Map(),liveOK:false,historyOK:false,finished:false});
+  for(const kind of ['inquiries','registrations','payments','other'])if(data.personalInquiryInbox?kind==='inquiries':kind!=='other'||profile.role==='owner')reportGroups.set(kind,{rows:new Map(),liveOK:false,historyOK:false,finished:false});
   renderReports();
   async function readPages(kind,history,collect){
    let cursor='';const seen=new Set();
@@ -745,7 +754,7 @@
   const select=$('roster-review-type');
   select.replaceChildren(...reviewTypes().map(([key,label])=>new Option(label,key)));select.value=reviewFilter;
   const list=$('roster-review-list');list.replaceChildren();
-  const {past,due,groups}=rosterReviews(),show=type=>reviewFilter==='all'||reviewFilter===type;
+  const {past,due}=rosterReviews(),groups=full()?allGroups().filter(g=>g.sessions.some(s=>s.issues?.some(reviewVisible))):[],show=type=>reviewFilter==='all'||reviewFilter===type;
   const section=label=>{const el=node('section','','roster-review-section');el.append(node('h3',label));list.append(el);return el;};
   const sessionLabel=s=>[day(s.date),s.time,s.location].filter(Boolean).join(' · ');
   if(show('attendance')&&past.length){
@@ -765,7 +774,7 @@
   if(show('details'))for(const group of groups){
    const block=section(group.label);
    const items=new Map();
-   for(const session of group.sessions)for(const issue of session.issues||[]){
+   for(const session of group.sessions)for(const issue of (session.issues||[]).filter(reviewVisible)){
     const action=profile.familyAccess&&/^https:\/\/airtable\.com\/app[A-Za-z0-9]{14}\/tbl[A-Za-z0-9]{14}\/rec[A-Za-z0-9]{14}$/.test(issue.action?.href)?issue.action:null;
     const key=JSON.stringify([issue.reason,issue.player,action?.href||session.id]);
     if(!items.has(key))items.set(key,{issue,action,sessions:[]});
@@ -777,9 +786,19 @@
     let link;
     if(action){link=node('a',action.label,'button secondary');link.href=action.href;link.target='_blank';link.rel='noopener noreferrer';}
     else{link=node('button','Review roster','secondary');link.type='button';link.addEventListener('click',()=>openCoachingSession(first.id,'attendance'));}
-    row.append(info,link);block.append(row);
+    row.append(info,link);
+    if(profile.role==='owner'&&issue.reviewKey){
+     const snoozed=reviewSnoozed(issue),button=node('button',snoozed?'Restore to review':'Snooze until I’m ready','secondary');
+     button.type='button';button.addEventListener('click',()=>snoozeReviews([issue.reviewKey],!snoozed));row.append(button);
+     if(snoozed)info.append(node('span','Snoozed','small'));
+    }
+    block.append(row);
    }
   }
+  $('roster-snooze-tools').hidden=profile.role!=='owner'||!show('details');
+  const visibleKeys=groups.flatMap(g=>g.sessions.flatMap(s=>(s.issues||[]).filter(issue=>reviewVisible(issue)&&!reviewSnoozed(issue)).map(i=>i.reviewKey))).filter(Boolean);
+  $('roster-snooze-visible').hidden=!visibleKeys.length;
+  $('roster-snooze-visible').onclick=()=>snoozeReviews(visibleKeys,true);
   const registrations=show('registrations')&&profile.role==='owner'&&data.familyFollowupsAvailable;
   $('owner-family-followups').hidden=!registrations;
   if(!list.children.length&&!registrations)list.append(empty('No items to review here.'));
@@ -814,6 +833,7 @@
  for(const [id,view] of [['report-open','open'],['report-completed','completed'],['report-roster','roster']]){
   $(id).addEventListener('click',()=>{reportSaved='';go('attention',false,null,{reportView:view,reviewFilter:'all'});});
  }
+ $('roster-show-snoozed').addEventListener('change',renderRosterReviews);
  $('roster-review-type').addEventListener('change',event=>openReview(event.target.value));
  $('roster-review-refresh').addEventListener('click',()=>loadDesk(true));
  $('home-registration-review').addEventListener('click',()=>openReview('registrations'));

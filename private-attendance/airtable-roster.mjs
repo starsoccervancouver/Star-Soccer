@@ -166,6 +166,8 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
    tables.bookings=await readLinked('bookings',['Booking type','Booking status'],tables.attendance,'Booking');
    tables.enrollments=tables.players.length?await read('enrollments',['Enrollment status','Player','Weekly attendance email preference']):[];
    tables.registrations=await readLinked('registrations',readFields.registrations,tables.attendance,'Website Registrations');
+   const reminderLinks=tables.attendance.map(row=>({fields:{reminders:[...links(row.fields['RSVP Reminders']),...links(row.fields['RSVP reminder'])]}}));
+   tables.reminders=await readLinked('RSVP Reminders',['Send status','Google Calendar event ID'],reminderLinks,'reminders');
   }else{
    for(const name of ['players','families','bookings','enrollments','registrations'])tables[name]=await read(name);
   }

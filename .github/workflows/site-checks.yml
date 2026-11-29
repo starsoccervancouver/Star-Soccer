@@ -84,3 +84,4 @@ jobs:
           node tests/coach-group-workspace-ui.cjs
           node tests/coach-camps-ui.cjs
           node tests/coach-views-ui.cjs
+          node tests/coach-review-controls-ui.cjs

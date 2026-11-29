@@ -266,7 +266,12 @@ export async function attentionPage({ledger,read,labels,mailbox,now}, kind, curs
       const msgs=(t?.messages||[]).filter(live).sort((a,b)=>Number(b.internalDate)-Number(a.internalDate));
       const m=msgs[0];
       if(!m||sent(m)||msgs.some(m=>tracked.has(m.id))||!m.labelIds?.includes('INBOX')||!m.labelIds.some(l=>['STARRED','IMPORTANT'].includes(l)))continue;
-      add(id,header(m,'subject')||'Important email','Review in Gmail',m.id,day(Number(m.internalDate)));
+      const title=header(m,'subject')||'Important email';
+      if(policy.administrative(m,title)||!policy.coaching(m,title))continue;
+      const full=await read('messages/'+m.id,[['format','full']]);
+      const disposition=inquiryDisposition(full);
+      add(id,title,disposition.category==='advertising'?'Advertising pitch':'Review in Gmail',m.id,day(Number(m.internalDate)));
+      if(disposition.category)result.items[result.items.length-1].category=disposition.category;
     }
   }else throw Error('INVALID_ACTION');
   return filterReportItems(result,kind,{read,labels},known);

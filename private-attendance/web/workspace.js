@@ -641,7 +641,7 @@
   for(const [key,label] of [['all','All'],...[...reportGroups.keys(),...(profile.role==='owner'&&reportGroups.has('inquiries')?['advertising']:[])].map(k=>[k,categories[k]])]){
    const b=node('button',label,'report-filter');b.type='button';b.setAttribute('aria-pressed',String(reportKind===key));
    if(key!=='all'){
-    const group=reportGroups.get(key==='advertising'?'inquiries':key),ready=group.historyOK&&(completed||group.liveOK);
+    const groups=key==='advertising'?[reportGroups.get('inquiries'),reportGroups.get('other')].filter(Boolean):[reportGroups.get(key)],ready=groups.every(group=>group.historyOK&&(completed||group.liveOK));
     b.append(node('span',ready?String(rows.filter(r=>(r.item.category||r.kind)===key).length):'—','report-total'));
    }
    b.addEventListener('click',()=>{reportKind=key;renderReports();filters.querySelector('[aria-pressed="true"]').focus();});filters.append(b);

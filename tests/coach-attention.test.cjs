@@ -269,3 +269,10 @@ test('automatic completion preserves its audit and an explicit reopen survives r
  assert.equal((await row(item)).completed,false);
  assert.equal((await row({key:'thread',messageId:'2',title:'New question'})).completed,false);
 });
+
+test('direct coaching-related advertising is separated from the other-email queue',async()=>{
+ const pitch=incoming(44,'Soccer advertising space','Advertiser <ads@example.test>');
+ pitch.payload.mimeType='text/plain';pitch.payload.body={data:Buffer.from('Our publication offers your ad. Request our brochure.').toString('base64url')};
+ const result=await query('other',{threads:{[id(44)]:[pitch]}});
+ assert.equal(result.items[0].category,'advertising');
+});

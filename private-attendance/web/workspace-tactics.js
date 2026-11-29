@@ -267,30 +267,41 @@
   const visionEnabled = input('tactics-vision', 'checkbox'), visionLabel = field('Field of view', visionEnabled); visionLabel.className = 'tactics-check';
   visionEnabled.addEventListener('change', () => mutate(() => { const p = playerPosition(); if (!p) return; if (visionEnabled.checked) { p.facing ??= 0; p.vision = { angle: 150, length: 20 }; } else delete p.vision; }));
   const allSteps = select('tactics-addons-all-steps', [
-    ['', 'Enable on all steps'], ['both', 'Body shape & cover shadow'], ['body', 'Body shape'], ['shadow', 'Cover shadow']
+    ['', 'All steps'],
+    ['both', 'Turn on both'], ['body', 'Turn on body shape'], ['shadow', 'Turn on cover shadow'],
+    ['remove-body', 'Turn off body shape'], ['remove-shadow', 'Turn off cover shadow'], ['remove-both', 'Turn off both']
   ]);
-  allSteps.setAttribute('aria-label', 'Enable on all steps');
+  allSteps.setAttribute('aria-label', 'All steps');
   allSteps.options[0].disabled = true;
   allSteps.selectedIndex = 0;
   allSteps.addEventListener('change', () => {
     const option = allSteps.selectedOptions[0];
     if (!option || option.disabled) return;
-    const action = option.value, label = option.textContent;
+    const turnOff = option.value.startsWith('remove-');
+    const addOn = option.value.replace(/^remove-/, '');
     allSteps.selectedIndex = 0;
     const player = record.content.items.find(item => item.id === selectedItem);
     if (!editable() || selection().length !== 1 || !['home', 'away'].includes(player?.kind)) return;
     const positions = record.content.frames.map(frame => frame.positions.find(p => p.id === player.id));
     if (positions.some(p => !p)) return tell('This player is missing from a step. Check the drill before applying add-ons.', true);
-    const needsBody = action === 'both' || action === 'body' ? positions.filter(p => !Number.isFinite(p.facing)) : [];
-    const needsShadow = action === 'both' || action === 'shadow' ? positions.filter(p => !p.shadow) : [];
+    const needsBody = addOn === 'both' || addOn === 'body'
+      ? positions.filter(p => turnOff ? Object.hasOwn(p, 'facing') : !Number.isFinite(p.facing)) : [];
+    const needsShadow = addOn === 'both' || addOn === 'shadow'
+      ? positions.filter(p => turnOff ? Object.hasOwn(p, 'shadow') : !p.shadow) : [];
     const changed = needsBody.length + needsShadow.length > 0;
     const scope = positions.length === 1 ? 'this step' : 'all ' + positions.length + ' steps';
-    const result = label + (changed ? ' enabled on ' : ' already enabled on ') + scope + '.';
+    const label = {body:'Body shape', shadow:'Cover shadow', both:'Body shape & cover shadow'}[addOn];
+    const result = label + (changed ? ' now ' : ' already ') + (turnOff ? 'off' : 'on') + ' for ' + scope + '.';
     if (changed) {
-      const source = positions[frameIndex], facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
       mutate(() => {
-        for (const p of needsBody) p.facing = facing;
-        for (const p of needsShadow) p.shadow = { ...shadow };
+        if (turnOff) {
+          for (const p of needsBody) delete p.facing;
+          for (const p of needsShadow) delete p.shadow;
+        } else {
+          const source = positions[frameIndex], facing = source.facing ?? 0, shadow = source.shadow ?? defaultCoverShadow;
+          for (const p of needsBody) p.facing = facing;
+          for (const p of needsShadow) p.shadow = { ...shadow };
+        }
       }, result);
     } else {
       tell(result);

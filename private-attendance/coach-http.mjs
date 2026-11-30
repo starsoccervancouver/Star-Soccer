@@ -473,6 +473,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     const input=await body(request,action==='player'?['playerId']:matchLogFields[action]);
     const roster=sessionActor().familyAccess?null:await overview({});
     if(action==='player')return json(200,coaches.playerMatchLog(sessionActor(),input.playerId,roster));
+    if(action==='report')return json(200,{report:coaches.saveParentReport(sessionActor(),input,roster)});
     // Linked evidence already proves a player exists. A new direct observation
     // needs the same active player check used when linking an inquiry.
     if(action==='observation'&&!input.messageId&&sessionActor().familyAccess){

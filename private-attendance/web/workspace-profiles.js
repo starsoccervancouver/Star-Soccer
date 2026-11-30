@@ -573,6 +573,190 @@
       status.textContent = ''; renderLog();
     }};
   }
+  function parentReport(entry, load, openLog) {
+    const section = node('details', '', 'profile-history parent-report');
+    section.id = 'profile-parent-report';
+    const summary = node('summary', 'Parent report'), status = node('p', '', 'small'), content = node('div');
+    status.setAttribute('role','status'); section.append(summary,status,content);
+    const labels = {observationSummary:'Match observations',strengths:'Strengths',trainingFocus:'Training priority',progress:'Next-game progress'};
+    const pendingCheck = 'Next-game progress is pending for this report.';
+    let records, active = null, selectedReport = '';
+    function labeled(parent, title, control) {
+      const label = node('label'); label.append(node('span',title),control); parent.append(label); return control;
+    }
+    function paper(report) {
+      const article = node('article', '', 'family-report-paper'); article.id = 'parent-report-preview';
+      article.setAttribute('aria-label','Parent report for ' + entry.name);
+      const heading = node('h3',entry.name); heading.tabIndex = -1;
+      const header = node('header'); header.append(node('p', 'Star Soccer · Player development'),heading); article.append(header);
+      for (const [key,title] of Object.entries(labels)) {
+        const part = node('section'); part.append(node('h4',title),node('p',key === 'progress' && !report.checkId ? pendingCheck : report[key]));
+        article.append(part);
+      }
+      return article;
+    }
+    function landing() {
+      content.replaceChildren(); status.textContent = '';
+      const reports = records.reports || [], current = reports.find(r => r.id === selectedReport) || reports[0];
+      if (!records.priorities.length) {
+        content.append(node('p','Add a training priority with match evidence to prepare a parent report.'),button('Open match observation log',openLog)); return;
+      }
+      const actions = node('div','','match-log-actions');
+      if (current) {
+        selectedReport = current.id;
+        if (reports.length > 1) {
+          const select = labeled(content,'Saved reports',node('select'));
+          for (const [index,r] of reports.entries()) {
+            const title = records.priorities.find(p => p.id === r.priorityId)?.title || 'Player development';
+            select.append(new Option(title + ' · ' + dateLabel(r.updatedAt.slice(0,10)) + ' · ' + (reports.length-index),r.id));
+          }
+          select.value = current.id; select.onchange = () => {selectedReport = select.value; landing();};
+        }
+        content.append(node('p','Private draft · Parent preview','small'),paper(current));
+        if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
+      }
+      actions.append(button('Prepare report',()=>edit(null),current?'secondary':'button')); content.append(actions);
+    }
+    function edit(saved) {
+      const hadNote = !!composer;
+      if (!leaveDraft()) return;
+      if (hadNote) render();
+      const draft = {dirty:false,saving:false,close() {
+        if (logDraft === draft) logDraft = null;
+        active = null; landing();
+      }};
+      active = logDraft = draft;
+      const id = saved?.id || crypto.randomUUID(), version = saved?.version || 0;
+      const form = node('form','','parent-report-form'), fields = node('fieldset'), evidence = node('fieldset','','observation-choices');
+      const source = labeled(fields,'Source training priority',node('select'));
+      for (const p of records.priorities) source.append(new Option(p.title,p.id));
+      if (saved) source.value = saved.priorityId;
+      fields.append(evidence);
+      const check = labeled(fields,'Next-game check',node('select')), checkNote = node('p','','small');
+      const practice = node('p','','small'); evidence.before(practice); fields.append(checkNote);
+      const copy = node('button','Use selected notes','secondary'); copy.type = 'button'; fields.append(copy);
+      const text = {}, notes = node('div','','parent-report-wording');
+      notes.append(node('h3','Wording for parents'));
+      for (const [key,title] of Object.entries(labels)) {
+        const box = labeled(notes,title,node('textarea')); box.name = key; box.rows = 3; box.maxLength = 1800; box.required = true; box.value = saved?.[key] || '';
+        text[key] = box;
+        if (key === 'strengths') box.placeholder = 'Describe something the player did well in the selected match evidence.';
+      }
+      fields.append(notes);
+      const feedback = node('p','','small'); feedback.setAttribute('role','status');
+      const actions = node('div','','match-log-actions');
+      let currentPriority = source.value, currentCheck = saved?.checkId || '';
+      function selectedObs() {
+        const ids = new Set([...evidence.querySelectorAll('input:checked')].map(input=>input.value));
+        return records.observations.filter(row=>ids.has(row.id));
+      }
+      function showCheck() {
+        const selected = records.checks.find(c=>c.id===check.value);
+        checkNote.textContent = selected?.result || '';
+        text.progress.disabled = !selected;
+        text.progress.required = !!selected;
+        text.progress.placeholder = selected ? '' : pendingCheck;
+      }
+      function sources(selectedIds, checkId) {
+        const p = records.priorities.find(row=>row.id===source.value);
+        practice.textContent = p.practice + '\n' + p.measure;
+        evidence.replaceChildren(node('legend','Supporting observations'));
+        for (const row of records.observations.filter(r=>p.observationIds.includes(r.id))) {
+          const label = node('label'), input = node('input'); input.type = 'checkbox'; input.value = row.id;
+          input.checked = selectedIds ? selectedIds.includes(row.id) : true;
+          input.onchange = () => {
+            if (input.checked || ![text.strengths,text.observationSummary].some(box=>box.value.trim())) return;
+            if (!confirm('Remove this observation and clear the match observations and strengths wording that may refer to it?')) {input.checked=true;return;}
+            text.strengths.value='';text.observationSummary.value='';
+          };
+          label.append(input,node('span',dateLabel(row.matchDate)+' · '+row.matchLabel+' · '+row.moment+'\n'+row.observed)); evidence.append(label);
+        }
+        check.replaceChildren(new Option('No follow-up selected',''));
+        for (const c of records.checks.filter(r=>r.priorityId===p.id)) check.append(new Option(dateLabel(c.matchDate)+' · '+c.matchLabel+' · '+c.moment,c.id));
+        check.value = checkId || ''; currentCheck = check.value; showCheck();
+      }
+      sources(saved?.observationIds,saved?.checkId);
+      source.onchange = () => {
+        if (Object.values(text).some(t=>t.value.trim()) && !confirm('Change priority and clear the wording for the previous one?')) {source.value=currentPriority;return;}
+        currentPriority=source.value; Object.values(text).forEach(t=>{t.value='';}); sources();
+      };
+      check.onchange = () => {
+        if ([text.strengths,text.progress].some(box=>box.value.trim()) &&
+          !confirm('Change the selected check and clear the strengths and progress wording that may refer to it?')) {check.value=currentCheck;return;}
+        currentCheck=check.value; text.progress.value=''; text.strengths.value=''; showCheck();
+      };
+      // Copy only the coach-selected passages. Source links, contacts, identifiers and intake details belong in the staff record.
+      const privateDetails = /(?:\b(?:[a-z]+:\/\/|www\.|mailto:)|\b[\w.+-]+@[\w.-]+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|(?:\+?\d[\s().-]*){10,}|\brec[A-Za-z0-9]{14}\b|\b[a-f\d]{16,32}\b|\bSS-[A-Z\d-]{4,}\b|\b[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}\b|\b(?:confidential|staff.only|private note|do not share)\b)/iu;
+      copy.onclick = () => {
+        const p = records.priorities.find(row=>row.id===source.value), c = records.checks.find(row=>row.id===check.value);
+        const suggestions = {observationSummary:selectedObs().map(row=>row.observed),trainingFocus:[p.title,p.practice],progress:c?[c.result,c.nextStep]:[]};
+        let copied = false, skipped = false;
+        for (const [key,parts] of Object.entries(suggestions)) {
+          if (text[key].value.trim()) continue;
+          const safe = parts.filter(part=>part && !privateDetails.test(part));
+          const value = safe.join('\n\n');
+          if (parts.some(part=>part && privateDetails.test(part)) || value.length>1800) skipped=true;
+          if (value && value.length<=1800) {text[key].value=value; copied=true;}
+        }
+        if (copied) draft.dirty = true;
+        feedback.textContent = (copied ? 'Review the starting wording and describe a strength in your own words.' : 'No empty field had suitable starting wording.') +
+          (skipped ? ' A passage had internal details or was too long. Summarize it in your own words.' : '');
+      };
+      function read() {
+        if (!form.reportValidity()) return null;
+        const observationIds=selectedObs().map(row=>row.id);
+        if (!observationIds.length) {feedback.textContent='Choose a supporting match observation.';evidence.querySelector('input')?.focus();return null;}
+        const values={};
+        for (const key of Object.keys(labels)) {
+          values[key]=text[key].disabled?'':text[key].value.trim();
+          if (!text[key].disabled && !values[key]) {feedback.textContent='Add the '+labels[key].toLowerCase()+' wording.';text[key].focus();return null;}
+        }
+        return {id,version,playerId:entry.id,priorityId:source.value,observationIds,checkId:check.value || null,...values};
+      }
+      let payload;
+      const preview = node('div'), previewActions = node('div','','match-log-actions');
+      const back = button('Back to editor',()=>{preview.hidden=true;form.hidden=false;text.observationSummary.focus();});
+      function displayPreview() {
+        payload=read(); if (!payload) return;
+        feedback.textContent=''; preview.replaceChildren(paper(payload),previewActions); preview.hidden=false; form.hidden=true;
+        preview.querySelector('h3').focus();
+      }
+      async function save(input) {
+        if (!input || draft.saving) return;
+        draft.saving=true; fields.disabled=true;
+        for (const button of section.querySelectorAll('button')) button.disabled=true;
+        status.textContent='Saving private draft…';
+        try {
+          const {report}=await new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:save-match-log',{
+            detail:{operation:'report',input,resolve,reject}
+          })));
+          if (!section.isConnected || logDraft!==draft) return;
+          records.reports=[report,...(records.reports || []).filter(r=>r.id!==report.id)]; selectedReport=report.id;
+          draft.close(); status.textContent='Draft saved in Coach Desk.'; content.querySelector('article h3')?.focus();
+        } catch(error) {
+          if (!section.isConnected || logDraft!==draft) return;
+          status.textContent=error.message || 'Could not save the report. Your wording is still here.';
+          if (error.code==='PARENT_REPORT_CHANGED') status.append(' ',button('Reload saved report',()=>{if(leaveDraft())load(true);}));
+        } finally {
+          draft.saving=false; fields.disabled=false;
+          for (const button of section.querySelectorAll('button')) button.disabled=false;
+        }
+      }
+      form.onsubmit = event=>{event.preventDefault();save(read());};
+      form.oninput = ()=>{draft.dirty=true;feedback.textContent='';};
+      const submit = node('button','Save draft','secondary'); submit.type='submit';
+      actions.append(button('Preview report',displayPreview,'button'),submit,button('Cancel',()=>{if(leaveDraft())summary.focus();}));
+      previewActions.append(back,button('Save draft',()=>save(payload),'button'));
+      form.append(fields,feedback,actions); preview.hidden=true;
+      content.replaceChildren(node('p','Private draft in Coach Desk','small'),form,preview);
+      status.textContent=''; source.focus();
+    }
+    section.addEventListener('toggle',()=>{if(section.open){if(records&&!active)landing();else load();}});
+    return {section,status,reset(){records=null;content.replaceChildren();},show(data){
+      records={observations:data.observations||[],priorities:data.priorities||[],checks:data.checks||[],reports:data.reports||[]};
+      if (!active) landing();
+    }};
+  }
   function matchAnalysis(entry) {
     const panels = node('div', '', 'player-match-panels');
     panels.dataset.playerId = entry.id;
@@ -581,12 +765,14 @@
     const summary = node('summary', 'Match Analysis'), content = node('div');
     content.setAttribute('aria-live', 'polite'); section.append(summary,content);
     const log = observationLog(entry, load);
+    const report = parentReport(entry,load,()=>{log.section.open=true;log.section.querySelector('summary').focus();});
     if (context.profile.familyAccess || context.personalInquiryInbox) panels.append(section);
-    panels.append(log.section);
+    panels.append(log.section,report.section);
     let loaded = false, loading = false;
-    async function load() {
-      if (loading || loaded || !(section.open || log.section.open)) return;
-      loading = true; content.textContent = 'Loading Match Analysis…'; log.status.textContent = 'Loading match log…';
+    async function load(force) {
+      if (loading || (loaded && force!==true) || !(section.open || log.section.open || report.section.open)) return;
+      if (force===true) {loaded=false;report.reset();}
+      loading = true; content.textContent = 'Loading Match Analysis…'; log.status.textContent = 'Loading match log…'; report.status.textContent = 'Loading parent report…';
       try {
         const records = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:player-match-analysis', {
           detail:{playerId:entry.id,resolve,reject}
@@ -607,13 +793,14 @@
           item.append(button('Log a match moment', () => log.addFrom(intake)));
           content.append(item);
         }
-        log.show(records);
+        log.show(records); report.show(records);
       } catch {
         if (!panels.isConnected) return;
         content.textContent = 'Could not load Match Analysis. ';
         content.append(button('Retry Match Analysis', load));
         log.status.textContent = 'Could not load the match log. ';
         log.status.append(button('Retry match log', load));
+        report.status.textContent='Could not load the parent report. '; report.status.append(button('Retry parent report',()=>load(true)));
       } finally { loading = false; }
     }
     section.addEventListener('toggle', load);

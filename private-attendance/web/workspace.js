@@ -3000,7 +3000,7 @@
  });
  window.addEventListener('coach:save-match-log',event=>{
   const {operation,input,resolve,reject}=event.detail;
-  if(!profile||tab!=='profiles'||!['observation','priority','check'].includes(operation))return reject(Error('Open the player card again to save.'));
+  if(!profile||tab!=='profiles'||!['observation','priority','check','report'].includes(operation))return reject(Error('Open the player card again to save.'));
   api('match-analysis/'+operation,input).then(resolve,reject);
  });
  window.addEventListener('coach:registered-players',event=>{

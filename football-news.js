@@ -151,6 +151,14 @@
   const uefaVideoUrl = /^https:\/\/www\.uefa\.com\/(?:news-media\/video|uefachampionsleague\/video(?:\/highlights)?)\/[a-z0-9-]+\/$/;
   const uefaVideoImage = /^https:\/\/editorial\.uefa\.com\/resources\/[0-9a-f-]+\/format\/wide1\/[A-Za-z0-9_.-]+$/;
 
+  function uefaHighlightsPage(key, game) {
+    if (key !== 'champions-league' || !uefaVideoUrl.test(game.highlightUrl ?? '')) return null;
+    if (typeof game.uefaMatchId === 'string' && /^[1-9]\d{0,9}$/.test(game.uefaMatchId)) {
+      return 'https://www.uefa.com/uefachampionsleague/match/' + game.uefaMatchId + '/';
+    }
+    return game.highlightUrl;
+  }
+
   function videoOptions(key, game, known, uefaUrl) {
     const options = [];
 
@@ -195,8 +203,7 @@
     const interest = bigTeams * 10 + (bigTeams === 2 ? 5 : 0) +
       (competitionWeight[key] ?? 0) + Math.min(game.goals[0] + game.goals[1], 6) +
       (known?.lead ? 1 : 0);
-    const uefaUrl = key === 'champions-league' && uefaVideoUrl.test(game.highlightUrl ?? '')
-      ? game.highlightUrl : null;
+    const uefaUrl = uefaHighlightsPage(key, game);
     return {
       id: [key, game.date, game.home, game.away, ...game.goals].join('|'),
       category: key,

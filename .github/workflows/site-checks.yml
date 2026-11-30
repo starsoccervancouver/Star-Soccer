@@ -82,7 +82,7 @@ jobs:
           node tests/coach-assessments-ui.cjs
           node tests/coach-assessments-handoff-ui.cjs
           node tests/coach-assessment-parent-report-ui.cjs
-          "$RUNNER_TEMP/parent-report-pdf/bin/python" tests/verify_parent_report_pdf.py "outputs/test-assessment-parent-report/Robin - Assessment parent report.pdf" outputs/test-assessment-parent-report/robin-parent-report.expected.json
+          "$RUNNER_TEMP/parent-report-pdf/bin/python" tests/verify_parent_report_pdf.py "outputs/test-assessment-parent-report/Assessment parent report.pdf" outputs/test-assessment-parent-report/assessment-parent-report.expected.json
           node tests/coachdesk-bundle-ui.cjs
           node tests/coach-mobile-entry-ui.cjs
           node tests/coach-plan-blocks-ui.cjs

@@ -14,7 +14,7 @@ async function setup(t,{reportRecipient,parentReportEmail,findParentReportEmail}
   const coaches = createCoachStore({store,ownerEmail:owner});
   for (const address of [one,two]) coaches.saveUser(coaches.actor(owner),{email:address,name:address.split('@')[0],role:'coach'});
   coaches.assign(coaches.actor(owner),{email:one,sessionId:rid(10),assigned:true});
-  const roster = {sessions:[{id:rid(10),players:[{playerId:rid(1),name:'Fictional Robin'}]}, {id:rid(11),players:[]}]};
+  const roster = {sessions:[{id:rid(10),players:[{playerId:rid(1),name:'Assessment test player'}]}, {id:rid(11),players:[]}]};
   const registered = [{id:rid(2),name:'Fictional Ellis'}];
   const overview = t.mock.fn(async () => roster);
   const auth = createCoachAuth({store,coaches}), handler = createCoachHandler({coaches,auth,assets:{},cookieKey:'k'.repeat(43),
@@ -49,7 +49,7 @@ test('a saved assessment report uses reviewed game counts, scopes the source and
   let contactEmail=recipient;
   const lookup=t.mock.fn(async()=>null), createDraft=t.mock.fn(async()=>({draftId:'fictional-example'}));
   const {owner,one,two,request,post,create,coaches}=await setup(t,{findParentReportEmail:lookup,parentReportEmail:createDraft,
-    reportRecipient:async()=>({recipient:contactEmail,playerName:'Fictional Robin',familyId:rid(30)})});
+    reportRecipient:async()=>({recipient:contactEmail,playerName:'Assessment test player',familyId:rid(30)})});
   const p=baseline(); p.review={baselineReviewed:'Reviewed'};
   p.permissions.sharing='Pending'; p.permissions.recipients='';
   p.report.limits='PRIVATE review narrative'; p.review.reason='PRIVATE practice note'; p.priorities[0].hypothesis='PRIVATE hypothesis';
@@ -253,7 +253,7 @@ test('a booking source outage preserves the case and withholds roster-dependent 
 test('case coach can hand off to a separately staffed booking without opening its roster or plan', async t => {
   const {one,owner,two,request,post,create,coaches,roster}=await setup(t);
   const sessionId=rid(12), booking={id:sessionId,label:'Skill practice',date:'2026-12-08',time:'15:30',location:'Test field'};
-  const player={playerId:rid(1),name:'Fictional Robin'};
+  const player={playerId:rid(1),name:'Assessment test player'};
   roster.sessions.push({...booking,players:[player,{playerId:rid(3),name:'Second roster player'}],issues:['Unrelated staff note']},
     {id:rid(13),status:'Cancelled',players:[player]},
     {id:rid(14),players:[{...player,status:'Unavailable',response:'no'}]});

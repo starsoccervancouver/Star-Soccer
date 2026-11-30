@@ -1,5 +1,6 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+const fs=require('node:fs');
 const training=require('../training.js');
 const offers=require('../private-attendance/weekly-offers.cjs');
 const published=require('../program-catalog.json');
@@ -41,6 +42,23 @@ test('a venue move updates the card, home and locations while an unpublished pri
   assert(files['locations.html'].includes('<strong>Wednesday '+rows[1].time+'</strong>'));
   assert.equal(JSON.parse(files['program-catalog.json']).sessions[1].dropin,31);
   assert.deepEqual(files,artifacts(candidate));
+});
+
+test('the Tuesday card and booking information publish catalog capacity without a carried-forward headcount',()=>{
+  const {artifacts}=require('../scripts/publish-weekly-catalog.cjs');
+  const rows=structuredClone(published.sessions);
+  rows.find(s=>s.id==='tuesday').capacity=12;
+  const candidate=offers.feed(offers.applyOffers(training.catalog,rows));
+  const files=artifacts(candidate,name=>{
+    const source=fs.readFileSync(name,'utf8');
+    return name==='programs.html'
+      ?source.replace(/\d+ players maximum/,'Up to 8 players expected this week · 20 maximum')
+      :source;
+  });
+  const page=files['programs.html'];
+  assert.match(page,/<span>12 players maximum<\/span>/);
+  assert.match(page,/<span data-tuesday-capacity>12 players<\/span>/);
+  assert.doesNotMatch(page,/players expected this week|coach-reported/);
 });
 
 test('the November turf move preserves historical terms and checks current dated quotes',async()=>{

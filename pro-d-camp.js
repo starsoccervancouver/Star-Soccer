@@ -19,6 +19,7 @@
   if (!form) return;
   const submit = form.querySelector('[type="submit"]');
   const receipt = document.getElementById('day-camp-receipt');
+  const closedNotice = document.getElementById('day-camp-closed');
   let state = 'ready', reference = '', retryAt = 0;
   const field = name => form.elements.namedItem(name);
   function message(title, text) {
@@ -30,7 +31,9 @@
   function isOpen() {
     if (Date.now() < startsAt) return true;
     submit.disabled = true; submit.textContent = 'Registration closed';
-    message('Registration is closed', 'This camp ran on November 20, 2026. Explore our weekly training or email starsoccervancouver@gmail.com for upcoming camps.');
+    form.hidden = true;
+    receipt.hidden = true;
+    closedNotice.hidden = false;
     return false;
   }
   function lock(value) {
@@ -38,7 +41,11 @@
   }
   if (!window.StarFormService || !window.StarFamilyRegistration || !window.StarFormRecovery) return;
   submit.disabled = false;
-  watchCutoff(closed => { if (closed && state === 'ready') isOpen(); });
+  watchCutoff(closed => {
+    if (state !== 'ready') return;
+    if (closed) isOpen();
+    else { form.hidden = false; closedNotice.hidden = true; }
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (state !== 'ready' || Date.now() < retryAt || !isOpen()) return;

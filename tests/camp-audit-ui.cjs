@@ -67,6 +67,32 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       await page.close();
     });
 
+    await check('drop-in time, daily price and lunch follow the selected session before choosing dates',async()=>{
+      for(const [week,width] of [['christmas',375],['boxing',1280]]){
+        const page=await pageFor('?kind=dropin&slot=pm',week);
+        await page.setViewportSize({width,height:844});
+        const session=page.locator('[name="Daily session"]');
+        const quickTime=page.locator('[data-quick-camp-time]');
+        const detailsTime=page.locator('[data-camp-info-time]');
+        const rate=page.locator('[data-camp-info-savings]');
+        assert.equal(await quickTime.innerText(),'12:30–3:30 PM');
+        assert.equal(await detailsTime.innerText(),'12:30–3:30 PM');
+        await session.selectOption('both');
+        assert.match(await quickTime.innerText(),/9 AM–noon & 12:30–3:30 PM · Supervised lunch included/);
+        assert.match(await rate.innerText(),/\$120 per day for both sessions/);
+        const firstDay=page.locator('[name="Camp days"]').first();
+        await firstDay.check();
+        assert.equal(await page.locator('[data-camp-total]').innerText(),'$120 CAD');
+        await firstDay.uncheck();
+        await session.selectOption('am');
+        assert.equal(await quickTime.innerText(),'9 AM–noon');
+        assert.equal(await detailsTime.innerText(),'9 AM–noon');
+        assert.match(await rate.innerText(),/\$60 per 3-hour session/);
+        assert.equal(await page.locator('#camp-registration [type="submit"]').isDisabled(),true);
+        await page.close();
+      }
+    });
+
     await check('full-day incentives reach family totals, requests and receipts for both weeks',async()=>{
       for(const [week,price,separate,saving] of [['christmas',340,400,60],['boxing',315,370,55]]){
         const page=await pageFor('?slot=both',week);await fill(page,true);

@@ -31,7 +31,12 @@
     saving.hidden=true;
     const dropin=kind()==='dropin';days.hidden=!dropin;
     document.body.classList.toggle('camp-dropin-mode',dropin);
-    days.querySelector('p').textContent=(slot.value==='both'?'$120 per day for both sessions.':'$60 per 3-hour session.')+(C.getWeek(week).freeDate?' Christmas Day is free.':'');
+    const fullDay=slot.value==='both',sessionTime=C.selectedSlots(slot.value).map(session=>session.time).join(' & ');
+    const dayRate=fullDay?'$120 per day for both sessions':'$60 per 3-hour session';
+    days.querySelector('p').textContent=dayRate+'.'+(C.getWeek(week).freeDate?' Christmas Day is free.':'');
+    form.querySelector('[data-quick-camp-time]').textContent=sessionTime+(fullDay?' · Supervised lunch included':'');
+    summary.querySelector('[data-camp-time]').textContent=sessionTime;
+    summary.querySelector('[data-camp-lunch]').textContent=fullDay?'Supervised lunch included, noon–12:30. Bring a packed lunch.':'Lunch supervision is included when a player books both daily sessions.';
     dayGrid.querySelectorAll('input').forEach(el=>{
       const free=el.value===C.getWeek(week).freeDate,price=free?0:slot.value==='both'?120:60;
       el.setAttribute('aria-label',T.prettyDate(el.value)+' · '+(free?'Christmas gift, free':T.money(price)+' for '+(slot.value==='both'?'both sessions':'one session')));
@@ -54,16 +59,10 @@
       const info=document.querySelector('[data-camp-info]');
       if(info){
         info.hidden=false;
-        info.querySelector('[data-camp-info-time]').textContent=q.time;
         info.querySelector('[data-camp-info-price]').textContent=T.money(q.price*playerCount)+' CAD';
         info.querySelector('[data-camp-info-package]').textContent=q.label+(playerCount>1?' · '+playerCount+' players':'');
         info.querySelector('[data-camp-info-savings]').textContent=dropin?q.sessions.filter(s=>s.date!==C.getWeek(week).freeDate).length+' paid sessions × $60'+(q.dates.includes(C.getWeek(week).freeDate)?' · Christmas Friday free':''):(q.separatePrice===null?'Standard ':'Morning + afternoon separately: ')+T.money(comparisonPrice*playerCount)+' · Save '+T.money(packageSaving*playerCount);
-        info.querySelector('[data-camp-info-lunch]').textContent=q.lunch?'Supervised lunch included from noon–12:30. Bring a packed lunch.':'Supervised lunch is included when booking both daily sessions.';
       }
-      summary.querySelector('[data-camp-time]').textContent=q.time;
-      const quickTime=form.querySelector('[data-quick-camp-time]');
-      if(quickTime)quickTime.textContent=q.time+(q.lunch?' · Supervised lunch included':'');
-      summary.querySelector('[data-camp-lunch]').textContent=q.lunch?'Supervised lunch included, noon–12:30. Bring a packed lunch.':'Lunch supervision is included when a player books both daily sessions.';
       q.dates.forEach(d=>{const li=document.createElement('li');li.textContent=T.prettyDate(d)+' · '+q.time;datesList.append(li);});
       summary.querySelector('[data-camp-payment]').textContent=q.price===0?'This Christmas Friday booking is free. Your place still needs coach confirmation.':T.paymentInstructions(playerCount);
       submit.disabled=false;
@@ -76,11 +75,10 @@
         if(dropin){
           info.querySelector('[data-camp-info-price]').textContent='Choose days';
           info.querySelector('[data-camp-info-package]').textContent='Your total covers only the days you choose.';
-          info.querySelector('[data-camp-info-savings]').textContent='$60 per 3-hour session'+(C.getWeek(week).freeDate?' · Christmas Friday free':'');
+          info.querySelector('[data-camp-info-savings]').textContent=dayRate+(C.getWeek(week).freeDate?' · Christmas Friday free':'');
         }
       }
       summary.querySelector('[data-camp-price]').textContent='Choose a valid option';form.querySelector('[data-camp-total]').textContent='Choose a valid date and option';
-      summary.querySelector('[data-camp-time]').textContent='9 AM–noon or 12:30–3:30 PM';summary.querySelector('[data-camp-lunch]').textContent='Supervised lunch is included when booking both sessions.';
       summary.querySelector('[data-camp-payment]').textContent='The coaching team confirms places before payment.';
       submit.disabled=true;
       if(dropin){

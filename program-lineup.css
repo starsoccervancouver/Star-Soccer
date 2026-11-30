@@ -82,9 +82,9 @@ body.training-compact #sessions .schedule-direct-actions .button:not(.button-gho
   background: #c9e9ff;
 }
 
-/* Let the responsive winter pitch show through the heading. */
+/* Keep pale winter skies from washing out the title and age range. */
 body.winter-camps-page .winter-camp-hero {
-  background: transparent;
+  background: linear-gradient(100deg, #081523e6, #081523bf);
   width: min(1040px, calc(100% - 32px));
   margin: 14px auto;
 }

@@ -29,6 +29,7 @@ export function createCoachAttendance({store,coaches,baseId,tableId,token,writes
    try {
     await prepareVisit(input,session);
    } catch (error) {
+    if (error instanceof CoachError && error.code==='FAMILY_TRANSFER_IN_PROGRESS') throw error;
     if (error?.message === 'ATTENDANCE_BILLING_REVIEW') deny('ATTENDANCE_BILLING_REVIEW',409);
     deny('ATTENDANCE_SYNC_PENDING',503);
    }

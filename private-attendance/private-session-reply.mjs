@@ -52,11 +52,18 @@ export async function recordPrivateSessionReply(db,e,readForm){
  const families=(await db.list('families',['Email','Secondary guardian email','Players'],'OR('+exact('Email',e.contact)+','+exact('Secondary guardian email',e.contact)+')')).filter(r=>[r.fields.Email,r.fields['Secondary guardian email']].some(x=>norm(x)===e.contact));
  if(families.length!==1)return review('identify the family for the confirmed lesson.');
  const family=families[0],ref=original.reference,sourceId='private-inquiry:'+ref;
- const columnsB=['Booking reference','Source booking ID','Booking type','Booking status','Player','Family','Original private inquiry','Start date','First session','Charge CAD','Agreed per-visit CAD','Charge review','Fixed-price package','Accepted date'];
+ const attribution={
+  'Original landing page':original.attribution['Landing page path'],
+  'Original traffic source':original.originalSource,
+  'Original visit ID':original.attribution['Visit ID']
+ };
+ const columnsB=['Booking reference','Source booking ID','Booking type','Booking status','Player','Family','Original private inquiry','Start date','First session','Charge CAD','Agreed per-visit CAD','Charge review','Fixed-price package','Accepted date',...Object.keys(attribution)];
  const allBookings=await db.list('bookings',columnsB);
  const rows=allBookings.filter(r=>r.fields['Source booking ID']===sourceId||r.fields['Booking reference']?.toUpperCase()===ref||r.fields['Original private inquiry']?.includes(form.id)||form.fields.Bookings?.includes(r.id));
  if(rows.length>1)return review('multiple bookings reference this inquiry.');
  const booking=rows[0],b=booking?.fields||{};
+ if(Object.entries(attribution).some(([field,value])=>b[field] && b[field]!=='Unknown' && b[field]!==value))
+  return review('the booking attribution differs from the original private inquiry.');
  if(booking&&(b['Booking type']!=='Private inquiry'||!['Pending review','Accepted','Completed'].includes(b['Booking status'])||b['Source booking ID']&&b['Source booking ID']!==sourceId||b['Original private inquiry']?.length&&!same(b['Original private inquiry'],[form.id])||b.Family?.length&&!same(b.Family,[family.id])||b['Start date']&&b['Start date']!==terms.date||b['Fixed-price package']||[b['Charge CAD'],b['Agreed per-visit CAD']].some(x=>x!=null&&x!==terms.fee)))return review('existing booking terms or identity conflict with the sent email.');
  let namedPlayer;
  if(original.child){
@@ -90,7 +97,8 @@ export async function recordPrivateSessionReply(db,e,readForm){
  if(linkKey){const logs=await db.list('draftLog',['Status','Sent Gmail ID','Gmail draft ID','Review detail'],exact('Email key',linkKey));
   if(logs.length>1||logs.some(r=>r.fields['Gmail draft ID']||r.fields['Sent Gmail ID']&&r.fields['Sent Gmail ID']!==e.id||['Sent','Resolved','Creating','Draft'].includes(r.fields.Status)&&r.fields['Sent Gmail ID']!==e.id))return review('reconcile the existing booking correspondence before linking this sent message.');}
  const values={'Booking reference':ref,'Source booking ID':sourceId,'Original private inquiry':[form.id],'Booking type':'Private inquiry','Booking status':b['Booking status']==='Completed'?'Completed':'Accepted',Player:[player],Family:[family.id],'Start date':terms.date,'Accepted date':b['Accepted date']||day.format(new Date(e.received)),'Charge CAD':terms.fee,'Agreed per-visit CAD':terms.fee,'Charge review':'Agreed'};
- const changes=Object.fromEntries(Object.entries(values).filter(([k,v])=>!same(b[k],v)));
+ Object.assign(values,attribution);
+ const changes=Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==undefined&&!same(b[k],v)));
  const target=booking?(Object.keys(changes).length?await db.save('bookings',changes,{id:booking.id}):booking):await db.save('bookings',values,{key:'Source booking ID'});
  const session=existing||await db.save('sessions',{Session:terms.date+' · '+terms.venue+' · private lesson',Date:terms.date,Time:terms.time,Venue:terms.venue,Coach:coach,Capacity:20,'Session status':'Planned','Source session ID':'private-lesson:'+target.id+':'+terms.date},{key:'Source session ID'});
  if(!same(b['First session'],[session.id]))await db.save('bookings',{'First session':[session.id]},{id:target.id});

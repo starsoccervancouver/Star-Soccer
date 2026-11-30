@@ -6,6 +6,12 @@ Use Google Cloud buildpacks with build context `services/search-hq` and function
 
 The runtime requires `SEARCH_HQ_TOKEN_SHA256`, the lowercase hexadecimal SHA-256 digest of the dashboard token. Keep the token and its production digest outside Git. The Cloud Run service identity needs read access to the Search Console property.
 
+### Private coaching inquiry evidence
+
+On the Star Soccer GA4 property `565135484`, register the event parameter `inquiry_match_key` as an event-scoped custom dimension. The private form includes the key on `private_inquiry_accepted` after successful submission. Each key is a SHA-256 digest of the fixed prefix `private-inquiry-v1:` and the uppercased random form reference, encoded as lowercase hex with the prefix `iq_`. The raw reference, visit ID and form answers stay out of the event.
+
+The authenticated `privateInquiryVisits` report accepts an inquiry day and up to 16 keys. It returns the session landing path and traffic category only for a single matching event and session. Search HQ also checks the linked inquiry and booking visit IDs. Missing events can appear after Analytics processing. Ambiguous or incomplete reports cannot verify a booking.
+
 ### Weekly registration journey
 
 Send `{"report":"organicJourney","startDate":"YYYY-MM-DD","endDate":"YYYY-MM-DD"}` to the same authenticated route. The Cloud Run service identity needs read access to GA4 property `565135484`. The response echoes the report, site property and inclusive dates.

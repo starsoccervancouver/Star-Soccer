@@ -10,7 +10,7 @@
   }
   if(typeof module!=='undefined'&&module.exports){module.exports={event};return;}
   const queue=[];
-  function track(name,detail){
+  async function track(name,detail){
     const value=event(name,detail);
     if(!value)return;
     queue.push(value);
@@ -21,7 +21,16 @@
     // Measurement errors must not affect the form's accepted state.
     try {
       if(value.program==='private' && value.kind==='inquiry'){
-        root.gtag?.('event','private_inquiry_accepted',{send_to:'G-RP4ZF0M5LN'});
+        const parameters={send_to:'G-RP4ZF0M5LN'};
+        const ref=detail.reference;
+        if(typeof ref==='string' && /^SS-INQUIRY-(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[a-z0-9]{8,16}-[a-z0-9]{5,16})$/i.test(ref)) {
+          try {
+            const input=new TextEncoder().encode('private-inquiry-v1:'+ref.toUpperCase());
+            const digest=await root.crypto.subtle.digest('SHA-256',input);
+            parameters.inquiry_match_key='iq_'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+          } catch { /* Ordinary inquiry counts still work without a join key. */ }
+        }
+        root.gtag?.('event','private_inquiry_accepted',parameters);
         return;
       }
       if(!['weekly','camp'].includes(value.program)||!['dropin','pass4','week'].includes(value.kind))return;

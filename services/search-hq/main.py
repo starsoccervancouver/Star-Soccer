@@ -4,6 +4,7 @@ import json
 import os
 from datetime import date, timedelta
 from organic_journey import organic_journey_response
+from private_visits import private_visits
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -34,6 +35,8 @@ def hello_http(request):
     if journey is not None:
         return reply(*journey)
     data = request.get_json(silent=True)
+    if isinstance(data, dict) and data.get('report') == 'privateInquiryVisits':
+        return reply(*private_visits(data))
     camp = isinstance(data, dict) and data.get('report') == 'winterCamp'
     preliminary = isinstance(data, dict) and data.get('report') == 'preliminaryPages'
     fields = {'startDate', 'endDate', 'report'} if camp or preliminary else {'startDate', 'endDate'}

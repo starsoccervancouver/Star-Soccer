@@ -267,7 +267,10 @@
           status(feedback,inquiry.dataset.acknowledgement || 'Your Selectivo interest was submitted. The coaching team will follow up.');
           submit.textContent='Submitted';feedback.tabIndex=-1;feedback.focus();return;
         }
-        window.StarFunnel?.track('submission_accepted',{program:isPrivate?'private':'contact',kind:'inquiry'});status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange a coach, time and location. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
+        window.StarFunnel?.track('submission_accepted',isPrivate
+          ? {program:'private',kind:'inquiry',reference}
+          : {program:'contact',kind:'inquiry'});
+        status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange a coach, time and location. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
       catch(error) {
         const rejected=error.deliveryOutcome==='rejected';
         if(rejected){busy=false;controls.forEach(([control,disabled])=>control.disabled=disabled);}

@@ -47,9 +47,16 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           return route.fulfill({ status, contentType: 'application/json', body });
         });
         const page = await context.newPage(); page.setDefaultTimeout(5000); page.on('pageerror', error => errors.push(error.message));
-        const acceptedEvents = file === 'program-private-small-group.html'
-          ? [['event', 'private_inquiry_accepted', { send_to: 'G-RP4ZF0M5LN' }]]
-          : [];
+        async function checkAnalytics() {
+          const expected=[];
+          if (mode==='accepted' && file==='program-private-small-group.html') {
+            const ref=writes[0].match(/name="Client reference"\r\n\r\n([^\r\n]+)/)[1];
+            const digest=require('node:crypto').createHash('sha256').update('private-inquiry-v1:'+ref.toUpperCase()).digest('hex');
+            expected.push(['event','private_inquiry_accepted',{send_to:'G-RP4ZF0M5LN',inquiry_match_key:'iq_'+digest}]);
+            await page.waitForFunction(()=>window.analyticsCalls.length>0);
+          }
+          assert.deepEqual(await page.evaluate(()=>window.analyticsCalls),expected);
+        }
         await page.goto(origin + '/' + file + '?utm_source=fictional#inquiry');
         await page.waitForFunction(() => typeof window.StarFormService?.submit === 'function');
         const form = page.locator('form[data-inquiry]'), email = form.locator('[name="email"]'), submit = form.locator('[type="submit"]');
@@ -59,7 +66,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
         await field.fill(file === 'contact.html' ? 'Fictional inquiry details' : '8');
         assert.deepEqual(await page.evaluate(() => window.analyticsCalls), []);
         await submit.click(); await page.waitForFunction(() => !document.querySelector('form[data-inquiry]').hasAttribute('aria-busy'));
-        assert.deepEqual(await page.evaluate(() => window.analyticsCalls), mode === 'accepted' ? acceptedEvents : []);
+        await checkAnalytics();
         assert.equal(writes.length, 1);
         assert.match(writes[0], /name="Client reference"\r\n\r\nSS-INQUIRY-[a-f0-9-]{36}/);
         assert.match(writes[0], new RegExp('name="Submission page"\\r\\n\\r\\nhttps://starsoccer\\.ca/' + file.replace('.', '\\.')));
@@ -97,7 +104,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
             assert.equal(writes.length, 1, 'An uncertain outcome cannot replay from another submit event');
           }
         }
-        assert.deepEqual(await page.evaluate(() => window.analyticsCalls), mode === 'accepted' ? acceptedEvents : []);
+        await checkAnalytics();
         assert.deepEqual(errors, []); checks++; await context.close();
       }
     }

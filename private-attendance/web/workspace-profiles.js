@@ -659,10 +659,19 @@
         email.disabled = true; email.setAttribute('aria-busy','true');
         emailStatus.textContent = 'Preparing Gmail draft…';
         try {
-          const {recipient} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
+          const {recipient,draftUrl} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
             detail:{playerId:entry.id,reportId:savedReport.id,version:savedReport.version,resolve,reject}
           })));
-          if (sameReport()) emailStatus.textContent = 'Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.';
+          if (!sameReport()) return;
+          emailStatus.replaceChildren(node('span','Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.'));
+          if (typeof draftUrl === 'string' && draftUrl.startsWith('https://mail.google.com/mail/')) {
+            const link = node('a','Open draft in Gmail','parent-report-draft-link');
+            link.href = draftUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            emailStatus.append(link);
+          } else {
+            emailStatus.append(' Open Gmail Drafts to review it.');
+            email.disabled = false;
+          }
         } catch (error) {
           if (sameReport()) {
             emailStatus.textContent = error.message || 'Could not prepare the email draft.';

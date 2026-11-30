@@ -9,6 +9,18 @@ const quote=s=>'"'+String(s||'').replace(/["\\\r\n]/g,' ')+'"';
 const header=(m,n)=>m.payload?.headers?.find(h=>h.name.toLowerCase()===n)?.value||'';
 const addr=(m,n)=>header(m,n).trim().toLowerCase().replace(/^.*<([^>]+)>.*$/,'$1');
 const encoded=s=>'=?UTF-8?B?'+Buffer.from(s).toString('base64')+'?=';
+export function gmailDraftEditUrl(owner,draft){
+ if(!owner||!/^[^\s@]+@[^\s@]+$/.test(owner))return null;
+ const compose='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(owner)+'#drafts?compose=';
+ const {id,threadId}=draft.message;
+ // Gmail's compose window uses a decimal thread ID and the stable draft ID.
+ // Parse the hex string directly as BigInt: Gmail IDs exceed Number precision.
+ if(/^r-?\d+$/.test(draft.id)&&/^[a-f\d]{1,16}$/i.test(threadId||'')){
+  return compose+'%23thread-f:'+BigInt('0x'+threadId).toString()+'%2Bmsg-a:'+draft.id;
+ }
+ // Gmail also resolves its current message ID to the existing compose window.
+ return /^[a-f\d]{1,16}$/i.test(id||'')?compose+id:null;
+}
 export const trashedDraft=draft=>draft?.message?.labelIds?.includes('TRASH')===true;
 function exactReference(message,reference){
  const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
@@ -169,7 +181,7 @@ export function draftMailbox({read,fetchFn,access,owner}){
     encoded=(await read(attachmentPath)).data;
    }
    if(typeof encoded!=='string'||createHash('sha256').update(Buffer.from(encoded,'base64url')).digest('hex')!==digest)return null;
-   return {id:draftId};
+   return {id:draftId,draftUrl:gmailDraftEditUrl(owner,draft)};
   },
   async reviseReceipt(id,c,state,signature,beforeWrite){
    const section=c.receiptAnchor+c.allocationHtml;

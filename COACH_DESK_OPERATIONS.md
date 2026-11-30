@@ -16,7 +16,7 @@ From **Player profiles → a player’s card → Match observation log**, record
 
 To prepare a report for a family, open **Parent report → Prepare report** on the player’s card. Choose a priority, its supporting observations and the later game check you want to include. **Use selected notes** can fill empty sections with starting wording. Describe a strength the coach actually saw, then use **Preview report** to read all four sections as the family would. **Download PDF** saves a copy of that preview to your device. **Save draft** stores the report privately in Coach Desk so you can reopen it and download it later.
 
-On a saved report, owners and super admins can choose **Draft parent email** beside **Download PDF**. Coach Desk checks the parent email on the player’s linked family record and verifies the attached report. Open Gmail Drafts to review the unsent message.
+On a saved report, owners and super admins can choose **Draft parent email** beside **Download PDF**. Coach Desk checks the parent email on the player’s linked family record and verifies the attached report. Once the draft is ready, choose **Open draft in Gmail** to review that message and its PDF in the connected mailbox.
 
 The Star Soccer owner can open **JARVIS Star Soccer inquiries** from the Windows Start menu. It reads recent inquiries from Airtable while the owner is signed in and links to the original conversations. In Coach Desk, the owner’s Gmail status reports `inquiryAcceptanceEnabled` and `inquiryAcceptanceActivatedAt`. Set `INQUIRY_ACCEPTANCE_ENABLED=true` to start processing future replies, or `false` to turn it off.
 

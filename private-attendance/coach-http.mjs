@@ -491,7 +491,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      const result=await parentReportEmail({playerId,reportId,version,...contact,
       report:{observationSummary,strengths,trainingFocus,progress,checkId:!!checkId}});
      coaches.requireFamilyAccess(sessionActor());
-     return json(200,{recipient:contact.recipient,draftId:result.draftId});
+     return json(200,{recipient:contact.recipient,draftId:result.draftId,draftUrl:result.draftUrl});
     }catch(error){
      if(error.message==='REPORT_DRAFT_REVIEW')deny('REPORT_DRAFT_REVIEW',409);
      if(error.message==='REPORT_FONT_UNAVAILABLE')deny('REPORT_FONT_UNAVAILABLE',503);

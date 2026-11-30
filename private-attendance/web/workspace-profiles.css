@@ -157,6 +157,7 @@ body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;tra
 .parent-report-exports button { min-width:0; }
 .parent-report .report-action-status { flex-basis:100%; order:1; overflow-wrap:anywhere; }
 .parent-report .report-action-status:empty { position:absolute; }
+.parent-report .parent-report-draft-link { display:flex; align-items:center; width:fit-content; min-height:44px; font-weight:650; }
 .parent-report-form > fieldset > button { justify-self:start; }
 .parent-report .family-report-paper {
   color:#182c38; background:#f8fafb; border-radius:16px; border:1px solid #d1dce2;

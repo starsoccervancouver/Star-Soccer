@@ -34,6 +34,21 @@ test('verified historical-format Formspree + owner reply links a single priced s
  assert.deepEqual(b['First session'],[s.id]);assert.equal(b['Charge CAD'],65);assert.equal(s.fields.Date,'2026-11-28');
  assert.equal(s.fields.Time,'1:00 pm – 2:30 pm');assert.equal(s.fields.Coach,'Alex Coach');assert.equal(l['Sent Gmail ID'],sent.id);
  assert.equal(l.Status,'Sent');assert.equal(b['Owner approved confirmation'],undefined);
+ assert.equal(b['Original landing page'],'/program-private-small-group.html');
+ assert.equal(b['Original traffic source'],'Unknown');assert.equal(b['Original visit ID'],undefined);
+});
+test('ordinary replies copy the verified original visit on confirmation and retries',async()=>{
+ const {run,tables,form}=await setup();
+ const visit='9e70b3af-ec24-4be4-b05a-52b2a7a07076';
+ const fields=Buffer.from(form.payload.body.data,'base64url').toString()
+  .replace('/program-private-small-group.html','/programs.html');
+ form.payload.body.data=Buffer.from(fields+'\nIntake version:\nSS-PRIVATE-V1\nOriginal traffic source:\nGoogle organic\nVisit ID:\n'+visit).toString('base64url');
+ await run();await run();
+ assert.equal(tables.bookings.length,1);
+ const b=tables.bookings[0].fields;
+ assert.equal(b['Original landing page'],'/programs.html');
+ assert.equal(b['Original traffic source'],'Google organic');
+ assert.equal(b['Original visit ID'],visit);
 });
 test('conflicting identity, uncertain price, occupied time or missing form evidence goes to review without placing or charging',async()=>{
  for(const reason of ['siblings','wrong child','ambiguous amount','overlap','untrusted']){

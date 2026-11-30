@@ -1,13 +1,16 @@
 import {coachMailbox} from './coach-mailboxes.mjs';
+import {createParentReports,parentReportFields,parentReportMessages} from './coach-parent-report.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const stamp = /^(?:\d{1,3}:[0-5]\d|\d{1,2}:[0-5]\d:[0-5]\d)$/;
 export const matchLogFields = {
   observation:['playerId','requestId','messageId','kind','matchDate','matchLabel','moment','clipReference','observed'],
   priority:['playerId','requestId','observationIds','title','practice','measure'],
-  check:['playerId','requestId','priorityId','matchDate','matchLabel','moment','result','nextStep']
+  check:['playerId','requestId','priorityId','matchDate','matchLabel','moment','result','nextStep'],
+  report:parentReportFields
 };
 export const matchLogMessages = {
+  ...parentReportMessages,
   INVALID_MATCH_LOG:'Check the observation, supporting evidence and coaching details.',
   INVALID_MATCH_DATE:'Choose a valid match date.',
   INVALID_CLIP_TIMESTAMP:'Enter a clip timestamp such as 08:40 or 1:08:40.',
@@ -121,5 +124,12 @@ export function createMatchLog({store,coaches,deny,audit,clock}){
       return {...details,id:requestId,playerId,createdAt};
     });
   }
-  return {playerMatchLog:playerLog,addMatchLogEntry:add};
+  const reports=createParentReports({store,coaches,deny,audit,clock,playerLog});
+  return {
+    playerMatchLog(actor,playerId,roster){
+      const log=playerLog(actor,playerId,roster);
+      return {...log,reports:reports.list(actor,playerId,log)};
+    },
+    saveParentReport:reports.save,addMatchLogEntry:add
+  };
 }

@@ -63,6 +63,12 @@ async function checkStepLoop(context, origin) {
     const pitchPause = await ballX();
     await page.clock.runFor(1000);
     assert.equal(await ballX(), pitchPause);
+    const clickPitch = () => page.mouse.click(pitch.x + pitch.width / 2, pitch.y + pitch.height / 2);
+    await clickPitch();
+    assert(await pause.isEnabled(), 'A second pitch click resumes playback');
+    assert.equal(await ballX(), pitchPause, 'The first resumed pose matches the held pose exactly');
+    await page.clock.runFor(100);
+    assert(await ballX() > pitchPause, 'The ball continues along the same pass');
     await pick.selectOption('1');
     await click(loop);
     assert.equal(await loop.getAttribute('aria-pressed'),'true');
@@ -81,6 +87,15 @@ async function checkStepLoop(context, origin) {
     assert.equal(await pick.inputValue(),'1');
     assert.equal(await view.locator('.presentation-phase strong').innerText(),'Pass across');
     assert.equal(await view.locator('.presentation-phase p').innerText(),'Keep the pass on the ground.');
+    await clickPitch();
+    const pausedLoop = await ballX();
+    await page.clock.runFor(1200);
+    assert.equal(await ballX(), pausedLoop);
+    await clickPitch();
+    assert.equal(await loop.getAttribute('aria-pressed'),'true', 'A second pitch click resumes the selected step loop');
+    assert.equal(await ballX(), pausedLoop, 'The loop continues from its exact held position');
+    await page.clock.runFor(1200);
+    assert.equal(await pick.inputValue(), '1', 'Resuming the loop keeps it on the same step');
     const stopped = await ballX();
     await click(loop);
     assert.equal(await loop.getAttribute('aria-pressed'),'false');
@@ -92,6 +107,15 @@ async function checkStepLoop(context, origin) {
 
     await pick.selectOption('1');
     await page.emulateMedia({reducedMotion:'reduce'});
+    await click(loop);
+    await page.clock.runFor(240);
+    await clickPitch();
+    await page.clock.runFor(900);
+    assert.equal(await ballX(), 350);
+    await clickPitch();
+    await page.clock.runFor(240);
+    assert.equal(await ballX(), 750, 'Reduced motion resumes the time already spent in the held step');
+    await pick.selectOption('1');
     await click(loop);
     const stills = [...new Set(await samplePositions())].sort((a,b) => a-b);
     assert.deepEqual(stills,[350,750],'Reduced motion alternates the two saved poses');
@@ -278,6 +302,8 @@ async function checkStepLoop(context, origin) {
     assert(await screenView.getByRole('button',{name:'Play',exact:true}).isHidden());
     assert(await stepPicker.isHidden(), 'A single-step diagram has no step picker');
     assert(await screenView.locator('#presentation-loop-step').isHidden(), 'A single pose has no movement to loop');
+    await screenView.locator('.presentation-stage').click();
+    assert(await screenView.locator('#presentation-pause').isDisabled(), 'Touching a single pose leaves playback inactive');
     await screenView.getByText('Face the next pass.').waitFor();
     await screenView.getByRole('button',{name:'Done'}).click(); assert.equal(await screenView.count(),0);
     assert(await page.locator('#fixture-show').evaluate(b=>b===document.activeElement && b.parentElement.open));

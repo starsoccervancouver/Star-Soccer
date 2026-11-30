@@ -5,6 +5,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { openDestination } = require('./coach-fixture-navigation.cjs');
 const { runObservationLog } = require('./coach-observation-log-walkthrough.cjs');
+const { runParentReport } = require('./coach-parent-report-walkthrough.cjs');
 
 const origin = 'https://starsoccer.ca';
 const basePath = '/coachdesk';
@@ -116,10 +117,13 @@ async function walkthrough() {
     const context = await browser.newContext({ viewport: { width: 1120, height: 850 }, serviceWorkers: 'block' });
     await context.addCookies([{ name: '__Host-ss_staff', value: signed.token, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
     const errors = [], saved = [], moves = [];
+    const fixtureNetwork = { pdfModuleDelay: null };
     await context.route('**/*', async route => {
       try {
         const req = route.request(), url = new URL(req.url());
         assert.equal(url.origin, origin, 'Every browser request must stay inside the fixture');
+        if (url.pathname === basePath + '/assets/parent-report-pdf.js' && fixtureNetwork.pdfModuleDelay)
+          await fixtureNetwork.pdfModuleDelay;
         let response = serveCoachAssets(new Request(req.url(), { method: req.method() }));
         if (!response) {
           const headers = await req.allHeaders();
@@ -259,6 +263,11 @@ async function walkthrough() {
       await runObservationLog({
         page, card, maya, milo, cases, openOtherCard,
         output: process.argv[3] || path.resolve('outputs/match-observation-log')
+      });
+      await runParentReport({
+        page, card, maya, milo, openOtherCard, fixtureNetwork,
+        output: process.argv[4] || path.resolve('outputs/maya-parent-report'),
+        pdfOutput: process.argv[5] || path.resolve('outputs/maya-parent-pdf')
       });
       assert.deepEqual(errors, []);
       console.log('Maya Rowan: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left Milo with zero. Fictional walkthrough images in ' + output);

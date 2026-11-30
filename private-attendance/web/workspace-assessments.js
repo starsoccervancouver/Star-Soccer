@@ -27,28 +27,58 @@
   const when = value => new Date(value).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short', timeZone:window.CoachClub?.timeZone || 'America/Vancouver'});
   let context, desk, current, draft, focusPlayer, playerOptions = [], query = '', filterStage = '';
   let page = 0, epoch = 0, dirty = false, saving = false, loading = false, message = '', failure = false, conflict = false;
+  let offered = null, requestedMoment = null, quick = {}, clockTimer;
+  let planKey = '', displayedCues, savingPractice = false, savedPractice = '';
+  const practiceEdits = new Map();
   const expanded = new Set();
+  const rowId = (rows,prefix) => prefix + (Math.max(0,...rows.map(r => Number(r.id.slice(1)))) + 1);
+  const linkFor = e => e.logId && (current.linkedObservations?.[e.logId] || (offered?.id === e.logId ? offered : null));
+  const momentLabel = e => {
+    const source = linkFor(e);
+    return [e.id,source?.moment || e.time,source?.observed || e.action || (e.logId ? 'Profile observation' : '')].filter(Boolean).join(' · ');
+  };
+  function permitted(mode) {
+    const {intake,permissions} = draft.packet;
+    return !!permissions.reference && (intake.mode===mode || intake.mode==='Combined') &&
+      (mode==='Live' ? permissions.live : permissions.video)==='Confirmed';
+  }
   const status = node('p', '', 'assessment-status small');
   status.setAttribute('role','status');
   status.setAttribute('aria-live','polite');
   const announce = (value = '', error = false) => {
     message = value; failure = error; status.textContent = value; status.classList.toggle('assessment-error', error);
+    const feedback=host.querySelector('.assessment-quick-feedback');
+    if (feedback) {feedback.textContent=value;feedback.classList.toggle('assessment-error',error);}
   };
   function resetCase() {
-    current = null; draft = null; dirty = false; conflict = false; page = 0; expanded.clear();
+    current = null; draft = null; quick = {}; clearInterval(clockTimer); dirty = false; conflict = false; page = 0; expanded.clear();
   }
   function clear() {
-    epoch++; desk = null; context = null; resetCase(); focusPlayer = null; playerOptions = [];
+    epoch++; desk = null; context = null; resetCase(); focusPlayer = null; offered = null; requestedMoment = null; playerOptions = [];
     saving = false; loading = false; query = ''; filterStage = ''; announce(); host.replaceChildren();
   }
   window.CoachAssessments = Object.freeze({
-    isBusy:() => saving, isDirty:() => dirty,
-    discard() { resetCase(); },
-    forPlayer(player) { if (context && player?.id) { focusPlayer = {id:player.id, name:player.name}; query = ''; filterStage = ''; render(); } }
+    isBusy:() => saving || savingPractice, isDirty:() => dirty || practiceEdits.size>0,
+    discard() { resetCase(); practiceEdits.clear(); },
+    hasPracticeEdits:()=>practiceEdits.size>0,
+    discardPractice:()=>practiceEdits.clear(),
+    forPlayer(player, detail={}) {
+      if (!context || !player?.id) return;
+      focusPlayer = {id:player.id, name:player.name}; offered = detail.observation || null;
+      requestedMoment = detail.caseId ? {caseId:detail.caseId,evidenceId:detail.evidenceId} : null;
+      query = ''; filterStage = '';
+      if (requestedMoment && desk) openCase(requestedMoment.caseId);
+      else render();
+    }
   });
 
   function startCase(value) {
-    resetCase(); current = value; draft = clone(value); announce(); render();
+    resetCase(); current = value; draft = clone(value);
+    if (value.id && (offered || requestedMoment)) page = 1;
+    if (requestedMoment && requestedMoment.caseId === value.id) {
+      expanded.add(requestedMoment.evidenceId); requestedMoment = null;
+    }
+    announce(); render();
   }
   async function loadList() {
     const run = ++epoch;
@@ -58,15 +88,20 @@
       if (epoch !== run) return;
       desk = result;
     } catch (error) { if (epoch === run) announce(error.message, true); }
-    finally { if (epoch === run) { loading = false; render(); } }
+    finally {
+      if (epoch === run) {
+        loading = false; render();
+        if (desk && requestedMoment) openCase(requestedMoment.caseId);
+      }
+    }
   }
-  async function openCase(id) {
+  async function openCase(id, capture=false) {
     const run = ++epoch;
     loading = true; announce(); render();
     try {
       const record = await api('get', {id});
-      if (epoch === run) startCase(record);
-    } catch (error) { if (epoch === run) announce(error.message, true); }
+      if (epoch === run) { startCase(record); if (capture) page=1; }
+    } catch (error) { if (epoch === run) { requestedMoment = null; announce(error.message, true); } }
     finally { if (epoch === run) { loading = false; render(); } }
   }
   function rosterPlayers() {
@@ -112,7 +147,10 @@
       const result = await api('save', payload);
       if (epoch !== run) return;
       current = result; draft = clone(result); dirty = false;
-      announce(approve ? 'Coach approval recorded.' : 'Assessment saved.');
+      if (offered && result.packet.evidence.some(e=>e.logId===offered.id)) offered = null;
+      const marked = quick.pending;
+      if (marked) { quick.pending = ''; quick.note = ''; quick.time = ''; }
+      announce(approve ? 'Coach approval recorded.' : marked ? 'Match moment saved.' : 'Assessment saved.');
     } catch (error) {
       if (epoch !== run) return;
       if (error.code === 'ASSESSMENT_UNAVAILABLE') {
@@ -140,9 +178,10 @@
     return (context.sessions || []).filter(s => s.players?.some(p => p.playerId === draft.playerId && !p.profileRemoved))
       .map(s => [s.id, [s.date,s.time,s.label || s.location].filter(Boolean).join(' · ')]);
   }
-  function options(spec) {
+  function options(spec, data) {
     const p = draft.packet;
     if (spec.options) return spec.options.map(v => [v,v]);
+    if (spec.type === 'fixtureSource') return p.sources.filter(s=>s.id!==data.id).map(s=>[s.id,[s.id,s.fixture,s.date,s.sample].filter(Boolean).join(' · ')]);
     if (spec.type === 'source') return p.sources.map(s => [s.id, [s.id,s.fixture,s.sample,s.mode].filter(Boolean).join(' · ')]);
     if (spec.type === 'priority') return p.priorities.map(s => [s.id, [s.id,s.title].filter(Boolean).join(' · ')]);
     if (spec.type === 'session') return sessionOptions();
@@ -161,7 +200,7 @@
   }
   function control(spec, data) {
     const put = v => { data[spec.key] = v; changed(); };
-    const choices = options(spec), value = data[spec.key];
+    const choices = options(spec,data), value = data[spec.key];
     if (choices) return selectInput(spec.label, choices, value, put);
     if (spec.type === 'evidence') {
       const box = node('fieldset', '', 'assessment-moments');
@@ -172,7 +211,7 @@
       for (const e of rows) {
         const label = node('label'), check = node('input');
         check.type = 'checkbox'; check.checked = !!value?.includes(e.id);
-        label.append(check, document.createTextNode([e.id,e.time,e.action].filter(Boolean).join(' · ')));
+        label.append(check, document.createTextNode(momentLabel(e)));
         check.addEventListener('change', () => {
           const next = new Set(data[spec.key] || []);
           if (check.checked) next.add(e.id); else next.delete(e.id);
@@ -198,24 +237,30 @@
     return wrapper;
   }
   function addRow(s) {
-    const rows = draft.packet[s.key], n = Math.max(0, ...rows.map(r => Number(r.id.slice(1)))) + 1;
-    const id = s.prefix + n;
+    const rows = draft.packet[s.key], id = rowId(rows,s.prefix);
     rows.push({id, ...(s.key === 'sources' ? {sample:'Baseline'} : s.key === 'evidence' ? {code:'Uncoded'} : {})});
     expanded.add(id); changed(); render();
     host.querySelector('[data-row="' + id + '"] summary')?.focus();
   }
   function removeRow(s,row) {
     const p = draft.packet;
-    const linked = s.key === 'sources' && p.evidence.some(e => e.sourceId === row.id || e.secondSource === row.id) ||
+    const linked = s.key === 'sources' && (p.evidence.some(e => e.sourceId === row.id || e.secondSource === row.id) || p.sources.some(source=>source.sameFixture===row.id)) ||
       s.key === 'priorities' && [...p.evidence,...p.training].some(e => e.priorityId === row.id) ||
       s.key === 'evidence' && [p.report,...p.priorities].some(e => e.evidenceIds?.includes(row.id));
     if (linked) { announce('Remove references to this entry before removing it.',true); return; }
     if (!confirm('Remove this ' + s.singular + ' from the assessment?')) return;
-    p[s.key] = p[s.key].filter(r => r.id !== row.id); expanded.delete(row.id); changed(); render();
+    p[s.key] = p[s.key].filter(r => r.id !== row.id); if (quick.pending===row.id) quick.pending=''; expanded.delete(row.id); changed(); render();
   }
   function renderFields(s, data) {
     const fields = node('div','','assessment-fields');
-    for (const f of s.fields) fields.append(control(f,data));
+    if (s.key==='evidence' && data.logId) {
+      const linked = linkFor(data);
+      fields.append(node('p',linked ? [linked.matchLabel,linked.matchDate,linked.moment,linked.observed].join(' · ') : 'Linked observation is unavailable to this account.','assessment-wide'));
+    }
+    for (const f of s.fields) {
+      if (data.logId && ['time','action'].includes(f.key)) continue;
+      fields.append(control(f,data));
+    }
     return fields;
   }
   function section(s) {
@@ -223,7 +268,7 @@
     if (!s.prefix) { block.append(renderFields(s, draft.packet[s.key])); return block; }
     const rows = draft.packet[s.key];
     for (const row of rows) {
-      const card = node('details','','assessment-row'), title = node('summary',[row.id,row.title || row.action || row.fixture || row.date || s.singular].join(' · '));
+      const card = node('details','','assessment-row'), title = node('summary',s.key==='evidence' ? momentLabel(row) : [row.id,row.title || row.fixture || row.date || s.singular].join(' · '));
       card.dataset.row = row.id; card.open = expanded.has(row.id);
       card.addEventListener('toggle',() => {
         if (!card.isConnected) return;
@@ -240,6 +285,121 @@
     if (rows.length < s.max) block.append(button('Add '+s.singular, () => addRow(s)));
     return block;
   }
+  function profileLink() {
+    const box = node('section','','assessment-section');
+    box.append(node('h3','Use profile observation'),node('p',[offered.matchLabel,offered.matchDate,offered.moment].join(' · ')),node('p',offered.observed));
+    const p = draft.packet, existing = p.evidence.find(e => e.logId===offered.id);
+    if (existing) {
+      box.append(node('p','This observation is already in this assessment.','small'));
+      return box;
+    }
+    const mode = offered.kind==='video'?'Video':'Live';
+    if (!permitted(mode)) {
+      box.append(button('Review intake permission',()=>{page=0;render();}));
+      return box;
+    }
+    const sources = p.sources.filter(s=>s.mode===mode);
+    const matches = sources.filter(s=>s.fixture===offered.matchLabel && (!s.date || s.date===offered.matchDate));
+    let chosen = matches.length===1 ? matches[0].id : p.sources.length?'':'Baseline';
+    box.append(selectInput('Fixture for this observation',[
+      ...sources.map(s=>[s.id,[s.fixture,s.date,s.sample].filter(Boolean).join(' · ') || s.id]),
+      ['Baseline','New baseline fixture'],['Follow-up','New follow-up fixture']
+    ],chosen,v=>{chosen=v;}));
+    box.append(button('Link this moment',()=>{
+      if (!chosen) { announce('Choose the fixture or start a new one.',true); return; }
+      const isNew = ['Baseline','Follow-up'].includes(chosen);
+      if (p.evidence.length>=150 || isNew && p.sources.length>=24) { announce('This assessment has reached its entry limit.',true); return; }
+      let sourceId = chosen;
+      if (isNew) {
+        sourceId=rowId(p.sources,'S');
+        p.sources.push({id:sourceId,fixture:offered.matchLabel,date:offered.matchDate,mode,sample:chosen});
+      }
+      const id=rowId(p.evidence,'E');
+      p.evidence.push({id,logId:offered.id,sourceId,code:'Uncoded'});
+      expanded.add(id); changed(); save();
+    },'button'));
+    return box;
+  }
+
+  function quickCapture() {
+    const box=node('section','','assessment-section assessment-quick'), p=draft.packet;
+    box.append(node('h3','Quick capture'));
+    const sources=p.sources.filter(s=>s.mode && s.sample);
+    if (!sources.length) {
+      box.append(node('p','Add a live or video match source below to mark moments.','small'));
+      return box;
+    }
+    const source=sources.find(s=>s.id===quick.sourceId) || sources[0];
+    if (quick.sourceId!==source.id) quick={sourceId:source.id};
+    const priority=p.priorities.find(v=>v.id===quick.priorityId) ||
+      (quick.priorityId===undefined && p.priorities.length===1?p.priorities[0]:null);
+    const choices=node('div','','assessment-fields');
+    choices.append(selectInput('Capture fixture',sources.map(s=>[s.id,[s.fixture || s.id,s.date,s.sample].filter(Boolean).join(' · ')]),source.id,id=>{
+      if (!id) return;
+      quick={sourceId:id}; render();
+    }));
+    if (p.priorities.length) choices.append(selectInput('Capture priority',p.priorities.map(v=>[v.id,v.title || v.id]),priority?.id,id=>{
+      quick.priorityId=id; render();
+    },'Mark without scoring'));
+    box.append(choices);
+    if (!permitted(source.mode)) {
+      box.append(button('Confirm match permission in Intake',()=>{page=0;render();})); return box;
+    }
+    if (priority?.success) box.append(node('p','Success · '+priority.success,'small'));
+    const live=source.mode==='Live';
+    const format=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    const elapsed=()=>Math.max(0,Math.floor((Date.now()-quick.started)/1000));
+    const timestamp=node('label',live?'Match minute or clock offset':'Original video timestamp');
+    const time=node('input'); time.placeholder=live?'0:00':'08:14'; time.maxLength=24;time.value=quick.time||'';
+    time.addEventListener('input',()=>{quick.time=time.value;});
+    timestamp.append(time);
+    const fields=node('div','','assessment-fields'); fields.append(timestamp);
+    if (live) {
+      const timer=node('div','','assessment-clock');
+      const clock=node('output',quick.started?format(elapsed()):'');
+      clock.setAttribute('aria-label','Elapsed match time');
+      const toggle=button(quick.started?'Pause clock':'Start match clock',()=>{
+        if (quick.started) { quick.time=format(elapsed()); quick.started=null; }
+        else {
+          const v=(quick.time||'0:00').trim(), m=/^(\d{1,3})(?::([0-5]\d))?$/.exec(v);
+          if (!m) { announce('Use minutes or minutes:seconds to set the match clock.',true); return; }
+          quick.started=Date.now()-(Number(m[1])*60+Number(m[2]||0))*1000; quick.time='';
+        }
+        render();
+      });
+      if (quick.started) clockTimer=setInterval(()=>{clock.textContent=format(elapsed());},500);
+      timer.append(toggle,clock);fields.append(timer);
+    }
+    const noteLabel=node('label','Short note (optional)','assessment-wide'), note=node('input');
+    note.maxLength=600;note.value=quick.note||'';note.addEventListener('input',()=>{quick.note=note.value;});
+    noteLabel.append(note); fields.append(noteLabel); box.append(fields);
+    const actions=node('div','','assessment-quick-actions');
+    function mark(code) {
+      if (saving || conflict || quick.pending) return;
+      if (!draft.playerId || p.evidence.length>=150) { announce('Choose a player and make sure the assessment has room for another moment.',true);return; }
+      const time=(quick.time||'').trim() || (live && quick.started ? format(elapsed()) : '');
+      if (!time || !live && !/^(?:\d{1,3}:[0-5]\d|\d{1,2}:[0-5]\d:[0-5]\d)$/.test(time)) {
+        announce(live?'Start the match clock or enter the match minute.':'Enter the original video time, for example 08:14.',true);return;
+      }
+      const id=rowId(p.evidence,'E'), scored=code==='Success'||code==='Other outcome';
+      p.evidence.push({id,sourceId:source.id,time,priorityId:priority?.id || '',code,
+        action:(quick.note||'').trim() || (scored?priority.title || 'Measured opportunity':''),
+        outcome:scored?(code==='Success'?priority.success || 'Met the measure':'Did not meet the measure'):'',
+        limit:code==='Excluded'?'Could not judge this moment.':''});
+      quick.pending=id; changed(); save();
+    }
+    if (quick.pending) actions.append(button('Retry saving moment',()=>save(),'button'));
+    else {
+      actions.append(button('Mark moment',()=>mark('Uncoded'),priority?'secondary':'button'));
+      if (priority) actions.append(button(priority.metLabel || 'Met the measure',()=>mark('Success'),'button'),
+        button(priority.otherLabel || 'Other outcome',()=>mark('Other outcome')));
+      actions.append(button('Couldn’t see',()=>mark('Excluded')));
+    }
+    box.append(actions);
+    const feedback=node('p',message,'small assessment-quick-feedback');box.append(feedback);
+    return box;
+  }
+
   function reportText() {
     const {intake, report, priorities} = current.packet;
     return [current.playerName, 'Player goal', intake.goal, 'Strength', report.strength, 'What we will practise', report.summary,
@@ -269,14 +429,36 @@
   function matchResults(body) {
     const review = node('section','','assessment-section'); review.append(node('h3','Match comparison'));
     if (!current.counts.length || dirty) review.append(node('p',dirty ? 'Save to update the match comparison.' : 'Set a development priority and code match moments to see the comparison.','small'));
+    const fixtures=current.fixtures || [];
+    const groups=sample=>fixtures.filter(f=>f.sample===sample);
     for (const p of current.counts) {
-      const sample = x => !x ? 'Pending' : !x.total ? 'Unmeasured · 0 opportunities' : x.success + ' / ' + x.total;
+      const sample = (name,x) => {
+        const matches=groups(name);
+        if (matches.length>1) return matches.length+' fixtures';
+        if (!x) return 'Pending';
+        const match=matches[0], row=match?.priorities.find(q=>q.id===p.id);
+        if (!x.total && (match?.unassigned || row?.uncoded)) return 'Awaiting coding';
+        return !x.total ? 'Unmeasured · 0 opportunities' : x.success+' / '+x.total;
+      };
       const card = node('article','','assessment-counts');
-      card.append(node('strong',p.title || p.id), node('span','Baseline · ' + sample(p.baseline)), node('span','Follow-up · ' + sample(p.followup)));
-      if (p.baseline?.total && p.followup?.total) {
+      card.append(node('strong',p.title || p.id), node('span','Baseline · ' + sample('Baseline',p.baseline)), node('span','Follow-up · ' + sample('Follow-up',p.followup)));
+      if (groups('Baseline').length===1 && groups('Follow-up').length===1 && p.baseline?.total && p.followup?.total) {
         const change = 100 * (p.followup.success / p.followup.total - p.baseline.success / p.baseline.total);
         card.append(node('span',(change>0?'+':'')+Number(change.toFixed(1))+' percentage points'));
       }
+      review.append(card);
+    }
+    if (fixtures.length) review.append(node('h4','Results by fixture'));
+    for (const match of fixtures) {
+      const card=node('article','','assessment-fixture');
+      card.append(node('strong',match.fixture),node('p',[match.sample,match.date,match.role,match.coverage].filter(Boolean).join(' · '),'small'));
+      for (const p of match.priorities) {
+        const count=!match.reviewed?(p.total?p.success+' / '+p.total+' · pending review':'Pending review'):p.total?p.success+' / '+p.total:
+          (p.uncoded || match.unassigned)?'Awaiting coding':'Unmeasured · 0 opportunities';
+        card.append(node('p',[p.title || p.id,count,p.uncoded?p.uncoded+' unscored':'',p.excluded?p.excluded+' excluded':''].filter(Boolean).join(' · ')));
+      }
+      if (match.unassigned || match.excluded) card.append(node('p',[match.unassigned?match.unassigned+' without a priority':'',
+        match.excluded?match.excluded+' excluded before scoring':''].filter(Boolean).join(' · '),'small'));
       review.append(card);
     }
     body.append(review);
@@ -312,6 +494,11 @@
       if (context.profile.role === 'coach') lead.querySelector('select').disabled = true;
       identity.append(lead); body.append(identity, node('p','The assigned coach and staff with full coaching access can open this assessment.','small'));
     }
+    if (page === 1) {
+      if (offered) body.append(profileLink());
+      body.append(quickCapture());
+    }
+    if (page === 0 && offered) body.append(node('p','Confirm permission here, then open Match evidence to link the profile observation.','small'));
     if (page === 4) matchResults(body);
     for (const key of pages[page].slice(1)) body.append(section(desk.form.find(s => s.key === key)));
     if (page === 2) reportControls(body);
@@ -337,7 +524,9 @@
       const card = button('',() => openCase(c.id),'assessment-card secondary');
       card.append(node('strong',c.playerName),node('span',c.stage,'assessment-stage'),node('span',[c.priority,c.coach].filter(Boolean).join(' · '),'small'));
       if (c.next) card.append(node('span','Next · '+c.next,'small'));
-      list.append(card);
+      const actions=node('div','','assessment-case-actions');
+      actions.append(card,button('Quick capture',()=>openCase(c.id,true)));
+      list.append(actions);
     }
   }
   function guide() {
@@ -346,9 +535,10 @@
     const steps = node('ol');
     for (const step of [
       'Start with the player’s own goal and record the parent or team coach’s observation separately. Confirm permissions, who can view footage and when to remove it.',
-      'For video, keep the original restricted link and timestamps. For a live match, note the period, minute and player identification. For combined review, put both views of the same moment on one entry.',
+      'Use in assessment on a player’s match log links the original note and time. To log new moments at the field, choose Quick capture, select the fixture and start the match clock at kickoff or enter the current match minute.',
+      'For video, use the original footage timestamp. For combined review, connect both views of the same moment or link the two match sources. Each fixture then has its own count.',
       'Record the situation, action and outcome. Exclude obscured touches. Ask the player what they intended before choosing one or two evidence-backed priorities.',
-      'Practise the behaviour with a rehearsal, opposition and a game. Record the player’s explanation and the actual practice count.',
+      'Link the priority to a booked session in Training. The session coach can see the approved cue, practise it under opposition and enter successful actions and total opportunities from the session plan.',
       'At the next match, apply the same opportunity and success definitions. Record role, minutes and both counts. Choose whether to continue, progress, revise or close.',
       'Record time by stage in Pilot log. Use the first completed cases to review workload and decide what the service can offer.'
     ]) steps.append(node('li',step));
@@ -378,17 +568,73 @@
     search.addEventListener('input',() => { query = search.value; drawCases(list); }); label.append(search);
     const stages = desk.form[0].fields.find(f => f.key === 'stage').options;
     filters.append(label,selectInput('Filter by status',stages.map(s => [s,s]),filterStage,v => {filterStage = v; drawCases(list);},'All statuses'));
-    drawCases(list); wrapper.append(top, filters, list, guide(), status); return wrapper;
+    wrapper.append(top);
+    if (offered) wrapper.append(node('p','Choose an assessment for the moment at '+offered.moment+' · '+offered.observed));
+    drawCases(list); wrapper.append(filters, list, guide(), status); return wrapper;
   }
   function render() {
+    clearInterval(clockTimer);
     if (!context) return;
     status.textContent = message; status.classList.toggle('assessment-error',failure);
     if (loading) { host.replaceChildren(node('p','Loading assessments…','small')); return; }
     if (!desk) { host.replaceChildren(status,button('Try again',loadList)); return; }
     host.replaceChildren(draft ? editor() : directory());
   }
+  function showSessionCues(context) {
+    const mount=document.getElementById('session-assessment-cues');
+    if (!mount) return;
+    const active=context?.tab==='plan' && context.workspaceView==='plan' && context.planReady && context.selected;
+    const key=active?[context.profile.email,context.profile.sessionVersion,context.selected].join('/'): '';
+    const cues=active?context.assessmentCues:null;
+    if (planKey===key && displayedCues===cues) return;
+    if (planKey!==key) { practiceEdits.clear();savedPractice=''; }
+    planKey=key; displayedCues=cues; mount.replaceChildren(); mount.hidden=!cues?.length;
+    if (mount.hidden) return;
+    mount.append(node('h3','Player assessment cues'));
+    for (const cue of cues) {
+      const id=cue.caseId+'/'+cue.trainingId, edit=practiceEdits.get(id);
+      const card=node('article','','assessment-session-card');
+      card.append(node('h4',cue.player+' · '+cue.title),node('strong',cue.cue),node('p',cue.objective),
+        node('p',['Look for',cue.opportunity].join(' · '),'small'),node('p',['Success',cue.success].join(' · '),'small'));
+      const form=node('form','','assessment-practice'), fields=node('fieldset','','assessment-fields');
+      const entries={};
+      for (const [name,label] of [['practiceSuccess','Successful actions'],['practiceTotal','Opportunities'],['delivered','Practice note']]) {
+        const textField=name==='delivered', wrapper=node('label',label,textField?'assessment-wide':'');
+        const input=node(textField?'textarea':'input');
+        if (textField) { input.maxLength=2500;input.rows=2; }
+        else { input.type='number';input.min='0';input.max='100000';input.step='1';input.required=true; }
+        input.value=(edit || cue)[name]??'';wrapper.append(input);fields.append(wrapper);entries[name]=input;
+      }
+      const read=()=>Object.fromEntries(Object.entries(entries).map(([k,el])=>[k,el.value]));
+      form.addEventListener('input',()=>{practiceEdits.set(id,{...read(),version:edit?.version ?? cue.version});});
+      const feedback=node('p',savedPractice===id?'Practice result saved.':'','small');feedback.setAttribute('role','status');
+      const submit=node('button','Save practice result','secondary');submit.type='submit';
+      form.addEventListener('submit',async event=>{
+        event.preventDefault();
+        if (savingPractice || !form.reportValidity()) return;
+        const input=read(), draftVersion=practiceEdits.get(id)?.version ?? cue.version;
+        if (+input.practiceSuccess > +input.practiceTotal) { feedback.textContent='Successful actions cannot exceed opportunities.';return; }
+        savingPractice=true;fields.disabled=true;submit.disabled=true;feedback.textContent='Saving…';
+        try {
+          await ask('coach:assessment-practice',{payload:{sessionId:context.selected,caseId:cue.caseId,trainingId:cue.trainingId,
+            expectedVersion:draftVersion,practiceSuccess:+input.practiceSuccess,practiceTotal:+input.practiceTotal,delivered:input.delivered}});
+          if (key!==planKey) return;
+          practiceEdits.delete(id);savedPractice=id;
+          displayedCues=undefined;window.dispatchEvent(new CustomEvent('coach:request-context'));
+          feedback.textContent='Practice result saved.';
+        } catch (error) {
+          feedback.textContent=error.code==='ASSESSMENT_CHANGED'?'This result changed. Reload it before editing again.':error.message;
+          if (error.code==='ASSESSMENT_CHANGED') feedback.append(button('Reload saved result',()=>{
+            practiceEdits.delete(id);window.dispatchEvent(new CustomEvent('coach:reload-assessment-cues'));
+          }));
+        } finally { savingPractice=false;fields.disabled=false;submit.disabled=false; }
+      });
+      form.append(fields,submit,feedback);card.append(form);mount.append(card);
+    }
+  }
   window.addEventListener('coach:context',event => {
     const next = event.detail;
+    showSessionCues(next);
     if (next?.tab !== 'assessments' || !next.profile) { if (context) clear(); return; }
     const same = context && context.profile.email === next.profile.email && context.profile.sessionVersion === next.profile.sessionVersion &&
       context.profile.role === next.profile.role && context.sessions === next.sessions;

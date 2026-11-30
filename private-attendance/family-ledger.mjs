@@ -84,6 +84,25 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     return cards.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   return {
+    async linkOptions() {
+      const rows = await read('families', ['Guardian name','Family','Email','Phone']);
+      const options = rows.filter(row => recordId.test(row.id)).map(({id,fields}) => {
+        const [guardian,label,email,phone] = ['Guardian name','Family','Email','Phone'].map(key => fields[key]?.trim() || '');
+        const name = guardian || label || email || phone || 'Unnamed family';
+        const hint = [...new Set([label,email,phone])].filter(value => value && value !== name).join(' · ');
+        return {id,name,hint};
+      });
+      const byName = Map.groupBy(options, option => option.name.toLocaleLowerCase('en-CA'));
+      for (const group of byName.values()) {
+        if (group.length === 1) { delete group[0].hint; continue; }
+        for (const matches of Map.groupBy(group, option => option.hint.toLocaleLowerCase('en-CA')).values()) {
+          for (const option of matches) {
+            if (!option.hint || matches.length > 1) option.hint = [option.hint,option.id].filter(Boolean).join(' · ');
+          }
+        }
+      }
+      return options.sort((a,b) => a.name.localeCompare(b.name) || (a.hint || '').localeCompare(b.hint || '') || a.id.localeCompare(b.id));
+    },
     async paidPlayerBookings(playerId) {
       if (!recordId.test(playerId)) throw Error('INVALID_PLAYER');
       const [player] = await read('players', ['Bookings'], [playerId]);
@@ -117,7 +136,14 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     async registeredPlayers() {
       const players = await read('players', ['Player', 'Family', 'Player status']);
       return players.filter(({fields}) => activeNamedPlayer(fields) && !/\(name pending\)/i.test(fields.Player))
-        .map(({id, fields}) => ({id, name: fields.Player, familyId: fields.Family?.length === 1 ? fields.Family[0] : null}));
+        .map(({id, fields}) => {
+          const player = {id, name:fields.Player, familyId:null}, links = fields.Family;
+          if (links == null || Array.isArray(links) && !links.length) return player;
+          if (Array.isArray(links) && links.length === 1 && typeof links[0] === 'string' && recordId.test(links[0])) {
+            player.familyId = links[0];
+          } else player.familyLinkUnavailable = true;
+          return player;
+        });
     },
     async balances() {
       return (await read('families',balanceFields)).map(({id,fields}) => ({familyId:id,...balancesOf(fields)}));

@@ -1,7 +1,9 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {assessmentForm, checkCollection, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
+import {assessmentForm, checkCollection, fixtureCounts, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
 
 export const assessmentMessages = {
+  ASSESSMENT_OBSERVATION: 'Choose an available observation from this player and a matching source type.',
+  ASSESSMENT_PRACTICE: 'Enter successful actions and total opportunities for this booked session.',
   ASSESSMENT_SIZE:'This assessment is too large to save. Shorten long notes or retain a source reference.',
   INVALID_ASSESSMENT:'Check the fields and linked moments. Each scored moment needs a source, sample, time, action and priority.',
   ASSESSMENT_PERMISSION:'Confirm permission for the selected source type and record who confirmed it in Intake before adding match observations or footage.',
@@ -33,12 +35,51 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
     if (!row) deny('ASSESSMENT_UNAVAILABLE', 404);
     return row;
   }
-  function read(actor, id) {
+  function linkedObservations(actor, playerId, packet, roster) {
+    const ids = new Set(packet.evidence.filter(e => e.logId).map(e => e.logId));
+    if (!ids.size || !actor.familyAccess && !roster) return {};
+    let observations;
+    try { ({observations} = coaches.playerMatchLog(actor, playerId, roster)); }
+    catch (error) {
+      if (error.status === 403 || error.status === 404) return {};
+      throw error;
+    }
+    return Object.fromEntries(observations.filter(o => ids.has(o.id)).map(o => [o.id, {
+      id:o.id, kind:o.kind, matchLabel:o.matchLabel, matchDate:o.matchDate, moment:o.moment, observed:o.observed
+    }]));
+  }
+  function forReview(packet, links) {
+    return {...packet, evidence:packet.evidence.map(e => e.logId ?
+      {...e, time:links[e.logId]?.moment || '', action:links[e.logId]?.observed || ''} : e)};
+  }
+  const booked = `FROM coach_assessments a WHERE json_type(a.approval)='object'
+    AND NOT EXISTS (SELECT 1 FROM removed_player_profiles r WHERE r.player_id=a.player_id)
+    AND EXISTS (SELECT 1 FROM json_each(a.packet,'$.training') t WHERE json_extract(t.value,'$.sessionId')=?)`;
+  function sessionCues(actor, sessionId, roster) {
+    coaches.requireSession(actor, sessionId);
+    const session = coaches.scope(actor, roster).sessions.find(s => s.id === sessionId);
+    if (!session || session.status === 'Cancelled') return [];
+    const players = new Set(session.players.filter(p => !p.profileRemoved).map(p => p.playerId));
+    const output = [];
+    for (const row of store.all('SELECT a.id,a.player_name,a.player_id,a.version,a.packet '+booked+' ORDER BY a.player_name,a.id', sessionId)) {
+      if (!players.has(row.player_id)) continue;
+      const packet = JSON.parse(row.packet);
+      for (const training of packet.training.filter(t => t.sessionId === sessionId)) {
+        const priority = packet.priorities.find(p => p.id === training.priorityId);
+        if (priority) output.push({caseId:row.id, trainingId:training.id, version:row.version, player:row.player_name,
+          title:priority.title, cue:priority.cue, objective:priority.objective, opportunity:priority.opportunity, success:priority.success,
+          practiceSuccess:training.practiceSuccess, practiceTotal:training.practiceTotal, delivered:training.delivered});
+      }
+    }
+    return output;
+  }
+  function read(actor, id, roster) {
     const row = rowFor(actor, id), packet = JSON.parse(row.packet);
     const history = store.all("SELECT actor_email AS coach,occurred_at AS at,detail FROM coach_audit WHERE target=? AND action='assessment-saved' ORDER BY CAST(json_extract(detail,'$.version') AS INTEGER) DESC", id)
       .map(({detail,...event}) => ({...event, ...JSON.parse(detail)}));
     return {id, playerId:row.player_id, playerName:row.player_name, lead:row.lead, version:row.version,
-      packet, approval:JSON.parse(row.approval), counts:matchCounts(packet), history};
+      packet, approval:JSON.parse(row.approval), counts:matchCounts(packet), fixtures:fixtureCounts(packet),
+      linkedObservations:linkedObservations(actor,row.player_id,packet,roster), history};
   }
   return {
     assessmentDesk(actor) {
@@ -51,7 +92,41 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
       return {cases, form:assessmentForm, leads:leads.map(({email,name}) => ({email,name})),
         drills:store.all('SELECT id,title FROM coach_drills WHERE archived=0 AND (author_email=? OR ?=1) ORDER BY title,id', ...access(fresh))};
     },
-    assessment(actor, id) { return read(coaches.actor(actor.email), id); },
+    assessment(actor, id, roster) { return read(coaches.actor(actor.email), id, roster); },
+    playerAssessmentMoments(actor, playerId) {
+      const rows = store.all('SELECT a.id,a.packet FROM coach_assessments a WHERE a.player_id=? AND '+visible+' ORDER BY a.updated_at DESC',playerId,...access(actor));
+      return rows.flatMap(row => {
+        const packet = JSON.parse(row.packet);
+        return packet.evidence.filter(e => !e.logId && (e.time || e.action)).map(e => {
+          const s = packet.sources.find(s => s.id === e.sourceId);
+          return {caseId:row.id, evidenceId:e.id, moment:e.time, observed:e.action, fixture:s?.fixture || '', date:s?.date || ''};
+        });
+      });
+    },
+    hasSessionAssessment(sessionId) { return !!store.get('SELECT 1 AS found '+booked+' LIMIT 1',sessionId); },
+    sessionAssessmentCues:sessionCues,
+    saveAssessmentPractice(actor, input, roster) {
+      const {caseId,trainingId,sessionId,expectedVersion,practiceSuccess,practiceTotal,delivered} = input;
+      if (!uuid(caseId) || typeof trainingId !== 'string' || !/^T[1-9]\d{0,5}$/.test(trainingId) ||
+        !Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || !Number.isSafeInteger(practiceSuccess) ||
+        !Number.isSafeInteger(practiceTotal) || practiceSuccess < 0 || practiceSuccess > practiceTotal || practiceTotal > 100000 ||
+        typeof delivered !== 'string' || delivered.length > 2500) deny('ASSESSMENT_PRACTICE',400);
+      return store.transaction(() => {
+        const fresh=coaches.actor(actor.email), cues=sessionCues(fresh,sessionId,roster);
+        const cue=cues.find(c => c.caseId===caseId && c.trainingId===trainingId);
+        if (!cue) deny('ASSESSMENT_SESSION',404);
+        if (cue.practiceSuccess===practiceSuccess && cue.practiceTotal===practiceTotal && cue.delivered===delivered.trim()) return {cues};
+        if (cue.version!==expectedVersion) deny('ASSESSMENT_CHANGED',409);
+        const packet=JSON.parse(store.get('SELECT packet FROM coach_assessments WHERE id=?',caseId).packet);
+        const training=packet.training.find(t => t.id===trainingId);
+        Object.assign(training,{practiceSuccess,practiceTotal,delivered:delivered.trim()});
+        const normalized=validatePacket(packet,deny), version=cue.version+1;
+        store.run("UPDATE coach_assessments SET packet=?,last_hash='',version=?,updated_by=?,updated_at=? WHERE id=?",
+          JSON.stringify(normalized),version,fresh.email,clock().toISOString(),caseId);
+        audit(fresh,'assessment-saved',caseId,{version,stage:packet.intake.stage,approved:true,trainingId});
+        return {cues:sessionCues(fresh,sessionId,roster)};
+      });
+    },
     saveAssessment(actor, input, {roster, registered = []} = {}) {
       const {id = null, requestId, expectedVersion, playerId, lead, approve = false} = input;
       if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || typeof approve !== 'boolean' ||
@@ -65,13 +140,22 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
         const old = (id || priorCreate) ? rowFor(fresh, id || priorCreate.id) : null;
         if (priorCreate) {
           if (old.create_hash !== hash) deny('ASSESSMENT_CHANGED', 409);
-          return read(fresh, old.id);
+          return read(fresh, old.id, roster);
         }
-        if (old?.last_hash === hash && old.updated_by === fresh.email && old.version === expectedVersion + 1) return read(fresh, old.id);
+        if (old?.last_hash === hash && old.updated_by === fresh.email && old.version === expectedVersion + 1) return read(fresh, old.id, roster);
         if (old && (old.version !== expectedVersion || old.player_id !== playerId)) deny('ASSESSMENT_CHANGED', 409);
         if (!coaches.full(fresh) && lead !== fresh.email) deny();
         if (!old || lead !== old.lead) coaches.actor(lead);
-        const previous = old && JSON.parse(old.packet);
+        const previous = old && validatePacket(JSON.parse(old.packet), deny);
+        const links = linkedObservations(fresh,playerId,packet,roster);
+        for (const e of packet.evidence.filter(e => e.logId)) {
+          const before=previous?.evidence.find(item => item.id===e.id && item.logId===e.logId);
+          const source=packet.sources.find(s => s.id===e.sourceId);
+          const oldSource=previous?.sources.find(s => s.id===before?.sourceId);
+          const observation=links[e.logId];
+          if (observation ? source?.mode !== (observation.kind==='video'?'Video':'Live') :
+            !before || JSON.stringify(before)!==JSON.stringify(e) || JSON.stringify(source)!==JSON.stringify(oldSource)) deny('ASSESSMENT_OBSERVATION',403);
+        }
         checkCollection(packet, previous, deny);
         const newSessions = packet.training.map(t => t.sessionId).filter(s => s && !previous?.training.some(t => t.sessionId === s));
         let playerName = old?.player_name;
@@ -99,7 +183,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
         }
         if (approve) {
           if (fresh.email !== lead) deny('ASSESSMENT_LEAD_ONLY', 403);
-          if (!readyForApproval(packet)) deny('ASSESSMENT_REPORT_INCOMPLETE', 400);
+          if (!readyForApproval(forReview(packet,links))) deny('ASSESSMENT_REPORT_INCOMPLETE', 400);
           approval = {coach:fresh.name, email:fresh.email, at, version};
         }
         if (['Training active','Reassessment due','Reviewed'].includes(packet.intake.stage) && !approval) deny('ASSESSMENT_APPROVAL_NEEDED', 400);
@@ -114,7 +198,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
             caseId, playerId, playerName, lead, fresh.email, requestId, hash, hash, JSON.stringify(packet), JSON.stringify(approval), fresh.email, at, version);
         }
         audit(fresh, 'assessment-saved', caseId, {version, stage:packet.intake.stage, approved:!!approval});
-        return read(fresh, caseId);
+        return read(fresh, caseId, roster);
       });
     }
   };

@@ -19,14 +19,15 @@ async function setup(t) {
   const auth = createCoachAuth({store,coaches}), handler = createCoachHandler({coaches,auth,assets:{},cookieKey:'k'.repeat(43),
     overview:async () => roster, familyLedger:{registeredPlayers:async () => registered}});
   const sessions = Object.fromEntries([owner,one,two].map(email => [email,auth.createVerifiedSession(email)]));
-  async function post(email,action,payload) {
+  async function request(email,path,payload) {
     const session = sessions[email];
-    const response = await handler(new Request(origin + '/workspace/api/assessments/' + action, {method:'POST',
+    const response = await handler(new Request(origin + '/workspace/api/' + path, {method:'POST',
       headers:{origin,'Content-Type':'application/json','X-CSRF-Token':session.csrf,cookie:'__Host-ss_staff='+session.token}, body:JSON.stringify(payload)}));
     return {status:response.status, data:await response.json()};
   }
+  const post=(email,action,payload)=>request(email,'assessments/'+action,payload);
   const create = (overrides = {}) => ({playerId:rid(1),lead:one,requestId:randomUUID(),expectedVersion:0,packet:{},...overrides});
-  return {owner,one,two,post,create,coaches,store};
+  return {owner,one,two,post,request,create,coaches,store,roster};
 }
 function update(record, changes = {}) {
   return {id:record.id,playerId:record.playerId,lead:record.lead,expectedVersion:record.version,packet:structuredClone(record.packet),...changes};
@@ -112,4 +113,81 @@ test('permission, evidence, sample and training checks support incomplete cases'
   assert.equal((await post(one,'save',wrongSession)).data.error,'ASSESSMENT_SESSION');
   const revoke = update(r); revoke.packet.permissions.video = 'Declined';
   const revoked = await post(one,'save',revoke); assert.equal(revoked.status,200); assert.equal(revoked.data.approval,null);
+});
+
+test('a profile observation can support a case without copying its text or expanding profile access', async t => {
+  const {one,owner,two,request,post,create,coaches,store}=await setup(t);
+  const observed=await request(one,'match-analysis/observation',{playerId:rid(1),requestId:randomUUID(),kind:'observation',
+    matchDate:'2026-12-06',matchLabel:'Game one',moment:'08:14',observed:'Fictional original observation only in the log.'});
+  assert.equal(observed.status,200);
+  const logId=observed.data.observation.id,p=baseline();
+  p.evidence[1]={id:'E2',logId,sourceId:'S2',outcome:'Can pass immediately',priorityId:'P1',code:'Success'};
+  const result=await post(one,'save',create({packet:p,approve:true}));
+  assert.equal(result.status,200,JSON.stringify(result.data));
+  assert.equal(result.data.linkedObservations[logId].moment,'08:14');
+  assert.equal(result.data.approval.email,one);
+  const saved=store.get('SELECT packet FROM coach_assessments WHERE id=?',result.data.id).packet;
+  assert.ok(!saved.includes(observed.data.observation.observed));
+  assert.equal(JSON.parse(saved).evidence[1].logId,logId);
+  const profile=await request(one,'match-analysis/player',{playerId:rid(1)});
+  assert.equal(profile.data.observations.filter(o=>o.id===logId).length,1);
+  assert.ok(profile.data.assessmentMoments.some(e=>e.evidenceId==='E1'));
+  assert.ok(!profile.data.assessmentMoments.some(e=>e.evidenceId==='E2'));
+  const duplicate=update(result.data); duplicate.packet.evidence.push({...duplicate.packet.evidence[1],id:'E4'});
+  assert.equal((await post(one,'save',duplicate)).data.error,'INVALID_ASSESSMENT');
+  const different=update(result.data);different.packet.evidence[1].sourceId='S1';
+  assert.equal((await post(one,'save',different)).data.error,'ASSESSMENT_OBSERVATION');
+  const noConsent=structuredClone(p);noConsent.permissions.live='Pending';
+  assert.equal((await post(one,'save',create({packet:noConsent}))).data.error,'ASSESSMENT_PERMISSION');
+  const moved=await post(owner,'save',update(result.data,{lead:two}));assert.equal(moved.status,200);
+  coaches.assign(coaches.actor(owner),{email:two,sessionId:rid(10),assigned:true});
+  const other=await post(two,'get',{id:result.data.id});
+  assert.deepEqual(other.data.linkedObservations,{});
+  assert.equal((await post(two,'save',update(other.data,{approve:true}))).data.error,'ASSESSMENT_REPORT_INCOMPLETE');
+  const differentPlayer=await post(owner,'save',create({playerId:rid(2),lead:owner,packet:p}));
+  assert.equal(differentPlayer.data.error,'ASSESSMENT_OBSERVATION');
+});
+
+test('booked coaches see the approved cue and can record only the practice result for their session', async t => {
+  const {one,owner,two,request,post,create,coaches,roster}=await setup(t);
+  const p=baseline();p.training=[{id:'T1',priorityId:'P1',sessionId:rid(10)}];
+  const draft=await post(one,'save',create({packet:p}));assert.equal(draft.status,200);
+  assert.equal((await request(one,'session',{sessionId:rid(10)})).data.assessmentCues,undefined);
+  const approved=(await post(one,'save',update(draft.data,{approve:true}))).data;
+  const input={sessionId:rid(10),caseId:approved.id,trainingId:'T1',expectedVersion:approved.version,practiceSuccess:5,practiceTotal:8,delivered:'Fictional directional game'};
+  assert.equal((await post(two,'practice',input)).status,403);
+  coaches.assign(coaches.actor(owner),{email:two,sessionId:rid(10),assigned:true});
+  const detail=(await request(two,'session',{sessionId:rid(10)})).data;
+  assert.equal(detail.assessmentCues[0].cue,'Leave the pass');
+  assert.ok(!JSON.stringify(detail).includes('Simulated guardian confirmation'));
+  assert.equal((await post(two,'get',{id:approved.id})).status,404);
+  const reply=await post(two,'practice',input);assert.equal(reply.status,200);
+  assert.equal(reply.data.cues[0].practiceSuccess,5);
+  assert.equal((await post(two,'practice',input)).data.cues[0].version,approved.version+1);
+  assert.equal((await post(two,'practice',{...input,practiceSuccess:6})).data.error,'ASSESSMENT_CHANGED');
+  assert.equal((await post(two,'practice',{...input,practiceSuccess:9})).data.error,'ASSESSMENT_PRACTICE');
+  const record=(await post(one,'get',{id:approved.id})).data;
+  assert.equal(record.packet.training[0].delivered,input.delivered);
+  assert.equal(record.approval.version,approved.version);assert.equal(record.packet.evidence.length,3);
+  roster.sessions[0].players=[];
+  assert.deepEqual((await request(two,'session',{sessionId:rid(10)})).data.assessmentCues,[]);
+  assert.equal((await post(two,'practice',input)).status,404);
+});
+
+test('fixture results separate two follow-ups, combined sources, uncoded moments and excluded views', async () => {
+  const {fixtureCounts}=await import('../private-attendance/assessment-packet.mjs');
+  const sources=[['S1','Baseline','Game A','2026-12-01'],['S2','Follow-up','Game B','2026-12-06'],
+    ['S3','Follow-up','Game B camera 2','2026-12-06'],['S4','Follow-up','Game B','2026-12-13']]
+    .map(([id,sample,fixture,date])=>({id,sample,fixture,date,role:'Midfield',coverage:'30 minutes'}));
+  const events=(sourceId,won,total)=>Array.from({length:total},(_,i)=>({sourceId,priorityId:'P1',code:i<won?'Success':'Other outcome'}));
+  const evidence=[...events('S1',2,6),...events('S2',4,6),...events('S4',1,4)];
+  evidence[6].secondSource='S3';
+  evidence.push({sourceId:'S2',code:'Uncoded'},{sourceId:'S4',priorityId:'P1',code:'Excluded'});
+  const list=fixtureCounts({sources,evidence,priorities:[{id:'P1',title:'First touch'}],review:{baselineReviewed:'Reviewed',followupReviewed:'Reviewed'}});
+  assert.deepEqual(list.map(f=>[f.date,f.priorities[0].success,f.priorities[0].total]),[['2026-12-01',2,6],['2026-12-06',4,6],['2026-12-13',1,4]]);
+  assert.equal(list[1].unassigned,1);assert.equal(list[2].priorities[0].excluded,1);
+  const repeat=structuredClone(sources);repeat[3].date=repeat[1].date;
+  const gameDay={sources:repeat,evidence,priorities:[],review:{}};
+  assert.equal(fixtureCounts(gameDay).length,3,'two matches on the same date against the same opponent remain distinct');
+  repeat[3].sameFixture='S2';assert.equal(fixtureCounts(gameDay).length,2,'a coach can explicitly link another view of the same fixture');
 });

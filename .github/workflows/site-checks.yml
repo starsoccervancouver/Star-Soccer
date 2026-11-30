@@ -69,6 +69,10 @@ jobs:
           node tests/coach-library-ui.cjs
           node tests/coach-profiles-ui.cjs
           node tests/coach-match-analysis-ui.cjs
+          python3 -m venv "$RUNNER_TEMP/parent-report-pdf"
+          "$RUNNER_TEMP/parent-report-pdf/bin/pip" install --quiet pypdf==6.21.4
+          "$RUNNER_TEMP/parent-report-pdf/bin/python" tests/verify_parent_report_pdf.py outputs/maya-parent-report/pending-preview.pdf outputs/maya-parent-report/pending-preview.expected.json
+          "$RUNNER_TEMP/parent-report-pdf/bin/python" tests/verify_parent_report_pdf.py "outputs/maya-parent-pdf/Maya Rowan - Parent match report.pdf" outputs/maya-parent-pdf/maya-parent-report.expected.json
           node tests/coach-assessments-ui.cjs
           node tests/coach-team-ui.cjs
           node tests/coach-goals-ui.cjs

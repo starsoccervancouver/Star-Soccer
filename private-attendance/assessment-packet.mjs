@@ -23,9 +23,10 @@ export const assessmentForm = [
   ]),
   group('sources', 'Match sources', [
     choice('sample', 'Match sample', ['Baseline', 'Follow-up']), choice('mode', 'Source type', ['Live', 'Video']),
-    field('fixture', 'Match and date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
+    field('fixture', 'Match and date'), field('date', 'Match date', 'date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
     field('context', 'Team instructions and match context'), field('limits', 'Gaps, angle and player identification'),
-    field('reference', 'Source or notes reference'), field('url', 'Restricted footage link', 'url')
+    field('reference', 'Source or notes reference'), field('url', 'Restricted footage link', 'url'),
+    field('sameFixture', 'Another source from the same fixture (optional)', 'fixtureSource')
   ], {prefix:'S', max:24, singular:'source'}),
   group('evidence', 'Match evidence', [
     field('sourceId', 'Match source', 'source'), field('time', 'Original timestamp or match minute'),
@@ -38,7 +39,8 @@ export const assessmentForm = [
     field('title', 'Behaviour to work on'), field('evidenceIds', 'Supporting baseline moments', 'evidence'),
     field('hypothesis', 'Coach’s working explanation', 'long'), field('playerView', 'What was the player trying to do?'),
     field('objective', 'Training objective'), field('cue', 'Player’s coaching cue'),
-    field('opportunity', 'What counts as an opportunity?', 'long'), field('success', 'What counts as success?', 'long')
+    field('opportunity', 'What counts as an opportunity?', 'long'), field('success', 'What counts as success?', 'long'),
+    field('metLabel', 'Touchline success button (optional)'), field('otherLabel', 'Touchline other outcome button (optional)')
   ], {prefix:'P', max:2, singular:'priority'}),
   group('report', 'Player report', [
     field('strength', 'Strength to build on', 'long'), field('evidenceIds', 'Moments showing the strength', 'evidence'),
@@ -98,7 +100,7 @@ export function validatePacket(input, deny) {
   const packet = {};
   for (const section of assessmentForm) {
     const record = item => {
-      if (!object(item) || Object.keys(item).some(k => !(k === 'id' && section.prefix) && !section.fields.some(f => f.key === k))) invalid();
+      if (!object(item) || Object.keys(item).some(k => !(k === 'id' && section.prefix) && !(k === 'logId' && section.key === 'evidence') && !section.fields.some(f => f.key === k))) invalid();
       return Object.fromEntries(section.fields.map(spec => [spec.key, normalize(item[spec.key], spec)]));
     };
     if (section.prefix) {
@@ -107,6 +109,10 @@ export function validatePacket(input, deny) {
       const ids = new Set();
       packet[section.key] = rows.map(item => {
         const data = record(item);
+        if (section.key === 'evidence' && item.logId !== undefined) {
+          if (typeof item.logId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.logId) || data.time || data.action) invalid();
+          data.logId = item.logId;
+        }
         if (typeof item.id !== 'string' || !new RegExp('^' + section.prefix + '[1-9]\\d{0,5}$').test(item.id) || ids.has(item.id)) invalid();
         ids.add(item.id);
         return {id:item.id, ...data};
@@ -115,12 +121,19 @@ export function validatePacket(input, deny) {
   }
   packet.intake.stage ||= stages[0];
   const sources = new Map(packet.sources.map(row => [row.id, row]));
+  for (const source of packet.sources) {
+    if (source.sameFixture && (source.sameFixture===source.id || !sources.has(source.sameFixture) ||
+      source.sample!==sources.get(source.sameFixture).sample)) invalid();
+  }
   const priorities = new Set(packet.priorities.map(row => row.id));
   const evidence = new Set(packet.evidence.map(row => row.id));
+  const linked = new Set();
   for (const row of packet.evidence) {
+    if (row.logId && (!row.sourceId || linked.has(row.logId))) invalid();
+    if (row.logId) linked.add(row.logId);
     if (row.sourceId && !sources.has(row.sourceId) || row.priorityId && !priorities.has(row.priorityId)) invalid();
     if (row.secondSource && (!sources.has(row.secondSource) || !row.sourceId || row.sourceId === row.secondSource || sources.get(row.sourceId).sample !== sources.get(row.secondSource).sample)) invalid();
-    if (['Success','Other outcome'].includes(row.code) && !(row.priorityId && sources.get(row.sourceId)?.sample && row.time && row.action)) invalid();
+    if (['Success','Other outcome'].includes(row.code) && !(row.priorityId && sources.get(row.sourceId)?.sample && (row.logId || row.time && row.action))) invalid();
   }
   for (const row of [packet.report, ...packet.priorities]) if (row.evidenceIds.some(id => !evidence.has(id))) invalid();
   for (const row of packet.training) {
@@ -144,6 +157,39 @@ export function matchCounts(packet) {
   });
 }
 
+// A second camera or touchline view of a fixture still describes one match.
+export function fixtureCounts(packet) {
+  const groups = packet.sources.map(source=>({sources:[source],sample:source.sample}));
+  const bySource = new Map(groups.map(group=>[group.sources[0].id,group]));
+  function sameMatch(primary, secondary) {
+    const first=bySource.get(primary), second=bySource.get(secondary);
+    if (!first || !second || first===second || first.sample!==second.sample) return;
+    for (const source of second.sources) {
+      bySource.set(source.id,first);
+      first.sources.push(source);
+    }
+    groups.splice(groups.indexOf(second),1);
+  }
+  for (const source of packet.sources) if (source.sameFixture) sameMatch(source.sameFixture,source.id);
+  for (const e of packet.evidence) if (e.secondSource) sameMatch(e.sourceId,e.secondSource);
+  return groups.map(group => {
+    const field = key => [...new Set(group.sources.map(s => s[key]).filter(Boolean))].join(' · ');
+    const reviewed = (group.sample === 'Baseline' ? packet.review.baselineReviewed : packet.review.followupReviewed) === 'Reviewed';
+    const events = packet.evidence.filter(e => bySource.get(e.sourceId) === group);
+    const priorities = packet.priorities.map(p => {
+      const coded = events.filter(e => e.priorityId === p.id);
+      return {id:p.id, title:p.title, success:coded.filter(e => e.code === 'Success').length,
+        total:coded.filter(e => ['Success','Other outcome'].includes(e.code)).length,
+        excluded:coded.filter(e => e.code === 'Excluded').length,
+        uncoded:coded.filter(e => !e.code || e.code === 'Uncoded').length};
+    });
+    return {id:group.sources[0].id, fixture:field('fixture') || group.sources[0].id, date:field('date'),
+      role:field('role'), coverage:field('coverage'), sample:group.sample, reviewed, priorities,
+      unassigned:events.filter(e => !e.priorityId && e.code !== 'Excluded').length,
+      excluded:events.filter(e => !e.priorityId && e.code === 'Excluded').length};
+  });
+}
+
 // Existing evidence is retained if permission is withdrawn. New observations and footage
 // references require the relevant recorded permission before they enter the case.
 export function checkCollection(packet, previous, deny) {
@@ -162,7 +208,7 @@ export function checkCollection(packet, previous, deny) {
   }
   for (const row of packet.evidence) {
     const before = previous?.evidence.find(e => e.id === row.id);
-    if ((row.time || row.action || row.outcome || row.situation || row.secondTime) && !permittedMoment(row) &&
+    if ((row.logId || row.time || row.action || row.outcome || row.situation || row.secondTime) && !permittedMoment(row) &&
         (!before || JSON.stringify(before) !== JSON.stringify(row))) deny('ASSESSMENT_PERMISSION', 400);
   }
 }

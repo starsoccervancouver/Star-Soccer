@@ -97,10 +97,11 @@
     new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:registered-players', {detail:{resolve,reject}})))
       .then(players => {
         if (version !== loadVersion) return;
-        const returnFocus = document.activeElement === retryRegistry;
+        const focused = document.activeElement;
         registryLoading = false;
         registered = players; directoryError = false; buildDirectory(); render();
-        if (returnFocus && !search.closest('[hidden]')) search.focus();
+        if (focused === retryRegistry && !search.closest('[hidden]')) search.focus();
+        else if (focused !== document.body && focused.isConnected && document.activeElement === document.body) focused.focus({preventScroll:true});
       }, error => {
         if (version !== loadVersion) return;
         if (error?.status === 401 || error?.status === 403) { registered = []; buildDirectory(); }
@@ -529,17 +530,30 @@
       const box = node('article', '', 'match-log-record'), title = node(level, heading);
       title.tabIndex = -1; title.dataset.recordId = id; box.append(title); return box;
     }
+    function openAssessment(detail) {
+      window.dispatchEvent(new CustomEvent('coach:open-player-assessments',{detail:{player:{id:entry.id,name:entry.name},...detail}}));
+    }
     function renderLog() {
       body.replaceChildren();
       const actions = node('div', '', 'match-log-actions');
       actions.append(button('Add observation', event => openEditor('observation', null, event.currentTarget), 'button'));
       if (data.observations.length) actions.append(button('Set training priority', event => openEditor('priority', null, event.currentTarget)));
       body.append(actions);
-      if (!data.observations.length) { body.append(node('p', 'No match observations recorded yet.', 'small')); return; }
+      if (!data.observations.length && !data.assessmentMoments.length) { body.append(node('p', 'No match observations recorded yet.', 'small')); return; }
       body.append(node('h3', 'Match observations'));
       for (const row of data.observations) {
         const box = recordBox(row.id, sourceLabel(row.kind) + ' · ' + row.moment);
-        box.append(node('p', [fixture(row),row.clipReference].filter(Boolean).join(' · '), 'small'), node('p', row.observed)); body.append(box);
+        box.append(node('p', [fixture(row),row.clipReference].filter(Boolean).join(' · '), 'small'), node('p', row.observed));
+        box.append(button('Use in assessment', () => openAssessment({observation:{
+          id:row.id,kind:row.kind,matchLabel:row.matchLabel,matchDate:row.matchDate,moment:row.moment,observed:row.observed
+        }})));
+        body.append(box);
+      }
+      for (const row of data.assessmentMoments) {
+        const box = recordBox(row.caseId+'-'+row.evidenceId, 'Assessment moment · '+row.moment);
+        box.append(node('p',[row.fixture,row.date].filter(Boolean).join(' · '),'small'),node('p',row.observed || 'Marked for review'),
+          button('Open in assessment', () => openAssessment({caseId:row.caseId,evidenceId:row.evidenceId})));
+        body.append(box);
       }
       if (data.priorities.length) body.append(node('h3', 'Training priorities'));
       for (const priority of data.priorities) {
@@ -569,8 +583,243 @@
       }
     }
     return {section, status, addFrom(source) {openEditor('observation',source);}, show(records) {
-      data = {intakes:records.intakes || [], observations:records.observations || [], priorities:records.priorities || [], checks:records.checks || []};
+      data = {intakes:records.intakes || [], observations:records.observations || [], assessmentMoments:records.assessmentMoments || [], priorities:records.priorities || [], checks:records.checks || []};
       status.textContent = ''; renderLog();
+    }};
+  }
+  function parentReport(entry, load, openLog) {
+    const section = node('details', '', 'profile-history parent-report');
+    section.id = 'profile-parent-report';
+    const summary = node('summary', 'Parent report'), status = node('p', '', 'small'), content = node('div');
+    status.setAttribute('role','status'); section.append(summary,status,content);
+    const labels = {observationSummary:'Match observations',strengths:'Strengths',trainingFocus:'Training priority',progress:'Next-game progress'};
+    const pendingCheck = 'Next-game progress is pending for this report.';
+    const pdfModule = '/workspace/assets/parent-report-pdf.js';
+    let moduleUrl = pdfModule;
+    let records, active = null, selectedReport = '';
+    function labeled(parent, title, control) {
+      const label = node('label'); label.append(node('span',title),control); parent.append(label); return control;
+    }
+    function familyCopy(report) {
+      return {playerName:entry.name, sections:Object.entries(labels).map(([key,heading]) => ({
+        heading, text:key === 'progress' && !report.checkId ? pendingCheck : report[key]
+      }))};
+    }
+    function paper(copy) {
+      const article = node('article', '', 'family-report-paper'); article.id = 'parent-report-preview';
+      article.setAttribute('aria-label','Parent report for ' + copy.playerName);
+      const heading = node('h3',copy.playerName); heading.tabIndex = -1;
+      const header = node('header'); header.append(node('p', 'Star Soccer · Player development'),heading); article.append(header);
+      for (const {heading,text} of copy.sections) {
+        const part = node('section'); part.append(node('h4',heading),node('p',text));
+        article.append(part);
+      }
+      return article;
+    }
+    function downloadAction(copy) {
+      const feedback = node('span','','small pdf-download-status');
+      feedback.setAttribute('role','status');
+      const control = button('Download PDF', async () => {
+        if (control.disabled || control.hasAttribute('aria-busy')) return;
+        const account = identity;
+        const stillVisible = () => identity === account && currentPlayer() === entry.id && control.isConnected
+          && !control.closest('[hidden], details:not([open])') && !active?.saving;
+        control.disabled = true; control.setAttribute('aria-busy','true');
+        feedback.textContent = 'Preparing PDF…';
+        try {
+          const {createParentReportPdf} = await import(moduleUrl).catch(error => {
+            // Browsers retain failed module imports for the lifetime of this page.
+            moduleUrl = pdfModule + '#retry-' + Date.now();
+            throw error;
+          });
+          if (!stillVisible()) return;
+          const pdf = await createParentReportPdf(copy);
+          if (!stillVisible()) return;
+          const name = Array.from(copy.playerName.normalize('NFC')
+            .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/gu,' ').trim())
+            .slice(0,80).join('').replace(/[. ]+$/u,'') || 'Player';
+          const link = node('a'); link.hidden = true;
+          const url = URL.createObjectURL(pdf);
+          try {
+            link.href = url; link.download = name + ' - Parent match report.pdf';
+            document.body.append(link); link.click();
+          } finally {
+            link.remove(); setTimeout(()=>URL.revokeObjectURL(url),10_000);
+          }
+          feedback.textContent = 'PDF download started.';
+        } catch {
+          if (stillVisible()) feedback.textContent = 'Could not download the PDF. Select Download PDF to try again.';
+        } finally {
+          control.removeAttribute('aria-busy');
+          if (!active?.saving) control.disabled = false;
+          if (!stillVisible()) feedback.textContent = '';
+        }
+      });
+      const action = document.createDocumentFragment(); action.append(control,feedback); return action;
+    }
+    function landing() {
+      content.replaceChildren(); status.textContent = '';
+      const reports = records.reports || [], current = reports.find(r => r.id === selectedReport) || reports[0];
+      if (!records.priorities.length) {
+        content.append(node('p','Add a training priority with match evidence to prepare a parent report.'),button('Open match observation log',openLog)); return;
+      }
+      const actions = node('div','','match-log-actions');
+      if (current) {
+        selectedReport = current.id;
+        if (reports.length > 1) {
+          const select = labeled(content,'Saved reports',node('select'));
+          for (const [index,r] of reports.entries()) {
+            const title = records.priorities.find(p => p.id === r.priorityId)?.title || 'Player development';
+            select.append(new Option(title + ' · ' + dateLabel(r.updatedAt.slice(0,10)) + ' · ' + (reports.length-index),r.id));
+          }
+          select.value = current.id; select.onchange = () => {selectedReport = select.value; landing();};
+        }
+        const copy = familyCopy(current);
+        content.append(node('p','Private draft · Parent preview','small'),paper(copy));
+        actions.append(downloadAction(copy));
+        if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
+      }
+      actions.append(button('Prepare report',()=>edit(null),current?'secondary':'button')); content.append(actions);
+    }
+    function edit(saved) {
+      const hadNote = !!composer;
+      if (!leaveDraft()) return;
+      if (hadNote) render();
+      const draft = {dirty:false,saving:false,close() {
+        if (logDraft === draft) logDraft = null;
+        active = null; landing();
+      }};
+      active = logDraft = draft;
+      const id = saved?.id || crypto.randomUUID(), version = saved?.version || 0;
+      const form = node('form','','parent-report-form'), fields = node('fieldset'), evidence = node('fieldset','','observation-choices');
+      const source = labeled(fields,'Source training priority',node('select'));
+      for (const p of records.priorities) source.append(new Option(p.title,p.id));
+      if (saved) source.value = saved.priorityId;
+      fields.append(evidence);
+      const check = labeled(fields,'Next-game check',node('select')), checkNote = node('p','','small');
+      const practice = node('p','','small'); evidence.before(practice); fields.append(checkNote);
+      const copy = node('button','Use selected notes','secondary'); copy.type = 'button'; fields.append(copy);
+      const text = {}, notes = node('div','','parent-report-wording');
+      notes.append(node('h3','Wording for parents'));
+      for (const [key,title] of Object.entries(labels)) {
+        const box = labeled(notes,title,node('textarea')); box.name = key; box.rows = 3; box.maxLength = 1800; box.required = true; box.value = saved?.[key] || '';
+        text[key] = box;
+        if (key === 'strengths') box.placeholder = 'Describe something the player did well in the selected match evidence.';
+      }
+      fields.append(notes);
+      const feedback = node('p','','small'); feedback.setAttribute('role','status');
+      const actions = node('div','','match-log-actions');
+      let currentPriority = source.value, currentCheck = saved?.checkId || '';
+      function selectedObs() {
+        const ids = new Set([...evidence.querySelectorAll('input:checked')].map(input=>input.value));
+        return records.observations.filter(row=>ids.has(row.id));
+      }
+      function showCheck() {
+        const selected = records.checks.find(c=>c.id===check.value);
+        checkNote.textContent = selected?.result || '';
+        text.progress.disabled = !selected;
+        text.progress.required = !!selected;
+        text.progress.placeholder = selected ? '' : pendingCheck;
+      }
+      function sources(selectedIds, checkId) {
+        const p = records.priorities.find(row=>row.id===source.value);
+        practice.textContent = p.practice + '\n' + p.measure;
+        evidence.replaceChildren(node('legend','Supporting observations'));
+        for (const row of records.observations.filter(r=>p.observationIds.includes(r.id))) {
+          const label = node('label'), input = node('input'); input.type = 'checkbox'; input.value = row.id;
+          input.checked = selectedIds ? selectedIds.includes(row.id) : true;
+          input.onchange = () => {
+            if (input.checked || ![text.strengths,text.observationSummary].some(box=>box.value.trim())) return;
+            if (!confirm('Remove this observation and clear the match observations and strengths wording that may refer to it?')) {input.checked=true;return;}
+            text.strengths.value='';text.observationSummary.value='';
+          };
+          label.append(input,node('span',dateLabel(row.matchDate)+' · '+row.matchLabel+' · '+row.moment+'\n'+row.observed)); evidence.append(label);
+        }
+        check.replaceChildren(new Option('No follow-up selected',''));
+        for (const c of records.checks.filter(r=>r.priorityId===p.id)) check.append(new Option(dateLabel(c.matchDate)+' · '+c.matchLabel+' · '+c.moment,c.id));
+        check.value = checkId || ''; currentCheck = check.value; showCheck();
+      }
+      sources(saved?.observationIds,saved?.checkId);
+      source.onchange = () => {
+        if (Object.values(text).some(t=>t.value.trim()) && !confirm('Change priority and clear the wording for the previous one?')) {source.value=currentPriority;return;}
+        currentPriority=source.value; Object.values(text).forEach(t=>{t.value='';}); sources();
+      };
+      check.onchange = () => {
+        if ([text.strengths,text.progress].some(box=>box.value.trim()) &&
+          !confirm('Change the selected check and clear the strengths and progress wording that may refer to it?')) {check.value=currentCheck;return;}
+        currentCheck=check.value; text.progress.value=''; text.strengths.value=''; showCheck();
+      };
+      // Copy only the coach-selected passages. Source links, contacts, identifiers and intake details belong in the staff record.
+      const privateDetails = /(?:\b(?:[a-z]+:\/\/|www\.|mailto:)|\b[\w.+-]+@[\w.-]+|\b[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|(?:\+?\d[\s().-]*){10,}|\brec[A-Za-z0-9]{14}\b|\b[a-f\d]{16,32}\b|\bSS-[A-Z\d-]{4,}\b|\b[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}\b|\b(?:confidential|staff.only|private note|do not share)\b)/iu;
+      copy.onclick = () => {
+        const p = records.priorities.find(row=>row.id===source.value), c = records.checks.find(row=>row.id===check.value);
+        const suggestions = {observationSummary:selectedObs().map(row=>row.observed),trainingFocus:[p.title,p.practice],progress:c?[c.result,c.nextStep]:[]};
+        let copied = false, skipped = false;
+        for (const [key,parts] of Object.entries(suggestions)) {
+          if (text[key].value.trim()) continue;
+          const safe = parts.filter(part=>part && !privateDetails.test(part));
+          const value = safe.join('\n\n');
+          if (parts.some(part=>part && privateDetails.test(part)) || value.length>1800) skipped=true;
+          if (value && value.length<=1800) {text[key].value=value; copied=true;}
+        }
+        if (copied) draft.dirty = true;
+        feedback.textContent = (copied ? 'Review the starting wording and describe a strength in your own words.' : 'No empty field had suitable starting wording.') +
+          (skipped ? ' A passage had internal details or was too long. Summarize it in your own words.' : '');
+      };
+      function read() {
+        if (!form.reportValidity()) return null;
+        const observationIds=selectedObs().map(row=>row.id);
+        if (!observationIds.length) {feedback.textContent='Choose a supporting match observation.';evidence.querySelector('input')?.focus();return null;}
+        const values={};
+        for (const key of Object.keys(labels)) {
+          values[key]=text[key].disabled?'':text[key].value.trim();
+          if (!text[key].disabled && !values[key]) {feedback.textContent='Add the '+labels[key].toLowerCase()+' wording.';text[key].focus();return null;}
+        }
+        return {id,version,playerId:entry.id,priorityId:source.value,observationIds,checkId:check.value || null,...values};
+      }
+      let payload;
+      const preview = node('div');
+      const back = button('Back to editor',()=>{preview.hidden=true;form.hidden=false;text.observationSummary.focus();});
+      function displayPreview() {
+        payload=read(); if (!payload) return;
+        const copy = familyCopy(payload), previewActions = node('div','','match-log-actions');
+        previewActions.append(back,button('Save draft',()=>save(payload),'button'),downloadAction(copy));
+        feedback.textContent=''; preview.replaceChildren(paper(copy),previewActions); preview.hidden=false; form.hidden=true;
+        preview.querySelector('h3').focus();
+      }
+      async function save(input) {
+        if (!input || draft.saving) return;
+        draft.saving=true; fields.disabled=true;
+        for (const button of section.querySelectorAll('button')) button.disabled=true;
+        status.textContent='Saving private draft…';
+        try {
+          const {report}=await new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:save-match-log',{
+            detail:{operation:'report',input,resolve,reject}
+          })));
+          if (!section.isConnected || logDraft!==draft) return;
+          records.reports=[report,...(records.reports || []).filter(r=>r.id!==report.id)]; selectedReport=report.id;
+          draft.close(); status.textContent='Draft saved in Coach Desk.'; content.querySelector('article h3')?.focus();
+        } catch(error) {
+          if (!section.isConnected || logDraft!==draft) return;
+          status.textContent=error.message || 'Could not save the report. Your wording is still here.';
+          if (error.code==='PARENT_REPORT_CHANGED') status.append(' ',button('Reload saved report',()=>{if(leaveDraft())load(true);}));
+        } finally {
+          draft.saving=false; fields.disabled=false;
+          for (const button of section.querySelectorAll('button')) button.disabled=false;
+        }
+      }
+      form.onsubmit = event=>{event.preventDefault();save(read());};
+      form.oninput = ()=>{draft.dirty=true;feedback.textContent='';};
+      const submit = node('button','Save draft','secondary'); submit.type='submit';
+      actions.append(button('Preview report',displayPreview,'button'),submit,button('Cancel',()=>{if(leaveDraft())summary.focus();}));
+      form.append(fields,feedback,actions); preview.hidden=true;
+      content.replaceChildren(node('p','Private draft in Coach Desk','small'),form,preview);
+      status.textContent=''; source.focus();
+    }
+    section.addEventListener('toggle',()=>{if(section.open){if(records&&!active)landing();else load();}});
+    return {section,status,reset(){records=null;content.replaceChildren();},show(data){
+      records={observations:data.observations||[],priorities:data.priorities||[],checks:data.checks||[],reports:data.reports||[]};
+      if (!active) landing();
     }};
   }
   function matchAnalysis(entry) {
@@ -581,12 +830,14 @@
     const summary = node('summary', 'Match Analysis'), content = node('div');
     content.setAttribute('aria-live', 'polite'); section.append(summary,content);
     const log = observationLog(entry, load);
+    const report = parentReport(entry,load,()=>{log.section.open=true;log.section.querySelector('summary').focus();});
     if (context.profile.familyAccess || context.personalInquiryInbox) panels.append(section);
-    panels.append(log.section);
+    panels.append(log.section,report.section);
     let loaded = false, loading = false;
-    async function load() {
-      if (loading || loaded || !(section.open || log.section.open)) return;
-      loading = true; content.textContent = 'Loading Match Analysis…'; log.status.textContent = 'Loading match log…';
+    async function load(force) {
+      if (loading || (loaded && force!==true) || !(section.open || log.section.open || report.section.open)) return;
+      if (force===true) {loaded=false;report.reset();}
+      loading = true; content.textContent = 'Loading Match Analysis…'; log.status.textContent = 'Loading match log…'; report.status.textContent = 'Loading parent report…';
       try {
         const records = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:player-match-analysis', {
           detail:{playerId:entry.id,resolve,reject}
@@ -607,13 +858,14 @@
           item.append(button('Log a match moment', () => log.addFrom(intake)));
           content.append(item);
         }
-        log.show(records);
+        log.show(records); report.show(records);
       } catch {
         if (!panels.isConnected) return;
         content.textContent = 'Could not load Match Analysis. ';
         content.append(button('Retry Match Analysis', load));
         log.status.textContent = 'Could not load the match log. ';
         log.status.append(button('Retry match log', load));
+        report.status.textContent='Could not load the parent report. '; report.status.append(button('Retry parent report',()=>load(true)));
       } finally { loading = false; }
     }
     section.addEventListener('toggle', load);
@@ -640,22 +892,145 @@
       loadRegisteredPlayers(); render(); detail.querySelector('h2')?.focus();
     }));
   }
+  function familyControls(entry) {
+    const currentId = entry.familyId || null;
+    const section = node('section', '', 'profile-family-link');
+    section.dataset.playerId = entry.id; section.dataset.familyId = currentId || '';
+    section.setAttribute('aria-label', 'Family');
+    const link = node('a', currentId ? 'Open family profile' : 'Open Families');
+    link.href = currentId ? '#view=families&family=' + encodeURIComponent(currentId) : '#view=families';
+    const status = node('p', currentId ? '' : 'No family linked yet.', 'small');
+    status.setAttribute('role', 'status');
+    const edit = button(currentId ? 'Move to another family' : 'Link to family', () => choose(false));
+    const unlink = button('Unlink from family', () => choose(true));
+    const actions = node('div', '', 'profile-family-actions');
+    if (currentId) actions.append(link, edit, unlink);
+    else actions.append(edit, link);
+    section.append(status, actions);
+    let form, currentLabel = '';
+    async function choose(unlinking) {
+      if (form || saving || context?.busy || logDraft?.saving) return;
+      const editor = node('form');
+      form = editor; actions.hidden = true;
+      const prompt = node('p');
+      const searchLabel = node('label', 'Search families'), query = node('input');
+      query.type = 'search'; query.autocomplete = 'off'; searchLabel.append(query);
+      const choiceLabel = node('label', 'Existing family'), choice = node('select');
+      choice.required = true; choice.disabled = true; choiceLabel.append(choice);
+      const buttons = node('div', '', 'profile-family-actions');
+      const save = node('button', unlinking ? 'Confirm unlink' : currentId ? 'Move player' : 'Save family link', 'button');
+      save.type = 'submit'; save.disabled = true;
+      const cancel = button('Cancel', close);
+      function close() {
+        editor.remove(); form = null; actions.hidden = false;
+        status.textContent = currentLabel ? 'Linked to ' + currentLabel + '.' : currentId ? '' : 'No family linked yet.';
+        (unlinking ? unlink : edit).focus();
+      }
+      buttons.append(save, cancel);
+      if (currentId) editor.append(prompt);
+      if (!unlinking) editor.append(searchLabel, choiceLabel);
+      editor.append(buttons); section.append(editor);
+      (unlinking ? cancel : query).focus();
+      status.textContent = 'Loading families…';
+      let options;
+      function filterOptions() {
+        if (!options) return;
+        const term = query.value.trim().toLocaleLowerCase(), previous = choice.value;
+        const matches = options.filter(option => option.label.toLocaleLowerCase().includes(term));
+        choice.replaceChildren(new Option(matches.length ? 'Choose a family' : 'No families found', ''));
+        for (const option of matches) choice.append(new Option(option.label, option.id));
+        choice.value = matches.some(option => option.id === previous) ? previous : '';
+        choice.disabled = !matches.length; save.disabled = !choice.value;
+        status.textContent = matches.length ? '' : term ? 'No matching families. Try another name.' :
+          currentId ? 'No other families to choose from.' : 'No existing families to choose from.';
+      }
+      query.addEventListener('input', filterOptions);
+      choice.addEventListener('change', () => { save.disabled = !choice.value; });
+      editor.addEventListener('submit', async event => {
+        event.preventDefault();
+        const destination = unlinking ? null : options?.find(option => option.id === choice.value);
+        if (!options || (!unlinking && !destination) || saving || pending || context?.busy || logDraft?.saving ||
+            !editor.isConnected || selected !== entry.id || !context?.profile?.familyAccess) return;
+        const familyId = destination?.id || null, ticket = epoch, version = loadVersion;
+        saving = true; query.disabled = choice.disabled = save.disabled = cancel.disabled = true;
+        status.textContent = unlinking ? 'Removing family link…' : currentId ? 'Moving player…' : 'Saving family link…';
+        try {
+          const saved = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:link-player-family', {
+            detail:{playerId:entry.id, familyId, ...(currentId && {expectedFamilyId:currentId}), resolve, reject}
+          })));
+          if (ticket !== epoch) return;
+          if (saved?.playerId !== entry.id || saved.familyId !== familyId) throw Error('The family change could not be confirmed. Try again.');
+          saving = false;
+          if (version !== loadVersion && !editor.isConnected) {
+            loadRegisteredPlayers(); render(); return;
+          }
+          registered = registered.map(player => player.id === entry.id ? {...player,familyId} : player);
+          if (registryLoading || version !== loadVersion) loadRegisteredPlayers();
+          buildDirectory(); render();
+          const confirmed = detail.querySelector('.profile-family-link');
+          if (confirmed?.dataset.familyId === (familyId || '')) {
+            confirmed.querySelector('[role="status"]').textContent = destination ? (currentId ? 'Moved to ' : 'Linked to ') + destination.label + '.' : 'Family link removed.';
+            confirmed.querySelector(familyId ? 'a' : 'button').focus();
+          }
+        } catch (error) {
+          if (ticket !== epoch) return;
+          saving = false;
+          query.disabled = choice.disabled = save.disabled = cancel.disabled = false;
+          status.textContent = error.message || 'Could not confirm the family change. Try again.';
+          render();
+          if (editor.isConnected) save.focus();
+          if (error.status === 409) loadRegisteredPlayers();
+        }
+      });
+      try {
+        const families = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:family-link-options', {
+          detail:{playerId:entry.id,resolve,reject}
+        })));
+        if (!editor.isConnected) return;
+        const choices = families.map(family => ({...family,label:[family.name,family.hint].filter(Boolean).join(' · ')}));
+        if (currentId) {
+          const current = choices.find(family => family.id === currentId);
+          if (!current) { loadRegisteredPlayers(); throw Error('This family is unavailable. Check the current link and try again.'); }
+          currentLabel = current.label;
+          prompt.textContent = unlinking ? 'Remove ' + entry.name + ' from ' + currentLabel + '?' : 'Current family · ' + currentLabel;
+        }
+        options = choices.filter(family => family.id !== currentId);
+        if (unlinking) {
+          status.textContent = 'The player will appear separately in Families.';
+          save.disabled = false;
+        } else filterOptions();
+      } catch (error) {
+        if (!editor.isConnected) return;
+        close(); status.textContent = error.message || 'Could not load families. Try again.';
+      }
+    }
+    return section;
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
     const previousAnalysis = detail.querySelector('.player-match-panels');
+    const previousFamily = detail.querySelector('.profile-family-link');
+    const familyFocus = previousFamily?.contains(document.activeElement) && document.activeElement;
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     detail.append(profileBack(entry.id));
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
+    const registryPlayer = context.profile.familyAccess && registered.find(player => player.id === entry.id);
+    const knownLink = registryPlayer && !registryPlayer.familyLinkUnavailable && !directoryError && (!registryLoading || previousFamily?.dataset.playerId === entry.id);
+    if (knownLink) {
+      const same = previousFamily?.dataset.playerId === entry.id && previousFamily.dataset.familyId === (entry.familyId || '');
+      detail.append(same ? previousFamily : familyControls(entry));
+      if (familyFocus) (same ? familyFocus : detail.querySelector('.profile-family-actions button')).focus({preventScroll:true});
+    } else if (context.profile.familyAccess && entry.familyId) {
+      const family = node('a', 'Open family profile'); family.href = '#view=families&family=' + encodeURIComponent(entry.familyId); detail.append(family);
+    } else if (registryPlayer?.familyLinkUnavailable) {
+      const families = node('a', 'Open Families'); families.href = '#view=families'; detail.append(families);
+    }
     detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
     if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       detail.append(node('p','No sessions on the current roster.'));
-      const family = node('a',entry.familyId ? 'Open family profile' : 'Open Families');
-      family.href = entry.familyId ? '#view=families&family=' + encodeURIComponent(entry.familyId) : '#view=families';
-      if (!entry.familyId) detail.append(node('p','No family linked yet.'));
-      detail.append(family);
       return;
     }
     const groups = new Map(); for (const row of entry.rows) groups.set(scopeKey(row.session), scopeLabel(row.session));
@@ -738,6 +1113,9 @@
     if (focusHeading && selected) detail.querySelector('h2')?.focus({preventScroll:true});
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
+  window.addEventListener('coach:family-membership-changed', () => {
+    if (context?.tab === 'profiles' && context.profile?.familyAccess) loadRegisteredPlayers();
+  });
   window.addEventListener('coach:context', event => {
     const next = event.detail, key = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion].join(':') : '';
     const identityChanged = key !== identity || context?.profile?.familyAccess !== next?.profile?.familyAccess;

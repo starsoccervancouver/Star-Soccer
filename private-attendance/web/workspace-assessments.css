@@ -32,3 +32,16 @@
   .assessment-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
   .assessment-section { padding:.85rem; }
 }
+.assessment-quick-actions,.assessment-clock { display:flex; flex-wrap:wrap; gap:.55rem; align-items:center; }
+.assessment-clock output { font:600 1.1rem/1.3 ui-monospace,monospace; }
+.assessment-section > :is(h4,p),.assessment-fixture p,.assessment-session-card :is(h4,p) { margin:0; }
+.assessment-fixture,.assessment-session-card,.assessment-practice { display:grid; gap:.45rem; min-width:0; }
+.assessment-fixture,.assessment-session-card { padding:.7rem 0; border-top:1px solid var(--desk-line); overflow-wrap:anywhere; }
+.assessment-practice { margin-top:.4rem; }
+.assessment-practice fieldset { border:0; margin:0; padding:0; min-width:0; }
+.assessment-practice button { justify-self:start; min-height:44px; }
+#session-assessment-cues[hidden] { display:none; }
+.assessment-quick-feedback:empty { display:none; }
+
+.assessment-case-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:.5rem; align-items:center; }
+@media(max-width:460px) { .assessment-case-actions { grid-template-columns:minmax(0,1fr); } .assessment-case-actions > :last-child { justify-self:start; } }

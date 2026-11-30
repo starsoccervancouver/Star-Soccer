@@ -206,6 +206,200 @@ test('adding a parent from either Coach Desk entry updates only the missing Airt
  assert.deepEqual(choice.candidates,[{id:familyId,name,players:['Linked sibling']}]);
  assert.equal(changes.length,1);
 });
+test('linking a player to an existing family updates both Coach Desk entries and survives an uncertain Airtable write',async t=>{
+ const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth}]=await Promise.all([
+  loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs')
+ ]);
+ const {storage,config}=coordinatorFixture(t),main='https://starsoccer.ca/coachdesk',legacy='https://attendance.starsoccer.ca/workspace';
+ const rid=n=>'rec'+String(n).padStart(14,'0');
+ const [player,sibling,otherPlayer,inactive,removed,stale,unlinkedRace,first,second]=[1,2,3,4,5,6,7,10,11].map(rid);
+ const competing={playerId:otherPlayer,familyId:second},input={playerId:player,familyId:first};
+ const families=[
+  {id:first,fields:{'Guardian name':'Alex Quinn',Players:[sibling],Email:'first@example.test'}},
+  {id:second,fields:{'Guardian name':'Alex Quinn',Players:[stale],Email:'second@example.test'}}
+ ];
+ const players=[
+  {id:player,fields:{Player:'Alex',Notes:'Keep existing notes'}},
+  {id:sibling,fields:{Player:'Robin',Family:[first]}},
+  {id:otherPlayer,fields:{Player:'Alex'}},
+  {id:inactive,fields:{Player:'Inactive player','Player status':'Inactive'}},
+  {id:removed,fields:{Player:'Hidden player'}},
+  {id:stale,fields:{Player:'Stale reverse link'}},
+  {id:unlinkedRace,fields:{Player:'Race fixture'}}
+ ];
+ const writes=[],reads=[],originalFetch=globalThis.fetch;
+ let loseWriteResponse=true,holdReciprocalLink=false,holdPreviousFamily=false;
+ globalThis.fetch=async(url,options)=>{
+  const target=new URL(url),table=target.pathname.split('/').at(-1);
+  assert.equal(target.hostname,'api.airtable.com');
+  assert.ok(table===config.tables.families || table===config.tables.players,'Only existing player and family tables are used');
+  if(options.method==='PATCH'){
+   assert.equal(table,config.tables.players);
+   const patch=JSON.parse(options.body),changed=patch.records[0];
+   assert.deepEqual(patch,{records:[{id:changed.id,fields:{Family:changed.fields.Family}}]});
+   assert.ok(Array.isArray(changed.fields.Family) && changed.fields.Family.length<=1);
+   const row=players.find(r=>r.id===changed.id),family=families.find(r=>r.id===changed.fields.Family[0]);
+   assert.ok(!changed.fields.Family.length||family,'Destination is an existing family');
+   const previous=families.find(r=>r.id===row.fields.Family?.[0]);
+   if(previous&&!holdPreviousFamily)previous.fields.Players=previous.fields.Players.filter(id=>id!==row.id);
+   if(family)row.fields.Family=[family.id];else delete row.fields.Family;
+   writes.push(changed);
+   // Airtable maintains the reciprocal linked-record field. Hold it back once to exercise confirmation.
+   if(family&&!holdReciprocalLink)family.fields.Players.push(row.id);
+   if(loseWriteResponse){loseWriteResponse=false;throw Error('Response lost after Airtable committed');}
+   return Response.json({records:[row]});
+  }
+  assert.equal(options.method||'GET','GET');
+  reads.push(table);
+  const formula=target.searchParams.get('filterByFormula'),fields=target.searchParams.getAll('fields[]');
+  const records=(table===config.tables.families?families:players).filter(row=>
+   !formula || formula.includes(row.id) || formula.includes('NOT({Family})')&&!row.fields.Family?.length);
+  return Response.json({records:records.map(row=>({id:row.id,fields:Object.fromEntries(Object.entries(row.fields).filter(([key])=>!fields.length||fields.includes(key)))}))});
+ };
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ const env={ATTENDANCE_MODE:'live',OWNER_APPROVED:'true',LIVE_EMAIL_SENDS:'false',LIVE_AIRTABLE_WRITES:'true',
+  ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:JSON.stringify(config),
+  COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true'};
+ const ledger=new AttendanceCoordinator({storage:coordinatorFixture(t).storage},env);
+ env.ATTENDANCE_COORDINATOR={idFromName:n=>n,get(n){
+  assert.equal(n,'private-gmail-ledger-v1');
+  return {fetch:(url,options)=>ledger.fetch(new Request(url,options))};
+ }};
+ const workspace=new AttendanceCoordinator({storage},env);
+ await workspace.fetch(new Request(main+'/api/bootstrap'));
+ const coaches=createCoachStore({store:workspace.store}),auth=createCoachAuth({store:workspace.store,coaches});
+ const owner=coaches.actor(OWNER_EMAIL),ownerSession=auth.createVerifiedSession(OWNER_EMAIL);
+ function session(role){
+  const email=role+'@example.test';
+  coaches.saveUser(owner,{email,name:role,role});return auth.createVerifiedSession(email);
+ }
+ const superAdmin=session('super_admin');
+ const post=(base,ticket,value,csrf=ticket.csrf)=>workspace.fetch(new Request(base+'/api/families/link-player',{method:'POST',
+  headers:{origin:new URL(base).origin,'content-type':'application/json',cookie:'__Host-ss_staff='+ticket.token,'x-csrf-token':csrf},
+  body:JSON.stringify(value)}));
+ async function get(base,path,extra={}){
+  const response=await workspace.fetch(new Request(base+'/api/'+path,{headers:{cookie:'__Host-ss_staff='+ownerSession.token,...extra}}));
+  assert.equal(response.status,200);return response.json();
+ }
+ const restrictedSessions=['coach','admin'].map(session);
+ for(const ticket of restrictedSessions){
+  assert.equal((await post(main,ticket,input)).status,403);
+  const options=await workspace.fetch(new Request(main+'/api/families/link-options',{headers:{cookie:'__Host-ss_staff='+ticket.token}}));
+  assert.equal(options.status,403);
+ }
+ assert.equal((await post(main,ownerSession,input,'wrong')).status,403);
+ for(const invalid of [{playerId:player},{...input,guardianName:'Another guardian'},{...input,playerId:'invalid'}]){
+  assert.equal((await post(legacy,ownerSession,invalid)).status,400);
+ }
+ coaches.removePlayerProfile(owner,removed,{name:'Hidden player'});
+ assert.equal((await post(main,superAdmin,{...input,playerId:removed})).status,404);
+ assert.equal(reads.length,0);
+ assert.equal((await post(main,ownerSession,{...input,playerId:rid(404)})).status,404);
+ assert.equal((await post(main,ownerSession,{...input,familyId:rid(404)})).status,404);
+ assert.equal((await post(main,ownerSession,{...input,playerId:inactive})).status,404);
+ assert.equal((await post(main,ownerSession,{...input,playerId:stale})).status,409);
+ assert.deepEqual(writes,[]);
+ const options=(await get(main,'families/link-options')).families;
+ assert.deepEqual(options.map(row=>row.id).sort(),[first,second]);
+ assert.ok(options.every(row=>row.name==='Alex Quinn'));
+ assert.ok(options[0].hint&&options[1].hint&&options[0].hint!==options[1].hint,'Same-name families can be distinguished before linking');
+ const names={'X-Coach-Family-View':'names'};
+ assert.ok((await get(main,'families',names)).families.some(row=>row.id===player&&row.unlinkedPlayer));
+ assert.deepEqual((await get(legacy,'families')).families.find(row=>row.id===first).playerIds,[sibling]);
+ assert.equal((await post(main,superAdmin,input)).status,503);
+ const [retry,racing]=await Promise.all([post(legacy,superAdmin,input),post(main,ownerSession,{...input,familyId:second})]);
+ assert.equal(retry.status,200);assert.deepEqual(await retry.json(),input);
+ assert.equal(racing.status,409);
+ assert.deepEqual(writes,[{id:player,fields:{Family:[first]}}]);
+ assert.deepEqual(players[0].fields,{Player:'Alex',Notes:'Keep existing notes',Family:[first]});
+ assert.deepEqual(families[0].fields,{'Guardian name':'Alex Quinn',Players:[sibling,player],Email:'first@example.test'});
+ assert.equal((await get(legacy,'families',names)).families.some(row=>row.id===player),false);
+ assert.deepEqual((await get(main,'families')).families.find(row=>row.id===first).playerIds,[sibling,player]);
+ assert.equal((await get(main,'registered-players')).players.find(row=>row.id===player).familyId,first);
+ holdReciprocalLink=true;
+ const uncertain=await post(legacy,ownerSession,competing);
+ assert.ok(!uncertain.ok,'A one-sided link must not be reported as saved');
+ assert.equal(writes.length,2);
+ families[1].fields.Players.push(otherPlayer);
+ assert.deepEqual(await (await post(main,ownerSession,competing)).json(),competing);
+ assert.equal(writes.length,2,'A confirmed retry does not write again');
+ holdReciprocalLink=false;
+ const attempts=await Promise.all([post(main,ownerSession,{playerId:unlinkedRace,familyId:first}),post(legacy,superAdmin,{playerId:unlinkedRace,familyId:second})]);
+ assert.deepEqual(attempts.map(response=>response.status).sort(),[200,409]);
+ const winner=await attempts.find(response=>response.ok).json();
+ assert.deepEqual(writes.slice(2),[{id:unlinkedRace,fields:{Family:[winner.familyId]}}],'Competing requests produce one Airtable write');
+
+ await t.test('move and undo update family membership with exact IDs and preserve unrelated records',async()=>{
+  const move={playerId:player,expectedFamilyId:first,familyId:second};
+  const unlink={playerId:player,expectedFamilyId:second,familyId:null};
+  const staleRemoval={...unlink,expectedFamilyId:first};
+  const count=writes.length;
+  const source=families.find(row=>row.id===first),destination=families.find(row=>row.id===second);
+  const sourceSiblings=source.fields.Players.filter(id=>id!==player),destinationSiblings=[...destination.fields.Players];
+  source.fields.Bookings=[rid(40)];source.fields.Payments=[rid(41)];players[0].fields.Bookings=[rid(40)];
+  for(const ticket of restrictedSessions){
+   for(const command of [move,unlink])assert.equal((await post(legacy,ticket,command)).status,403);
+  }
+  assert.equal((await post(main,ownerSession,move,'wrong')).status,403);
+  for(const invalid of [{playerId:player,familyId:null},{...unlink,expectedFamilyId:null},{...move,expectedFamilyId:'not-an-id'},
+   {...move,familyId:first},{...move,familyId:'invalid'},{playerId:player,expectedFamilyId:first}]){
+   assert.equal((await post(main,ownerSession,invalid)).status,400);
+  }
+  assert.equal((await post(main,ownerSession,{...move,expectedFamilyId:rid(404)})).status,404);
+  assert.equal((await post(main,ownerSession,{...move,familyId:rid(404)})).status,404);
+  assert.equal((await post(main,ownerSession,{...move,playerId:removed})).status,404);
+  assert.equal((await post(main,ownerSession,unlink)).status,409,'A different source cannot unlink the player');
+  assert.equal(writes.length,count);
+
+  async function assertMembership(expected){
+   const cards=(await get(legacy,'families')).families;
+   assert.deepEqual(cards.find(row=>row.id===first).playerIds.filter(id=>id!==player),sourceSiblings);
+   assert.equal(cards.find(row=>row.id===first).playerIds.includes(player),expected===first);
+   assert.equal(cards.find(row=>row.id===second).playerIds.includes(player),expected===second);
+   assert.equal((await get(main,'families',names)).families.some(row=>row.id===player&&row.unlinkedPlayer),expected===null);
+   assert.equal((await get(main,'registered-players')).players.find(row=>row.id===player).familyId,expected);
+  }
+  await assertMembership(first);
+  const moved=await post(legacy,superAdmin,move);
+  assert.equal(moved.status,200);assert.deepEqual(await moved.json(),{playerId:player,familyId:second});
+  await assertMembership(second);
+  assert.deepEqual(destination.fields.Players,[...destinationSiblings,player]);
+  assert.equal((await post(main,ownerSession,staleRemoval)).status,409);
+  assert.equal((await post(main,ownerSession,move)).status,200);
+  assert.equal(writes.length,count+1);
+  const moveAudit=coaches.audit(owner).filter(row=>row.target===player&&row.action==='player-moved-to-family');
+  assert.equal(moveAudit.length,1);assert.deepEqual(JSON.parse(moveAudit[0].detail),{previousFamilyId:first,familyId:second});
+
+  holdPreviousFamily=true;
+  const uncertain=await post(main,ownerSession,unlink);
+  assert.equal(uncertain.status,503,'Unlink is unconfirmed while the previous family still claims the player');
+  assert.notEqual((await post(legacy,superAdmin,unlink)).status,200);
+  destination.fields.Players=destination.fields.Players.filter(id=>id!==player);
+  holdPreviousFamily=false;
+  const retried=await post(legacy,superAdmin,unlink);
+  assert.equal(retried.status,200);assert.deepEqual(await retried.json(),{playerId:player,familyId:null});
+  assert.equal(writes.length,count+2);
+  await assertMembership(null);
+  assert.deepEqual(source.fields.Players,sourceSiblings);assert.deepEqual(destination.fields.Players,destinationSiblings);
+  assert.deepEqual(source.fields.Bookings,[rid(40)]);assert.deepEqual(source.fields.Payments,[rid(41)]);
+  assert.deepEqual(players[0].fields,{Player:'Alex',Notes:'Keep existing notes',Bookings:[rid(40)]});
+  assert.deepEqual(writes.slice(count),[{id:player,fields:{Family:[second]}},{id:player,fields:{Family:[]}}]);
+
+  assert.equal((await post(main,ownerSession,input)).status,200,'An unlinked profile can be linked again');
+  const race=await Promise.all([post(legacy,superAdmin,move),post(main,ownerSession,staleRemoval)]);
+  assert.deepEqual(race.map(response=>response.status).sort(),[200,409],'Two corrections from the same old family cannot both write');
+  const latest=await race.find(response=>response.ok).json();
+  assert.equal(writes.length,count+4);
+  await assertMembership(latest.familyId);
+  if(!latest.familyId)assert.equal((await post(main,ownerSession,input)).status,200);
+  const oldFamilyId=latest.familyId||first;
+  const removedLink=await post(legacy,superAdmin,{playerId:player,expectedFamilyId:oldFamilyId,familyId:null});
+  assert.equal(removedLink.status,200);assert.deepEqual(await removedLink.json(),{playerId:player,familyId:null});
+  assert.ok(coaches.audit(owner).some(row=>row.target===player&&row.action==='player-unlinked-from-family'&&
+   JSON.parse(row.detail).previousFamilyId===oldFamilyId&&JSON.parse(row.detail).familyId===null));
+  await assertMembership(null);
+ });
+});
 test('both Coach Desk entries retain Saving until the Airtable row is read back',async t=>{
  const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth},{createRosterSnapshotStore}]=await Promise.all([
   loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs'),import('../private-attendance/owner-overview.mjs')

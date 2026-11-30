@@ -13,6 +13,55 @@ async function currentPlayer(db, id) {
   return row.fields;
 }
 
+export function validatePlayerFamilyLink(input) {
+  const valid = id => typeof id === 'string' && recordId.test(id);
+  if (!input || !valid(input.playerId)) deny('INVALID_REQUEST',400);
+  const {playerId,familyId,expectedFamilyId} = input;
+  if (Object.hasOwn(input,'expectedFamilyId')) {
+    if (!valid(expectedFamilyId) || familyId === expectedFamilyId || (familyId !== null && !valid(familyId))) deny('INVALID_REQUEST',400);
+    return {playerId,familyId,expectedFamilyId};
+  }
+  if (!valid(familyId)) deny('INVALID_REQUEST',400);
+  return {playerId,familyId};
+}
+
+const matchesFamily = (links,id) => Array.isArray(links) && (id === null ? links.length === 0 : links.length === 1 && links[0] === id);
+
+export async function linkPlayerToExistingFamily(db, input) {
+  const {playerId, familyId, expectedFamilyId = null} = validatePlayerFamilyLink(input);
+  const affectedIds = [expectedFamilyId,familyId].filter(Boolean);
+  const families = await db.list('families',['Players']);
+  if (affectedIds.some(id => !families.some(family => family.id === id))) deny('FAMILY_NOT_FOUND',404);
+  const claiming = [];
+  for (const family of families) {
+    const members = family.fields.Players ?? [];
+    if (Array.isArray(members)) {
+      if (members.includes(playerId)) claiming.push(family.id);
+    } else if (affectedIds.includes(family.id) || members === playerId || members.id === playerId) {
+      deny('INCONSISTENT_FAMILY_LINK',409);
+    }
+  }
+  // Read the player last, immediately before the serialized write.
+  const player = await currentPlayer(db, playerId);
+  const agrees = id => matchesFamily(player.Family ?? [],id) && matchesFamily(claiming,id);
+  if (agrees(familyId)) return {playerId, familyId, changed:false};
+  if (!agrees(expectedFamilyId)) deny('INCONSISTENT_FAMILY_LINK',409);
+
+  // A move is one PATCH on the player's link. Airtable maintains both reciprocal lists.
+  const saved = await db.save('players',{Family:familyId ? [familyId] : []},{id:playerId});
+  if (saved?.id !== playerId || !saved.fields || !matchesFamily(saved.fields.Family ?? [],familyId)) deny('FAMILY_LINK_UNAVAILABLE',503);
+  const predicates = affectedIds.map(idFilter);
+  const filter = predicates.length === 1 ? predicates[0] : 'OR(' + predicates.join(',') + ')';
+  const [confirmed,updated] = await Promise.all([db.list('families',['Players'],filter),currentPlayer(db,playerId)]);
+  if (!matchesFamily(updated.Family ?? [],familyId) || affectedIds.some(id => {
+    const family = confirmed.find(row => row.id === id);
+    if (!family) return true;
+    const members = family.fields.Players ?? [];
+    return !Array.isArray(members) || members.includes(playerId) !== (id === familyId);
+  })) deny('FAMILY_LINK_UNAVAILABLE',503);
+  return {playerId, familyId, changed:true};
+}
+
 async function describeMatches(db, matches) {
   const ids = [...new Set(matches.flatMap(row => row.fields.Players || []).filter(id => recordId.test(id)))];
   const byId = new Map();

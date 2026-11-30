@@ -100,13 +100,16 @@ test('unplaced registered siblings get one family and individual profiles across
 test('player cards include named historical players even without an online registration', async () => {
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
  const players=[
-  {id:'p1',fields:{Player:'Player One',Family:['f1']}},
+  {id:'p1',fields:{Player:'Player One',Family:['rec00000000000001']}},
   {id:'p2',fields:{Player:'Player Two'}},
   {id:'p3',fields:{Player:'Test Player','Player status':'Inactive'}},
-  {id:'p4',fields:{Player:'Guest (name pending)'}}
+  {id:'p4',fields:{Player:'Guest (name pending)'}},
+  {id:'p5',fields:{Player:'No links',Family:[]}},
+  ...[['rec00000000000001','rec00000000000002'],['bad-id'],'rec00000000000001'].map((Family,i)=>({id:'ambiguous'+i,fields:{Player:'Needs review',Family}}))
  ];
  const directory=await createFamilyLedger(async()=>players).registeredPlayers();
- assert.deepEqual(directory,[{id:'p1',name:'Player One',familyId:'f1'},{id:'p2',name:'Player Two',familyId:null}]);
+ assert.deepEqual(directory,[{id:'p1',name:'Player One',familyId:'rec00000000000001'},{id:'p2',name:'Player Two',familyId:null},
+  {id:'p5',name:'No links',familyId:null},...[0,1,2].map(i=>({id:'ambiguous'+i,name:'Needs review',familyId:null,familyLinkUnavailable:true}))]);
 });
 
 function campLedger() {
@@ -286,7 +289,7 @@ function ledger(){
  return {tables,async list(table,fields,filter){
   return tables[table].filter(r=>!filter||filter==="RECORD_ID()='"+r.id+"'"||Object.entries(r.fields).some(([k,v])=>typeof v==='string'&&filter.includes('{'+k+"}='"+v+"'")));
  },async save(table,fields,{key,id}){let row=tables[table].find(r=>id?r.id===id:r.fields[key]===fields[key]);
-  if(!row){row={id:table+tables[table].length,fields:{}};tables[table].push(row);}
+  if(!row){row={id:table==='families'?'rec'+String(tables[table].length+1).padStart(14,'0'):table+tables[table].length,fields:{}};tables[table].push(row);}
   Object.assign(row.fields,fields);
   if(table==='bookings'&&fields['Charge CAD']!==undefined)row.fields['Balance CAD']=fields['Charge CAD'];
   if(table==='allocations'){

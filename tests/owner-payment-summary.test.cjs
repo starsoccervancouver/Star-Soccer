@@ -66,3 +66,14 @@ test('paid registrations require verified net allocations covering the agreed fe
  b['Charge CAD']=30;transfer.Verification='Unverified';assert.equal(count(),0);
  transfer.Verification='Verified';transfer.Family=['other-family'];assert.equal(count(),0);
 });
+test('session closeout links only actionable visits and lists each familyless charge once',async()=>{
+ const {ownerWorkflows,fields}=await import('../private-attendance/owner-workflows.mjs');
+ const data=Object.fromEntries(Object.keys(fields).map(k=>[k,[]]));
+ const session=(id,Date)=>({id,fields:{Date,Time:'4:00–5:00 PM','Session status':'Planned'}});
+ data.sessions=[session('past','2026-11-25'),session('future','2026-12-02')];
+ const seat=(id,status,sessionId,more={})=>({id,fields:{Session:[sessionId],'Coverage state':'Active','Attendance status':status,...more}});
+ data.attendance=[seat('unmarked','Not marked','past'),seat('missing','Present','past'),seat('pass','Present','past',{'Covered session key':'past','Billing review':'Approved coverage',Enrollment:['pass']}),seat('absent','Absent','past'),seat('future','Not marked','future'),seat('priced','Present','past',{Booking:['bill']})];
+ data.bookings=[{id:'bill',fields:{'Booking status':'Accepted','Charge review':'Agreed','Charge CAD':30,'Attendance-adjusted charge CAD':30,'Due now CAD':30}}];
+ const {closeout}=ownerWorkflows(data,{now:Date.parse('2026-11-30T02:00Z'),desk:{sessions:[]},calendar:[],notices:[]});
+ assert.deepEqual(closeout.map(x=>x.link.split('/').pop()).sort(),['bill','missing','unmarked']);
+});

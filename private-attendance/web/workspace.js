@@ -1319,6 +1319,20 @@
   const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||profile?.role!=='owner'||workflowLoading)return;
   const seq=generation;workflowLoading=true;content.textContent='Checking the ledger, club mailbox and session roster…';
   try{const data=await api('owner-workflows');if(seq!==generation||profile?.role!=='owner')return;content.replaceChildren();
+   const close=document.createElement('details'),heading=document.createElement('summary'),rows=data.closeout;
+   heading.textContent='Close out session'+(Array.isArray(rows)?' · '+rows.length+' to review':'');close.append(heading);
+   for(const row of rows||[]){
+    const p=document.createElement('p'),a=document.createElement('a');
+    a.href=row.link;a.textContent=[row.date,row.title].filter(Boolean).join(' · ');a.target='_blank';a.rel='noopener noreferrer';
+    p.append(a,document.createTextNode(' — '+row.action));close.append(p);
+   }
+   if(!rows?.length)close.append(node('p',rows?'No open items for recent visits or charges missing a family.':'Session check unavailable.'));
+   const release=node('p','Last successful website release · '),r=data.pagesRelease;
+   if(r){
+    const link=node('a',new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Vancouver'}).format(new Date(r.finished))+' Vancouver · '+r.revision.slice(0,7));
+    link.href='https://github.com/starsoccervancouver/Star-Soccer/actions/runs/'+r.id;link.target='_blank';link.rel='noopener noreferrer';release.append(link);
+   }else release.append(document.createTextNode('Unavailable'));
+   content.append(close,release);
    const links=document.createElement('details'),title=document.createElement('summary');
    title.textContent='Calendar event links';links.append(title);
    for(const row of data.calendarLinks||[]){

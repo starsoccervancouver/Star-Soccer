@@ -310,6 +310,13 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       }
       const drafts=await storage.list({prefix:'confirmation:booking:'});
       const result=ownerWorkflows(data,{published:await readPublished().catch(()=>null),now:clock(),notices,desk:payload.desk,calendar,calendarReason,draftStates:[...drafts.values()],draftError:await storage.get('confirmation:error')});
+      try{
+        const response=await fetchFn('https://api.github.com/repos/starsoccervancouver/Star-Soccer/actions/workflows/deploy-pages.yml/runs?branch=main&status=success&per_page=1',{headers:{'User-Agent':'Star-Soccer-Coach-Desk','Accept':'application/vnd.github+json'},signal:AbortSignal.timeout(4000),cf:{cacheTtl:120}});
+        const run=response.ok&&(await response.json()).workflow_runs?.[0];
+        if(run?.conclusion==='success'&&Number.isSafeInteger(run.id)&&/^[0-9a-f]{40}$/.test(run.head_sha)&&Number.isFinite(Date.parse(run.updated_at))){
+          result.pagesRelease={id:run.id,revision:run.head_sha,finished:run.updated_at};
+        }
+      }catch{/* Reports remain available while GitHub is unavailable. */}
       result.calendarLinks=await readSessionCalendarLinks({sessions:data.sessions,storage,calendar,from,until});
       if(await storage.get('calendar:write'))for(const issue of await storage.get('club-calendar:issues')||[])result.items.push({group:'Sessions',title:'Calendar sync needs review',action:issue.reason,link:issue.id?'https://airtable.com/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B/'+issue.id:'https://starsoccer.ca/coachdesk#view=settings'});
       for(const entry of (await storage.list({prefix:'finance:pending:'})).values()){

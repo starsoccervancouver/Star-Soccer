@@ -1,7 +1,7 @@
 import {sessionTimes,vancouverInstant} from './airtable-roster.mjs';
 import reviewedPrograms from '../program-catalog.json' with {type:'json'};
 import {assignmentConflict} from './schedule-conflicts.mjs';
-const tables={"Families":"tbldgg7nkOSbisXTA","Dated Attendance (internal)":"tblcJQZMT2JKEUS2B","Bookings":"tblVsKHnBZMlxYavr","Payments":"tblF3FEKz8Bza5CEJ","Website Registrations":"tblxyNOfuxDnUoTtP","Staff":"tblqTiyXVvlsuPh2F"};
+const tables={"Attendance":"tbliDdm4ZHEtbZM31","Families":"tbldgg7nkOSbisXTA","Dated Attendance (internal)":"tblcJQZMT2JKEUS2B","Bookings":"tblVsKHnBZMlxYavr","Payments":"tblF3FEKz8Bza5CEJ","Website Registrations":"tblxyNOfuxDnUoTtP","Staff":"tblqTiyXVvlsuPh2F"};
 const single=a=>a?.length===1?a[0]:null;
 const record=(t,id)=>'https://airtable.com/appnaG94HQpEaRios/'+tables[t]+(id?'/'+id:'');
 const day=ms=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));
@@ -15,7 +15,7 @@ payments:['Method','Family','Players associated (not allocation)','Verification'
 allocations:['Payment','Booking','Review status','Applied CAD'],
 intake:['Message ID','Review','Candidate amount CAD','Next action'],
 sessions:['Session','Source session ID','Date','Time','Venue','Coach','Calendar series ID','Session status','Expected headcount (owner reported)'],
-attendance:['Player','Booking','Session','Session date','Attendance status','Coverage state'],
+attendance:['Player','Booking','Session','Session date','Attendance status','Coverage state','Covered session key','Billing review','Enrollment'],
 staff:['Name','Hourly rate CAD'],expenses:['Expense ID','Supplier','Category','Expense status','Amount CAD','Notes','Date'],
 attribution:['Registration reference','Visit ID','utm_source']};
 export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,draftStates=[],draftError,published}){
@@ -94,12 +94,19 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
  let booked=0,collected=0,unpricedCamp=0;
  for(const id of winterBooks){const b=books.get(id);if(b['Charge review']==='Agreed'&&Number.isFinite(b['Agreed booked CAD']))booked+=b['Agreed booked CAD'];else unpricedCamp++;collected+=paid.get(id)||0;}
  line('Winter camp',money(booked)+' booked · '+money(collected)+' collected and allocated · '+money(7000)+' total target'+(unpricedCamp?' · '+unpricedCamp+' unpriced':''));
- sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item});
+ const closeout=[];
+ sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item,closeout});
+ for(const [id,b] of books){
+  if(eligible(b)&&b['Due now CAD']>0&&!single(b.Family)){
+   closeout.push({date:b['Start date'],title:'Charge missing a family',action:'Match this booking to its family before collecting '+money(b['Due now CAD'])+'.',link:record('Bookings',id)});
+  }
+ }
+ closeout.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
  coachPay(data,now,line,item);
  attributionReport({data,books,paid,refunds,unknown,line,item});
- return {lines,items};
+ return {lines,items,closeout};
 }
-function sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item}){
+function sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item,closeout}){
  const ownerSessions=new Map((desk?.sessions||[]).map(s=>[s.sessionId,s]));
  if(!desk)item('Sessions','Coach Desk read unavailable','Open the owner read-only connection.','https://starsoccer.ca/coachdesk/operations-preview');
  if(!calendar)item('Sessions','Club Calendar comparison unavailable',calendarReason||'Enable read-only Calendar access in Coach Desk Settings.','https://starsoccer.ca/coachdesk#view=settings');
@@ -116,6 +123,19 @@ function sessionReport({sessions,active,books,desk,calendar,calendarReason,now,l
     if(s['Calendar series ID'])return [e.id,e.recurringEventId,e.iCalUID].includes(s['Calendar series ID']);
     return Date.parse(e.end?.dateTime)===Date.parse(end)&&s.Venue&&String(e.location||'').toLowerCase().includes(s.Venue.toLowerCase())&&/star soccer/i.test(e.summary||'');});
    if(matches.length!==1)item('Sessions',s.Date+' · Calendar match missing or ambiguous','Confirm the calendar event and save its series ID.',link);}
+  if(past){
+   for(const {id:attendanceId,fields:a} of rows){
+    const b=books.get(single(a.Booking)),status=a['Attendance status'];
+    if(b?.['Booking status']==='Cancelled')continue;
+    const report=(title,action)=>closeout.push({date:s.Date,title:s.Time+' · '+title,action,link:record('Attendance',attendanceId)});
+    if(!status||status==='Not marked')report('Attendance unmarked','Check the roster and mark this player attendance.');
+    if(status!=='Present')continue;
+    const covered=a['Billing review']==='Approved coverage'&&a['Covered session key']===id&&(single(a.Enrollment)||eligible(b));
+    const priced=eligible(b)&&b['Charge review']==='Agreed'&&Number.isFinite(b['Charge CAD'])&&
+      (b['Charge CAD']===0||b['Attendance-adjusted charge CAD']>0||b['Verified applied CAD']>0);
+    if(!covered&&!priced)report('Check charge or pass','Review this visit in Books for a charge, agreed free session or approved pass.');
+   }
+  }
   if(past&&o){let present=0,absent=0,unmarked=0;for(const p of o.players){
    const a=rows.find(r=>r.id===p.attendanceId),b=books.get(single(a?.fields.Booking));
    if(p.attendance==='Present')present++;else if(p.attendance==='Absent'&&/pass|four consecutive/i.test(b?.['Booking type']||''))absent++;else if(!p.attendance||p.attendance==='Not marked')unmarked++;

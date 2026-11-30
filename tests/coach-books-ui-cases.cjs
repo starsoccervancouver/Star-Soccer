@@ -712,6 +712,9 @@ module.exports = async function checkBooks(fixture) {
       assert(await page.locator('#app').isHidden(),'Last checked amounts render before either live request finishes');
       assert.match(await status.innerText(),/last checked/i);
       if(order==='balances-first'||order==='roster-first')await stale.focus();
+      await page.evaluate(() => document.fonts.ready);
+      // A wrapped mobile header requires room to preserve the row even on a short roster.
+      if(order==='balances-first')await page.addStyleTag({content:'#app .page-heading {padding-top:55px !important;}'});
       const openingLink=await stale.elementHandle();
       const openingPosition=await stale.boundingBox();
       if(order==='roster-first'){

@@ -52,10 +52,12 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
       const raw = Buffer.from(message.raw,'base64url');
       const payload = JSON.parse(execFileSync(process.platform === 'win32' ? 'python' : 'python3',
         [path.join(__dirname,'verify_parent_report_email.py'),'--gmail-payload'], {input:raw,encoding:'utf8'}));
-      const id = 'fictional-draft-' + (drafts.length + 1);
-      const stored = {id, message:{id:'a20000000000000' + (drafts.length + 1), labelIds:['DRAFT'], payload},raw};
+      const sequence = String(drafts.length + 1);
+      const id = 'r-123456789012345678' + sequence;
+      // Deliberately group both drafts: a thread-only link would pass a weaker test.
+      const stored = {id, message:{id:'a20000000000000' + sequence, threadId:'b300000000000010', labelIds:['DRAFT'], payload},raw};
       drafts.push(stored);
-      return Response.json({id,message:{id:stored.message.id,labelIds:['DRAFT']}});
+      return Response.json({id,message:{id:stored.message.id,threadId:stored.message.threadId,labelIds:['DRAFT']}});
     }
     if (method === 'GET' && resource.startsWith('drafts/')) {
       assert.equal(url.searchParams.get('format'),'full');
@@ -67,7 +69,15 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
   // Runs the real connection permission checks with a fake token and in-memory mailbox.
   const start = await mail.handle('start',{labelFiling:true});
   await mail.handle('finish',{state:new URL(start.url).searchParams.get('state'),browser:start.browser,code:'fixture-code'});
-  return {familyLedger,drafts,gmailCalls,parentReportEmail:payload=>mail.handle('parent-report-email-draft',payload)};
+  const parentReportEmail = payload => mail.handle('parent-report-email-draft',payload);
+  // Seed a genuine second candidate, with a different family and a different PDF.
+  const other = await parentReportEmail({
+    ...await familyLedger.reportRecipient(otherPlayer), playerId:otherPlayer,
+    reportId:'00000000-0000-4000-8000-000000000301',version:1,
+    report:{observationSummary:'Quinn played a pass to the far wing.',strengths:'Passing across the pitch.',
+      trainingFocus:'Look for the wide teammate.',checkId:false,progress:''}
+  });
+  return {familyLedger,drafts,gmailCalls,parentReportEmail,otherDraftId:other.draftId,mailbox:STAR_SOCCER_OWNER};
 }
 
 module.exports = {reportEmailFixture};

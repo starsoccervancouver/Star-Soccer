@@ -52,18 +52,22 @@ test('retries recover a timed-out create and refuse a moved parent or edited dra
 test('Gmail draft recovery checks the actual recipient, draft labels, Message-ID and attachment bytes',async()=>{
   const {draftMailbox} = await import('../private-attendance/draft-mailbox.mjs');
   const filename='Maya Rowan - Parent match report.pdf', reference='ss-parent-report-123';
+  const draftId='r-9000123', owner='coach+desk@example.test', messageId='a100000000000001';
+  const compose='https://mail.google.com/mail/u/?authuser=coach%2Bdesk%40example.test#drafts?compose=';
   const bytes=Buffer.from('fixture bytes'),digest=createHash('sha256').update(bytes).digest('hex');
   const headers=[{name:'To',value:recipient},{name:'Message-ID',value:'<'+reference+'@starsoccer.ca>'}];
   const text={mimeType:'text/plain'},pdf={mimeType:'application/pdf',filename,body:{attachmentId:'attachment'}};
   let response;
-  const mail=draftMailbox({read:async path=>{
-    if(path==='drafts/test')return {id:'test',message:{id:'message',labelIds:['DRAFT'],...response}};
-    assert.equal(path,'messages/message/attachments/attachment');return {data:bytes.toString('base64url')};
+  const mail=draftMailbox({owner,read:async path=>{
+    if(path==='drafts/'+draftId)return {id:draftId,message:{id:messageId,threadId:'1000000000000001',labelIds:['DRAFT'],...response}};
+    assert.equal(path,'messages/'+messageId+'/attachments/attachment');return {data:bytes.toString('base64url')};
   }});
-  const check=()=>mail.findReportDraft({draftId:'test',reference,recipient,filename,digest});
+  const check=()=>mail.findReportDraft({draftId,reference,recipient,filename,digest});
   const payload={headers,mimeType:'multipart/mixed',parts:[text,pdf]};
   response={payload};
-  assert.deepEqual(await check(),{id:'test'});
+  assert.deepEqual(await check(),{id:draftId,draftUrl:compose+'%23thread-f:1152921504606846977%2Bmsg-a:'+draftId});
+  response={payload,threadId:undefined};
+  assert.deepEqual(await check(),{id:draftId,draftUrl:compose+messageId});
   for(const change of [{headers:[...headers,{name:'Bcc',value:'extra@example.test'}]},
     {headers:[...headers,{name:'To',value:recipient}]},{headers:[headers[0]]},{parts:[text,pdf,pdf]},
     {parts:[text,{...pdf,body:{data:Buffer.from('different attachment').toString('base64url')}}]}]){

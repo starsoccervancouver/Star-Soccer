@@ -298,7 +298,7 @@
   }
   function startViewAnimation() {
     cancelAnimationFrame(viewAnimation);
-    const started = performance.now(), startTime = viewTime, rate = Number(viewSpeed?.value ?? 1);
+    const started = performance.now(), startTime = viewTime, rate = window.CoachTactics?.viewerPlaybackRate?.() ?? 1;
     let lastFrame = -1, lastReduced;
     const tick = now => {
       if (!viewPlaying || !viewer.open || !viewedDrill) return;

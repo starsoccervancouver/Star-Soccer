@@ -27,7 +27,8 @@ async function checkStepLoop(context, origin) {
     const pick = view.getByRole('combobox',{name:'Choose a step'});
     const slider = view.getByRole('slider', {name:'Playback position', exact:true});
     const speed = view.getByRole('combobox', {name:'Playback speed', exact:true});
-    assert.equal(await speed.inputValue(), '1.25');
+    assert.equal(await speed.inputValue(), '1');
+    assert.match(await speed.locator('option:checked').innerText(), /^1(?:\.0)?× \(default\)$/);
     assert.deepEqual(await speed.locator('option').evaluateAll(options => options.map(option => Number(option.value))), [.5,.75,1,1.25,1.5,2]);
     const play = view.getByRole('button', {name:'Play', exact:true});
     const pause = view.getByRole('button', {name:'Pause', exact:true});
@@ -62,7 +63,7 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(320);
     assert(await ballX() > paused, 'Play continues from the paused pose');
     const slowTime = Number(await slider.inputValue()), slowPose = await ballX();
-    assert(Math.abs(slowTime - pausedTime - .16) < .03, 'Half speed advances about 0.16 drill seconds in 0.32 real seconds');
+    assert(Math.abs(slowTime - pausedTime - .20) < .03, 'Half of normal speed advances about 0.20 drill seconds in 0.32 real seconds');
     await speed.selectOption('2');
     assert.equal(await ballX(), slowPose);
     assert(await pause.isEnabled() && Number(await slider.inputValue()) === slowTime, 'A speed change mid-pass preserves playback and the current time');
@@ -72,7 +73,7 @@ async function checkStepLoop(context, origin) {
     const mouseDownPose = await ballX();
     await page.clock.runFor(480);
     const fastTime = Number(await slider.inputValue());
-    assert(Math.abs(fastTime - slowTime - .96) < .1, 'Double speed advances about 0.96 drill seconds in 0.48 real seconds: ' + (fastTime - slowTime));
+    assert(Math.abs(fastTime - slowTime - 1.2) < .12, 'Double normal speed advances about 1.2 drill seconds in 0.48 real seconds: ' + (fastTime - slowTime));
     assert(await ballX() > mouseDownPose, 'A new frame is drawn while the pointer is held');
     await page.mouse.up();
     assert(await pause.isDisabled(), 'Releasing on the animated pitch pauses playback');
@@ -86,7 +87,7 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(100);
     assert(await ballX() > pitchPause, 'The ball continues along the same pass');
     await pick.selectOption('1');
-    await speed.selectOption('1.25');
+    await speed.selectOption('1');
     await click(loop);
     assert.equal(await loop.getAttribute('aria-pressed'),'true');
     assert.equal(await loop.textContent(),'Stop loop');
@@ -98,7 +99,7 @@ async function checkStepLoop(context, origin) {
     assert(await view.locator('[data-cover-shadow="defender"] path').isVisible());
     assert.equal(positions[0],350);
     assert(positions.every(x => x >= 350 && x <= 750), 'Only the selected pass is shown');
-    assert(Math.abs(positions[4] - 550) < 40, 'At the faster default a looping 0.8-second pass is halfway across after 0.32 real seconds');
+    assert(Math.abs(positions[4] - 550) < 40, 'At normal speed a looping 0.8-second pass is halfway across after 0.32 real seconds');
     assert.equal(positions[9],750,'The ball reaches the destination before the movement repeats');
     assert(positions.filter((x,i) => i && positions[i-1] - x > 150).length >= 2, 'The selected movement starts again at least twice');
     assert.equal(await pick.inputValue(),'1');
@@ -122,18 +123,17 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(900);
     assert.notEqual(await pick.inputValue(),'1','Ordinary playback advances beyond the selected step');
 
-    await speed.selectOption('1');
     await pick.selectOption('1');
     await click(loop);
-    await page.clock.runFor(960); // 0.8s of movement, then part of the 0.25s end hold.
+    await page.clock.runFor(768); // 0.96s of drill time, partway through the 0.25s end hold.
     assert.equal(await ballX(), 750);
     await speed.selectOption('0.5');
     assert.equal(await ballX(), 750);
     assert.equal(await loop.getAttribute('aria-pressed'), 'true');
-    await page.clock.runFor(360);
+    await page.clock.runFor(288);
     assert(await ballX() < 450, 'Changing speed during a loop hold preserves the elapsed part of the hold');
     assert.equal(await pick.inputValue(), '1');
-    await speed.selectOption('1.25');
+    await speed.selectOption('1');
 
     // Scrub backward out of a running step loop and continue from the selected pose.
     await pick.selectOption('2');
@@ -224,7 +224,7 @@ async function checkStepLoop(context, origin) {
   for (const name of styles) assets['/' + name + '.css'] = { type: 'text/css', body: fs.readFileSync('private-attendance/web/' + name + '.css', 'utf8') };
   for (const name of ['workspace-tactics', 'workspace-library']) assets['/' + name + '.js'] = { type: 'text/javascript', body: fs.readFileSync('private-attendance/web/' + name + '.js', 'utf8') };
   for (const [name, file] of [['manrope', 'manrope-normal-latin'], ['instrument-serif', 'instrument-serif-italic-latin']]) assets['/workspace/assets/' + name + '.woff2'] = { type: 'font/woff2', body: fs.readFileSync('fonts/' + file + '.woff2') };
-  assets['/workspace'] = { type: 'text/html', body: '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">' + styles.map(name => '<link rel="stylesheet" href="/' + name + '.css">').join('') + '<script defer src="/workspace-tactics.js"></script><script defer src="/workspace-library.js"></script></head><body><main><details id="tactics-disclosure"><summary>Tactics</summary><section id="tactics-board-tools"></section></details><section id="coach-drill-library"></section><section id="standalone-drill-library"></section></main></body></html>' };
+  assets['/workspace'] = { type: 'text/html', body: '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + styles.map(name => '<link rel="stylesheet" href="/' + name + '.css">').join('') + '<script defer src="/workspace-tactics.js"></script><script defer src="/workspace-library.js"></script></head><body><main><details id="tactics-disclosure"><summary>Tactics</summary><section id="tactics-board-tools"></section></details><section id="coach-drill-library"></section><section id="standalone-drill-library"></section></main></body></html>' };
   const source = {
     schemaVersion: 1, pitch: 'half',
     items: [{ id: 'player', kind: 'home', label: '1' }, { id: 'ball', kind: 'ball', label: '' }, { id: 'zone', kind: 'zone', label: '', zone: { shape: 'rect', width: 20, height: 15, color: 'blue' } }],
@@ -345,7 +345,8 @@ async function checkStepLoop(context, origin) {
         return (svg.width>svg.height)===(s.clientWidth>s.clientHeight);
       });
       const box = await screenView.boundingBox();
-      assert(box.x===0 && box.y===0 && box.width===width && box.height===height, 'Presentation fills the visual viewport');
+      const layoutWidth = await page.evaluate(() => document.documentElement.getBoundingClientRect().width);
+      assert(box.x===0 && box.y===0 && box.width===layoutWidth && box.height===height, 'Presentation fills the viewport area beside the reserved scrollbar');
       const [pitchBounds,stageBounds]=await screenView.locator('.presentation-stage').evaluate(el=>
         [el.querySelector('[data-field-view]'),el].map(n=>n.getBoundingClientRect().toJSON()));
       assert(pitchBounds.width<=stageBounds.width+1 && pitchBounds.height<=stageBounds.height+1);

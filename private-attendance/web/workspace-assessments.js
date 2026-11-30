@@ -188,8 +188,9 @@
     try {
       const result = await persist(payload,run);
       if (epoch !== run) return;
-      if (result.id === current.id && !result.bookedSessions && current.bookedSessions) {
+      if (result.id === current.id && !result.bookedSessions && !result.bookedSessionsUnavailable) {
         result.bookedSessions = current.bookedSessions;
+        result.bookedSessionsUnavailable = current.bookedSessionsUnavailable;
       }
       current = result; draft = clone(result); dirty = false;
       if (offered && result.packet.evidence.some(e=>e.logId===offered.id)) offered = null;
@@ -240,17 +241,27 @@
     return playerOptions.map(p => [p.id, counts.get(p.name) > 1 ? p.name + ' · ' + p.id : p.name]);
   }
   function ownSessionsFor(playerId) {
-    return context.sessions.filter(s => s.status !== 'Cancelled' && s.players?.some(p => p.playerId === playerId && !p.profileRemoved));
+    return context.sessions.filter(s => s.status !== 'Cancelled' && s.players?.some(p =>
+      p.playerId === playerId && !p.profileRemoved &&
+      (p.actualAttendance === 'Present' || p.response !== 'no' && p.status !== 'Unavailable')));
   }
   function sessionOptions() {
     const sessions = current.bookedSessions ?? ownSessionsFor(draft.playerId);
     return sessions.map(s => [s.id, [s.date,s.time,s.label || s.location].filter(Boolean).join(' · ')]);
   }
+  function matchesObservation(source, observation) {
+    const mode = observation.kind === 'video' ? 'Video' : 'Live';
+    return source.mode === mode && (!source.date || !observation.matchDate || source.date === observation.matchDate);
+  }
   function options(spec, data) {
     const p = draft.packet;
     if (spec.options) return spec.options.map(v => [v,v]);
     if (spec.type === 'fixtureSource') return p.sources.filter(s=>s.id!==data.id && s.sample===data.sample && (!data.date || !s.date || s.date===data.date)).map(s=>[s.id,[s.id,s.fixture,s.date,s.sample].filter(Boolean).join(' · ')]);
-    if (spec.type === 'source') return p.sources.map(s => [s.id, [s.id,s.fixture,s.sample,s.mode].filter(Boolean).join(' · ')]);
+    if (spec.type === 'source') {
+      const observation = spec.key === 'sourceId' && linkFor(data);
+      const sources = observation ? p.sources.filter(s => matchesObservation(s,observation)) : p.sources;
+      return sources.map(s => [s.id, [s.id,s.fixture,s.sample,s.mode].filter(Boolean).join(' · ')]);
+    }
     if (spec.type === 'priority') return p.priorities.map(s => [s.id, [s.id,s.title].filter(Boolean).join(' · ')]);
     if (spec.type === 'session') return sessionOptions();
     if (spec.type === 'drill') return desk.drills.map(d => [d.id,d.title]);
@@ -392,8 +403,8 @@
       box.append(button('Review intake permission',()=>{page=0;render();}));
       return box;
     }
-    const sources = p.sources.filter(s=>s.mode===mode);
-    const matches = sources.filter(s=>s.fixture===offered.matchLabel && (!s.date || s.date===offered.matchDate));
+    const sources = p.sources.filter(s => matchesObservation(s,offered));
+    const matches = sources.filter(s => s.fixture === offered.matchLabel);
     let chosen = matches.length===1 ? matches[0].id : p.sources.length?'':'Baseline';
     box.append(selectInput('Fixture for this observation',[
       ...sources.map(s=>[s.id,[s.fixture,s.date,s.sample].filter(Boolean).join(' · ') || s.id]),
@@ -686,6 +697,9 @@
       body.append(quickCapture());
     }
     if (page === 0 && samePlayerOffer()) body.append(node('p','Confirm permission here, then open Match evidence to link the profile observation.','small'));
+    if (page === 3 && current.bookedSessionsUnavailable) {
+      body.append(node('p','Booked sessions could not be checked. Reopen the assessment to try again.','small'));
+    }
     if (page === 4) matchResults(body);
     for (const key of pages[page].slice(1)) body.append(section(desk.form.find(s => s.key === key)));
     if (page === 2) reportControls(body);

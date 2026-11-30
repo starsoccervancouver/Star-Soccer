@@ -79,6 +79,7 @@ jobs:
           node tests/coach-navigation-ui.cjs
           node tests/coach-resources-ui.cjs
           node tests/coach-assessments-ui.cjs
+          node tests/coach-assessments-handoff-ui.cjs
           node tests/coachdesk-bundle-ui.cjs
           node tests/coach-mobile-entry-ui.cjs
           node tests/coach-plan-blocks-ui.cjs

@@ -186,7 +186,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
             !before || JSON.stringify(before)!==JSON.stringify(e) || JSON.stringify(source)!==JSON.stringify(oldSource)) deny('ASSESSMENT_OBSERVATION',403);
         }
         checkCollection(packet, previous, deny);
-        checkFixtureDates(packet, previous, deny);
+        checkFixtureDates(packet, previous, links, deny);
         const newSessions = changedAssessmentBookings(packet.training,previous?.training);
         let playerName = old?.player_name;
         if (!old) {

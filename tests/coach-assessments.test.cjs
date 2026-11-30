@@ -16,8 +16,9 @@ async function setup(t) {
   coaches.assign(coaches.actor(owner),{email:one,sessionId:rid(10),assigned:true});
   const roster = {sessions:[{id:rid(10),players:[{playerId:rid(1),name:'Fictional Robin'}]}, {id:rid(11),players:[]}]};
   const registered = [{id:rid(2),name:'Fictional Ellis'}];
+  const overview = t.mock.fn(async () => roster);
   const auth = createCoachAuth({store,coaches}), handler = createCoachHandler({coaches,auth,assets:{},cookieKey:'k'.repeat(43),
-    overview:async () => roster, familyLedger:{registeredPlayers:async () => registered}});
+    overview, familyLedger:{registeredPlayers:async () => registered}});
   const sessions = Object.fromEntries([owner,one,two].map(email => [email,auth.createVerifiedSession(email)]));
   async function request(email,path,payload) {
     const session = sessions[email];
@@ -27,7 +28,7 @@ async function setup(t) {
   }
   const post=(email,action,payload)=>request(email,'assessments/'+action,payload);
   const create = (overrides = {}) => ({playerId:rid(1),lead:one,requestId:randomUUID(),expectedVersion:0,packet:{},...overrides});
-  return {owner,one,two,post,request,create,coaches,store,roster};
+  return {owner,one,two,post,request,create,coaches,store,roster,overview};
 }
 function update(record, changes = {}) {
   return {id:record.id,playerId:record.playerId,lead:record.lead,expectedVersion:record.version,packet:structuredClone(record.packet),...changes};
@@ -137,6 +138,9 @@ test('a profile observation can support a case without copying its text or expan
   assert.equal((await post(one,'save',duplicate)).data.error,'INVALID_ASSESSMENT');
   const different=update(result.data);different.packet.evidence[1].sourceId='S1';
   assert.equal((await post(one,'save',different)).data.error,'ASSESSMENT_OBSERVATION');
+  // This observation is linked to S2; S1 is another view of the same fixture.
+  const wrongDate=update(result.data);wrongDate.packet.sources[0].date='2026-12-13';
+  assert.equal((await post(one,'save',wrongDate)).data.error,'ASSESSMENT_FIXTURE_DATE');
   const noConsent=structuredClone(p);noConsent.permissions.live='Pending';
   assert.equal((await post(one,'save',create({packet:noConsent}))).data.error,'ASSESSMENT_PERMISSION');
   const moved=await post(owner,'save',update(result.data,{lead:two}));assert.equal(moved.status,200);
@@ -146,6 +150,32 @@ test('a profile observation can support a case without copying its text or expan
   assert.equal((await post(two,'save',update(other.data,{approve:true}))).data.error,'ASSESSMENT_REPORT_INCOMPLETE');
   const differentPlayer=await post(owner,'save',create({playerId:rid(2),lead:owner,packet:p}));
   assert.equal(differentPlayer.data.error,'ASSESSMENT_OBSERVATION');
+});
+
+test('a booking source outage preserves the case and withholds roster-dependent evidence and new handoffs',async t=>{
+  const {one,two,post,request,create,overview}=await setup(t);
+  const observed=await request(one,'match-analysis/observation',{playerId:rid(1),kind:'observation',requestId:randomUUID(),
+    matchDate:'2026-12-06',matchLabel:'Training match',moment:'12 min',observed:'Fictional private observation'});
+  const packet=baseline(),logId=observed.data.observation.id;
+  packet.evidence[1]={id:'E2',sourceId:'S2',logId,priorityId:'P1',code:'Success',outcome:'Pass completed'};
+  const first=(await post(one,'save',create({packet}))).data;
+  overview.mock.mockImplementation(async()=>{throw Error('Fixture roster temporarily unavailable');});
+  const saved=await post(one,'get',{id:first.id});
+  assert.equal(saved.status,200);
+  assert.equal(saved.data.packet.intake.goal,packet.intake.goal);
+  assert.equal(saved.data.bookedSessionsUnavailable,true);
+  assert.equal(saved.data.bookedSessions,undefined);
+  assert.deepEqual(saved.data.linkedObservations,{});
+  assert.equal((await post(two,'get',{id:first.id})).status,404);
+  const handoff=update(saved.data);
+  handoff.packet.training=[{id:'T1',priorityId:'P1',sessionId:rid(10)}];
+  assert.ok((await post(one,'save',handoff)).status>=500);
+  overview.mock.restore();
+  const recovered=(await post(one,'get',{id:first.id})).data;
+  assert.equal(recovered.bookedSessionsUnavailable,undefined);
+  assert.ok(recovered.bookedSessions.some(s=>s.id===rid(10)));
+  assert.equal(recovered.linkedObservations[logId].moment,'12 min');
+  assert.equal(recovered.packet.training.length,0);
 });
 
 test('case coach can hand off to a separately staffed booking without opening its roster or plan', async t => {

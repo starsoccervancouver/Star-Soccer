@@ -188,10 +188,17 @@ function fixtureGroups(packet) {
   return {groups, bySource};
 }
 
-export function checkFixtureDates(packet, previous, deny) {
-  const conflicts = value => fixtureGroups(value).groups
-    .filter(g => new Set(g.sources.map(s => s.date).filter(Boolean)).size > 1)
-    .map(g => JSON.stringify(g.sources.map(s => [s.id,s.date]).sort()));
+export function checkFixtureDates(packet, previous, linkedObservations, deny) {
+  function conflicts(value) {
+    const {groups,bySource} = fixtureGroups(value);
+    const dated = new Map(groups.map(g => [g,g.sources.map(s => [s.id,s.date])]));
+    for (const e of value.evidence) {
+      const date = linkedObservations[e.logId]?.matchDate;
+      if (date) dated.get(bySource.get(e.sourceId)).push([e.logId,date]);
+    }
+    return [...dated.values()].filter(entries => new Set(entries.map(([,date]) => date).filter(Boolean)).size > 1)
+      .map(entries => JSON.stringify(entries.sort(([a],[b]) => a.localeCompare(b))));
+  }
   const current = conflicts(packet);
   if (current.length) {
     const existing = new Set(previous ? conflicts(previous) : []);

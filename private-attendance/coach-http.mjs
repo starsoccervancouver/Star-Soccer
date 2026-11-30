@@ -760,7 +760,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/assessments/get'){
    const {id}=await body(request,['id']),fresh=()=>currentSession(raw,signed).actor;
    coaches.requireAssessment(fresh(),id);
-   const roster=await overview({});
+   let roster;
+   try{roster=await overview({});}catch{
+    return json(200,{...coaches.assessment(fresh(),id),bookedSessionsUnavailable:true});
+   }
    return json(200,coaches.assessment(fresh(),id,roster));
   }
   if(path==='/workspace/api/assessments/practice'){

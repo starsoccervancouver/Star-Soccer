@@ -34,7 +34,7 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     const registryPlayer = {id:rid(104), name:'Preview Ellis', familyId:rid(901)};
     const restoreCalls = () => requests.filter(request=>request.path.endsWith('/restore-player-profile'));
     const listCalls = () => requests.filter(request=>request.path.endsWith('/deleted-player-profiles'));
-    let signedIn = true, failDeletion = false, failRestore = false, revision = 0;
+    let signedIn = true, failDeletion = false, failRestore = false, failRegistry = false, paidReads = 0, revision = 0;
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url()), payload = request.postData() ? request.postDataJSON() : null;
       if (url.origin !== origin) { errors.push('Unexpected external request'); return route.abort(); }
@@ -47,7 +47,13 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
         )}));
         value = {profile,sessions:roster,notes,tasks:[],observedAt:now};
       }
-      else if (url.pathname.endsWith('/registered-players') && profile.familyAccess) value = {players:deletedProfiles.has(registryPlayer.id)?[]:[registryPlayer]};
+      else if (url.pathname.endsWith('/registered-players') && profile.familyAccess) {
+        if (failRegistry) return route.fulfill({status:503,json:{message:'Directory unavailable.'}});
+        value = {players:deletedProfiles.has(registryPlayer.id)?[]:[registryPlayer]};
+      } else if (url.pathname.endsWith('/player-paid-bookings') && profile.familyAccess) {
+        if (++paidReads === 1) return route.fulfill({status:503,json:{message:'Bookings unavailable.'}});
+        value = {bookings:[{type:'Camp',applied:25,reference:'PAID-FIXTURE'}]};
+      }
       else if (url.pathname.endsWith('/delete-player-profile') && profile.familyAccess) {
         if (failDeletion) return route.fulfill({status:503,json:{error:'TEMPORARILY_UNAVAILABLE',message:'Please try again.'}});
         const id = payload.playerId;
@@ -186,6 +192,11 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     assert.equal(await noRosterCard.locator('.player-directory-card-text').innerText(),'Preview Ellis','A player without an age or session only shows their name');
     await noRosterCard.click();
     assert(await page.getByText('No sessions on the current roster.',{exact:true}).isVisible());
+    assert.equal(await page.getByRole('link',{name:'Open family profile'}).getAttribute('href'),'#view=families&family='+registryPlayer.familyId);
+    await page.getByText('Paid bookings',{exact:true}).click();
+    await page.getByRole('button',{name:'Retry paid bookings'}).click();
+    await page.getByText(/PAID-FIXTURE/).waitFor();
+    assert.equal(paidReads,2);
     await page.locator('#profile-back').click();
     await page.locator('[data-profile-id="' + rid(101) + '"]').click();
     await page.getByRole('button',{name:'Show parent contact'}).click();
@@ -268,6 +279,13 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     assert(await page.getByText('No sessions on the current roster.',{exact:true}).isVisible());
     await page.reload(); await openDestination(page,'profiles'); await noRosterCard.waitFor();
     assert.equal(await noRosterCard.locator('strong').innerText(),'Preview Ellis','Registration-only profiles retain their original player ID after refresh');
+    registryPlayer.familyId=null;failRegistry=true;
+    await page.reload();await openDestination(page,'profiles');
+    const retryDirectory=page.getByRole('button',{name:'Retry loading players'});
+    await retryDirectory.waitFor();failRegistry=false;await retryDirectory.click();
+    await noRosterCard.click();
+    assert.equal(await page.getByRole('link',{name:'Open family profile'}).count(),0);
+    assert.equal(await page.getByRole('link',{name:'Open Families',exact:true}).getAttribute('href'),'#view=families');
     await openSession(page,sessions,rid(1));
     assert.match(await page.locator('#roster').innerText(),/Preview Maya/,'The original roster retains the restored player’s attendance');
     await leaveGroup(page);

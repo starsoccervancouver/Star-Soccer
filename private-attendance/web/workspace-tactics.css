@@ -30,6 +30,9 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation > footer { display:grid; gap:8px; margin:0 auto; padding:0; width:min(100%,42rem); max-width:none; color:inherit; font:inherit; }
 #tactics-presentation .presentation-phase { display:flex; align-items:center; gap:10px; min-width:0; }
 #tactics-presentation .presentation-step-copy { flex:1; min-width:0; max-height:24dvh; overflow:auto; overflow-wrap:anywhere; }
+#tactics-presentation .presentation-setup { margin:0; padding:0; border:0; background:transparent; }
+#tactics-presentation .presentation-setup summary { align-content:center; min-height:44px; padding:0; color:var(--desk-accent,#9cdbef); cursor:pointer; }
+#tactics-presentation .presentation-setup > div { white-space:pre-line; line-height:1.4; }
 #tactics-presentation .presentation-phase span { color:var(--desk-accent,#9cdbef); font-size:.8rem; font-weight:650; }
 #tactics-presentation .presentation-phase strong { font-size:clamp(1rem,2vw,1.25rem); }
 #tactics-presentation .presentation-phase p { margin:0; white-space:pre-line; color:var(--desk-muted,#b3bfc1); line-height:1.4; }

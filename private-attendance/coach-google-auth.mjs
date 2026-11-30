@@ -3,7 +3,7 @@ import {Buffer} from 'node:buffer';
 import {jwtVerify,createRemoteJWKSet,customFetch} from 'jose';
 import {email,deny} from './coach-store.mjs';
 import {validateWorkspaceOrigin} from './deployment-config.mjs';
-import {validateCoachPath} from './coach-path.mjs';
+import {validateCoachPath,coachReturnFragment} from './coach-path.mjs';
 
 const origin='https://attendance.starsoccer.ca';
 export const GOOGLE_COACH_REDIRECT=origin+'/workspace/api/auth/google/callback';
@@ -21,19 +21,22 @@ export function createCoachGoogleAuth({store,coaches,auth,clientId,clientSecret,
  if(typeof clientId!=='string'||!/^[A-Za-z0-9._-]+\.apps\.googleusercontent\.com$/.test(clientId)||typeof clientSecret!=='string'||clientSecret.length<10||clientSecret.length>4096)throw Error('INVALID_GOOGLE_COACH_CONFIG');
  const resolveKey=keyResolver||createRemoteJWKSet(new URL(jwksEndpoint),{[customFetch]:fetchFn,timeoutDuration:10000,cooldownDuration:30000,cacheMaxAge:3600000});
  store.run(`CREATE TABLE IF NOT EXISTS staff_google_flows(state_hash TEXT PRIMARY KEY,browser_hash TEXT NOT NULL,nonce_hash TEXT NOT NULL,verifier TEXT NOT NULL,expires_at INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS staff_google_accounts(email TEXT PRIMARY KEY REFERENCES coach_users(email),subject TEXT NOT NULL UNIQUE,linked_at TEXT NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS staff_google_accounts(email TEXT PRIMARY KEY REFERENCES coach_users(email),subject TEXT NOT NULL UNIQUE,linked_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS staff_google_flow_routes(state_hash TEXT PRIMARY KEY REFERENCES staff_google_flows(state_hash) ON DELETE CASCADE,fragment TEXT NOT NULL);`);
  return {
-  start({browser,operationsPreview=false}){
+  start({browser,operationsPreview=false,returnFragment=''}){
    const binding=browserHash(browser),state=(operationsPreview?'preview.':'')+random(),nonce=random(),verifier=random(),expires=clock()+600000;
    store.run('DELETE FROM staff_google_flows WHERE expires_at<=?',clock());
    store.run('DELETE FROM staff_google_flows WHERE browser_hash=?',binding);
    store.run('INSERT INTO staff_google_flows VALUES(?,?,?,?,?)',hash(state),binding,hash(nonce),verifier,expires);
+   const fragment=coachReturnFragment(returnFragment);
+   if(fragment&&!operationsPreview)store.run('INSERT INTO staff_google_flow_routes(state_hash,fragment) VALUES(?,?)',hash(state),fragment);
    const url=new URL(authEndpoint);for(const [key,value]of Object.entries({client_id:clientId,response_type:'code',redirect_uri:redirect,scope:'openid email',state,nonce,code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',access_type:'online'}))url.searchParams.set(key,value);
    return {url:url.href,state};
   },
   async finish({code,state,browser}){
    if(typeof state!=='string'||!/^(?:preview\.)?[A-Za-z0-9_-]{43}$/.test(state)||typeof code!=='string'||!code||code.length>4096||/[\x00-\x20\x7f]/.test(code))deny('GOOGLE_SIGN_IN_FAILED',401);
-   const binding=browserHash(browser),flow=store.transaction(()=>{const row=store.get('SELECT * FROM staff_google_flows WHERE state_hash=?',hash(state));if(!row||row.expires_at<=clock()||!same(row.browser_hash,binding))deny('GOOGLE_SIGN_IN_EXPIRED',401);store.run('DELETE FROM staff_google_flows WHERE state_hash=?',hash(state));return row;});
+   const binding=browserHash(browser),flow=store.transaction(()=>{const row=store.get('SELECT f.*,r.fragment FROM staff_google_flows f LEFT JOIN staff_google_flow_routes r USING(state_hash) WHERE f.state_hash=?',hash(state));if(!row||row.expires_at<=clock()||!same(row.browser_hash,binding))deny('GOOGLE_SIGN_IN_EXPIRED',401);store.run('DELETE FROM staff_google_flows WHERE state_hash=?',hash(state));return row;});
    let idToken;
    try{
     const response=await fetchFn(tokenEndpoint,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},redirect:'manual',signal:AbortSignal.timeout(10000),body:new URLSearchParams({code,client_id:clientId,client_secret:clientSecret,redirect_uri:redirect,grant_type:'authorization_code',code_verifier:flow.verifier}).toString()});
@@ -65,7 +68,8 @@ export function createCoachGoogleAuth({store,coaches,auth,clientId,clientSecret,
     // Only a successful, verified sign-in can refresh the visible address.
     store.run('UPDATE coach_users SET display_email=? WHERE email=?',payload.email,coachAddress);
     coaches.recordAudit(actor,'google-sign-in',coachAddress,{});
-    return auth.createVerifiedSession(coachAddress);
+    const session=auth.createVerifiedSession(coachAddress);
+    return flow.fragment?{...session,returnFragment:flow.fragment}:session;
    });
   }
  };

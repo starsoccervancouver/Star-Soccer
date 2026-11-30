@@ -9,7 +9,7 @@ import {validateBookingPayment} from './booking-payments.mjs';
 import {validateParentNameInput} from './family-parent-name.mjs';
 import {requestId,logFailure,mailConnectionError} from './coach-diagnostics.mjs';
 import {validateWorkspaceOrigin} from './deployment-config.mjs';
-import {validateCoachPath,normalizeCoachPath} from './coach-path.mjs';
+import {validateCoachPath,normalizeCoachPath,coachReturnFragment} from './coach-path.mjs';
 import {createOperationsPreview,previewCookie} from './operations-preview.mjs';
 function bookReviewKey(row){
  if(row.status!=='review'||!(row.bookingId||row.attendanceId||row.paymentId||row.familyId))return null;
@@ -177,7 +177,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(isGoogleCallback){
    if(!googleAuth||request.method!=='GET')deny('NOT_FOUND',404);
    const cleared='__Host-ss_google_flow=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
-   try{const allowed=['state','code','scope','authuser','prompt','hd','error','error_description','iss'];if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1)||url.search.length>16000||url.searchParams.has('error'))deny('GOOGLE_CALLBACK_QUERY_REJECTED',401);const result=await googleAuth.finish({code:url.searchParams.get('code'),state:url.searchParams.get('state'),browser:cookie(request,'__Host-ss_google_flow')});const h=new Headers({...headers,Location:basePath});h.append('Set-Cookie',cleared);h.append('Set-Cookie','__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200');return new Response(null,{status:303,headers:h});}catch(e){logFailure(e,id,'google-signin');const h=new Headers({...headers,'X-Request-ID':id,Location:basePath+'#google-error'});h.append('Set-Cookie',cleared);return new Response(null,{status:303,headers:h});}
+   try{const allowed=['state','code','scope','authuser','prompt','hd','error','error_description','iss'];if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1)||url.search.length>16000||url.searchParams.has('error'))deny('GOOGLE_CALLBACK_QUERY_REJECTED',401);const result=await googleAuth.finish({code:url.searchParams.get('code'),state:url.searchParams.get('state'),browser:cookie(request,'__Host-ss_google_flow')});const h=new Headers({...headers,Location:basePath+coachReturnFragment(result.returnFragment)});h.append('Set-Cookie',cleared);h.append('Set-Cookie','__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200');return new Response(null,{status:303,headers:h});}catch(e){logFailure(e,id,'google-signin');const h=new Headers({...headers,'X-Request-ID':id,Location:basePath+'#google-error'});h.append('Set-Cookie',cleared);return new Response(null,{status:303,headers:h});}
   }
   if(request.method==='GET'&&assets[path])return new Response(assets[path].body,{headers:{...headers,'Content-Type':assets[path].type}});
   if(!path.startsWith('/workspace/api/'))deny('NOT_FOUND',404);
@@ -203,7 +203,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path.startsWith('/workspace/api/auth/')){
    if(!a)deny('SIGN_IN_EXPIRED',401);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);let result;
-   if(path==='/workspace/api/auth/google/start'){if(!googleAuth)deny('GOOGLE_UNAVAILABLE',503);await body(request,[]);const browser=random(),v=await googleAuth.start({browser});return json(200,{url:v.url},{'Set-Cookie':'__Host-ss_google_flow='+browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});}
+   if(path==='/workspace/api/auth/google/start'){if(!googleAuth)deny('GOOGLE_UNAVAILABLE',503);const {returnFragment}=await body(request,['returnFragment']);const browser=random(),v=await googleAuth.start({browser,returnFragment:coachReturnFragment(returnFragment)});return json(200,{url:v.url},{'Set-Cookie':'__Host-ss_google_flow='+browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});}
    if(path.endsWith('/register-options')){const v=await body(request,['token','method']);return json(200,await auth.registrationOptions({...v,browser:a.browser}));}
    if(path.endsWith('/register-finish')){const v=await body(request,['challengeId','response']);result=await auth.verifyRegistration({...v,browser:a.browser});}
    else if(path.endsWith('/login-options')){const v=await body(request,['email']);return json(200,await auth.loginOptions({address:v.email,browser:a.browser}));}

@@ -573,7 +573,7 @@
   document.addEventListener('scroll', placeNotesMenu, true);
   window.addEventListener('resize', placeNotesMenu);
   const presentDrill = button('Show players', 'tactics-show-players', () => {
-    if (showDiagram(record.content, record.title, presentDrill)) pause();
+    if (showDrill({diagram:record.content,title:record.title,instructions:libraryBinding?.instructions?.()}, presentDrill)) pause();
   });
   cameraTools.append(viewMenu, notesMenu, focusField, presentDrill);
   const deviceControl = select('tactics-device-view', [['auto', 'Fit my device'], ['wide', 'Wide field'], ['tall', 'Upright field']]);
@@ -972,6 +972,8 @@
     const phase = el('div', '', 'presentation-phase'), count = el('span'), phaseTitle = el('strong'), notes = el('p');
     const stepPicker = select('presentation-step-picker', []);
     const stepChoice = presentationChoice('step', count, stepPicker), stepCopy = el('div', '', 'presentation-step-copy');
+    const cues = el('div'), setup = el('details', '', 'presentation-setup'), setupText = el('div');
+    setup.append(el('summary', 'Setup instructions'),setupText);
     stepPicker.addEventListener('change', () => goToStep(stepPicker.selectedIndex));
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
@@ -984,9 +986,9 @@
     const back = button('Previous drill', 'presentation-previous-drill', () => goToDrill(drillIndex - 1));
     const advance = button('Next drill', 'presentation-next-drill', () => goToDrill(drillIndex + 1));
     heading.tabIndex = -1;
-    stepCopy.setAttribute('aria-live','polite');
+    cues.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
-    stepCopy.append(phaseTitle,notes); phase.append(stepChoice,stepCopy); controls.append(previous,play,loop,next);
+    cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,loop,next);
     drillControls.append(back,advance); footer.append(phase,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1000,6 +1002,9 @@
     function renderDrill() {
       const drill = drills[drillIndex];
       heading.textContent = drill.title || 'Drill';
+      setup.open = false;
+      setup.hidden = !starts || !drill.instructions?.trim();
+      setupText.textContent = setup.hidden ? '' : drill.instructions;
       drillCount.hidden = !session;
       if (session) drillCount.textContent = 'Drill ' + (drillIndex + 1) + ' of ' + drills.length;
       if (picker) picker.selectedIndex = drillIndex;
@@ -1045,6 +1050,7 @@
     function pauseShow() {
       cancelAnimationFrame(raf); raf = 0; updatePlay();
     }
+    setup.addEventListener('toggle', () => { if (setup.open) pauseShow(); });
     function paint() {
       if (!dialog.open || !starts) return;
       const activeIndex = loopIndex ?? starts.findLastIndex(start => start <= time);
@@ -1673,10 +1679,18 @@
     const facingHandle = event.target.closest('[data-facing-handle]');
     if (facingHandle && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) { event.preventDefault(); turnSelected(['ArrowLeft', 'ArrowDown'].includes(event.key) ? -15 : 15, true); board.querySelector('[data-facing-handle][role="slider"]')?.focus(); return; }
     const arrowTarget=event.target.closest('[data-tactics-arrow]'), arrowEnd=event.target.closest('[data-arrow-end]');
+    const target = event.target.closest('[data-tactics-item]');
+    const directions = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
+    if (directions[event.key] || event.key === 'Delete') {
+      if (arrowTarget && selectedArrow !== arrowTarget.dataset.tacticsArrow) {
+        selectPiece(''); selectedArrow = arrowTarget.dataset.tacticsArrow;
+      } else if (target && !selection().includes(target.dataset.tacticsItem)) selectPiece(target.dataset.tacticsItem);
+      // Refresh the action buttons before the Delete shortcut is handled by the studio.
+      if (event.key === 'Delete' && (arrowTarget || target)) render();
+    }
     if (arrowTarget && ['Enter',' '].includes(event.key)) { event.preventDefault(); selectPiece('');selectedArrow=arrowTarget.dataset.tacticsArrow;render();board.focus();return; }
-    const arrowDirections={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};
-    if (selectedArrow && arrowDirections[event.key]) {
-      event.preventDefault(); const end=arrowEnd?.dataset.arrowEnd, [dx,dy]=cameraDelta(arrowDirections[event.key]);
+    if (selectedArrow && directions[event.key]) {
+      event.preventDefault(); const end=arrowEnd?.dataset.arrowEnd, [dx,dy]=cameraDelta(directions[event.key]);
       mutate(()=>{const arrow=currentFrame().arrows.find(item=>item.id===selectedArrow);if(!arrow)return;if(!end)translateArrow(arrow,clone(arrow),dx,dy);else{const key=end==='start'?'1':'2';arrow['x'+key]=clamp(arrow['x'+key]+dx);arrow['y'+key]=clamp(arrow['y'+key]+dy);}});
       (end?board.querySelector('[data-tactics-arrow="'+selectedArrow+'"] [data-arrow-end="'+end+'"]'):board)?.focus();return;
     }
@@ -1684,12 +1698,10 @@
       event.preventDefault(); if((currentFrame().arrows?.length||0)>=24)return tell('Use up to 24 drawn arrows per step.',true);
       mutate(()=>{selectPiece('');selectedArrow=uid('arrow_');const {unitX,unitY}=pitchGeometry(),start=cameraPoint({x:viewCenter.x-100/zoom,y:viewCenter.y}),end=cameraPoint({x:viewCenter.x+100/zoom,y:viewCenter.y});currentFrame().arrows||=[];currentFrame().arrows.push({id:selectedArrow,x1:clamp(start.x/unitX),y1:clamp(start.y/unitY),x2:clamp(end.x/unitX),y2:clamp(end.y/unitY),color:'charcoal'});},'Arrow added. Use arrow keys to move it, or drag either end.');board.focus();return;
     }
-    const target = event.target.closest('[data-tactics-item]');
     if (target && ['Enter', ' '].includes(event.key)) { event.preventDefault(); selectPiece(target.dataset.tacticsItem, event.shiftKey || multiSelect.checked); render(); board.focus(); return; }
     const handle = event.target.closest('[data-route-handle]');
-    const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     if (handle && directions[event.key]) { event.preventDefault(); const index = Number(handle.dataset.routeHandle), p = routeHandles(shownTransition())[index], [dx, dy] = cameraDelta(directions[event.key]); mutate(() => updateRouteHandle(index, { x: clamp(p.x + dx), y: clamp(p.y + dy) })); board.querySelector('[data-route-handle=\"' + index + '\"]')?.focus(); return; }
-    if (directions[event.key] && (selectedItem || target)) { event.preventDefault(); if (target) selectedItem = target.dataset.tacticsItem; const [x, y] = cameraDelta(directions[event.key]); moveSelected(x * (event.shiftKey ? 5 : 1), y * (event.shiftKey ? 5 : 1)); board.focus(); }
+    if (directions[event.key] && selectedItem) { event.preventDefault(); const [x, y] = cameraDelta(directions[event.key]); moveSelected(x * (event.shiftKey ? 5 : 1), y * (event.shiftKey ? 5 : 1)); board.focus(); }
   });
   mount.addEventListener('keydown', event => {
     if (!editable() || event.target.closest('input,textarea,select,[contenteditable=true]')) return;

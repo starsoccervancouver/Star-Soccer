@@ -40,6 +40,12 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const sameScreen = await screen.elementHandle();
  const stillPresenting = () => sameScreen.evaluate(el => el.open && el === document.querySelector('#tactics-presentation'));
  const phase = screen.locator('.presentation-phase'), nextStep = screen.getByRole('button', {name:'Next step', exact:true});
+ const setup = screen.locator('.presentation-setup');
+ assert(await setup.isVisible());
+ assert.equal(await setup.evaluate(detail=>detail.open),false);
+ await setup.locator('summary').tap();
+ assert(await setup.getByText('Receive on the back foot.',{exact:true}).isVisible());
+ await setup.locator('summary').tap();
  assert.deepEqual(await picker.locator('option').allTextContents(), ['1. Receive and turn','2. Water and regroup','3. Finish at the far post']);
  await loopStep.tap();
  assert.equal(await loopStep.getAttribute('aria-pressed'),'true');

@@ -7,12 +7,15 @@ const assets={};require('./coach-fixture-fonts.cjs')(assets);
 for(const [path,file,type]of [['/workspace','workspace.html','text/html'],['/workspace/assets/workspace.js','workspace.js','text/javascript'],['/workspace/assets/workspace.css','workspace.css','text/css'],['/assets/app.css','app.css','text/css'],['/assets/logo.svg','logo.svg','image/svg+xml']])assets[path]={body:fs.readFileSync('private-attendance/web/'+file),type};assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};
 (async()=>{const browser=await chromium.launch();try{
  const context=await browser.newContext({viewport:{width:1440,height:1000}}),requests=[],errors=[];let signedIn=true,mode='normal',rows=[resource('resource_1'),resource('resource_2',{title:'Session design article',url:'https://example.test/planning',kind:'article',favourite:true,topic:'Planning'}),resource('resource_other',{title:'Private other coach link',author_email:'other@example.test',url:'https://example.test/private'})];
+ let finishRead;
+ const holdRead = () => new Promise(resolve => { finishRead = resolve; });
+ let readGate = holdRead();
  await context.addInitScript(()=>{window.answers=[];window.confirm=()=>answers.shift()===true;window.copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>copied.push(text)}});});
  await context.route('**/*',async route=>{const request=route.request(),url=new URL(request.url());if(url.origin!==origin){errors.push('External request '+url.origin);return route.abort();}if(assets[url.pathname])return route.fulfill({status:200,contentType:assets[url.pathname].type,body:assets[url.pathname].body});const payload=request.postData()?request.postDataJSON():null;requests.push({path:url.pathname,payload});let value,status=200;
   if(url.pathname.endsWith('/bootstrap'))value={profile:signedIn?profile:null,csrfToken:'preview-csrf',googleEnabled:true};
   else if(url.pathname.endsWith('/desk'))value={profile,sessions:[],notes:[],tasks:[],observedAt:now};
   else if(url.pathname.endsWith('/drills/list'))value={drills:[]};
-  else if(url.pathname.endsWith('/resources/list'))value={resources:rows};
+  else if(url.pathname.endsWith('/resources/list')){await readGate;value={resources:rows};}
   else if(url.pathname.endsWith('/resources/save')){
    if(mode==='lost-before')return route.abort();const old=payload.id&&rows.find(row=>row.id===payload.id);
    if(old&&old.version!==payload.expectedVersion){status=409;value={error:'RESOURCE_CHANGED',message:'This link changed. Refresh before editing.'};}
@@ -24,7 +27,27 @@ for(const [path,file,type]of [['/workspace','workspace.html','text/html'],['/wor
  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',error=>errors.push(error.message));const count=suffix=>requests.filter(row=>row.path.endsWith(suffix)).length;
  await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});await page.getByRole('button',{name:'Drills & resources',exact:true}).click();
  assert.equal(await page.locator('#resource-pane-drills').isVisible(),true);assert.equal(count('/resources/list'),0,'Inspiration loads only on demand');
- await page.getByRole('tab',{name:'Inspiration',exact:true}).click();await page.locator('#resources-reload').filter({hasText:'Refresh links'}).waitFor();await page.locator('[data-resource-id="resource_1"]').waitFor();
+ assert.equal(await page.locator('#refresh').isHidden(),true,'Resources shows its own refresh action');
+ await page.getByRole('tab',{name:'Inspiration',exact:true}).click();
+ await page.getByText('Loading saved links…',{exact:true}).waitFor();
+ assert.equal(await page.locator('#resources-list').getAttribute('aria-busy'),'true');
+ await page.locator('#resources-search').fill('Passing');
+ finishRead();await page.locator('[data-resource-id="resource_1"]').waitFor();
+ assert.equal(await page.locator('.resource-card').count(),1);
+ await page.locator('#resources-search').fill('');
+ readGate=holdRead();await page.locator('#resources-reload').click();
+ await page.getByText(/Updating saved links…/).waitFor();
+ await page.locator('#resources-search').fill('Session design');
+ assert.equal(await page.locator('.resource-card').count(),1);
+ assert.equal(await page.locator('.resource-card a').isEnabled(),true);
+ assert.equal(await page.getByRole('button',{name:'Archive',exact:true}).isDisabled(),true);
+ await page.setViewportSize({width:390,height:844});
+ await page.locator('#resources-search').scrollIntoViewIfNeeded();
+ await page.screenshot({path:'outputs/coach-resources-refresh-mobile.png'});
+ finishRead();await page.locator('#resources-list[aria-busy="false"]').waitFor();
+ assert.equal(await page.locator('.resource-card').count(),1);
+ await page.locator('#resources-search').fill('');
+ await page.setViewportSize({width:1440,height:1000});
  assert.equal(await page.locator('.resource-card').count(),2);assert.doesNotMatch(await page.locator('#resources-list').innerText(),/Private other coach/);
  const link=page.locator('[data-resource-id="resource_1"] a');assert.equal(await link.getAttribute('href'),'https://example.test/passing');assert.equal(await link.getAttribute('rel'),'noopener noreferrer');assert.equal(await page.locator('#coach-resources iframe').count(),0);
  await page.locator('#resources-search').fill('Session design');assert.equal(await page.locator('.resource-card').count(),1);await page.locator('#resources-search').fill('');await page.locator('#resources-kind').selectOption('video');assert.equal(await page.locator('.resource-card').count(),1);await page.locator('#resources-kind').selectOption('');

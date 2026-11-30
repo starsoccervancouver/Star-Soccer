@@ -56,7 +56,8 @@ assets['/workspace/assets/library.css']={body:'',type:'text/css'};
 
   await focus(f);assert.equal(await focused(f),true);
   assert.equal(await f.page.locator('#session').inputValue(),rid(3),'Wednesday opens its next scheduled session');
-  assert.equal(await f.page.locator('.desk-header').isVisible(),false);
+  assert.equal(await f.page.locator('#app > .desk-header').isVisible(),false);
+  assert.equal(await f.page.locator('#opening-overview').isVisible(),false);
   assert.equal(await f.page.locator('#navigation').isVisible(),false);
   assert.equal(await f.page.locator('#planner-days').isVisible(),false);
   assert.equal(await f.page.locator('.page-heading').isVisible(),false);

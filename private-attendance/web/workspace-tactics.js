@@ -913,7 +913,8 @@
             frame.positions.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
         if (i < frames.length - 1) {
           if (!(Number.isFinite(frame.duration) && frame.duration > 0)) return null;
-          starts.push(starts[i] + frame.duration);
+          // Keep decimal step boundaries aligned with times selected on the slider.
+          starts.push(Number((starts[i] + frame.duration).toFixed(12)));
         }
       }
       previewAt(diagram, 0);
@@ -975,6 +976,15 @@
     const cues = el('div'), setup = el('details', '', 'presentation-setup'), setupText = el('div');
     setup.append(el('summary', 'Setup instructions'),setupText);
     stepPicker.addEventListener('change', () => goToStep(stepPicker.selectedIndex));
+    const progress = input('presentation-progress', 'range');
+    progress.min = '0'; progress.step = '0.01';
+    const scrub = field('Playback position', progress), scrubTime = el('span', '', 'presentation-scrub-time');
+    scrub.className = 'presentation-scrub'; scrubTime.setAttribute('aria-hidden','true'); scrub.append(scrubTime);
+    progress.addEventListener('pointerdown', pauseShow);
+    progress.addEventListener('input', () => {
+      const seconds = progress.valueAsNumber;
+      seekTo(seconds === Number(progress.max) ? total : seconds);
+    });
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
@@ -990,7 +1000,7 @@
     cues.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
     cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,pause,loop,next);
-    drillControls.append(back,advance); footer.append(phase,controls,drillControls);
+    drillControls.append(back,advance); footer.append(phase,scrub,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const supportsOpenPicker = CSS.supports('selector(select:open)');
@@ -1013,6 +1023,8 @@
       back.hidden = drillIndex === 0;
       advance.hidden = drillIndex === drills.length - 1;
       controls.hidden = frames.length < 2;
+      scrub.hidden = !total;
+      progress.max = String(Number(total.toFixed(2)));
       footer.classList.toggle('presentation-steps', frames.length > 1);
       stepChoice.hidden = controls.hidden;
       stepPicker.replaceChildren(...frames.map((frame, i) => new Option((i + 1) + '. ' + (frame.title || 'Step ' + (i + 1)), String(i))));
@@ -1063,6 +1075,11 @@
       else playDrill();
     });
     setup.addEventListener('toggle', () => { if (setup.open) pauseShow(); });
+    function updateProgress() {
+      progress.value = String(time);
+      progress.setAttribute('aria-valuetext', progress.value + ' of ' + progress.max + ' seconds');
+      scrubTime.textContent = progress.value + ' / ' + progress.max + ' s';
+    }
     function paint() {
       if (!dialog.open || !starts) return;
       const activeIndex = loopIndex ?? starts.findLastIndex(start => start <= time);
@@ -1097,12 +1114,15 @@
         loop.disabled = next.disabled;
         loop.title = loop.disabled ? 'This is the finishing position.' : 'Repeat the movement from this step to the next.';
       }
-      updatePlay();
+      updateProgress(); updatePlay();
+    }
+    function seekTo(seconds) {
+      pauseShow(); loopIndex = null; time = seconds; paint();
     }
     function goToStep(target) {
       if (frames.length < 2 || target < 0 || target >= frames.length) return;
       const focus = document.activeElement;
-      pauseShow(); loopIndex = null; time = starts[target]; paint();
+      seekTo(starts[target]);
       if (focus === next && next.disabled) previous.focus({preventScroll:true});
       if (focus === previous && previous.disabled) next.focus({preventScroll:true});
     }
@@ -1130,7 +1150,8 @@
       const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
       const reducedMotion = reduced();
       if (reducedMotion ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
-      else if (!reducedMotion) time = previousTime; // A pause between redraws should keep the time of the visible pose.
+      else if (reducedMotion) updateProgress();
+      else time = previousTime; // A pause between redraws should keep the time of the visible pose.
       if (raf) raf = requestAnimationFrame(tick);
     }
     function playDrill() {
@@ -1163,7 +1184,7 @@
       event.stopPropagation();
       if (event.target === picker || event.target === stepPicker) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
-      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
+      if (event.target !== progress && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });
     dialog.addEventListener('close', () => { if (presentation?.dialog === dialog) close(false); });
     presentation = {dialog, close, pause:pauseShow, session};

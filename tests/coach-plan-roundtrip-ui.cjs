@@ -9,6 +9,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const stepPicker = screen.getByRole('combobox', {name:'Choose a step', exact:true});
  const loopStep = screen.locator('#presentation-loop-step');
  const pause = screen.getByRole('button', {name:'Pause', exact:true});
+ const progress = screen.getByRole('slider', {name:'Playback position', exact:true});
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -63,6 +64,24 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.equal(await title.innerText(), 'Receive and turn');
  assert.match(await phase.innerText(), /Step 2 of 2/);
  assert.equal(await stepPicker.inputValue(), '1', 'Manual stepping updates the step picker');
+ assert.equal(await progress.inputValue(), '3');
+ const track = await progress.boundingBox(), y = track.y + track.height / 2;
+ const touch = await page.context().newCDPSession(page);
+ await touch.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[{x:track.x + track.width - 8, y}]});
+ for (const fraction of [.8, .6, .4]) {
+  await touch.send('Input.dispatchTouchEvent', {type:'touchMove', touchPoints:[{x:track.x + track.width * fraction, y}]});
+ }
+ await touch.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+ await touch.detach();
+ const sought = Number(await progress.inputValue());
+ assert(sought > 1 && sought < 1.4 && await pause.isDisabled(), 'Dragging the phone slider back selects a paused moment');
+ assert.equal(await stepPicker.inputValue(), '0');
+ await screen.locator('.presentation-stage').tap();
+ const resumed = Number(await progress.inputValue());
+ assert(resumed >= sought && resumed < 2 && await pause.isEnabled(), 'A tap resumes at the selected moment');
+ await page.waitForFunction(selected => Number(document.querySelector('#presentation-progress').value) > selected, resumed);
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'),'true');
+ await nextStep.tap();
  await stepPicker.tap();
  assert(await stepPicker.evaluate(select => select.matches(':open')), 'Tapping the step count opens its picker');
  await page.keyboard.press('Escape');
@@ -91,6 +110,8 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.equal(await title.innerText(), 'Finish at the far post');
  assert(await screen.getByText('Drill 3 of 3', {exact:true}).isVisible());
  assert.match(await phase.innerText(), /Step 1 of 3/, 'A nonadjacent jump opens on the first phase');
+ assert.equal(await progress.getAttribute('max'), '16');
+ assert.equal(await progress.inputValue(), '0', 'Switching drills resets the slider');
  assert.deepEqual(await stepPicker.locator('option').allTextContents(), ['1. Set up','2. Shoot','3. Follow the rebound']);
  assert(await screen.getByRole('button', {name:'Play', exact:true}).isVisible());
  assert.equal(await page.locator('#field-stage-select').inputValue(), '2');
@@ -109,6 +130,9 @@ async function checkSessionPresentation(page, sessions, sessionId) {
    return {width,height,reachable:document.elementFromPoint(x + width / 2, y + height / 2) === el};
   });
   assert(target.width >= 44 && target.height >= 44 && target.reachable, 'The step picker can be tapped at ' + width + '×' + height);
+  const range = await progress.boundingBox();
+  assert(range.height >= 44 && range.width >= 120 && range.x >= 0 && range.x + range.width <= width + 1 &&
+   range.y >= 0 && range.y + range.height <= height + 1, 'The full slider fits at ' + width + '×' + height);
  }
  await stepPicker.tap();
  await page.keyboard.press('End');
@@ -128,6 +152,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert.match(await screen.innerText(), /Meet at the centre circle for water/);
  assert(await nextStep.isHidden());
  assert(await stepPicker.isHidden(), 'Written activities have no step picker');
+ assert(await progress.isHidden(), 'Written activities have no playback slider');
  assert(await loopStep.isHidden(), 'Changing to a written drill removes the loop control');
  assert(await screen.locator('#presentation-play').isHidden());
  assert(await pause.isHidden());

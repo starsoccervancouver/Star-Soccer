@@ -25,6 +25,7 @@ async function checkStepLoop(context, origin) {
     }, diagram));
     const view = page.locator('#tactics-presentation'), loop = view.locator('#presentation-loop-step');
     const pick = view.getByRole('combobox',{name:'Choose a step'});
+    const slider = view.getByRole('slider', {name:'Playback position', exact:true});
     const play = view.getByRole('button', {name:'Play', exact:true});
     const pause = view.getByRole('button', {name:'Pause', exact:true});
     const ballX = () => view.locator('[data-preview-piece="ball"]').evaluate(ball => ball.transform.baseVal.consolidate().matrix.e);
@@ -105,6 +106,43 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(900);
     assert.notEqual(await pick.inputValue(),'1','Ordinary playback advances beyond the selected step');
 
+    // Scrub backward out of a running step loop and continue from the selected pose.
+    await pick.selectOption('2');
+    await click(loop);
+    const track = await slider.boundingBox();
+    const trackY = track.y + track.height / 2;
+    await page.mouse.move(track.x + track.width * 2 / 3, trackY);
+    await page.mouse.down();
+    await page.mouse.move(track.x + track.width / 2, trackY, {steps:6});
+    await page.mouse.up();
+    const selectedTime = Number(await slider.inputValue()), selectedX = await ballX();
+    assert(selectedTime > 1.15 && selectedTime < 1.25, 'The drag selects a moment near the midpoint');
+    const expectedX = 350 + (750 - 350) * (selectedTime - .8) / .8;
+    assert(Math.abs(selectedX - expectedX) < 1, 'The ball matches the selected time within the second step');
+    assert.equal(await pick.inputValue(), '1');
+    assert.equal(await loop.getAttribute('aria-pressed'), 'false');
+    assert(await pause.isDisabled());
+    await page.clock.runFor(600);
+    assert.equal(Number(await slider.inputValue()), selectedTime);
+    assert.equal(await ballX(), selectedX, 'The chosen moment stays paused after releasing the slider');
+    await clickPitch();
+    assert.equal(await ballX(), selectedX, 'Tapping the field begins on the scrubbed pose');
+    await page.clock.runFor(500);
+    assert(Number(await slider.inputValue()) > 1.6 && await ballX() > 750);
+    assert.equal(await pick.inputValue(), '2', 'Resumed playback continues beyond the scrubbed step');
+    await slider.press('Home');
+    assert(await pause.isDisabled() && Number(await slider.inputValue()) === 0);
+    assert.equal(await ballX(), 100);
+    await slider.press('ArrowRight');
+    assert.equal(Number(await slider.inputValue()), .01, 'Arrow keys on the slider seek by hundredths of a second');
+    assert.equal(await pick.inputValue(), '0');
+    await slider.press('ArrowLeft');
+    assert.equal(Number(await slider.inputValue()), 0);
+    await slider.press('End');
+    assert(Math.abs(Number(await slider.inputValue()) - 2.4) < .001);
+    assert.equal(await ballX(), 950);
+    assert.equal(await pick.inputValue(), '3', 'The end of the slider selects the finishing pose');
+
     await pick.selectOption('1');
     await page.emulateMedia({reducedMotion:'reduce'});
     await click(loop);
@@ -119,6 +157,14 @@ async function checkStepLoop(context, origin) {
     await click(loop);
     const stills = [...new Set(await samplePositions())].sort((a,b) => a-b);
     assert.deepEqual(stills,[350,750],'Reduced motion alternates the two saved poses');
+    await slider.evaluate(input => { input.value = '1.35'; input.dispatchEvent(new Event('input', {bubbles:true})); });
+    assert.equal(await ballX(), 350, 'With reduced motion, seeking holds the step pose');
+    await clickPitch();
+    await page.clock.runFor(120);
+    assert.equal(await ballX(), 350);
+    assert(Number(await slider.inputValue()) > 1.4, 'Reduced motion advances the timeline while the pose stays still');
+    await page.clock.runFor(200);
+    assert.equal(await ballX(), 750, 'Reduced motion advances at the next step after the selected time');
     await pick.selectOption('0');
     assert.equal(await loop.getAttribute('aria-pressed'),'false');
     await click(loop);
@@ -301,6 +347,7 @@ async function checkStepLoop(context, origin) {
     },oneStep));
     assert(await screenView.getByRole('button',{name:'Play',exact:true}).isHidden());
     assert(await stepPicker.isHidden(), 'A single-step diagram has no step picker');
+    assert(await screenView.locator('#presentation-progress').isHidden(), 'A single pose has no playback timeline');
     assert(await screenView.locator('#presentation-loop-step').isHidden(), 'A single pose has no movement to loop');
     await screenView.locator('.presentation-stage').click();
     assert(await screenView.locator('#presentation-pause').isDisabled(), 'Touching a single pose leaves playback inactive');

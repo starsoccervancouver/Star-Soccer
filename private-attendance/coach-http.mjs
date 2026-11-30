@@ -297,7 +297,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     if(saved.alreadySaved&&!saved.allocationSaved){
      const last=sessionBooks?.lastUnpaid?.();
      const balanceSnapshot=last&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
-     saved={saved:true,balanceSnapshot};
+     saved={saved:true,paymentConfirmation:saved.paymentConfirmation,balanceSnapshot};
     }
    }catch(error){
     if(error.status>=400&&error.status<500&&['INVALID_PAYMENT','PAYMENT_CONFLICT','PAYMENT_ALREADY_EXISTS','PAYMENT_LEDGER_CHANGED','PAYMENT_PENDING'].includes(error.code))coaches.forgetPayment(current,input.id);
@@ -313,7 +313,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(request.headers.get('X-Coach-Payment-Balance')==='payer'&&saved?.saved===true&&Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt)&&(original.familyId||original.playerId)){
     const payer=original.familyId?{familyId:original.familyId}:{playerId:original.playerId};
     const rows=snapshot.rows.filter(row=>original.familyId?row.familyId===original.familyId:!row.familyId&&row.playerId===original.playerId);
-    return json(200,{saved:true,payerBalance:{...payer,rows,checkedAt:snapshot.checkedAt}});
+    return json(200,{saved:true,paymentConfirmation:saved.paymentConfirmation,payerBalance:{...payer,rows,checkedAt:snapshot.checkedAt}});
    }
    return json(200,saved);
   }

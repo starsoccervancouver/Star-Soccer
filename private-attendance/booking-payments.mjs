@@ -140,6 +140,10 @@ function receiptMoveState(report,plan){
  return {pending,splitKey,splitAmount:split?0:splitAmount,needsReference:!target['Family reference']};
 }
 
+function paymentConfirmation(plan){
+ return {payerName:plan.name,amountCents:plan.total};
+}
+
 // commit() has checked both the allocations and the resulting Airtable balances.
 // Apply those absolute balances to the display rows from the same payment's ledger read.
 function overviewAfterPayment(report,plan){
@@ -345,7 +349,7 @@ export function createBookingPayments({store,db,books,today}){
   if(resume&&!old)deny('PAYMENT_CONFLICT',409);
   if(old?.done){
    const saved=JSON.parse(old.plan);
-   return {saved:true,alreadySaved:true,confirmedAt:saved.confirmedAt,...(saved.receiptId?{allocationSaved:true}:{})};
+   return {saved:true,alreadySaved:true,confirmedAt:saved.confirmedAt,...(saved.receiptId?{allocationSaved:true}:{paymentConfirmation:paymentConfirmation(saved)})};
   }
   let plan,report;
   if(old)plan=JSON.parse(old.plan);
@@ -397,7 +401,7 @@ export function createBookingPayments({store,db,books,today}){
   // Matching existing money may release collection holds on other bookings. Refresh from the normal Books projection.
   if(plan.receiptId)return {saved:true,allocationSaved:true};
   const balanceSnapshot=overviewAfterPayment(report,plan);
-  return {saved:true,...(balanceSnapshot?{balanceSnapshot:{...balanceSnapshot,pendingPayments:pending()}}:{})};
+  return {saved:true,paymentConfirmation:paymentConfirmation(plan),...(balanceSnapshot?{balanceSnapshot:{...balanceSnapshot,pendingPayments:pending()}}:{})};
  }
  // Keep the balance check and its writes in order across concurrent owner submissions.
  let writes=Promise.resolve();

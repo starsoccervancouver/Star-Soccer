@@ -1333,6 +1333,11 @@
     link.href='https://github.com/starsoccervancouver/Star-Soccer/actions/runs/'+r.id;link.target='_blank';link.rel='noopener noreferrer';release.append(link);
    }else release.append(document.createTextNode('Unavailable'));
    content.append(close,release);
+   if(/^[0-9a-f]{40}$/.test(data.coachRevision||'')){
+    const build=node('p','Coach Desk running revision · '),link=node('a',data.coachRevision.slice(0,7));
+    link.href='https://github.com/starsoccervancouver/Star-Soccer/commit/'+data.coachRevision;
+    link.target='_blank';link.rel='noopener noreferrer';build.append(link);content.append(build);
+   }
    const links=document.createElement('details'),title=document.createElement('summary');
    title.textContent='Calendar event links';links.append(title);
    for(const row of data.calendarLinks||[]){

@@ -29,7 +29,7 @@ import {createCoachHandler} from '../coach-http.mjs';
 import {requestId,logFailure,mailConnectionError} from '../coach-diagnostics.mjs';
 import {createCoachGoogleAuth} from '../coach-google-auth.mjs';
 import {deploymentIdentity,STAR_SOCCER_ORIGIN} from '../deployment-config.mjs';
-import {html,landing,css,parentJS,logo,coachDeskMark,overview,overviewCSS,overviewJS,emailPreview,emailPreviewJS,workspace,workspaceCSS,workspaceJS,groupsJS,viewsJS,viewsCSS,resourcesJS,resourcesCSS,profilesJS,profilesCSS,goalsJS,navigationJS,foldersJS,foldersCSS,dictationJS,coachingJS,coachingCSS,sessionJS,sessionCSS,libraryJS,libraryCSS,plannerJS,tacticsJS,tacticsCSS,clubConfig,clubJS,passkeysJS,workspaceManropeFont,workspaceInstrumentSerifFont,workspaceManropeLicense,workspaceInstrumentSerifLicense} from './assets.generated.mjs';
+import {coachRevision,html,landing,css,parentJS,logo,coachDeskMark,overview,overviewCSS,overviewJS,emailPreview,emailPreviewJS,workspace,workspaceCSS,workspaceJS,groupsJS,viewsJS,viewsCSS,resourcesJS,resourcesCSS,profilesJS,profilesCSS,goalsJS,navigationJS,foldersJS,foldersCSS,dictationJS,coachingJS,coachingCSS,sessionJS,sessionCSS,libraryJS,libraryCSS,plannerJS,tacticsJS,tacticsCSS,clubConfig,clubJS,passkeysJS,workspaceManropeFont,workspaceInstrumentSerifFont,workspaceManropeLicense,workspaceInstrumentSerifLicense} from './assets.generated.mjs';
 // Public visual assets used by the unbundled workspace.
 const fontBody=value=>Uint8Array.from(atob(value),character=>character.charCodeAt(0));
 const workspaceVisualAssets={
@@ -294,6 +294,7 @@ export class AttendanceCoordinator{
       if(op==='status'||op==='owner-workflows'){
        const summary=await this.ctx.storage.get('weekly-rsvp-summary')||null;
        if(op==='status')value.weeklyRsvp=summary;
+       if(op==='owner-workflows')value.coachRevision=coachRevision;
        if(op==='owner-workflows'&&(summary?.error||summary?.needsReview))value.items.push({group:'Sessions',title:'Weekly RSVP reminders need review',action:summary.error||('Review the dated roster: '+(summary.issues||[]).map(i=>i.code).join(', ')),link:'https://starsoccer.ca/coachdesk#view=sessions'});
       }
       return value;

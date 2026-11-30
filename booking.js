@@ -166,18 +166,28 @@
     privateForm.addEventListener('input',validateAges);
     privateForm.addEventListener('change',validateAges);
     validateAges();
-    const coach=privateForm.elements.namedItem('Preferred coach');coach.value=T.coachId(params.get('coach'));
-    const coachLabel=document.querySelector('#quick-private-coach');
-    const coachCard=privateForm.querySelector('.requested-coach');
-    const coachProfiles=privateForm.querySelectorAll('[data-coach-profile]');
-    const updateCoach=()=>{
-      if(coachLabel){coachLabel.hidden=!coach.value;coachLabel.textContent=coach.value?'Preferred coach: '+T.catalog.coaches[coach.value]:'';}
-      text('#private-info-coach',T.catalog.coaches[coach.value]||'No preference');
-      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
-      if(coachCard)coachCard.hidden=!coachCard.querySelector('[data-coach-profile]:not([hidden])');
+    const coach=privateForm.elements.namedItem('Preferred coach');
+    const coachChoice=coach.closest('#private-coach-choice');
+    const coachCard=coachChoice.querySelector('.requested-coach');
+    const coachProfiles=coachCard.querySelectorAll('[data-coach-profile]');
+    const estimate=document.querySelector('#private-estimate');
+    const groupTotal=document.querySelector('#private-info-total');
+    // Keep one form control at the price on both the single- and two-column layouts.
+    const stackedLayout=window.matchMedia('(max-width: 850px)');
+    const positionCoach=()=>{
+      const anchor=stackedLayout.matches?estimate:groupTotal;
+      if(anchor.nextElementSibling!==coachChoice)anchor.after(coachChoice);
     };
-    coach.addEventListener('change',updateCoach);updateCoach();
-    if(coachCard && !coachCard.hidden)coach.closest('details').open=true;
+    positionCoach();
+    stackedLayout.addEventListener('change',positionCoach);
+    const updateCoach=()=>{
+      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
+      coachCard.hidden=!coach.value;
+    };
+    const requestedCoach=T.coachId(params.get('coach'));
+    coach.value=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
+    coach.addEventListener('change',updateCoach);
+    updateCoach();
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
     const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
     const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];
@@ -191,7 +201,6 @@
       // Let the shared number stepper refresh its boundary buttons as well.
       players.dispatchEvent(new Event('input',{bubbles:true}));
     };
-    const estimate=document.querySelector('#private-estimate');
     const updateQuote=()=>{
       const validCount=players.validity.valid;
       const q=validCount?T.privateQuote(players.value,duration.value):null;
@@ -249,7 +258,7 @@
         data.set('Estimate CAD',quote?`${quote.perPlayer} per player; ${quote.total} group total`:'Quote to be arranged');
       }
       // Keep the attempted values visible while a response is pending or uncertain.
-      const controls=[...inquiry.querySelectorAll('input,select,textarea,button')].map(control=>[control,control.disabled]);
+      const controls=[...inquiry.elements].filter(control=>control.matches('input,select,textarea,button')).map(control=>[control,control.disabled]);
       busy=true;controls.forEach(([control])=>control.disabled=true);recovery.hidden=true;recovery.replaceChildren();inquiry.setAttribute('aria-busy','true');status(feedback,'Sending inquiry…');
       try {await send(data,inquiry);
         if(isSelectivo){

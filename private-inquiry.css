@@ -72,41 +72,81 @@ body.private-registration .quick-context {
 }
 body.private-registration #private-inquiry { gap: 8px; }
 body.private-registration #private-time-preference { scroll-margin-top: 110px; }
-body.private-registration #private-coach-choice { scroll-margin-top: 110px; }
-.private-registration .requested-coach {
-  margin-top: 8px;
-  padding: 14px 16px;
-  border: 1px solid #45617a;
-  border-radius: 10px;
-  background: #10263d;
+#private-coach-choice {
+  min-width: 0;
+  scroll-margin-top: 110px;
 }
-.private-registration .quick-extras .requested-coach-label {
-  margin-bottom: 8px;
-  color: var(--registration-accent);
+.registration-info #private-coach-choice {
+  margin: 0 0 18px;
+  padding: 16px 0;
+  border-block: 1px solid #45617a;
+}
+#private-coach-choice label {
+  display: block;
+  margin: 0 0 5px;
+  color: #edf3f8;
   font-weight: 700;
+}
+#private-coach-choice label span {
+  color: #bacddb;
+  font-weight: 500;
+}
+#private-coach {
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 9px 12px;
+  border: 1px solid #718b9f;
+  border-radius: 8px;
+  background-color: #0c2035;
+  color: #f0f5fa;
+  color-scheme: dark;
+  font: 500 1rem/1.4 Manrope, system-ui, sans-serif;
+  cursor: pointer;
+}
+#private-coach:focus-visible { outline: 2px solid #b6dbf3; outline-offset: 3px; }
+.private-registration .requested-coach {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #0b1e30;
 }
 .private-registration .requested-coach-bio:not([hidden]) {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
   gap: 12px;
-  align-items: start;
 }
 .private-registration .requested-coach-bio img,
-.private-registration .requested-coach-initials { border-radius: 50%; }
+.private-registration .requested-coach-initials {
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+}
 .private-registration .requested-coach-initials {
   display: grid;
-  width: 52px;
-  height: 52px;
   place-items: center;
-  background: #29465c;
-  color: #f2ddc6;
-  font-weight: 700;
+  background: #203c52;
+  color: #d9e7ef;
+  font: 700 1.5rem/1 Manrope, system-ui, sans-serif;
 }
-.private-registration .requested-coach-bio h3 { margin: 0 0 4px; font-size: 1.05rem; }
-.private-registration .quick-extras .requested-coach-note {
-  margin-top: 10px;
-  color: #c3d4e2;
-  font-size: .875rem;
+#private-coach-profile h3 {
+  margin: 0;
+  color: #f0f5fa;
+  font: 700 1.15rem/1.25 Manrope, system-ui, sans-serif;
+}
+#private-coach-profile .requested-coach-bio p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: #d6e2ec;
+  font-size: .94rem;
+  line-height: 1.55;
+}
+#private-coach-profile .requested-coach-note {
+  margin: 12px 0 0;
+  color: #b0c6d5;
+  font-size: .8rem;
+  line-height: 1.5;
 }
 body.private-registration .private-first-lesson {
   margin: 18px 0 10px;

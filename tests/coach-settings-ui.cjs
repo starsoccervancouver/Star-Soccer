@@ -82,6 +82,9 @@ require('./coach-fixture-fonts.cjs')(assets);
           const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:'fixture-row',receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
           const show=openInquiry&&path.endsWith('/inquiries')&&(payload.history?reportCompleted!==null:reportCompleted===null);
           value={items:show?[item]:[],resolved:[],next:null,inbox:'https://mail.google.com/'};
+          if(!payload.history&&request.headers()['x-coach-report-history']==='first-page'){
+            value.firstHistory={items:openInquiry&&path.endsWith('/inquiries')&&reportCompleted!==null?[item]:[],next:null};
+          }
         }
         else if (path.endsWith('/family') && familyAccess && payload.familyId === rid(50)) value = {family:sampleRecord};
         else if (path.endsWith('/family') && familyAccess && payload.familyId === rid(51)) value = {family:{
@@ -128,6 +131,33 @@ require('./coach-fixture-fonts.cjs')(assets);
     const count = (f, suffix) => f.requests.filter(r => r.path.endsWith(suffix)).length;
 
     {
+      const f=await fixture({hash:'#view=families',viewport:{width:390,height:844}});
+      const {page}=f,reads=[],gate=Promise.withResolvers();
+      const summary={...sampleRecord,playerProfiles:sampleRecord.playerProfiles.map(({attendance,...player})=>player)};
+      for(const key of ['registrations','payments','bookings'])delete summary[key];
+      await page.route('**/api/family',async route=>{
+        const {view}=route.request().postDataJSON();
+        reads.push(view||'history');
+        if(view==='profile')return route.fulfill({json:{family:summary,historyDeferred:true}});
+        if(reads.length===2)return route.fulfill({status:503,json:{error:'UNAVAILABLE'}});
+        await gate.promise;
+        return route.fulfill({json:{family:sampleRecord}});
+      });
+      try{
+        await page.locator('#family-directory .family-choice').first().click();
+        const profile=page.locator('#family-results'),toggle=profile.getByText('Family history',{exact:true});
+        await profile.getByText('morgan@example.test').waitFor();
+        assert.deepEqual(reads,['profile']);
+        await toggle.click();await profile.getByRole('button',{name:'Retry history'}).click();
+        await profile.getByText('Loading family history…').waitFor();
+        await toggle.click();await toggle.click();gate.resolve();
+        await profile.getByText(/EXAMPLE-001/).waitFor();await toggle.click();await toggle.click();
+        assert.deepEqual(reads,['profile','history','history']);assert.deepEqual(f.errors,[]);
+      }finally{gate.resolve();await f.context.close();}
+      checks++;
+    }
+
+    {
       const familyUrl='https://airtable.com/app00000000000001/tbl00000000000003/'+rid(50);
       const roster=[{...sessions[0],issues:[{player:'Jamie',reason:'Parent email missing',action:{label:'Review family contact',href:familyUrl}}]}];
       const f=await fixture({followups:true,roster});
@@ -168,6 +198,15 @@ require('./coach-fixture-fonts.cjs')(assets);
       await action.click({trial:true});assert(await page.locator('#attention-status').isHidden());
       await page.route('**/needs-attention/inquiries',route=>route.fulfill({status:403,contentType:'application/json',body:'{}'}));
       await refresh.click();await subject.waitFor({state:'hidden'});
+      await page.unroute('**/needs-attention/inquiries');
+      const pages=[];
+      await page.route('**/needs-attention/inquiries',route=>{
+        const input=route.request().postDataJSON();pages.push(input);
+        const saved={title:'Returned inquiry',completionToken:'restored',completed:false,reopened:true};
+        return route.fulfill({json:input.history?{items:[saved],next:null}:{items:[],resolved:[],next:null,firstHistory:{items:[],next:'more-history'}}});
+      });
+      await refresh.click();await page.getByText('Returned inquiry',{exact:true}).waitFor();
+      assert.deepEqual(pages,[{cursor:''},{cursor:'more-history',history:true}]);
       assert.deepEqual(f.errors,[]);await f.context.close();checks++;
     }
     {

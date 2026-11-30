@@ -3,8 +3,9 @@ import {bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 // come from the ledger's reconciliation fields, including sibling allocations.
 const recordId = /^rec[A-Za-z0-9]{14}$/;
 const directoryPlayerFields = ['Family', 'Player', 'Player status'];
-const familyFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players', 'Website Registrations', 'Bookings', 'Payments',
+const profileFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players',
   'Balance CAD', 'Balance status', 'Due now total CAD', 'Verified family receipts CAD', 'Unpriced bookings'];
+const familyFields = [...profileFields, 'Website Registrations', 'Bookings', 'Payments'];
 const linkedFields = {
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
@@ -187,11 +188,10 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
         throw error;
       }
     },
-    async detail(id) {
+    async detail(id, {history = true} = {}) {
       if (!recordId.test(id)) throw Error('INVALID_FAMILY');
-      const [row] = await read('families', familyFields, [id]);
+      const [row] = await read('families', history ? familyFields : profileFields, [id]);
       if (!row || row.id !== id) return null;
-      const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(clock());
       const f = row.fields;
       const players = await related('players', f.Players, id);
       const names = new Map(players.map(row => [row.id, row.fields]));
@@ -199,6 +199,12 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
         const p=names.get(id);
         return {id,name:p.Player,applied:money(p['Verified applied total CAD']),dueNow:money(p['Outstanding CAD']),paymentStatus:p['Payment status']};
       });
+      const profile = {
+        name: familyName(f, playerProfiles), guardian: f['Guardian name'], email: f.Email, phone: f.Phone,
+        players: playerProfiles.map(player => player.name), playerProfiles, ...balancesOf(f), balanceStatus: f['Balance status'], unpricedBookings: f['Unpriced bookings']
+      };
+      if (!history) return profile;
+      const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(clock());
       const registrations = await related('registrations', f['Website Registrations'], id);
       const bookings = await related('bookings', f.Bookings, id);
       const payments = await related('payments', f.Payments, id);
@@ -240,9 +246,7 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
       }
       timeline.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
       return {
-        timeline,
-        name: familyName(f, playerProfiles), guardian: f['Guardian name'], email: f.Email, phone: f.Phone,
-        players: playerProfiles.map(player => player.name), playerProfiles, ...balancesOf(f), balanceStatus: f['Balance status'], unpricedBookings: f['Unpriced bookings'],
+        ...profile, timeline,
         registrations: registrations.map(({fields: r}) => ({reference: r.Reference, child: r.Child, program: r['Requested option'] || r['Registration kind'], weekday: r.Weekday, date: r['Next session date'], status: r.Status==='Processing'&&r['Processing notes']?.startsWith('Pending owner confirmation.')?'Pending confirmation':r.Status})),
         bookings: bookings.map(({fields: b}) => ({reference: b['Booking reference'], playerIds: b.Player || [], players: (b.Player || []).map(id => names.get(id)?.Player).filter(Boolean),
           type: b['Booking type'], status: b['Booking status'], dates: b['Covered dates'] || b['Start date'], ...bookingAmounts(b, today)})),

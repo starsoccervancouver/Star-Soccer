@@ -1,6 +1,8 @@
 /* Private, reusable drills and explicit suggestions from authorized notes. No external AI or browser storage. */
-(() => {
+window.addEventListener('coach:context', function initializeLibrary(firstContext) {
   'use strict';
+  if (!firstContext.detail?.profile || !['plan', 'library'].includes(firstContext.detail.tab)) return;
+  window.removeEventListener('coach:context', initializeLibrary);
   const $ = id => document.getElementById(id), emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   const node = (tag, text = '', cls = '') => { const el = document.createElement(tag); el.textContent = String(text ?? ''); if (cls) el.className = cls; return el; };
   const mount = $('coach-drill-library'); if (!mount) return;
@@ -338,7 +340,12 @@
   search.addEventListener('input', () => { historyLimit = 8; renderList(); });
   for (const filter of [focus, sourceFilter, ageFilter, skillFilter, durationFilter, typeFilter]) filter.addEventListener('change', () => { historyLimit = 8; renderList(); });
   scope.addEventListener('change', renderSuggestions);
-  disclosure.addEventListener('toggle', () => { if (disclosure.open && ready() && !loaded && !loading) load(); });
+  disclosure.addEventListener('toggle', () => {
+    if (!disclosure.open || !ready()) return;
+    if (!list.children.length) renderList();
+    renderSuggestions();
+    if (!loaded && !loading) load();
+  });
   editor.addEventListener('invalid', event => { if (drillDetails.contains(event.target)) drillDetails.open = true; }, true);
   editor.addEventListener('submit', event => {
     event.preventDefault(); if (locked() || recovery || conflict || !editor.reportValidity()) return;
@@ -649,7 +656,7 @@
     value.accepted = true; writeEditor(draft); baseline = fingerprint(blank()); disclosure.open = true; editor.hidden = false; openDiagram(); renderState();
     notify(catalogIdea ? 'Private variation draft. Your changes will stay in your private drill library; the original remains unchanged.' : 'Practice idea copied to a new drill draft. Review it and choose Save drill to keep it.'); focusEditor();
   });
-  window.addEventListener('coach:context', event => {
+  function updateContext(event) {
     const next = event.detail, nextIdentity = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session?.id || ''].join(':') : '';
     if (nextIdentity !== identity || next?.tab !== context?.tab) closeView(false);
     if (pendingUse && (accountKey(next) !== pendingUse.account || !['library', 'plan'].includes(next?.tab) || pendingUse.navigated && next.tab !== 'plan' || ![pendingUse.fromSession, pendingUse.sessionId].includes(next.session?.id || '') || next.tab === 'plan' && next.session?.id !== pendingUse.sessionId)) pendingUse = null;
@@ -671,8 +678,16 @@
     }
     disclosure.querySelector('summary').hidden = standalone();
     mount.classList.toggle('library-standalone', standalone());
-    mount.hidden = false; if (ready() && !list.children.length) renderList(); renderState(); renderSuggestions();
+    mount.hidden = false;
+    if (!ready()) return;
+    if (disclosure.open && !list.children.length) renderList();
+    renderState();
+    if (disclosure.open) renderSuggestions();
     if (standalone() && !loaded && !loading) { disclosure.open = true; load(); }
-  });
-  writeEditor(); emit('coach:request-context');
-})();
+  }
+  window.addEventListener('coach:context', updateContext);
+  writeEditor();
+  emit('coach:library-ready');
+  updateContext(firstContext);
+});
+window.dispatchEvent(new CustomEvent('coach:request-context'));

@@ -548,6 +548,32 @@ test('family ledger keeps sibling bookings and a shared transfer separate and pr
  await assert.rejects(()=>ledger.detail(id),/INCONSISTENT_FAMILY_LINK/);
 });
 
+test('opening a family profile only reads the family and linked players; history loads on demand',async t=>{
+ const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
+ const familyId=rid(11),playerId=rid(12),reg=rid(13),booking=rid(14),payment=rid(15),allocation=rid(16),calls=[];
+ const fields={
+  families:{Family:'Sample family','Guardian name':'Pat',Players:[playerId],'Balance CAD':25,'Website Registrations':[reg],Bookings:[booking],Payments:[payment]},
+  players:{Family:[familyId],Player:'Lee'},registrations:{Family:[familyId],Child:'Lee',Booking:[booking]},
+  bookings:{Family:[familyId],Player:[playerId]},payments:{Family:[familyId],'Payment Allocations':[allocation],'Amount CAD':15},
+  allocations:{Booking:[booking],Payment:[payment],'Applied CAD':15,'Review status':'Verified allocation'}
+ };
+ const ledger=createFamilyLedger(async(name,selected,ids)=>{
+  calls.push(name);
+  return ids.map(id=>({id,fields:Object.fromEntries(selected.filter(key=>key in fields[name]).map(key=>[key,fields[name][key]]))}));
+ });
+ const {owner,one,request}=await setup(t,{ledger,overview:async()=>{calls.push('roster');return {sessions:[]};}});
+ assert.equal((await request(one,'family',{familyId,view:'profile'})).status,403);
+ assert.equal((await request(owner,'family',{familyId,view:'unknown'})).status,400);assert.deepEqual(calls,[]);
+ const summary=await (await request(owner,'family',{familyId,view:'profile'})).json();
+ assert.equal(summary.historyDeferred,true);assert.equal(summary.family.balance,25);
+ assert.deepEqual(summary.family.playerProfiles[0].notes,[]);assert.equal(summary.family.timeline,undefined);
+ assert.deepEqual(calls,['families','players']);calls.length=0;
+ const full=await (await request(owner,'family',{familyId})).json();
+ assert.deepEqual(calls,['families','players','registrations','bookings','payments','allocations','roster']);
+ assert.equal(full.family.balance,summary.family.balance);assert.deepEqual(full.family.playerProfiles[0].attendance,[]);
+ assert.equal(full.family.registrations[0].child,'Lee');assert.equal(full.family.payments[0].amount,15);
+});
+
 test('family history keeps attended, absent and unmarked dates distinct for each player',async t=>{
  const child=rid(22),sibling=rid(23),unrelated=rid(42);
  const detail=()=>({playerProfiles:[{id:child,name:'Alex'},{id:sibling,name:'Jo'}]});
@@ -832,6 +858,28 @@ test('Books outcome writes are owner-only and bound to the current eligible book
  assert.deepEqual(calls,[['Did not attend',bid,visit],['Cancelled',bid,undefined]]);
 });
 
+test('Reports include saved history after the last live page, retaining category scope and partial results',async t=>{
+ const calls=[],second='x'.repeat(43);
+ let failHistory=false;
+ const {auth,owner,handler}=await setup(t,{attention:async params=>{
+  calls.push(params);
+  if(params.history&&failHistory)throw Error('History temporarily unavailable');
+  if(params.history)return {items:[{title:'Saved report'}],next:null};
+  return {items:[],resolved:[],next:params.cursor?null:second};
+ }});
+ const origin='https://attendance.starsoccer.ca',session=auth.createVerifiedSession(owner.email);
+ const read=async(payload,include=true)=>(await handler(new Request(origin+'/workspace/api/needs-attention/registrations',{
+  method:'POST',headers:{origin,'Content-Type':'application/json',cookie:'__Host-ss_staff='+session.token,'X-CSRF-Token':session.csrf,...(include?{'X-Coach-Report-History':'first-page'}:{})},
+  body:JSON.stringify(payload)
+ }))).json();
+ const first=await read({cursor:''});
+ assert.equal(first.next,second);assert.equal(first.firstHistory,undefined);assert.equal(calls.length,1);
+ const last=await read({cursor:second});
+ assert.equal(last.firstHistory.items[0].title,'Saved report');
+ assert.deepEqual(calls.at(-1),{kind:'registrations',allowOwnerApprovals:true,cursor:'',history:true});
+ assert.equal((await read({cursor:second},false)).firstHistory,undefined);
+ failHistory=true;assert.deepEqual(await read({cursor:second}),{items:[],resolved:[],next:null,firstHistory:null});
+});
 test('each coach login gets only its addressed inquiry, while owner gets both',async t=>{
  const {coachInquiryPage}=await import('../private-attendance/attention-inbox.mjs');
  const addresses=['evan@starsoccer.ca','valentinos@starsoccer.ca'];

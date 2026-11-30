@@ -216,8 +216,8 @@
   viewHeader.append(viewTitle, viewAdd, viewClose);
   const viewMeta = node('p', '', 'library-view-meta'), viewLayout = node('div', '', 'library-view-layout'), viewVisual = node('section', '', 'library-view-visual');
   const viewBoard = node('div', '', 'library-view-board'); viewBoard.id = 'library-view-board'; viewBoard.setAttribute('role', 'img');
-  const viewControls = node('div', '', 'library-view-controls'), viewPlay = action('Play movement', toggleViewPlayback, 'button'), viewRestart = action('Back to start', () => seekView(0));
-  viewPlay.id = 'library-view-play'; viewPlay.setAttribute('aria-pressed', 'false'); viewRestart.id = 'library-view-restart';
+  const viewControls = node('div', '', 'library-view-controls'), viewPlay = action('Play', playView, 'button'), viewPause = action('Pause', pauseView), viewRestart = action('Back to start', () => seekView(0));
+  viewPlay.id = 'library-view-play'; viewPause.id = 'library-view-pause'; viewRestart.id = 'library-view-restart';
   const viewProgress = node('input'); viewProgress.id = 'library-view-progress'; viewProgress.type = 'range'; viewProgress.min = '0'; viewProgress.step = '.01';
   const viewScrub = label('Playback position', viewProgress), viewPhases = node('div', '', 'library-view-phases'); viewPhases.id = 'library-view-phases'; viewPhases.setAttribute('role', 'group'); viewPhases.setAttribute('aria-label', 'Drill steps');
   const viewPhaseTitle = node('h3'), viewPhaseNotes = node('p', '', 'library-instructions'); viewPhaseTitle.id = 'library-view-phase-title'; viewPhaseNotes.id = 'library-view-phase-notes';
@@ -227,11 +227,20 @@
     if (viewedDrill) window.CoachTactics.showDrill({title:viewedDrill.title, diagram:viewedDrill.diagram, instructions:viewedDrill.setup}, viewPresent);
   });
   viewPresent.id = 'library-view-present'; viewPresent.hidden = true;
-  viewControls.append(viewPlay, viewRestart); viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
+  viewControls.append(viewPlay, viewPause, viewRestart); viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
   let viewedDrill = null, viewOrigin = null, viewTime = 0, viewTotal = 0, viewAnimation = 0, viewPlaying = false, viewPhaseIndex = -1;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let viewStepStarts = [];
-  function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; viewPlaying = false; viewPlay.textContent = 'Play movement'; viewPlay.setAttribute('aria-pressed', 'false'); }
+  function setViewPlaying(playing) {
+    const focused = document.activeElement;
+    viewPlaying = playing;
+    viewPlay.disabled = playing;
+    viewPause.disabled = !playing;
+    if (focused === viewPlay && playing) viewPause.focus({preventScroll:true});
+    if (focused === viewPause && !playing) viewPlay.focus({preventScroll:true});
+    viewBoard.classList.toggle('is-playing', playing);
+  }
+  function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; setViewPlaying(false); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
   function closeView(restoreFocus = true) { const origin = viewOrigin; viewOrigin = null; clearView(); if (viewer.open) viewer.close(); if (restoreFocus && origin?.isConnected) origin.focus(); }
   viewer.addEventListener('cancel', event => { event.preventDefault(); closeView(); });
@@ -239,6 +248,7 @@
   viewer.addEventListener('close', clearView);
   document.addEventListener('visibilitychange', () => { if (document.hidden) pauseView(); });
   viewProgress.addEventListener('input', () => seekView(Number(viewProgress.value)));
+  viewBoard.addEventListener('click', () => { if (viewPlaying) pauseView(); });
   function renderView(poseTime = viewTime) {
     if (!viewedDrill) return;
     let result = null;
@@ -257,11 +267,10 @@
     }
   }
   function seekView(seconds) { pauseView(); viewTime = Math.max(0, Math.min(viewTotal, seconds)); renderView(); }
-  function toggleViewPlayback() {
-    if (viewPlaying) return pauseView();
-    if (!viewedDrill || !viewTotal || !viewer.open) return;
+  function playView() {
+    if (viewPlaying || !viewedDrill || !viewTotal || !viewer.open) return;
     if (viewTime >= viewTotal) viewTime = 0;
-    viewPlaying = true; viewPlay.textContent = 'Pause movement'; viewPlay.setAttribute('aria-pressed', 'true');
+    setViewPlaying(true);
     const started = performance.now() - viewTime * 1000;
     let lastFrame = -1, lastReduced;
     const tick = now => {

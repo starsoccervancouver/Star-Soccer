@@ -2966,9 +2966,15 @@ details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted);
 #payment-method input:disabled + span { opacity:.55; cursor:default; }
 #payment-submit { justify-self:start; }
 #payment-split,#payment-result { margin:0; }
+#payment-split summary { display:list-item; padding-block:10px; min-height:44px; color:var(--desk-accent); cursor:pointer; }
+#payment-split ul { margin:0; padding-inline-start:1.4em; }
 #payment-result:empty { display:none; }
 @media (max-width:600px) {
   #payment-entry > summary, #payment-submit { width:100%; }
+}
+@media (min-width:375px) and (max-width:600px) {
+  #booking-payment-form .payment-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  #payment-method,#payment-ref-label { grid-column:1/-1; }
 }
 
 @media screen {

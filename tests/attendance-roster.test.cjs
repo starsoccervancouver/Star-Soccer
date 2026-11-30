@@ -47,7 +47,7 @@ test('overview scopes supporting tables to linked rows and preserves complete va
  const names=Object.keys(tables), tableMap=Object.fromEntries(names.map((name,i)=>[name,'tbl'+String(i).padStart(14,'0')]));
  const source={baseId:'appnaG94HQpEaRios',tables:tableMap};
  const calls=[];
- let now=Date.parse(observedAt);
+ let now=Date.parse(observedAt),firstPageGate=null;
  const reader=createRosterReader({baseId:source.baseId,token:'fictional',clock:()=>new Date(now),tableMap,fetchFn:async url=>{
   const t=names.find(k=>url.pathname.endsWith(tableMap[k]));
   const filter=url.searchParams.get('filterByFormula'),fields=url.searchParams.getAll('fields[]');
@@ -57,6 +57,7 @@ test('overview scopes supporting tables to linked rows and preserves complete va
    id,fields:Object.fromEntries(Object.entries(values).filter(([name])=>fields.includes(name)))
   }));
   calls.push({table:t,filter,fields,count:records.length});
+  if(firstPageGate)await firstPageGate.promise;
   return Response.json({records,...(offset+100<source.length?{offset:String(offset+100)}:{})});
  }});
  const snapshot=await reader.overview();
@@ -106,6 +107,22 @@ test('overview scopes supporting tables to linked rows and preserves complete va
  await Promise.all([reader.sessionBooks({unpaid:true}),reader.overview()]);
  assert.equal(calls.filter(c=>c.table==='attendance').length,4,'Concurrent displays share the initial attendance pages and the roster still independently verifies both pages');
  assert.equal(calls.filter(c=>c.table==='sessions').length,2,'Concurrent displays share the initial session read');
+ // Let the balance request reach Airtable before the desk request even begins.
+ async function balancesFirst(openingRoster){
+  reader.sessionBooks.invalidate();calls.length=0;
+  firstPageGate=Promise.withResolvers();
+  const balances=reader.sessionBooks({unpaid:true,refresh:true,openingRoster});
+  await Promise.resolve();
+  assert(calls.some(c=>c.table==='attendance'));
+  const roster=reader.overview();
+  firstPageGate.resolve();firstPageGate=null;
+  const result=await Promise.all([balances,roster]);
+  return {result,attendance:calls.filter(c=>c.table==='attendance').length,sessions:calls.filter(c=>c.table==='sessions').length};
+ }
+ const separate=await balancesFirst(false),shared=await balancesFirst(true);
+ assert.deepEqual(shared.result,separate.result);
+ assert.deepEqual([separate.attendance,separate.sessions],[6,3]);
+ assert.deepEqual([shared.attendance,shared.sessions],[4,2],'Two attendance pages and one session page are shared; the independent roster verification still runs');
  // A missing linked attendance row must still fail rather than cache partial data.
  tables.sessions[0].fields.Attendance.push(id(99999));
  await assert.rejects(()=>reader.overview(),/INCOMPLETE_AIRTABLE_READ/);

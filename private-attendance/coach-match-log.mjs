@@ -124,10 +124,15 @@ export function createMatchLog({store,coaches,deny,audit,clock}){
       return {...details,id:requestId,playerId,createdAt};
     });
   }
-  const reports=createParentReports({store,coaches,deny,audit,clock,playerLog});
+  function reportLog(actor,playerId,roster) {
+    const log=playerLog(actor,playerId,roster);
+    const sources=coaches.playerAssessmentReportSources(actor,playerId);
+    return sources.length ? {...log,assessmentReportSources:sources} : log;
+  }
+  const reports=createParentReports({store,coaches,deny,audit,clock,playerLog:reportLog});
   return {
     playerMatchLog(actor,playerId,roster){
-      const log=playerLog(actor,playerId,roster);
+      const log=reportLog(actor,playerId,roster);
       return {...log,reports:reports.list(actor,playerId,log)};
     },
     saveParentReport:reports.save,addMatchLogEntry:add

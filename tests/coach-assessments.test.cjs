@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const rid = n => 'rec' + String(n).padStart(14, '0');
 const origin = 'https://attendance.starsoccer.ca';
-async function setup(t) {
+async function setup(t,{reportRecipient,parentReportEmail,findParentReportEmail}={}) {
   const [{openStore},{createCoachStore},{createCoachAuth},{createCoachHandler}] = await Promise.all([
     import('../private-attendance/sqlite-store.mjs'), import('../private-attendance/coach-store.mjs'),
     import('../private-attendance/coach-auth.mjs'), import('../private-attendance/coach-http.mjs')
@@ -18,7 +18,7 @@ async function setup(t) {
   const registered = [{id:rid(2),name:'Fictional Ellis'}];
   const overview = t.mock.fn(async () => roster);
   const auth = createCoachAuth({store,coaches}), handler = createCoachHandler({coaches,auth,assets:{},cookieKey:'k'.repeat(43),
-    overview, familyLedger:{registeredPlayers:async () => registered}});
+    overview,parentReportEmail,findParentReportEmail,familyLedger:{registeredPlayers:async () => registered,reportRecipient}});
   const sessions = Object.fromEntries([owner,one,two].map(email => [email,auth.createVerifiedSession(email)]));
   async function request(email,path,payload) {
     const session = sessions[email];
@@ -44,6 +44,78 @@ function baseline() {
       opportunity:'Pressured reception with a visible outlet',evidenceIds:['E2']}],
     report:{strength:'Receives across the body',summary:'Practise opening a passing lane.',evidenceIds:['E1']}};
 }
+test('a saved assessment report uses reviewed game counts, scopes the source and rechecks permission before any mail action',async t=>{
+  const playerId=rid(1), recipient='parent@example.test';
+  let contactEmail=recipient;
+  const lookup=t.mock.fn(async()=>null), createDraft=t.mock.fn(async()=>({draftId:'fictional-example'}));
+  const {owner,one,two,request,post,create,coaches}=await setup(t,{findParentReportEmail:lookup,parentReportEmail:createDraft,
+    reportRecipient:async()=>({recipient:contactEmail,playerName:'Fictional Robin',familyId:rid(30)})});
+  const p=baseline(); p.review={baselineReviewed:'Reviewed'};
+  p.permissions.sharing='Pending'; p.permissions.recipients='';
+  p.report.limits='PRIVATE review narrative'; p.review.reason='PRIVATE practice note'; p.priorities[0].hypothesis='PRIVATE hypothesis';
+  p.training=[{id:'T1',priorityId:'P1',practiceSuccess:0,practiceTotal:8,delivered:'PRIVATE practice note'}];
+  p.sources[0].date='2026-11-27'; p.sources[1].date='2026-11-27';
+  const created=await post(one,'save',create({packet:p,approve:true})); assert.equal(created.status,200);
+  const c=created.data; const get=async actor=>(await request(actor,'match-analysis/player',{playerId})).data;
+  const s=(await get(one)).assessmentReportSources[0]; assert.equal(s.date,'2026-11-27');
+  assert.match(s.trainingFocus,/Practice · 0\/8/); assert.match(s.progress,/1\/2/); assert.match(s.progress,/Follow-up match · awaiting fixture/);
+  assert.doesNotMatch(s.progress,/0\/8/); assert.doesNotMatch(JSON.stringify(s),/PRIVATE|restricted|Fictional guardian/);
+  assert.equal((await get(one)).priorities.length,0);
+  coaches.assign(coaches.actor(owner),{email:two,sessionId:rid(10),assigned:true});
+  assert.equal((await get(two)).assessmentReportSources,undefined);
+  const save=(actor,data)=>request(actor,'match-analysis/report',data);
+  const input={playerId,assessmentId:c.id,priorityId:'P1',assessmentVersion:c.version,id:randomUUID(),version:0};
+  assert.equal((await save(two,input)).status,404);
+  assert.equal((await save(owner,{...input,playerId:rid(2)})).status,404);
+  assert.equal((await save(owner,{...input,progress:'unverified score'})).status,400);
+  assert.equal((await save(owner,{...input,assessmentVersion:9})).status,409);
+  const report=(await save(owner,input)).data.report;
+  assert.equal(report.progress,s.progress); assert.equal(report.canDraftEmail,false); assert.equal(report.staleAssessment,false);
+  assert.equal((await save(owner,input)).data.report.version,1);
+  const mail={playerId,reportId:report.id,version:1};
+  for(const op of ['report-email-draft-status','report-email-draft']){
+    assert.equal((await request(owner,'match-analysis/'+op,mail)).data.error,'REPORT_SHARING_UNCONFIRMED');
+  }
+  const next=update(c); next.packet.permissions.sharing='Confirmed'; next.packet.permissions.recipients='First Parent <PARENT@example.test>';
+  next.packet.training[0].practiceSuccess=3;
+  const revised=(await post(one,'save',next)).data; assert.ok(revised.approval);
+  const snapshot=(await get(owner)).reports[0]; assert.equal(snapshot.staleAssessment,true); assert.equal(snapshot.canDraftEmail,false);
+  assert.equal(snapshot.trainingFocus,s.trainingFocus); assert.equal((await request(owner,'match-analysis/report-email-draft',mail)).data.error,'PARENT_REPORT_CHANGED');
+  const refreshed=(await save(owner,{...input,assessmentVersion:revised.version,version:1})).data.report;
+  assert.equal(refreshed.version,2); assert.match(refreshed.trainingFocus,/3\/8/);
+  contactEmail='other@example.test';
+  for(const op of ['report-email-draft-status','report-email-draft']){
+    assert.equal((await request(owner,'match-analysis/'+op,{...mail,version:2})).data.error,'REPORT_SHARING_UNCONFIRMED');
+  }
+  assert.equal(lookup.mock.callCount(),0); assert.equal(createDraft.mock.callCount(),0);
+  contactEmail=recipient;
+  assert.equal((await request(owner,'match-analysis/report-email-draft-status',{...mail,version:2})).status,200);
+  assert.equal((await request(owner,'match-analysis/report-email-draft',{...mail,version:2})).status,200);
+  const sentToMock=createDraft.mock.calls[0].arguments[0]; assert.equal(sentToMock.report.progress,s.progress); assert.equal(sentToMock.report.checkId,true);
+  assert.doesNotMatch(JSON.stringify(sentToMock),/PRIVATE|restricted/);
+  const revoke=update(revised); revoke.packet.permissions.recipients='Fictional guardian'; await post(one,'save',revoke);
+  assert.equal((await request(owner,'match-analysis/report-email-draft-status',{...mail,version:2})).status,409);
+  const unapproved=await post(one,'get',{id:revised.id});
+  const changed=update(unapproved.data); changed.packet.report.strength='Different strength'; await post(one,'save',changed);
+  assert.equal((await get(owner)).assessmentReportSources,undefined); assert.deepEqual((await get(owner)).reports,[]);
+});
+
+test('private projection withholds unresolved game scores and keeps training counts per priority',async()=>{
+  const {assessmentParentSources}=await import('../private-attendance/assessment-parent-report.mjs');
+  const {validatePacket}=await import('../private-attendance/assessment-packet.mjs');
+  const p=baseline(); p.sources[0].date='2026-11-27'; p.sources[1].date='2026-11-28';
+  p.sources.push({id:'S3',sample:'Follow-up',mode:'Live',date:'2026-11-29',reviewState:'Reviewed'});
+  p.review={baselineReviewed:'Reviewed'}; p.priorities.push({...p.priorities[0],id:'P2',title:'Another priority'});
+  p.training=[{id:'T1',priorityId:'P1',practiceSuccess:6,practiceTotal:8},{id:'T2',priorityId:'P2',practiceSuccess:4,practiceTotal:4}];
+  p.evidence.push({id:'E4',sourceId:'S3',priorityId:'P1',time:'18:12',action:'Receives under pressure',code:'Uncoded'});
+  const sources=()=>assessmentParentSources({id:randomUUID(),version:4,packet:JSON.stringify(validatePacket(p,()=>assert.fail('invalid fixture')))});
+  const [a,b]=sources();
+  assert.equal(a.date,''); assert.match(a.progress,/Baseline match · fixture dates need checking/); assert.match(a.progress,/some observations still need scoring/);
+  assert.match(b.progress,/no eligible opportunities observed/); assert.match(a.trainingFocus,/6\/8/); assert.doesNotMatch(b.trainingFocus,/6\/8/);
+  p.sources[1].date=p.sources[0].date; p.sources[2].reviewState='Pending'; assert.match(sources()[0].progress,/awaiting review/);
+  p.report.strength='Link to internal.example.test'; p.priorities[0].cue='Staff-only example'; p.priorities[0].opportunity='Contact parent@example.test';
+  const safe=sources()[0]; assert.doesNotMatch(JSON.stringify(safe),/internal.example.test|Staff-only|parent@example.test/);
+});
 test('one assessment follows the player from combined evidence through practice and a comparable match', async t => {
   const {owner,one,post,create,store} = await setup(t);
   const initial = await post(one,'save',create({packet:baseline(),approve:true}));

@@ -1698,6 +1698,7 @@
  const booksPageSize=40;
  let bookTarget='',bookReceiptId='',expandPayment=false,selectedDetail=null;
  let unpaidFamilies=[],displayedUnpaid=null,paymentFamily=null,paymentAmountEdited=false;
+ let recentPayments=[],recentPaymentsCheckedAt=0;
  const chooseSessions='selected-sessions';
  const paymentSaves=new Map();
  const observedPayments=new Set();
@@ -1716,13 +1717,17 @@
  const matchesTarget=(row,kind,id)=>kind==='player'?!row.familyId&&row.playerId===id:(kind==='family'?row.familyId:row.bookingId)===id;
  const bookStatuses={resolved:'Resolved',due:'Payment due',paid:'Paid',upcoming:'Upcoming','no-charge':'No charge',package:'Package',review:'Needs review'};
 
- function resetBooks(keepBalances=false,keepOverviewLinks=false){
+ function resetBooks(keepBalances=false,keepOverviewLinks=false,keepRecent=keepBalances){
   $('books-visit-payments').replaceChildren();$('booking-visit-payments').replaceChildren();
   if(!keepBalances){
    $('roster-visit-payments').replaceChildren();
    for(const card of $('roster').querySelectorAll('.visit-payment'))card.remove();
   }
   closeOpeningView();
+  if(!keepRecent){
+   recentPayments=[];recentPaymentsCheckedAt=0;
+   $('home-recent-payments-list').replaceChildren();$('home-recent-payments').hidden=true;
+  }
   selectedDetail=null;
   if(!keepBalances){
    displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();confirmedPayerBalances.clear();newestReceiptTime=0;
@@ -2729,7 +2734,52 @@
   if(Number.isSafeInteger(balance.dueLaterCents)&&balance.dueLaterCents>0)return 'Nothing due now. '+familyMoney(balance.dueLaterCents/100)+' due later.';
   return balance.paidInFull===true?'Paid in full.':'Nothing due now.';
  }
- function showPaymentConfirmation(save,confirmation,balance){
+ function displayRecentPayments(rows){
+  const seen=new Set();
+  recentPayments=rows.filter(row=>{
+   if(!row||seen.has(row.receiptId)||!Number.isSafeInteger(row.amountCents)||row.amountCents<=0||
+    !confirmedReceiptHref(row.familyId?'family-'+row.familyId:'player-'+row.playerId,row.receiptId))return false;
+   seen.add(row.receiptId);return true;
+  }).sort((a,b)=>(b.recordedAt||0)-(a.recordedAt||0)).slice(0,3);
+  const list=$('home-recent-payments-list');
+  const existing=new Map(Array.from(list.children,item=>[item.dataset.receipt,item]));
+  const focus=list.contains(document.activeElement)?document.activeElement:null;
+  recentPayments.forEach((row,index)=>{
+   let item=existing.get(row.receiptId);
+   if(!item){
+    item=node('li');item.dataset.receipt=row.receiptId;
+    const link=node('a','','recent-payment-link');
+    link.append(node('span','','recent-payment-payer'),node('small','','recent-payment-meta'),node('strong','','recent-payment-amount'));
+    item.append(link);
+   }
+   existing.delete(row.receiptId);
+   const link=item.firstElementChild,payer=row.payerName||(row.familyId?'Family':'Player'),amount=familyMoney(row.amountCents/100);
+   const meta=[familyDate(row.date),row.method].filter(Boolean).join(' · ');
+   link.href=confirmedReceiptHref(row.familyId?'family-'+row.familyId:'player-'+row.playerId,row.receiptId);
+   link.setAttribute('aria-label',[payer,amount,meta,'View receipt'].filter(Boolean).join(', '));
+   const [name,description,value]=link.children;
+   if(name.textContent!==payer)name.textContent=payer;
+   if(description.textContent!==meta)description.textContent=meta;
+   description.hidden=!meta;
+   if(value.textContent!==amount)value.textContent=amount;
+   if(list.children[index]!==item)list.insertBefore(item,list.children[index]||null);
+  });
+  for(const item of existing.values())item.remove();
+  $('home-recent-payments').hidden=!recentPayments.length||!!openingView?.target;
+  if(focus&&document.activeElement!==focus){
+   (focus.isConnected?focus:list.querySelector('a'))?.focus({preventScroll:true});
+  }
+ }
+ function readRecentPayments(result){
+  if(!Array.isArray(result.recentPayments)||!canViewBooks())return;
+  const checkedAt=Number.isFinite(result.checkedAt)?result.checkedAt:0;
+  if(checkedAt<recentPaymentsCheckedAt)return;
+  recentPaymentsCheckedAt=checkedAt;
+  // An Overview check started before a confirmed save can arrive after its receipt.
+  const retained=recentPayments.filter(row=>row.confirmedAt>=checkedAt&&!result.recentPayments.some(item=>item?.receiptId===row.receiptId));
+  displayRecentPayments([...retained,...result.recentPayments]);
+ }
+ function showPaymentConfirmation(save,confirmation,balance,checkedAt){
   const host=$('overview-payment-confirmation');
   if(Array.from(host.children).some(item=>item.dataset.receipt===save.command.id))return;
   const message=node('p');
@@ -2765,6 +2815,11 @@
   card.append(node('strong','Payment confirmed.'));
   const receiptName=typeof confirmation?.payerName==='string'?confirmation.payerName.trim():'';
   const payerName=!receiptName||receiptName==='Family'||receiptName==='Player'?save.name||receiptName:receiptName;
+  if(href){
+   const confirmedAt=checkedAt||confirmation.recordedAt||Date.now();
+   displayRecentPayments([{receiptId,familyId:payer.familyId,playerId:payer.playerId,payerName,amountCents:confirmation.amountCents,date:confirmation.date||save.command.date,
+    method:confirmation.method||save.command.method,recordedAt:confirmation.recordedAt||confirmedAt,confirmedAt},...recentPayments]);
+  }
   if(payerName&&Number.isSafeInteger(confirmation?.amountCents)&&confirmation.amountCents>0){
    card.append(' ',node('span',payerName+' paid '+familyMoney(confirmation.amountCents/100)+'.','confirmed-payment-amount'));
   }
@@ -2842,7 +2897,7 @@
    if(tab==='families')showFamilyView(openFamily);
    if(openingView)$('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
    const balance=confirmedReceiptBalance(receipt.paymentConfirmation,verifiedPayer?payerBalance:snapshot,payer);
-   showPaymentConfirmation(save,receipt.paymentConfirmation,balance);
+   showPaymentConfirmation(save,receipt.paymentConfirmation,balance,verifiedPayer?payerBalance.checkedAt:snapshot?.checkedAt);
    if(openingView?!openingView.target:tab==='home'){
     $('global-error').hidden=true;$('global-error').textContent='';$('notice').hidden=true;
    }else notice('Payment recorded in Airtable.');
@@ -2879,6 +2934,7 @@
  function setOpeningPage(books){
   const view=books?'books':'home';
   $('opening-overview').classList.toggle('opening-books',books);
+  $('home-recent-payments').hidden=books||!recentPayments.length;
   $('opening-title').textContent=titles[view][1];
   const nav=$('navigation').querySelector('[data-tab="'+view+'"]');
   $('opening-location').replaceChildren(...Array.from(nav.children,child=>child.cloneNode(true)));
@@ -2887,6 +2943,7 @@
   if(!openingView)return;
   restoreOpeningBooking();
   openingView.marker.replaceWith($('home-attention'));
+  openingView.recentMarker.replaceWith($('home-recent-payments'));
   $('opening-overview').hidden=true;$('opening-roster-retry').hidden=true;
   openingView=null;
  }
@@ -2895,10 +2952,12 @@
   if(!hasFinanceRole())return null;
   booksDenied=false;
   const marker=document.createComment('Overview attention'),card=$('home-attention');
+  const recentMarker=document.createComment('Recent payments'),recent=$('home-recent-payments');
   card.before(marker);
-  const state={marker,snapshot,canRecord,target:'',latest:null};
+  recent.before(recentMarker);
+  const state={marker,recentMarker,snapshot,canRecord,target:'',latest:null};
   openingView=state;
-  $('opening-content').prepend(card);
+  $('opening-content').prepend(card,recent);
   setOpeningPage(false);
   $('login').hidden=true;$('boot').hidden=true;$('opening-overview').hidden=false;
   $('opening-roster-status').textContent='Loading roster…';
@@ -2958,13 +3017,18 @@
   const state=openingView;
   if(!state?.target)return;
   const returnLink='#view=books&balance='+state.target;
+  const receiptHref=confirmedReceiptHref(state.target,state.receiptId);
   booksRequest++;state.target='';state.receiptId='';bookTarget='';bookReceiptId='';selectedDetail=null;paymentFamily=null;
   restoreOpeningBooking();$('unpaid-bookings').hidden=true;
   history.replaceState(null,'','#view=home');
   if(!paid&&state.latest)showUnpaid(state.latest);
   else if(!paid&&state.error)unpaidFailed(displayedUnpaid);
   updateHomeAttention();
-  if(!paid)restoreUnpaidFocus({element:$('opening-title'),href:returnLink});
+  if(!paid){
+   const recentLink=Array.from($('home-recent-payments-list').querySelectorAll('a')).find(link=>link.hash===receiptHref);
+   if(recentLink)recentLink.focus({preventScroll:true});
+   else restoreUnpaidFocus({element:$('opening-title'),href:returnLink});
+  }
  }
  $('unpaid-bookings').querySelector('.books-return').addEventListener('click',event=>{
   if(!openingView?.target)return;
@@ -2988,9 +3052,18 @@
   openOverviewBooks(target,receiptId);
   return (tab==='books'||openingView?.target===target)&&bookTarget===target&&bookReceiptId===receiptId;
  }
+ $('home-recent-payments-list').addEventListener('click',event=>{
+  const link=event.target.closest('a');
+  if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();
+  const route=new URLSearchParams(link.hash.slice(1));
+  openConfirmedReceipt(route.get('balance'),route.get('receipt'));
+ });
  function openOverviewBooks(target,receiptId='',push=true){
   if(!canViewBooks())return;
   if(!openingView){go('books',false,null,{bookTarget:target,receiptId,expandPayment:!receiptId&&canRecordPayment()});return;}
+  // The early shell can accept a tap before navigation has given Overview a history entry.
+  if(push&&!openingView.target&&!location.hash)history.replaceState(history.state,'','#view=home');
   openingView.target=target;
   bookTarget=target;bookReceiptId=openingView.receiptId=receiptId;
   expandPayment=!receiptId&&canRecordPayment();
@@ -3136,6 +3209,7 @@
   restoreUnpaidFocus(focus);
  }
  function showUnpaid(result,fresh=false){
+  readRecentPayments(result);
   if(displayedUnpaid&&newestReceiptTime&&(result.checkedAt||0)<newestReceiptTime)result=displayedUnpaid;
   if(confirmedPayerBalances.size){
    // A receipt confirms one payer. Keep other rows and the time of their last whole-list check.
@@ -3856,11 +3930,13 @@
     hasFinanceRole()&&opening.canRecord===(data.paymentRecordingAvailable===true);
    const editing=keepSelection&&$('unpaid-bookings').contains(document.activeElement)?document.activeElement:null;
    const balanceFocus=opening&&!opening.target?rememberUnpaidFocus():null;
+   const recentFocus=opening&&!opening.target&&$('home-recent-payments-list').contains(document.activeElement)?document.activeElement:null;
    const anchor=opening&&!opening.target&&$('home-unpaid-list').querySelector('a');
    const anchorTop=anchor?.getBoundingClientRect?.().top;
    clearAttention(refresh);resetFamilyRecords();
    const keepOverviewLinks=opening&&opening===openingView&&!opening.target&&!opening.denied&&data.booksAvailable===true&&hasFinanceRole();
-   if(keepSelection)closeOpeningView();else resetBooks(data.booksAvailable===true&&profile.role==='owner'&&data.paymentRecordingAvailable===true&&!opening?.denied,keepOverviewLinks);
+   if(keepSelection)closeOpeningView();else resetBooks(data.booksAvailable===true&&profile.role==='owner'&&data.paymentRecordingAvailable===true&&!opening?.denied,keepOverviewLinks,
+    data.booksAvailable===true&&hasFinanceRole()&&!opening?.denied);
    booksDenied=opening?.denied===true;
    $('nav-books').hidden=!canViewBooks();
    if(tab==='books'&&!canViewBooks())tab='home';
@@ -3898,6 +3974,7 @@
    if(editing?.isConnected)editing.focus({preventScroll:true});
    if(tab==='home'){
     restoreUnpaidFocus(balanceFocus);
+    if(recentFocus?.isConnected&&recentFocus.getClientRects().length)recentFocus.focus({preventScroll:true});
     // The opening and full mobile headers can wrap differently. Keep the
     // visible family under the reader's finger when switching shells.
     if(anchor?.isConnected&&anchorTop>=0&&anchorTop<window.innerHeight){

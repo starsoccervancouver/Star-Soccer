@@ -3,7 +3,7 @@ import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
-import {confirmedPayerBalance,isUnpaidSession,payerDueCents,samePayer,unpaidSessionRows} from './session-books.mjs';
+import {confirmedPayerBalance,isUnpaidSession,payerDueCents,recentPaymentRows,samePayer,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
@@ -140,7 +140,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   async function balances(){
    const summary=sessionBooks.lastUnpaid?.();
    const [result,pendingPayments]=await Promise.all([
-    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),checkedAt:report.checkedAt??clock()})),
+    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),recentPayments:recentPaymentRows(report.receipts),checkedAt:report.checkedAt??clock()})),
     actor.role==='owner'&&bookingPayments?bookingPayments('pending-booking-payments'):[]
    ]);
    return {...result,pendingPayments:pendingForOverview(actor,pendingPayments),refresh:!!summary};
@@ -296,8 +296,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      let confirmation=saved.paymentConfirmation;
      if(confirmation&&(!balanceSnapshot||balanceSnapshot.checkedAt!==saved.confirmedAt||confirmation.remainingDueCents===undefined)){
       const remainingDueCents=balanceSnapshot?payerDueCents(balanceSnapshot.rows,payer):undefined;
-      const {payerName,amountCents,receiptId,familyId,playerId}=confirmation;
-      confirmation={payerName,amountCents,receiptId,familyId,playerId,remainingDueCents};
+      const {payerName,amountCents,receiptId,familyId,playerId,date,method,recordedAt}=confirmation;
+      confirmation={payerName,amountCents,receiptId,familyId,playerId,date,method,recordedAt,remainingDueCents};
      }
      saved={saved:true,paymentConfirmation:confirmation,balanceSnapshot};
     }
@@ -434,7 +434,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     const rows=unpaidSessionRows(report);
     checkAccess();const balances=checkedPaymentBalances(actor,checking,report);
     const pending=pendingForOverview(actor,pendingPayments);
-    return json(200,{rows:rows.map(passAction),checkedAt:report.checkedAt??clock(),...balances,...(pending.length?{pendingPayments:pending}:{})});
+    return json(200,{rows:rows.map(passAction),recentPayments:recentPaymentRows(report.receipts),checkedAt:report.checkedAt??clock(),...balances,...(pending.length?{pendingPayments:pending}:{})});
    }
    const decisions=coaches.bookDecisions();
    const rows=report.rows.filter(matches).flatMap(row=>{
@@ -535,25 +535,27 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId)||!Number.isSafeInteger(version)||version<1)deny('INVALID_PARENT_REPORT',400);
     const accessDraft=checkingDraft?findParentReportEmail:parentReportEmail;
     if(!accessDraft||!familyLedger?.reportRecipient)deny('REPORT_MAIL_UNAVAILABLE',503);
-    function savedReport(){
+    function savedReport(recipient){
      const fresh=sessionActor();coaches.requireFamilyAccess(fresh);
      const report=coaches.playerMatchLog(fresh,playerId,null).reports.find(item=>item.id===reportId);
      if(!report)deny('PARENT_REPORT_UNAVAILABLE',404);
-     if(report.version!==version)deny('PARENT_REPORT_CHANGED',409);
+     if(report.version!==version||report.staleAssessment)deny('PARENT_REPORT_CHANGED',409);
+     if(report.assessmentId && (!report.canDraftEmail || recipient && !coaches.canDraftAssessmentTo(fresh,report,recipient)))
+      deny('REPORT_SHARING_UNCONFIRMED',403);
      return report;
     }
     savedReport();
     const contact=await familyLedger.reportRecipient(playerId);
-    const {observationSummary,strengths,trainingFocus,progress,checkId}=savedReport();
     if(!contact)deny('REPORT_PARENT_UNVERIFIED',409);
+    const {observationSummary,strengths,trainingFocus,progress,checkId,assessmentId}=savedReport(contact.recipient);
     try{
      const result=await accessDraft({playerId,reportId,version,...contact,
-      report:{observationSummary,strengths,trainingFocus,progress,checkId:!!checkId}});
-     savedReport();
+      report:{observationSummary,strengths,trainingFocus,progress,checkId:!!(checkId||assessmentId)}});
+     savedReport(contact.recipient);
      if(checkingDraft&&!result)return json(200,{draft:null});
      if(checkingDraft){
       const latest=await familyLedger.reportRecipient(playerId);
-      savedReport();
+      savedReport(contact.recipient);
       if(!latest||latest.familyId!==contact.familyId||latest.playerName!==contact.playerName||latest.recipient!==contact.recipient)
        deny('REPORT_DRAFT_REVIEW',409);
      }

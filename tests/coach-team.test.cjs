@@ -309,7 +309,7 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
  const checkedAt=Date.UTC(2026,10,20);
  const contact={guardian:'Books-only guardian',email:'fictional@example.test',phone:'555-0100'};
  const due={scope:'session',status:'due',amountDue:25,contact};
- const receipts=[{familyId:rid(20),playerId:null,method:'Cash',amount:10,date:'2026-11-18',unapplied:0}],asOf='2026-11-20';
+ const receipts=[{id:rid(15),familyId:rid(20),playerId:null,accountName:'Paid family',method:'Cash',amount:10,date:'2026-11-18',unapplied:0}],asOf='2026-11-20';
  const rows=[due,{...due,scope:'booking'},{...due,status:'upcoming'},{...due,status:'review'},
   {...due,status:'paid',amountDue:0},{...due,amountDue:null},{...due,amountDue:'25'},{...due,amountDue:-25}];
  const {coaches,owner,admin,one,auth,handler,request}=await setup(t,{
@@ -341,7 +341,8 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
   assert.equal(full.headers.get('cache-control'),'no-store');
   assert.deepEqual(await full.json(),{rows,asOf,receipts});
   const home=await request(actor,'session-books',{view:'unpaid'});assert.equal(home.status,200);
-  assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}],checkedAt});
+  assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}],checkedAt,recentPayments:[{
+   receiptId:rid(15),familyId:rid(20),payerName:'Paid family',method:'Cash',date:'2026-11-18',amountCents:1000,recordedAt:Date.parse('2026-11-18')}]});
   assert.deepEqual(options,{unpaid:true});
  }
  assert.equal(reads,4);
@@ -801,7 +802,8 @@ test('retrying a saved receipt returns only an Overview checked after the paymen
  const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{
   lastUnpaid:()=>last,invalidate:({balanceSnapshot})=>{last=balanceSnapshot??null;}
  });
- const payer={familyId:rid(2)},receipt={...payer,receiptId:rid(15),payerName:'Verified family',amountCents:1250};
+ const payer={familyId:rid(2)},receipt={...payer,receiptId:rid(15),payerName:'Verified family',amountCents:1250,
+  date:'2026-11-20',method:'Cash',recordedAt:Date.parse('2026-11-21T14:00Z')};
  const paymentConfirmation={...receipt,remainingDueCents:0,paidInFull:true};
  const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20,payer,paymentConfirmation})});
  const replay=async headers=> (await request(owner,'booking-payment',{id:'fixture-retry'},headers)).json();

@@ -2,6 +2,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const rid=n=>'rec'+String(n).padStart(14,'0');
+const receiptDates=row=>({date:row.fields['Payment date'],method:row.fields.Method,recordedAt:Date.parse(row.createdTime)});
 async function fixture(t,original=[32.5,28],future=new Map(),useLedgerRows=false){
  const {openStore}=await import('../private-attendance/sqlite-store.mjs'),{createBookingPayments}=await import('../private-attendance/booking-payments.mjs');
  const {readPaymentBooks}=await import('../private-attendance/session-books.mjs');
@@ -24,7 +25,7 @@ async function fixture(t,original=[32.5,28],future=new Map(),useLedgerRows=false
    else if(formula.startsWith('LEFT'))rows=rows.filter(r=>r.fields['Allocation ID'].startsWith(value));
    else{const key=formula.match(/\{(.*?)\}/)[1];rows=rows.filter(r=>r.fields[key]===value);}
   }
-  return structuredClone(rows.map(({id,fields:values})=>({id,fields:Object.fromEntries(fields.filter(key=>key in values).map(key=>[key,values[key]]))})));
+  return structuredClone(rows.map(({id,createdTime,fields:values})=>({id,createdTime,fields:Object.fromEntries(fields.filter(key=>key in values).map(key=>[key,values[key]]))})));
  },async save(table,fields,options){
   calls.push({operation:'write',table,count:1});
   return write(table,fields,options);
@@ -39,7 +40,7 @@ async function fixture(t,original=[32.5,28],future=new Map(),useLedgerRows=false
  }};
  function write(table,fields,options){
   let r=tables[table].find(r=>options.id?r.id===options.id:r.fields[options.key]===fields[options.key]);
-  if(!r){r={id:rid(seq++),fields:{}};tables[table].push(r);}
+  if(!r){r={id:rid(seq++),createdTime:new Date(Date.UTC(2026,10,22,9,0,seq)).toISOString(),fields:{}};tables[table].push(r);}
   const previousPayment=r.fields.Payment?.[0];Object.assign(r.fields,fields);
   if(table==='allocations'){
    const booking=tables.bookings.find(b=>b.id===r.fields.Booking[0]),payment=tables.payments.find(p=>p.id===(r.fields.Payment[0]||previousPayment));
@@ -296,7 +297,7 @@ test('one actual receipt reduces two exact bookings, supports partials and verif
  const recovered=await save({id:input.id});
  assert.equal(recovered.saved,true);
  assert.deepEqual(recovered.balanceSnapshot.rows.map(r=>[r.bookingId,r.amountDue,r.amountPaid]),[[rid(11),20.5,7.5]]);
- assert.deepEqual(recovered.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,payerName:'Fixture household',amountCents:4000,remainingDueCents:2050});
+ assert.deepEqual(recovered.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture household',amountCents:4000,remainingDueCents:2050});
  assert.deepEqual(await save(input),{saved:true,alreadySaved:true,payer:{familyId:input.familyId},confirmedAt:recovered.balanceSnapshot.checkedAt,paymentConfirmation:recovered.paymentConfirmation});
  assert.deepEqual(service.pending(),[]);assert.equal(tables.payments.length,1);assert.equal(tables.allocations.length,2);
  assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[0,20.5]);
@@ -307,11 +308,14 @@ test('the save returns the verified remainder and preserves other families for O
  tables.bookings[1].fields.Family=[rid(2)];
  const payment={...input,items:[{bookingId:rid(10),dueCents:3250,applyCents:250}]};
  const partial=await save(payment);
- assert.deepEqual(partial.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,payerName:'Fixture household',amountCents:250,remainingDueCents:3000});
+ assert.deepEqual(partial.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture household',amountCents:250,remainingDueCents:3000});
  assert.deepEqual(partial.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue,r.amountPaid]),[[rid(1),30,2.5],[rid(2),28,0]]);
+ tables.families=[{id:input.familyId,fields:{Family:'Fixture household',Payments:[tables.payments[0].id]}}];
  const settled=await save({...payment,id:randomUUID(),items:[{bookingId:rid(10),dueCents:3000,applyCents:3000}]});
  assert.deepEqual(settled.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue]),[[rid(2),28]]);
- assert.deepEqual(settled.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[1].id,payerName:'Fixture household',amountCents:3000,remainingDueCents:0,paidInFull:true});
+ assert.deepEqual(settled.balanceSnapshot.recentPayments.map(r=>[r.receiptId,r.amountCents,r.payerName]),[
+  [tables.payments[1].id,3000,'Fixture household'],[tables.payments[0].id,250,'Fixture household']]);
+ assert.deepEqual(settled.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[1].id,...receiptDates(tables.payments[1]),payerName:'Fixture household',amountCents:3000,remainingDueCents:0,paidInFull:true});
  assert.deepEqual(await save(payment),{saved:true,alreadySaved:true,payer:{familyId:input.familyId},confirmedAt:partial.balanceSnapshot.checkedAt,paymentConfirmation:partial.paymentConfirmation});
  assert.equal(tables.payments.length,2);
 });
@@ -360,7 +364,7 @@ test('a player-only receipt applies across the exact player’s bookings and res
  tables.bookings[1].fields.Player=[playerId];
  fail();await assert.rejects(save(input),/response lost/);
  const resumed=await Promise.all([save({id:input.id}),save(input)]);
- for(const saved of resumed)assert.deepEqual(saved.paymentConfirmation,{playerId,receiptId:tables.payments[0].id,payerName:'Fixture player',amountCents:4000,remainingDueCents:2050});
+ for(const saved of resumed)assert.deepEqual(saved.paymentConfirmation,{playerId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture player',amountCents:4000,remainingDueCents:2050});
  const [receipt]=tables.payments;
  assert.equal(tables.payments.length,1);assert.equal(tables.allocations.length,2);
  assert.deepEqual(receipt.fields['Players associated (not allocation)'],[playerId]);
@@ -441,7 +445,7 @@ test('a family-selected split posts one receipt across current and future bookin
  assert.equal(tables.payments.length,0);
  fail();await assert.rejects(save(payment),/response lost/);
  const result=await save({id:payment.id});assert.equal(result.saved,true);
- assert.deepEqual(result.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,payerName:'Fixture household',amountCents:5000,remainingDueCents:4050});
+ assert.deepEqual(result.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture household',amountCents:5000,remainingDueCents:4050});
  assert.equal((await save(payment)).alreadySaved,true);
  assert.deepEqual(tables.payments.map(p=>p.fields['Amount CAD']),[50]);
  assert.deepEqual(tables.allocations.map(a=>[a.fields.Booking[0],a.fields['Applied CAD']]),[[rid(10),20],[rid(11),30]]);
@@ -477,12 +481,12 @@ test('clearing current charges distinguishes future fees from optional attendanc
  for(const [earned,later] of [[40,3000],[0,0]]){
   const {input,tables,save}=await fixture(t,[32.5,0],new Map([[1,{fee:40,earned}]]));
   const result=await save({...input,items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:4000,applyCents:1000,timing:'advance'}]});
-  assert.deepEqual(result.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,payerName:'Fixture household',amountCents:4250,remainingDueCents:0,
+  assert.deepEqual(result.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture household',amountCents:4250,remainingDueCents:0,
    paidInFull:!later,...(later?{dueLaterCents:later}:{})});
  }
  const {input,tables,save}=await fixture(t,[10],new Map([[0,{fee:40,earned:40}]]));
  const received=await save({...input,items:[{bookingId:rid(10),dueCents:4000,applyCents:4000,timing:'advance'}]});
- assert.deepEqual(received.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,payerName:'Fixture household',amountCents:4000,remainingDueCents:0,paidInFull:true});
+ assert.deepEqual(received.paymentConfirmation,{familyId:input.familyId,receiptId:tables.payments[0].id,...receiptDates(tables.payments[0]),payerName:'Fixture household',amountCents:4000,remainingDueCents:0,paidInFull:true});
 });
 
 test('receipts and allocations already bearing the new command’s keys are checked before any write',async t=>{

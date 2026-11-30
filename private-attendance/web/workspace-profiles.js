@@ -640,7 +640,7 @@
     }
     function familyCopy(report) {
       return {playerName:entry.name, sections:Object.entries(labels).map(([key,heading]) => ({
-        heading, text:key === 'progress' && !report.checkId ? pendingCheck : report[key]
+        heading, text:key === 'progress' && !report.assessmentId && !report.checkId ? pendingCheck : report[key]
       }))};
     }
     function paper(copy) {
@@ -654,7 +654,7 @@
       }
       return article;
     }
-    function exportActions(copy, savedReport) {
+    function exportActions(copy, savedReport, allowEmail = true) {
       const group = node('div','','parent-report-exports');
       group.setAttribute('role','group'); group.setAttribute('aria-label','Report actions');
       const feedback = node('span','','small report-action-status');
@@ -694,7 +694,8 @@
       });
       group.append(control);
       const actions = document.createDocumentFragment(); actions.append(group,feedback);
-      if (!context.profile.familyAccess) return actions;
+      const sharingAllowed = !savedReport?.assessmentId || (savedReport.canDraftEmail === true && !savedReport.staleAssessment);
+      if (!context.profile.familyAccess || !allowEmail || !sharingAllowed) return actions;
 
       const emailStatus = node('span','','small report-action-status');
       emailStatus.setAttribute('role','status');
@@ -750,9 +751,8 @@
     function landing() {
       content.replaceChildren(); status.textContent = '';
       const reports = records.reports || [], current = reports.find(r => r.id === selectedReport) || reports[0];
-      if (!records.priorities.length) {
-        content.append(node('p','Add a training priority with match evidence to prepare a parent report.'),button('Open match observation log',openLog)); return;
-      }
+      const assessmentSources = records.assessmentReportSources;
+      const legacyAvailable = records.priorities.length > 0;
       const actions = node('div','','match-log-actions');
       if (current) {
         selectedReport = current.id;
@@ -760,7 +760,9 @@
         if (reports.length > 1) {
           const select = labeled(content,'Saved reports',node('select'));
           for (const [index,r] of reports.entries()) {
-            const title = records.priorities.find(p => p.id === r.priorityId)?.title || 'Player development';
+            const source = assessmentSources.find(s => s.assessmentId === r.assessmentId && s.priorityId === r.priorityId);
+            const title = r.assessmentId ? 'Assessment · ' + (source?.title || 'Player development')
+              : records.priorities.find(p => p.id === r.priorityId)?.title || 'Player development';
             select.append(new Option(title + ' · ' + dateLabel(r.updatedAt.slice(0,10)) + ' · ' + (reports.length-index),r.id));
           }
           select.value = current.id; select.onchange = () => {selectedReport = select.value; landing();};
@@ -768,11 +770,23 @@
         const copy = familyCopy(current);
         content.append(node('p','Private draft · Parent preview','small'),paper(copy));
         actions.append(exportActions(copy,current));
-        if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
+        if (current.assessmentId) {
+          if (current.staleAssessment) {
+            content.append(node('p','The assessment has changed since this report was saved.','small'));
+            const source = assessmentSources.find(s => s.assessmentId === current.assessmentId && s.priorityId === current.priorityId);
+            if (source && current.canEdit) actions.append(button('Refresh from assessment',()=>prepareAssessment(current,source)));
+          }
+        } else if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
       }
-      actions.append(button('Prepare report',()=>edit(null),current?'secondary':'button')); content.append(actions);
+      if (assessmentSources.length || legacyAvailable) {
+        actions.append(button('Prepare report',()=>assessmentSources.length ? prepareAssessment() : edit(null),current?'secondary':'button'));
+      } else if (!current) {
+        content.append(node('p','Add a training priority with match evidence or review a fixture in an approved assessment to prepare a parent report.'));
+        actions.append(button('Open match observation log',openLog));
+      }
+      content.append(actions);
     }
-    function edit(saved) {
+    function beginDraft() {
       const hadNote = !!composer;
       if (!leaveDraft()) return;
       if (hadNote) render();
@@ -781,6 +795,62 @@
         active = null; landing();
       }};
       active = logDraft = draft;
+      return draft;
+    }
+    async function saveReport(input,draft) {
+      if (!input || draft.saving) return;
+      draft.saving = true;
+      const controls = [...section.querySelectorAll('button,fieldset,select')].filter(el=>!el.disabled);
+      for (const control of controls) control.disabled = true;
+      status.textContent = 'Saving private draft…';
+      try {
+        const {report} = await new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:save-match-log',{
+          detail:{operation:'report',input,resolve,reject}
+        })));
+        if (!section.isConnected || logDraft !== draft) return;
+        records.reports = [report,...records.reports.filter(r=>r.id !== report.id)];
+        selectedReport = report.id;
+        draft.close(); status.textContent = 'Draft saved in Coach Desk.'; content.querySelector('article h3')?.focus();
+      } catch (error) {
+        if (!section.isConnected || logDraft !== draft) return;
+        status.textContent = error.message || 'Could not save the report. Your wording is still here.';
+        if (error.code === 'PARENT_REPORT_CHANGED') status.append(' ',button('Reload saved report',()=>{if(leaveDraft())load(true);}));
+      } finally {
+        draft.saving = false;
+        for (const control of controls) if (control.isConnected) control.disabled = false;
+      }
+    }
+    function prepareAssessment(saved, existingSource) {
+      const draft = beginDraft();
+      if (!draft) return;
+      const sources = existingSource ? [existingSource] : records.assessmentReportSources;
+      const id = saved?.id || crypto.randomUUID(), version = saved?.version || 0;
+      content.replaceChildren();
+      const select = labeled(content,'Reviewed assessment priority',node('select'));
+      for (const source of sources) {
+        const label = source.date ? source.title + ' · ' + dateLabel(source.date) : source.title;
+        select.add(new Option(label));
+      }
+      select.disabled = sources.length === 1;
+      const preview = node('div');
+      function showAssessment() {
+        const source = sources[select.selectedIndex], copy = familyCopy(source);
+        const actions = node('div','','match-log-actions');
+        actions.append(exportActions(copy,undefined,false),button('Save draft',()=>saveReport({
+          id,version,playerId:entry.id,assessmentId:source.assessmentId,assessmentVersion:source.version,priorityId:source.priorityId
+        },draft),'button'));
+        if (!saved && records.priorities.length) actions.append(button('Use match log',()=>edit(null)));
+        actions.append(button('Back',()=>{if(leaveDraft())summary.focus();}));
+        preview.replaceChildren(paper(copy),actions);
+      }
+      select.onchange = showAssessment; showAssessment(); content.append(preview);
+      status.textContent = '';
+      if (select.disabled) preview.querySelector('h3').focus();
+      else select.focus();
+    }
+    function edit(saved) {
+      const draft = beginDraft();
+      if (!draft) return;
       const id = saved?.id || crypto.randomUUID(), version = saved?.version || 0;
       const form = node('form','','parent-report-form'), fields = node('fieldset'), evidence = node('fieldset','','observation-choices');
       const source = labeled(fields,'Source training priority',node('select'));
@@ -874,32 +944,11 @@
       function displayPreview() {
         payload=read(); if (!payload) return;
         const copy = familyCopy(payload), previewActions = node('div','','match-log-actions');
-        previewActions.append(back,button('Save draft',()=>save(payload),'button'),exportActions(copy));
+        previewActions.append(back,button('Save draft',()=>saveReport(payload,draft),'button'),exportActions(copy));
         feedback.textContent=''; preview.replaceChildren(paper(copy),previewActions); preview.hidden=false; form.hidden=true;
         preview.querySelector('h3').focus();
       }
-      async function save(input) {
-        if (!input || draft.saving) return;
-        draft.saving=true; fields.disabled=true;
-        for (const button of section.querySelectorAll('button')) button.disabled=true;
-        status.textContent='Saving private draft…';
-        try {
-          const {report}=await new Promise((resolve,reject)=>window.dispatchEvent(new CustomEvent('coach:save-match-log',{
-            detail:{operation:'report',input,resolve,reject}
-          })));
-          if (!section.isConnected || logDraft!==draft) return;
-          records.reports=[report,...(records.reports || []).filter(r=>r.id!==report.id)]; selectedReport=report.id;
-          draft.close(); status.textContent='Draft saved in Coach Desk.'; content.querySelector('article h3')?.focus();
-        } catch(error) {
-          if (!section.isConnected || logDraft!==draft) return;
-          status.textContent=error.message || 'Could not save the report. Your wording is still here.';
-          if (error.code==='PARENT_REPORT_CHANGED') status.append(' ',button('Reload saved report',()=>{if(leaveDraft())load(true);}));
-        } finally {
-          draft.saving=false; fields.disabled=false;
-          for (const button of section.querySelectorAll('button')) button.disabled=false;
-        }
-      }
-      form.onsubmit = event=>{event.preventDefault();save(read());};
+      form.onsubmit = event=>{event.preventDefault();saveReport(read(),draft);};
       form.oninput = ()=>{draft.dirty=true;feedback.textContent='';};
       const submit = node('button','Save draft','secondary'); submit.type='submit';
       actions.append(button('Preview report',displayPreview,'button'),submit,button('Cancel',()=>{if(leaveDraft())summary.focus();}));
@@ -915,7 +964,8 @@
       if(section.open){if(records&&!active)landing();else load();}
     });
     return {section,status,reset(){records=null;content.replaceChildren();},show(data){
-      records={observations:data.observations||[],priorities:data.priorities||[],checks:data.checks||[],reports:data.reports||[]};
+      records={observations:data.observations||[],priorities:data.priorities||[],checks:data.checks||[],reports:data.reports||[],
+        assessmentReportSources:data.assessmentReportSources||[]};
       if (!active) landing();
     }};
   }

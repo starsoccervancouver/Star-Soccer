@@ -60,33 +60,92 @@ export function buildOwnerOverview(tables,observedAt,verifiedContacts={},source=
  return {observedAt,sessions,draftOnly:true,manualOnly:true,source:'Airtable',pendingSync:0};
 }
 
-// Cache the source roster only. Callers apply current account permissions on every request.
-export function createOverviewCache(load, clock=Date.now) {
- let current=null, pending=null,version=0;
- function apply(snapshot, updates) {
-  if(!updates.size || !snapshot)return;
-  for(const session of snapshot.sessions)for(const player of session.players){
-   if(updates.has(player.attendanceId))player.actualAttendance=updates.get(player.attendanceId);
+function applyAttendance(snapshot,updates){
+ let changed=false;
+ if(!snapshot||!updates.size)return changed;
+ for(const session of snapshot.sessions)for(const player of session.players){
+  const mark=updates.get(player.attendanceId);
+  if(mark&&(!mark.sessionId||mark.sessionId===session.id)&&(!mark.playerId||mark.playerId===player.playerId)&&mark.status!==player.actualAttendance){
+   player.actualAttendance=mark.status;changed=true;
   }
  }
+ return changed;
+}
+
+// Store only the derived source roster. Roles, assignments and feature permissions are scoped at read time.
+export function createRosterSnapshotStore(store,{baseId,tables,verifiedContacts}) {
+ const source=createHash('sha256').update(JSON.stringify([1,baseId,tables,verifiedContacts||{}])).digest('hex');
+ store.run('CREATE TABLE IF NOT EXISTS coach_roster_snapshot(part INTEGER PRIMARY KEY, content TEXT NOT NULL)');
+ store.run('CREATE TABLE IF NOT EXISTS coach_roster_snapshot_marks(attendanceId TEXT PRIMARY KEY,sessionId TEXT,playerId TEXT,status TEXT NOT NULL)');
  return {
-  invalidate(){current=null;pending=null;version++;},
-  async read({refresh=false}={}){
+  read(){
+   if(store.get('SELECT content FROM coach_roster_snapshot WHERE part=0')?.content!==source)return null;
+   const rows=store.all('SELECT content FROM coach_roster_snapshot WHERE part>0 ORDER BY part');
+   const snapshot=JSON.parse(rows.map(row=>row.content).join(''));
+   if(!Array.isArray(snapshot?.sessions)||!Number.isFinite(Date.parse(snapshot.observedAt)))return null;
+   const marks=store.all('SELECT attendanceId,sessionId,playerId,status FROM coach_roster_snapshot_marks');
+   applyAttendance(snapshot,new Map(marks.map(mark=>[mark.attendanceId,mark])));
+   return snapshot;
+  },
+  save(snapshot){
+   // Bound SQLite row size even when the club's history grows. Unicode matching keeps names intact at chunk boundaries.
+   const parts=[source,...JSON.stringify(snapshot).match(/[\s\S]{1,65536}/gu)];
+   store.transaction(()=>{
+    parts.forEach((content,part)=>store.run('INSERT INTO coach_roster_snapshot(part,content) VALUES(?,?) ON CONFLICT(part) DO UPDATE SET content=excluded.content WHERE content<>excluded.content',part,content));
+    store.run('DELETE FROM coach_roster_snapshot WHERE part>=?',parts.length);
+    store.run('DELETE FROM coach_roster_snapshot_marks');
+   });
+  },
+  updateAttendance({attendanceId,sessionId=null,playerId=null,status}){
+   // Saving a mark only changes its row, even when the club has years of session history.
+   store.run('INSERT OR REPLACE INTO coach_roster_snapshot_marks(attendanceId,sessionId,playerId,status) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM coach_roster_snapshot WHERE part=0 AND content=?)',
+    attendanceId,sessionId,playerId,status,source);
+  },
+  clear(){store.transaction(()=>{store.run('DELETE FROM coach_roster_snapshot');store.run('DELETE FROM coach_roster_snapshot_marks');});}
+ };
+}
+
+export function createOverviewCache(load, clock=Date.now, snapshotStore=null) {
+ let current=null, lastKnown, pending=null,version=0;
+ function lastChecked(){
+  if(lastKnown===undefined){
+   try{lastKnown=snapshotStore?.read()||null;}catch{lastKnown=null;}
+  }
+  return lastKnown;
+ }
+ function remember(snapshot){
+  lastKnown=snapshot;
+  // Cache availability must never determine whether an upstream read or attendance write succeeds.
+  try{snapshotStore?.save(snapshot);}catch{}
+ }
+ return {
+  invalidate({keepLastChecked=false}={}){
+   current=null;pending=null;version++;
+   if(!keepLastChecked){lastKnown=null;try{snapshotStore?.clear();}catch{}}
+  },
+  async read({refresh=false,lastChecked:useLastChecked=false}={}){
+   if(useLastChecked&&!refresh){
+    const saved=lastChecked();
+    if(saved)return {...saved,rosterLastChecked:true};
+   }
    if(!refresh && current && clock()-Date.parse(current.observedAt)<=300000)return current;
    if(!pending){
     const updates=new Map(),started=version,entry={updates};
     entry.result=load().then(snapshot=>{
-     apply(snapshot,updates);
-     if(started===version)current=snapshot;
+     applyAttendance(snapshot,updates);
+     if(started===version){current=snapshot;remember(snapshot);}
      return snapshot;
     }).finally(()=>{if(pending===entry)pending=null;});
     pending=entry;
    }
    return pending.result;
   },
-  updateAttendance({attendanceId,status}){
-   apply(current,new Map([[attendanceId,status]]));
-   pending?.updates.set(attendanceId,status);
+  updateAttendance(mark){
+   const saved=lastChecked();
+   if(applyAttendance(saved,new Map([[mark.attendanceId,mark]]))){
+    try{snapshotStore?.updateAttendance(mark);}catch{}
+   }
+   pending?.updates.set(mark.attendanceId,mark);
   }
  };
 }

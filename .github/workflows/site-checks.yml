@@ -62,6 +62,7 @@ jobs:
           node tests/attendance-recovery-ui.cjs
           node tests/coach-note-recovery-ui.cjs
           node tests/coach-attendance-week-ui.cjs
+          node tests/coach-last-roster-ui.cjs
       - name: Check focused session planning and private reusable drills
         run: |
           node tests/coach-focus-planner-ui.cjs

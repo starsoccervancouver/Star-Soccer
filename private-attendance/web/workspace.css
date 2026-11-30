@@ -2358,6 +2358,7 @@ body.planner-focus-mode .planner-plan-card #plan-form textarea:focus { border-co
 
 #panel-attendance .roster-heading { display:flex; flex-flow:row wrap; align-items:center; justify-content:space-between; gap:4px 12px; margin-bottom:8px; }
 #panel-attendance .roster-heading h2 { margin:0; }
+.roster-freshness { display:flex; align-items:center; flex-wrap:wrap; gap:4px 10px; margin:0 0 12px; color:var(--desk-muted); font-size:.8rem; }
 #panel-attendance #print-roster { min-height:44px; padding:6px 10px; color:var(--desk-muted); background:transparent; border-color:transparent; }
 #panel-attendance #print-roster:hover:not(:disabled) { color:var(--desk-ink); background:var(--desk-option-hover); }
 #attendance-summary { padding:0; margin:0; border-block:1px solid var(--desk-line); }

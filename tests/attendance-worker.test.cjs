@@ -31,6 +31,26 @@ test('a background balance check can finish during roster loading and writes ret
  releasePayment.resolve();await Promise.all([payment,nextSignIn]);
  assert.equal(started.at(-1),'bootstrap');
 });
+test('a last-checked roster can be marked before revalidation finishes while attendance writes keep their order',async()=>{
+ const {AttendanceCoordinator}=await loaded,main='https://starsoccer.ca/coachdesk',legacy='https://attendance.starsoccer.ca/workspace';
+ const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}}},{COACH_MAIN_ORIGIN:new URL(main).origin});
+ worker.handler=()=>{};
+ const roster=Promise.withResolvers(),mark=Promise.withResolvers(),started=[];
+ worker.handle=async request=>{
+  const operation=new URL(request.url).pathname.split('/').at(-1);started.push(operation);
+  if(operation==='desk')await roster.promise;
+  if(operation==='attendance'&&started.filter(op=>op==='attendance').length===1)await mark.promise;
+  return new Response();
+ };
+ const read=worker.fetch(new Request(main+'/api/desk',{headers:{'X-Coach-Roster':'refresh'}}));
+ const first=worker.fetch(new Request(legacy+'/api/attendance',{method:'POST'}));
+ const second=worker.fetch(new Request(main+'/api/attendance',{method:'POST'}));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(started,['desk','attendance']);
+ mark.resolve();await Promise.all([first,second]);
+ assert.deepEqual(started,['desk','attendance','attendance']);
+ roster.resolve();await read;
+});
 test('reopening sees all accepted payments while ledger writes remain in order',async()=>{
  const {AttendanceCoordinator}=await loaded,origin='https://starsoccer.ca',kept=[];
  const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}},waitUntil:p=>kept.push(p)},{COACH_MAIN_ORIGIN:origin});
@@ -134,6 +154,39 @@ test('adding a parent from either Coach Desk entry updates only the missing Airt
  assert.equal(choice.error,'PARENT_FAMILY_CHOICE_REQUIRED');
  assert.deepEqual(choice.candidates,[{id:familyId,name,players:['Linked sibling']}]);
  assert.equal(changes.length,1);
+});
+test('either Coach Desk restores the last roster after a worker restart without waiting on Airtable',async t=>{
+ const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth}]=await Promise.all([
+  loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs')
+ ]);
+ const {storage,config}=coordinatorFixture(t),canonical='https://starsoccer.ca/coachdesk',legacy='https://attendance.starsoccer.ca/workspace';
+ const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'false',
+  ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:JSON.stringify(config),
+  COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true'};
+ const originalFetch=globalThis.fetch;const sessionId='rec00000000000001';let upstream=0,label='First check';
+ globalThis.fetch=async url=>{
+  upstream++;
+  const session=new URL(url).pathname.endsWith('/'+config.tables.sessions);
+  return Response.json({records:session?[{id:sessionId,fields:{Session:label,Date:'2026-11-26',Time:'4 PM',Venue:'Fixture field',Capacity:10}}]:[]});
+ };
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ let worker=new AttendanceCoordinator({storage},env);
+ await worker.fetch(new Request(legacy+'/api/bootstrap'));
+ const coaches=createCoachStore({store:worker.store}),auth=createCoachAuth({store:worker.store,coaches}),owner=auth.createVerifiedSession(OWNER_EMAIL);
+ const read=async(base,path,mode)=>{
+  const response=await worker.fetch(new Request(base+'/api/'+path,{headers:{
+   cookie:'__Host-ss_staff='+owner.token,'X-Coach-Desk':'full','X-Coach-Roster':mode
+  }}));assert.equal(response.status,200);const result=await response.json();return path==='bootstrap'?result.desk:result;
+ };
+ const cold=await read(canonical,'desk','last-checked');assert.equal(cold.sessions[0].label,'First check');assert.equal(cold.rosterLastChecked,undefined);
+ assert(upstream>0);const baseline=upstream;label='Latest check';
+ worker=new AttendanceCoordinator({storage},env);
+ for(const [base,path] of [[legacy,'bootstrap'],[canonical,'desk']]){
+  const warm=await read(base,path,'last-checked');assert.equal(warm.rosterLastChecked,true);
+  assert.equal(warm.observedAt,cold.observedAt);assert.equal(warm.sessions[0].label,'First check');assert.equal(upstream,baseline);
+ }
+ const fresh=await read(legacy,'desk','refresh');assert(upstream>baseline);assert.equal(fresh.sessions[0].label,'Latest check');
+ assert.equal(fresh.rosterLastChecked,undefined);
 });
 test('Durable Object initializes shared SQL schema and exposes no public coach or admin roster',async t=>{
  const {AttendanceCoordinator}=await loaded,{storage,config,db}=coordinatorFixture(t);

@@ -25,6 +25,16 @@
 .profile-directory-empty p { margin:0; }
 .profile-directory-empty button { margin-top:10px; }
 
+.profile-family-link { display:grid; justify-items:start; gap:.45rem; min-width:0; }
+.profile-family-link p { margin:0; }
+.profile-family-link p:empty { display:none; }
+.profile-family-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem .85rem; }
+.profile-family-link :is(button,a) { min-height:44px; }
+.profile-family-link a { display:inline-flex; align-items:center; }
+.profile-family-link form { display:grid; gap:.75rem; width:min(100%,30rem); min-width:0; padding:.85rem; border:1px solid var(--desk-line); border-radius:12px; background:var(--desk-inset); }
+.profile-family-link label { display:grid; gap:.3rem; min-width:0; font-weight:650; }
+.profile-family-link :is(input,select) { width:100%; min-width:0; }
+
 .profile-directory-views { display:inline-flex; flex-wrap:wrap; gap:3px; padding:3px; margin-bottom:12px; border:1px solid var(--desk-line); border-radius:12px; background:var(--desk-inset); }
 #app #player-profiles .profile-directory-views button { min-height:44px; padding:6px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--desk-muted); }
 #app #player-profiles .profile-directory-views button[aria-pressed="true"] { background:var(--desk-accent-soft); color:var(--desk-accent); border-color:var(--desk-option-hover-border); }

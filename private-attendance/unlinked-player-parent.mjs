@@ -13,6 +13,34 @@ async function currentPlayer(db, id) {
   return row.fields;
 }
 
+export function validatePlayerFamilyLink(input) {
+  if (!input || ![input.playerId,input.familyId].every(id => typeof id === 'string' && recordId.test(id))) deny('INVALID_REQUEST',400);
+  return {playerId:input.playerId, familyId:input.familyId};
+}
+
+export async function linkPlayerToExistingFamily(db, input) {
+  const {playerId, familyId} = validatePlayerFamilyLink(input);
+  const families = await db.list('families',['Players']);
+  if (!families.some(family => family.id === familyId)) deny('FAMILY_NOT_FOUND',404);
+  const claiming = families.filter(family => family.fields.Players?.includes(playerId));
+  // Read the player last, immediately before the serialized write.
+  const player = await currentPlayer(db, playerId);
+  const links = player.Family ?? [];
+  if (!Array.isArray(links)) deny('INCONSISTENT_FAMILY_LINK',409);
+  if (links.length || claiming.length) {
+    if (links.length === 1 && links[0] === familyId && claiming.length === 1 && claiming[0].id === familyId) {
+      return {playerId, familyId, changed:false};
+    }
+    deny('INCONSISTENT_FAMILY_LINK',409);
+  }
+  // Updating only the player's link leaves siblings and the contact record intact.
+  const saved = await db.save('players',{Family:[familyId]},{id:playerId});
+  if (saved?.id !== playerId || saved.fields?.Family?.length !== 1 || saved.fields.Family[0] !== familyId) deny('FAMILY_LINK_UNAVAILABLE',503);
+  const [confirmed] = await db.list('families',['Players'],idFilter(familyId));
+  if (confirmed?.id !== familyId || !confirmed.fields.Players?.includes(playerId)) deny('FAMILY_LINK_UNAVAILABLE',503);
+  return {playerId, familyId, changed:true};
+}
+
 async function describeMatches(db, matches) {
   const ids = [...new Set(matches.flatMap(row => row.fields.Players || []).filter(id => recordId.test(id)))];
   const byId = new Map();

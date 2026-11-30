@@ -310,9 +310,74 @@ require('./coach-fixture-fonts.cjs')(assets);
       assert.equal(await limited.page.locator('#player-profile-detail').getByRole('heading',{name:registryOnly.name,exact:true}).count(),0);
       await limited.page.goto(origin+'/workspace'+profileHash(unlinked));
       await checkProfile(limited.page,unlinked);
+      assert.equal(await limited.page.getByRole('button',{name:'Link to family',exact:true}).count(),0);
       assert.equal(count(limited,'/registered-players'),0);
       assert.equal(count(limited,'/families'),0);
       assert.deepEqual(limited.errors,[]);await limited.context.close();checks++;
+    }
+    {
+      const player={id:rid(111),name:'Alex Example',familyId:null};
+      const orphan={id:player.id,name:player.name,unlinkedPlayer:true,playerIds:[player.id]};
+      const families=[{id:rid(50),name:'Casey Example',playerIds:[]},{id:rid(51),name:'Casey Example',playerIds:[rid(103)]},orphan];
+      const options=families.slice(0,2).map(({id,name},i)=>({id,name,hint:i?'casey.second@example.test':'casey.first@example.test'}));
+      const disputed={id:rid(112),name:'Taylor Example',familyId:null,familyLinkUnavailable:true};
+      const f=await fixture({families,registeredPlayers:[player,disputed],viewport:{width:390,height:800}});
+      const {page,context}=f, writes=[];
+      let listReads=0, finishSave;
+      const holdSave=new Promise(resolve=>{finishSave=resolve;});
+      await context.route('**/families/link-options',route=>{
+        listReads++;
+        return route.fulfill({json:{families:options}});
+      });
+      await context.route('**/families/link-player',async route=>{
+        assert.equal(route.request().method(),'POST');
+        assert.ok(route.request().headers()['x-csrf-token']);
+        const target=route.request().postDataJSON();
+        assert.deepEqual(target,{playerId:player.id,familyId:rid(51)});
+        writes.push(target);
+        if(writes.length===1)return route.fulfill({status:503,json:{message:'The family link could not be confirmed. Try again.'}});
+        await holdSave;
+        player.familyId=target.familyId;
+        families[1].playerIds.push(player.id);families.splice(families.indexOf(orphan),1);
+        return route.fulfill({json:target});
+      });
+      await context.route('**/api/family',async route=>{
+        assert.equal(route.request().postDataJSON().familyId,rid(51));
+        const members=[{name:'Rowan'}];if(player.familyId)members.push({name:player.name});
+        return route.fulfill({json:{family:{name:'Casey Example',playerProfiles:members}}});
+      });
+      const directory=page.locator('#family-directory'), orphanHref='#view=profiles&player='+player.id;
+      await openDestination(page,'families');
+      const familyTab=await context.newPage();
+      await familyTab.goto(origin+'/workspace#view=families&family='+rid(51));
+      await familyTab.locator('#family-results').getByRole('heading',{name:'Rowan'}).waitFor();
+      await directory.getByRole('link',{name:player.name,exact:true}).click();
+      const detail=page.locator('#player-profile-detail'), choose=detail.getByRole('button',{name:'Link to family',exact:true});
+      await choose.waitFor();assert.equal(listReads,0);
+      await choose.click();
+      const search=detail.getByRole('searchbox'), select=detail.getByRole('combobox',{name:'Existing family'}), save=detail.getByRole('button',{name:'Save family link'});
+      await select.locator('option').filter({hasText:'casey.second@example.test'}).waitFor({state:'attached'});
+      assert.equal(await select.inputValue(),''); assert(await save.isDisabled());
+      await select.selectOption(rid(50)); await detail.getByRole('button',{name:'Cancel',exact:true}).click();
+      assert.equal(writes.length,0);
+      await choose.click();await search.fill('second');
+      await select.selectOption(rid(51));
+      await save.click();await detail.getByText('The family link could not be confirmed. Try again.').waitFor();
+      assert.equal(await select.inputValue(),rid(51));assert.equal(player.familyId,null);
+      await save.click();await detail.getByText('Saving family link…').waitFor();assert(await save.isDisabled());
+      finishSave();
+      const openFamily=detail.getByRole('link',{name:'Open family profile'});
+      await openFamily.waitFor();assert.equal(await openFamily.getAttribute('href'),'#view=families&family='+rid(51));
+      await familyTab.locator('#family-results').getByRole('heading',{name:player.name,exact:true}).waitFor();
+      await page.locator('#profile-back').click();
+      await directory.locator('a[href="#view=families&family='+rid(51)+'"]').waitFor();
+      assert.equal(await directory.locator('a[href="'+orphanHref+'"]').count(),0);
+      await page.goto(origin+'/workspace'+orphanHref);await openFamily.waitFor();assert.equal(await choose.count(),0);
+      await openFamily.click();await page.locator('#family-results').getByRole('heading',{name:player.name,exact:true}).waitFor();
+      await page.goto(origin+'/workspace#view=profiles&player='+disputed.id);
+      await detail.getByRole('heading',{name:disputed.name,exact:true}).waitFor();
+      assert.equal(await choose.count(),0);
+      assert.equal(writes.length,2);assert.deepEqual(f.errors,[]);await context.close();checks++;
     }
     for (const [role, familyAccess] of [['coach',false],['admin',false],['admin',true],['owner',true]]) {
       const f = await fixture({ role, familyAccess });

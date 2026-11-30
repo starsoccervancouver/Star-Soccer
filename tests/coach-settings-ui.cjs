@@ -272,6 +272,20 @@ require('./coach-fixture-fonts.cjs')(assets);
       await page.reload();await page.getByRole('link',{name:'Morgan Example'}).waitFor();
       assert.equal(tries,2);assert.deepEqual(f.errors,[]);await f.context.close();checks++;
     }
+    {
+      const family={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
+      const f=await fixture({families:[family],familyWrite:()=>{
+        family.name='Morgan Example';delete family.needsParentName;
+        return {status:409,json:{error:'FAMILY_PARENT_NAME_CHANGED'}};
+      }});
+      const {page}=f;await openDestination(page,'families');
+      await page.getByRole('button',{name:'Add parent name for Jamie Example'}).click();
+      await page.getByLabel('Parent or guardian name').fill('Different name');
+      await page.getByRole('button',{name:'Save name'}).click();
+      await page.getByRole('link',{name:'Morgan Example'}).waitFor();
+      assert.equal(await page.getByLabel('Parent or guardian name').count(),0);assert.equal(count(f,'/family-parent-name'),1);
+      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+    }
     for(const leaveDirectory of [false,true]){
       const original={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
       const families=[original];

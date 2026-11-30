@@ -725,9 +725,10 @@
     }
    }catch(error){
     if(parentEditor!==editor||flow!==generation)return;
-    if(error.code==='FAMILY_PARENT_NAME_CHANGED'){
+    if(error.code==='FAMILY_PARENT_NAME_CHANGED'||error.status===404){
      closeParentEditor();familyDirectoryReads.clear();familyDirectoryLoaded=false;familyLinksLoaded=false;
-     renderFamilyDirectory();showFamilyView(activeFamilyId);notice('A parent name was already saved. Showing the latest record.');return;
+     renderFamilyDirectory();showFamilyView(activeFamilyId);
+     notice(error.status===404?'This record is no longer available.':'The family record changed. Showing the latest name.');return;
     }
     if(error.code==='PARENT_FAMILY_CHOICE_REQUIRED'&&Array.isArray(error.candidates)){
      showParentChoices(choices,error.candidates);status.textContent='Choose a family to save this name.';

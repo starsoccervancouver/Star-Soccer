@@ -23,6 +23,12 @@ export function messageText(payload) {
   contents(payload,plain,html);
   return plain.join('\n') || htmlText(html.join('\n'));
 }
+function authoredPrivateReply(payload){
+  const plain=[],html=[];
+  contents(payload,plain,html);
+  const current=(plain.join('\n')||html.join('\n')).split(/<blockquote\b|<div\b[^>]*class=["'][^"']*gmail_quote/i)[0];
+  return htmlText(current).split(/(?:^|\n)\s*(?:>|On [\s\S]{1,450}?wrote:|[- ]*(?:Original Message|Forwarded message)[- ]*)/i)[0].trim();
+}
 function formFields(body) {
   const fields = {};
   const lines = body.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
@@ -63,6 +69,12 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
       return null;
     }
     if(!confirmationMailbox || ![confirmationMailbox,ownerEmail].includes(sender)) return null;
+    if(/^Re:\s*Star Soccer\s*\|\s*Private Coaching Availability$/i.test(subject)&&header('in-reply-to')){
+      const to=header('to'),contact=emailOf(to);
+      const authored=authoredPrivateReply(message.payload);
+      if(contact&&to.split('@').length===2&&!/[;,]/.test(to)&&!header('cc')&&!header('bcc')&&/private (?:session|lesson).*?is confirmed/i.test(authored.replace(/\s+/g,' ')))
+        return {...meta,type:'private-session-reply',contact,authored};
+    }
     const campReference=/^Star Soccer camp registration confirmed\s*\|\s*(?:[^|]+\|\s*)?(SS-(?:CAMP|DAY)-[A-Z0-9-]{4,90})$/i.exec(subject)?.[1]?.toUpperCase();
     const reference=campReference||(trackConfirmation&&/^Star Soccer (?:registration|4-week pass|Pro-D camp registration) confirmed\s*\|.*?\b(SS-[A-Z0-9-]{4,100})$/i.exec(subject)?.[1]?.toUpperCase());
     const to=header('to'), contact=emailOf(to);
@@ -97,7 +109,8 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to')) && !/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(subject+' '+flat.slice(0,300)) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
   if (!sender) return null;
   const contact = isForm ? emailOf(fields['parent email'] || fields['guardian email'] || fields.email || header('reply-to')) : sender;
-  const privateForm=isForm && version==='SS-PRIVATE-V1' && privateReference.test(reference||'') &&
+  const legacyPrivate=!version&&fields['landing page path']==='/program-private-small-group.html'&&fields['training format']==='private'&&sender==='noreply@formspree.io';
+  const privateForm=isForm && (version==='SS-PRIVATE-V1'||legacyPrivate) && privateReference.test(reference||'') &&
     subject.toLowerCase()==='star soccer private coaching inquiry' && contact;
   const attribution = {};
   if(isForm&&known || privateForm){
@@ -110,6 +123,7 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   }
   if(privateForm)return {...meta,type:'private-inquiry',form:true,reference:reference.toUpperCase(),contact,
     guardian:fields['parent name'],option:fields.format,referral:fields['referral source'],excerpt:limit(fields.goals||'').slice(0,360),attribution,
+    playerCount:fields.players,playerAge:fields['player ages'],child,
     originalSource:campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown'};
   return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,contact,guardian:fields['parent name']||fields['guardian name'],child,reference,
     version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,option:fields['requested option']||fields['booking type']||fields.camp||fields.training,

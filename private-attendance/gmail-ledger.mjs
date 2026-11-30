@@ -1,4 +1,5 @@
 import {recordPrivateEvent} from './private-booking.mjs';
+import {recordPrivateSessionReply} from './private-session-reply.mjs';
 import {createHash} from 'node:crypto';
 import {normalize} from './gmail-message.mjs';
 import {campRequest, campVersions, placeCampRegistration,weeklyRequest} from './camp-placement.mjs';
@@ -57,9 +58,10 @@ export function airtableClient(config, token, fetchFn=fetch) {
     }
   };
 }
-export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,now=new Date()}={}) {
+export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,now=new Date()}={}) {
   if(!event)return;
   const e=event;
+  if(e.type==='private-session-reply')return recordPrivateSessionReply(db,e,readPrivateForm);
   if(e.type==='private-inquiry'||e.type==='private-confirmation')return recordPrivateEvent(db,e);
   if(['camp-confirmation','registration-confirmation'].includes(e.type)){
     if(e.type==='camp-confirmation'&&afterCutover(e.received,campPlacementSince))await recordCampConfirmation(db,e,campPlacementSince,now);

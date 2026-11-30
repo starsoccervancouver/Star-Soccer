@@ -13,7 +13,7 @@ registrations:['Reference','Received at','Source Gmail ID','Status','Family','Pl
 bookings:['Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
 payments:['Method','Family','Players associated (not allocation)','Verification','Direction','Source payment ID','Evidence reference','Payment reference','Amount CAD','Training portion CAD','Thank-you gift CAD'],
 allocations:['Payment','Booking','Review status','Applied CAD'],
-intake:['Message ID','Review','Candidate amount CAD'],
+intake:['Message ID','Review','Candidate amount CAD','Next action'],
 sessions:['Session','Source session ID','Date','Time','Venue','Coach','Calendar series ID','Session status','Expected headcount (owner reported)'],
 attendance:['Player','Booking','Session','Session date','Attendance status','Coverage state'],
 staff:['Name','Hourly rate CAD'],expenses:['Expense ID','Supplier','Category','Expense status','Amount CAD','Notes','Date'],
@@ -58,6 +58,9 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
   item(group,(f['Email kind']||'Email')+' draft · '+f.Status,f['Review detail'],'https://airtable.com/appnaG94HQpEaRios/tblptlE64qfzG2i01/'+r.id);
  }}
  if(draftError)item('Registrations','Draft check unavailable',draftError,record('Website Registrations'));
+ for(const {id,fields:f} of data.intake)if(f.Review==='Needs clarification'&&f['Next action']?.startsWith('Private lesson confirmation: ')){
+  item('Registrations','Private lesson terms need review',f['Next action'],'https://airtable.com/appnaG94HQpEaRios/tblwfy7ElygRhSwPx/'+id);
+ }
  if(notices===null)item('Payments','Deposited mail unavailable','Check the club Gmail connection.','https://starsoccer.ca/coachdesk#view=settings');
  else for(const id of new Set(notices)){const r=intake.get(id);if(['Ignore','Duplicate','Matched'].includes(r?.Review))continue;
   const hits=data.payments.filter(({fields:p})=>['Source payment ID','Evidence reference','Payment reference'].some(k=>String(p[k]||'').toLowerCase().split(/[^a-z0-9]+/).includes(id)));

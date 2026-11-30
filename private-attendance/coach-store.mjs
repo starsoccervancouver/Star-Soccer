@@ -2,6 +2,7 @@ import {validatePlanContent} from './plan-blocks.mjs';
 import {randomBytes} from 'node:crypto';
 import {createCoachResources} from './coach-resources.mjs';
 import {createMatchAnalysisStore} from './coach-match-analysis.mjs';
+import {createMatchLog} from './coach-match-log.mjs';
 import {validateDiagram} from './tactics-validation.mjs';
 export const OWNER_EMAIL='starsoccervancouver@gmail.com';
 export class CoachError extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
@@ -348,5 +349,8 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    });
   },
   recordAudit:audit
- };Object.assign(api,createCoachResources({store,coaches:api,deny,audit,clock}),createMatchAnalysisStore({store,coaches:api,deny,audit,clock}));return Object.freeze(api);
+ };
+ const components={store,coaches:api,deny,audit,clock};
+ Object.assign(api,createCoachResources(components),createMatchAnalysisStore(components),createMatchLog(components));
+ return Object.freeze(api);
 }

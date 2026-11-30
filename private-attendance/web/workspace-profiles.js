@@ -15,11 +15,11 @@
   const deletedProfiles = new Set();
   let visibilitySource = null, deletedView = null;
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
-  let composer = null, saving = false, removal = null;
-  const dirty = () => !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
-  function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; }
-  function leaveDraft() { if (saving || context?.busy) return false; if (dirty() && !confirm('Discard this unsaved player note?')) return false; discard(); return true; }
-  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving,discard,openIntakePlayer});
+  let composer = null, saving = false, removal = null, logDraft = null;
+  const dirty = () => !!logDraft?.dirty || !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
+  function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; logDraft?.close(); }
+  function leaveDraft() { if (saving || logDraft?.saving || context?.busy) return false; if (dirty() && !confirm('Discard your unsaved player card changes?')) return false; discard(); return true; }
+  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving || !!logDraft?.saving,discard,openIntakePlayer});
   const toolbar = node('div', '', 'profiles-toolbar'), searchLabel = node('label', 'Find a player'), search = node('input');
   search.id = 'profiles-search'; search.type = 'search'; search.placeholder = 'Search player names'; search.autocomplete = 'off'; searchLabel.htmlFor = search.id; searchLabel.append(search);
   const groupLabel = node('label', 'Training group'), filter = node('select'); filter.id = 'profiles-filter'; groupLabel.htmlFor = filter.id; groupLabel.append(filter);
@@ -214,7 +214,7 @@
     pending = false; if (context?.tab === 'profiles') render(); if (!accepted && context?.tab === 'profiles') detail.querySelector('[role="status"]').textContent = 'Could not open those notes. Refresh the roster and try again.';
   }
   function openComposer(entry, rows, category) {
-    if (saving || context.busy) return;
+    if (saving || context.busy || logDraft && !leaveDraft()) return;
     if (!composer) {
       const available = rows.filter(row => row.session.status !== 'Cancelled');
       const target = available.find(row => row.session.date >= today()) || available.at(-1); if (!target) return;
@@ -290,7 +290,7 @@
     section.append(show,status);return section;
   }
   async function deleteProfile(entry) {
-    if (removal?.id !== entry.id || !context?.profile?.familyAccess || saving || pending || context.busy) return;
+    if (removal?.id !== entry.id || !context?.profile?.familyAccess || saving || logDraft?.saving || pending || context.busy) return;
     const ticket = epoch;
     saving = true; removal.pending = true; removal.error = ''; render();
     try {
@@ -313,7 +313,7 @@
   function renderDeleteAction(entry) {
     if (!context.profile.familyAccess) return;
     const area = node('section', '', 'profile-delete-area');
-    const locked = saving || pending || context.busy;
+    const locked = saving || pending || context.busy || !!logDraft?.saving;
     if (removal?.id !== entry.id) {
       const open = button('Delete player profile', () => {
         removal = {id:entry.id, error:''}; render(); detail.querySelector('#profile-delete-cancel')?.focus();
@@ -323,7 +323,7 @@
       const heading = node('h3', 'Delete the profile for ' + entry.name + '?');
       heading.id = 'profile-delete-heading'; area.setAttribute('aria-labelledby', heading.id);
       area.append(heading, node('p', 'This removes the player from every coach’s profile directory. Their registrations, attendance and payment history are kept.'));
-      if (dirty()) area.append(node('p', 'Deleting this profile also discards your unsaved note.'));
+        if (dirty()) area.append(node('p', 'Deleting this profile also discards your unsaved player card changes.'));
       const cancel = button('Cancel', () => { removal = null; render(); detail.querySelector('#profile-delete-open')?.focus(); });
       cancel.id = 'profile-delete-cancel'; cancel.disabled = locked;
       const confirmDelete = button(removal.pending ? 'Deleting…' : 'Delete profile', () => deleteProfile(entry), 'profile-delete-action');
@@ -357,20 +357,221 @@
     });
     return section;
   }
+  function observationLog(entry, load) {
+    const section = node('details', '', 'profile-history observation-log');
+    section.id = 'profile-observation-log';
+    const summary = node('summary', 'Match observation log'), status = node('p', '', 'small');
+    status.setAttribute('role', 'status');
+    const editor = node('div'), body = node('div');
+    section.append(summary, status, editor, body);
+    section.addEventListener('toggle', load);
+    let data, activeDraft = null;
+    const sourceLabel = kind => kind === 'video' ? 'Video clip' : 'Live game';
+    const fixture = row => dateLabel(row.matchDate) + ' · ' + row.matchLabel;
+    const point = row => fixture(row) + ' · ' + row.moment;
+
+    function textField(form, name, caption, type = 'text', maxLength = 160, required = true) {
+      const label = node('label'), title = node('span', caption);
+      const control = node(type === 'textarea' ? 'textarea' : type === 'select' ? 'select' : 'input');
+      if (control.tagName === 'INPUT') control.type = type;
+      if (control.tagName === 'TEXTAREA') control.rows = 2;
+      if (type !== 'select' && type !== 'date') control.maxLength = maxLength;
+      control.name = name; control.required = required;
+      label.append(title, control); form.append(label);
+      return control;
+    }
+    function fixtureFields(fields) {
+      textField(fields, 'matchDate', 'Match date', 'date');
+      textField(fields, 'matchLabel', 'Opponent or fixture');
+    }
+    function observationFields(fields, source) {
+      const kind = textField(fields, 'kind', 'Observation type', 'select');
+      kind.append(new Option('Video clip', 'video'), new Option('Live game', 'observation'));
+      let inquiry;
+      if (data.intakes.length) {
+        inquiry = textField(fields, 'messageId', 'Related inquiry (optional)', 'select', 0, false);
+        inquiry.append(new Option('No inquiry linked', ''));
+        for (const item of data.intakes) {
+          const label = [sourceLabel(item.kind),item.details || item.focus || item.subject,item.createdAt?.slice(0,10)].filter(Boolean).join(' · ');
+          inquiry.append(new Option(label, item.messageId));
+        }
+      }
+      fixtureFields(fields);
+      const moment = textField(fields, 'moment', 'Clip timestamp');
+      const hint = node('small', '', 'small'); hint.id = 'observation-moment-hint';
+      moment.parentElement.firstChild.id = 'observation-moment-caption'; moment.setAttribute('aria-labelledby','observation-moment-caption');
+      moment.parentElement.append(hint); moment.setAttribute('aria-describedby', hint.id);
+      const clip = textField(fields, 'clipReference', 'Clip name or link', 'text', 500, false);
+      const changeType = () => {
+        const video = kind.value === 'video';
+        clip.disabled = clip.parentElement.hidden = !video;
+        moment.parentElement.firstChild.textContent = video ? 'Clip timestamp' : 'Live-game moment';
+        hint.textContent = video ? 'Minutes and seconds, e.g. 08:40.' : 'E.g. 22nd minute, after the goal kick.';
+        if (video) { moment.pattern = '(?:[0-9]{1,3}:[0-5][0-9]|[0-9]{1,2}:[0-5][0-9]:[0-5][0-9])'; moment.title = 'Enter minutes and seconds, e.g. 08:40 or 1:08:40.'; }
+        else { moment.removeAttribute('pattern'); moment.removeAttribute('title'); }
+      };
+      function chooseSource() {
+        const selectedIntake = data.intakes.find(item => item.messageId === inquiry?.value);
+        if (selectedIntake) kind.value = selectedIntake.kind;
+        kind.disabled = !!selectedIntake; changeType();
+      }
+      if (source && inquiry) inquiry.value = source.messageId;
+      inquiry?.addEventListener('change', chooseSource);
+      kind.addEventListener('change', changeType); chooseSource();
+      textField(fields, 'observed', 'What happened?', 'textarea', 1200);
+    }
+    function priorityFields(fields) {
+      const choices = node('fieldset', '', 'observation-choices');
+      choices.append(node('legend', 'Supporting match observations'));
+      for (const row of data.observations) {
+        const control = node('input'); control.type = 'checkbox'; control.name = 'observationIds'; control.value = row.id;
+        const label = node('label'); label.append(control, node('span', point(row) + ' · ' + row.observed)); choices.append(label);
+      }
+      fields.append(choices);
+      textField(fields, 'title', 'Training priority', 'text', 180);
+      textField(fields, 'practice', 'Practice plan', 'textarea', 1200);
+      textField(fields, 'measure', 'What will you check in the next game?', 'textarea', 1200);
+    }
+    function checkFields(fields, priority) {
+      const criterion = node('div', '', 'match-check-cue');
+      criterion.append(node('strong', priority.title), node('p', priority.measure));
+      fields.append(criterion); fixtureFields(fields);
+      textField(fields, 'moment', 'Game moment');
+      textField(fields, 'result', 'What happened this time?', 'textarea', 1200);
+      textField(fields, 'nextStep', 'Next step (optional)', 'textarea', 1200, false);
+    }
+    function openEditor(operation, source, trigger) {
+      const hadNoteEditor = !!composer;
+      if (!data || activeDraft?.saving || !leaveDraft()) return;
+      if (hadNoteEditor) render();
+      const names = {observation:['Add observation','Save observation'],priority:['Set training priority','Save priority'],check:['Check next game','Save next-game check']};
+      const form = node('form', '', 'match-log-form'), fields = node('fieldset');
+      fields.append(node('legend', names[operation][0])); form.append(fields);
+      if (operation === 'observation') observationFields(fields, source);
+      if (operation === 'priority') priorityFields(fields);
+      if (operation === 'check') checkFields(fields, source);
+      const feedback = node('p', '', 'small'); feedback.setAttribute('role', 'status');
+      const save = node('button', names[operation][1], 'button'); save.type = 'submit';
+      const actions = node('div', '', 'match-log-actions');
+      function focusControl() { (trigger?.isConnected ? trigger : summary).focus(); }
+      const draft = {dirty:false,saving:false,close() {
+        if (logDraft === draft) logDraft = null;
+        activeDraft = null; editor.replaceChildren(); body.hidden = false;
+      }};
+      const cancel = button('Cancel', () => {
+        if (draft.saving || draft.dirty && !confirm('Discard your unsaved match log entry?')) return;
+        draft.close(); focusControl();
+      });
+      actions.append(save, cancel); form.append(feedback, actions); editor.replaceChildren(form);
+      body.hidden = true; section.open = true; activeDraft = logDraft = draft;
+      status.textContent = '';
+      form.addEventListener('input', () => { draft.dirty = true; feedback.textContent = ''; });
+      form.querySelector('select:not(:disabled), input, textarea')?.focus();
+      let lastPayload = '', requestId;
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); if (draft.saving || logDraft !== draft) return;
+        const values = new FormData(form), input = {playerId:entry.id, ...Object.fromEntries(values)};
+        if (operation === 'observation') {
+          input.kind = form.elements.kind.value;
+          if (!input.messageId) delete input.messageId;
+          if (!input.clipReference) delete input.clipReference;
+        }
+        if (operation === 'priority') {
+          input.observationIds = values.getAll('observationIds');
+          if (!input.observationIds.length) { feedback.textContent = 'Choose at least one match observation.'; fields.querySelector('input').focus(); return; }
+        }
+        if (operation === 'check') input.priorityId = source.id;
+        const fingerprint = JSON.stringify(input);
+        if (fingerprint !== lastPayload) { lastPayload = fingerprint; requestId = crypto.randomUUID(); }
+        input.requestId = requestId;
+        draft.saving = true; fields.disabled = save.disabled = cancel.disabled = true;
+        feedback.textContent = 'Saving…';
+        try {
+          const result = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:save-match-log', {
+            detail:{operation,input,resolve,reject}
+          })));
+          if (logDraft !== draft || !section.isConnected) return;
+          const collection = {observation:'observations',priority:'priorities',check:'checks'}[operation];
+          const record = result[operation];
+          if (!data[collection].some(item => item.id === record.id)) data[collection].push(record);
+          draft.close(); renderLog();
+          status.textContent = {observation:'Observation saved.',priority:'Training priority saved.',check:'Next-game check saved.'}[operation];
+          (body.querySelector('[data-record-id="' + CSS.escape(record.id) + '"]') || summary).focus();
+        } catch (error) {
+          if (logDraft !== draft) return;
+          feedback.textContent = error.message || 'Could not save. Your entry is still here.';
+          save.disabled = cancel.disabled = fields.disabled = false;
+        } finally { draft.saving = false; }
+      });
+    }
+    function recordBox(id, heading, level = 'h4') {
+      const box = node('article', '', 'match-log-record'), title = node(level, heading);
+      title.tabIndex = -1; title.dataset.recordId = id; box.append(title); return box;
+    }
+    function renderLog() {
+      body.replaceChildren();
+      const actions = node('div', '', 'match-log-actions');
+      actions.append(button('Add observation', event => openEditor('observation', null, event.currentTarget), 'button'));
+      if (data.observations.length) actions.append(button('Set training priority', event => openEditor('priority', null, event.currentTarget)));
+      body.append(actions);
+      if (!data.observations.length) { body.append(node('p', 'No match observations recorded yet.', 'small')); return; }
+      body.append(node('h3', 'Match observations'));
+      for (const row of data.observations) {
+        const box = recordBox(row.id, sourceLabel(row.kind) + ' · ' + row.moment);
+        box.append(node('p', [fixture(row),row.clipReference].filter(Boolean).join(' · '), 'small'), node('p', row.observed)); body.append(box);
+      }
+      if (data.priorities.length) body.append(node('h3', 'Training priorities'));
+      for (const priority of data.priorities) {
+        const box = recordBox(priority.id, priority.title);
+        const sources = node('ul', '', 'match-linked-observations');
+        for (const id of priority.observationIds) {
+          const observation = data.observations.find(row => row.id === id);
+          if (observation) {
+            const line = node('li');
+            line.append(button([sourceLabel(observation.kind),point(observation),observation.clipReference].filter(Boolean).join(' · '), () => {
+              body.querySelector('[data-record-id="' + CSS.escape(id) + '"]')?.focus();
+            }, 'match-evidence-reference'));
+            sources.append(line);
+          }
+        }
+        const plan = node('dl'); plan.append(node('dt','Practice plan'), node('dd',priority.practice), node('dt','Next-game measure'), node('dd',priority.measure));
+        if (sources.childElementCount) box.append(node('strong', 'Supporting observations'), sources);
+        box.append(plan);
+        for (const check of data.checks.filter(row => row.priorityId === priority.id)) {
+          const followUp = recordBox(check.id, 'Next-game check', 'h5'); followUp.classList.add('match-check-result');
+          followUp.append(node('p', point(check), 'small'), node('p', check.result));
+          if (check.nextStep) { const next = node('dl'); next.append(node('dt','Next step'),node('dd',check.nextStep)); followUp.append(next); }
+          box.append(followUp);
+        }
+        box.append(button('Check next game', event => openEditor('check', priority, event.currentTarget)));
+        body.append(box);
+      }
+    }
+    return {section, status, addFrom(source) {openEditor('observation',source);}, show(records) {
+      data = {intakes:records.intakes || [], observations:records.observations || [], priorities:records.priorities || [], checks:records.checks || []};
+      status.textContent = ''; renderLog();
+    }};
+  }
   function matchAnalysis(entry) {
+    const panels = node('div', '', 'player-match-panels');
+    panels.dataset.playerId = entry.id;
     const section = node('details', '', 'profile-history');
     section.id = 'profile-match-analysis'; section.dataset.playerId = entry.id;
     const summary = node('summary', 'Match Analysis'), content = node('div');
     content.setAttribute('aria-live', 'polite'); section.append(summary,content);
+    const log = observationLog(entry, load);
+    if (context.profile.familyAccess || context.personalInquiryInbox) panels.append(section);
+    panels.append(log.section);
     let loaded = false, loading = false;
     async function load() {
-      if (loading || loaded || !section.open) return;
-      loading = true; content.textContent = 'Loading Match Analysis…';
+      if (loading || loaded || !(section.open || log.section.open)) return;
+      loading = true; content.textContent = 'Loading Match Analysis…'; log.status.textContent = 'Loading match log…';
       try {
-        const intakes = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:player-match-analysis', {
+        const records = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:player-match-analysis', {
           detail:{playerId:entry.id,resolve,reject}
         })));
-        if (!section.isConnected || selected !== entry.id || context?.tab !== 'profiles') return;
+        if (!panels.isConnected || selected !== entry.id || context?.tab !== 'profiles') return;
+        const intakes = records.intakes || [];
         loaded = true;
         content.textContent = intakes.length ? '' : 'No Match Analysis inquiries linked to this player.';
         for (const intake of intakes) {
@@ -382,20 +583,24 @@
           }
           if (fields.childElementCount) item.append(fields);
           item.append(button('Review intake', () => window.dispatchEvent(new CustomEvent('coach:review-match-intake', {detail:{messageId:intake.messageId}}))));
+          item.append(button('Log a match moment', () => log.addFrom(intake)));
           content.append(item);
         }
+        log.show(records);
       } catch {
-        if (!section.isConnected) return;
+        if (!panels.isConnected) return;
         content.textContent = 'Could not load Match Analysis. ';
         content.append(button('Retry Match Analysis', load));
+        log.status.textContent = 'Could not load the match log. ';
+        log.status.append(button('Retry match log', load));
       } finally { loading = false; }
     }
     section.addEventListener('toggle', load);
-    return section;
+    return panels;
   }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
-    const previousAnalysis = detail.querySelector('#profile-match-analysis');
+    const previousAnalysis = detail.querySelector('.player-match-panels');
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     const back = button('←\u00a0All players', () => {
@@ -406,7 +611,7 @@
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
-    if (context.profile.familyAccess || context.personalInquiryInbox) detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
+    detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
     if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       detail.append(node('p','No sessions on the current roster.'));

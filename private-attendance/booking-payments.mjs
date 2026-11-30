@@ -140,8 +140,15 @@ function receiptMoveState(report,plan){
  return {pending,splitKey,splitAmount:split?0:splitAmount,needsReference:!target['Family reference']};
 }
 
+function matchesReceipt(record,plan){
+ const f=record.fields;
+ return recordId.test(record.id)&&f['Source payment ID']===plan.source&&f['Payment context']==='Coach Desk receipt '+plan.id&&
+  f['Family reference']===plan.familyRef&&familyMatches(f.Family,plan.familyId)&&(!plan.playerId||one(f['Players associated (not allocation)'],plan.playerId))&&
+  f.Method===plan.method&&f.Direction==='Incoming'&&f.Verification==='Verified'&&f['Payment date']===plan.date&&cents(f['Amount CAD'])===plan.total;
+}
 function paymentConfirmation(plan){
- return {payerName:plan.name,amountCents:plan.total,...plan.confirmedBalance};
+ const target=recordId.test(plan.confirmedReceiptId)?{receiptId:plan.confirmedReceiptId,...(plan.familyId?{familyId:plan.familyId}:{playerId:plan.playerId})}:{};
+ return {payerName:plan.name,amountCents:plan.total,...target,...plan.confirmedBalance};
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
@@ -261,11 +268,7 @@ export function createBookingPayments({store,db,books,today}){
   if(received.length>1)conflict();
   let receipt=received[0];
   const memo='Coach Desk receipt '+plan.id;
-  function assertReceipt(record){
-   const f=record.fields;
-   if(f['Source payment ID']!==source||f['Payment context']!==memo||f['Family reference']!==familyRef||!familyMatches(f.Family,familyId)||(plan.playerId&&!one(f['Players associated (not allocation)'],plan.playerId))||f.Method!==plan.method||f.Direction!=='Incoming'||f.Verification!=='Verified'||f['Payment date']!==plan.date||cents(f['Amount CAD'])!==total)conflict();
-  }
-  if(receipt&&!plan.receiptId)assertReceipt(receipt);
+  if(receipt&&!plan.receiptId&&!matchesReceipt(receipt,plan))conflict();
   if(retry&&!receipt){
    report=await books();
    if(!items.every(i=>report.rows.some(r=>payerMatches(r,plan)&&r.bookingId===i.bookingId&&availableCents(r,i)===i.dueCents)))conflict();
@@ -303,7 +306,7 @@ export function createBookingPayments({store,db,books,today}){
    if(!receipt.fields['Family reference'])await db.save('payments',{'Family reference':familyRef},{id:plan.receiptId});
   }else if(!receipt)receipt=await db.save('payments',{'Source payment ID':source,'Payment reference':source,'Amount CAD':total/100,Direction:'Incoming',Method:plan.method,Verification:'Verified',
    ...(familyId?{Family:[familyId]}:{'Players associated (not allocation)':[plan.playerId]}),'Family reference':familyRef,'Payment date':plan.date,'Verified by':plan.actor,'Evidence reference':plan.reference||memo,'Payment context':memo},{key:'Source payment ID'});
-  if(!plan.receiptId)assertReceipt(receipt);
+  if(!plan.receiptId&&!matchesReceipt(receipt,plan))conflict();
   const newTargets=targets.filter(target=>!target.existing);
   const missingReferences=newTargets.filter(target=>!target.reference).map(target=>target.item.bookingId);
   for(let start=0;start<missingReferences.length;start+=10){
@@ -320,7 +323,7 @@ export function createBookingPayments({store,db,books,today}){
     readAllocations(source),readBookings(items)
    ]);
    if(saved.length!==1||saved[0].id!==receipt.id)conflict();
-   if(!plan.receiptId)assertReceipt(saved[0]);
+   if(!plan.receiptId&&!matchesReceipt(saved[0],plan))conflict();
    const byId=new Map(posted.map(row=>[row.fields['Allocation ID'],row]));
    const linked=new Set(saved[0].fields['Payment Allocations']||[]);
    if(posted.length!==items.length||!plan.receiptId&&linked.size!==items.length||posted.some(row=>!linked.has(row.id)))return false;
@@ -338,6 +341,7 @@ export function createBookingPayments({store,db,books,today}){
    // A new receipt gets one additional readback here without replaying any of its writes.
    if(plan.receiptId||!toAllocate.length||!await verifiedBalances())deny('PAYMENT_PENDING',503);
   }
+  if(!plan.receiptId)plan.confirmedReceiptId=receipt.id;
   return report;
  }
  async function save(actor,input){
@@ -349,6 +353,14 @@ export function createBookingPayments({store,db,books,today}){
   if(resume&&!old)deny('PAYMENT_CONFLICT',409);
   if(old?.done){
    const saved=JSON.parse(old.plan);
+   if(!saved.receiptId&&!recordId.test(saved.confirmedReceiptId)){
+    // Older completed commands did not journal the Airtable receipt ID. Recover the link independently of the saved payment.
+    const receipts=await find('payments',receiptFields,'Source payment ID',saved.source).catch(()=>[]);
+    if(receipts.length===1&&matchesReceipt(receipts[0],saved)){
+     saved.confirmedReceiptId=receipts[0].id;
+     store.run('UPDATE booking_payment_commands SET plan=? WHERE id=? AND done=1',JSON.stringify(saved),input.id);
+    }
+   }
    return {saved:true,alreadySaved:true,confirmedAt:saved.confirmedAt,...(saved.receiptId?{allocationSaved:true}:{
     payer:saved.familyId?{familyId:saved.familyId}:{playerId:saved.playerId},paymentConfirmation:paymentConfirmation(saved)})};
   }

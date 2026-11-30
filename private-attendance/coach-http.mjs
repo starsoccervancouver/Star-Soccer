@@ -296,7 +296,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      let confirmation=saved.paymentConfirmation;
      if(confirmation&&(!balanceSnapshot||balanceSnapshot.checkedAt!==saved.confirmedAt||confirmation.remainingDueCents===undefined)){
       const remainingDueCents=balanceSnapshot?payerDueCents(balanceSnapshot.rows,payer):undefined;
-      confirmation={payerName:confirmation.payerName,amountCents:confirmation.amountCents,remainingDueCents};
+      const {payerName,amountCents,receiptId,familyId,playerId}=confirmation;
+      confirmation={payerName,amountCents,receiptId,familyId,playerId,remainingDueCents};
      }
      saved={saved:true,paymentConfirmation:confirmation,balanceSnapshot};
     }

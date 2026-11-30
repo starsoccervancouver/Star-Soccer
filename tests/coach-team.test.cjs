@@ -801,7 +801,7 @@ test('retrying a saved receipt returns only an Overview checked after the paymen
  const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{
   lastUnpaid:()=>last,invalidate:({balanceSnapshot})=>{last=balanceSnapshot??null;}
  });
- const payer={familyId:rid(2)},receipt={payerName:'Verified family',amountCents:1250};
+ const payer={familyId:rid(2)},receipt={...payer,receiptId:rid(15),payerName:'Verified family',amountCents:1250};
  const paymentConfirmation={...receipt,remainingDueCents:0,paidInFull:true};
  const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20,payer,paymentConfirmation})});
  const replay=async headers=> (await request(owner,'booking-payment',{id:'fixture-retry'},headers)).json();
@@ -827,7 +827,7 @@ test('phone receipts return just the confirmed payer and retain the full Overvie
  const sessionBooks=Object.assign(async()=>{throw Error('unnecessary ledger refresh');},{
   invalidate:({balanceSnapshot})=>{written=balanceSnapshot;},lastUnpaid:()=>written
  });
- const paymentConfirmation={payerName:'Verified payer',amountCents:1000};
+ const paymentConfirmation={receiptId:rid(15),payerName:'Verified payer',amountCents:1000};
  const {owner,one,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,balanceSnapshot:snapshot,paymentConfirmation})});
  const submit=(actor,payer,headers)=>request(actor,'booking-payment',{id:require('node:crypto').randomUUID(),...payer,
   method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(6),applyCents:1000,dueCents:2500}]},headers);

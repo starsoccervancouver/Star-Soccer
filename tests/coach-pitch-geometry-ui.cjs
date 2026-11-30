@@ -26,6 +26,9 @@ async function checkStepLoop(context, origin) {
     const view = page.locator('#tactics-presentation'), loop = view.locator('#presentation-loop-step');
     const pick = view.getByRole('combobox',{name:'Choose a step'});
     const slider = view.getByRole('slider', {name:'Playback position', exact:true});
+    const speed = view.getByRole('combobox', {name:'Playback speed', exact:true});
+    assert.equal(await speed.inputValue(), '1.25');
+    assert.deepEqual(await speed.locator('option').evaluateAll(options => options.map(option => Number(option.value))), [.5,.75,1,1.25,1.5,2]);
     const play = view.getByRole('button', {name:'Play', exact:true});
     const pause = view.getByRole('button', {name:'Pause', exact:true});
     const ballX = () => view.locator('[data-preview-piece="ball"]').evaluate(ball => ball.transform.baseVal.consolidate().matrix.e);
@@ -43,21 +46,33 @@ async function checkStepLoop(context, origin) {
     await page.keyboard.press('Enter');
     assert(await play.isDisabled() && await pause.isEnabled());
     assert(await pause.evaluate(el => el === document.activeElement));
-    await page.clock.runFor(240);
+    await page.clock.runFor(400);
     await page.keyboard.press('Space');
     const paused = await ballX();
+    const pausedTime = Number(await slider.inputValue());
+    assert(pausedTime >= .44 && pausedTime <= .51, 'The default advances about 0.50 drill seconds in 0.40 real seconds: ' + pausedTime);
     assert(paused > 100 && paused < 350);
+    assert(await play.evaluate(el => el === document.activeElement));
+    await speed.selectOption('0.5');
     await page.clock.runFor(900);
     assert.equal(await ballX(), paused, 'Pause holds the exact pose');
-    assert(await play.evaluate(el => el === document.activeElement));
+    assert(await pause.isDisabled() && Number(await slider.inputValue()) === pausedTime, 'Selecting a slower rate while paused keeps the same time');
+    await play.focus();
     await page.keyboard.press('Enter');
-    await page.clock.runFor(100);
+    await page.clock.runFor(320);
     assert(await ballX() > paused, 'Play continues from the paused pose');
+    const slowTime = Number(await slider.inputValue()), slowPose = await ballX();
+    assert(Math.abs(slowTime - pausedTime - .16) < .03, 'Half speed advances about 0.16 drill seconds in 0.32 real seconds');
+    await speed.selectOption('2');
+    assert.equal(await ballX(), slowPose);
+    assert(await pause.isEnabled() && Number(await slider.inputValue()) === slowTime, 'A speed change mid-pass preserves playback and the current time');
     const pitch = await view.locator('.presentation-stage').boundingBox();
     await page.mouse.move(pitch.x + pitch.width / 2, pitch.y + pitch.height / 2);
     await page.mouse.down();
     const mouseDownPose = await ballX();
-    await page.clock.runFor(160);
+    await page.clock.runFor(480);
+    const fastTime = Number(await slider.inputValue());
+    assert(Math.abs(fastTime - slowTime - .96) < .1, 'Double speed advances about 0.96 drill seconds in 0.48 real seconds: ' + (fastTime - slowTime));
     assert(await ballX() > mouseDownPose, 'A new frame is drawn while the pointer is held');
     await page.mouse.up();
     assert(await pause.isDisabled(), 'Releasing on the animated pitch pauses playback');
@@ -71,6 +86,7 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(100);
     assert(await ballX() > pitchPause, 'The ball continues along the same pass');
     await pick.selectOption('1');
+    await speed.selectOption('1.25');
     await click(loop);
     assert.equal(await loop.getAttribute('aria-pressed'),'true');
     assert.equal(await loop.textContent(),'Stop loop');
@@ -82,8 +98,8 @@ async function checkStepLoop(context, origin) {
     assert(await view.locator('[data-cover-shadow="defender"] path').isVisible());
     assert.equal(positions[0],350);
     assert(positions.every(x => x >= 350 && x <= 750), 'Only the selected pass is shown');
-    assert(Math.abs(positions[5] - 550) < 40, 'The pass is halfway across after half its saved duration');
-    assert.equal(positions[11],750,'The ball reaches the destination before the movement repeats');
+    assert(Math.abs(positions[4] - 550) < 40, 'At the faster default a looping 0.8-second pass is halfway across after 0.32 real seconds');
+    assert.equal(positions[9],750,'The ball reaches the destination before the movement repeats');
     assert(positions.filter((x,i) => i && positions[i-1] - x > 150).length >= 2, 'The selected movement starts again at least twice');
     assert.equal(await pick.inputValue(),'1');
     assert.equal(await view.locator('.presentation-phase strong').innerText(),'Pass across');
@@ -106,6 +122,19 @@ async function checkStepLoop(context, origin) {
     await page.clock.runFor(900);
     assert.notEqual(await pick.inputValue(),'1','Ordinary playback advances beyond the selected step');
 
+    await speed.selectOption('1');
+    await pick.selectOption('1');
+    await click(loop);
+    await page.clock.runFor(960); // 0.8s of movement, then part of the 0.25s end hold.
+    assert.equal(await ballX(), 750);
+    await speed.selectOption('0.5');
+    assert.equal(await ballX(), 750);
+    assert.equal(await loop.getAttribute('aria-pressed'), 'true');
+    await page.clock.runFor(360);
+    assert(await ballX() < 450, 'Changing speed during a loop hold preserves the elapsed part of the hold');
+    assert.equal(await pick.inputValue(), '1');
+    await speed.selectOption('1.25');
+
     // Scrub backward out of a running step loop and continue from the selected pose.
     await pick.selectOption('2');
     await click(loop);
@@ -116,7 +145,7 @@ async function checkStepLoop(context, origin) {
     await page.mouse.move(track.x + track.width / 2, trackY, {steps:6});
     await page.mouse.up();
     const selectedTime = Number(await slider.inputValue()), selectedX = await ballX();
-    assert(selectedTime > 1.15 && selectedTime < 1.25, 'The drag selects a moment near the midpoint');
+    assert(Math.abs(selectedTime - 1.2) < .07, 'The drag selects a moment near the midpoint: ' + selectedTime);
     const expectedX = 350 + (750 - 350) * (selectedTime - .8) / .8;
     assert(Math.abs(selectedX - expectedX) < 1, 'The ball matches the selected time within the second step');
     assert.equal(await pick.inputValue(), '1');
@@ -348,6 +377,7 @@ async function checkStepLoop(context, origin) {
     assert(await screenView.getByRole('button',{name:'Play',exact:true}).isHidden());
     assert(await stepPicker.isHidden(), 'A single-step diagram has no step picker');
     assert(await screenView.locator('#presentation-progress').isHidden(), 'A single pose has no playback timeline');
+    assert(await screenView.locator('#presentation-speed').isHidden(), 'A single pose has no speed selector');
     assert(await screenView.locator('#presentation-loop-step').isHidden(), 'A single pose has no movement to loop');
     await screenView.locator('.presentation-stage').click();
     assert(await screenView.locator('#presentation-pause').isDisabled(), 'Touching a single pose leaves playback inactive');

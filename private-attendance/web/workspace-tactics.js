@@ -74,7 +74,7 @@
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt, showDiagram, showDrill, showSession, canPresent,
+    previewAt, showDiagram, showDrill, showSession, canPresent, createViewerSpeedControl,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -921,6 +921,20 @@
       return starts;
     } catch { return null; }
   }
+  const defaultViewerSpeed = 1.25;
+  let viewerSpeed = defaultViewerSpeed;
+  function createViewerSpeedControl(id, onChange) {
+    const rates = [0.5, 0.75, 1, defaultViewerSpeed, 1.5, 2];
+    const control = select(id, rates.map(rate => [rate, rate + '×' + (rate === defaultViewerSpeed ? ' (default)' : '')]));
+    control.value = String(viewerSpeed);
+    control.dataset.viewerSpeed = '';
+    control.addEventListener('change', () => {
+      viewerSpeed = Number(control.value);
+      for (const other of document.querySelectorAll('select[data-viewer-speed]')) other.value = control.value;
+      onChange();
+    });
+    return control;
+  }
   function showDiagram(content, title, origin = document.activeElement) {
     return showDrill({diagram:content, title}, origin);
   }
@@ -985,6 +999,12 @@
       const seconds = progress.valueAsNumber;
       seekTo(seconds === Number(progress.max) ? total : seconds);
     });
+    const speed = createViewerSpeedControl('presentation-speed', () => {
+      if (raf) anchorPlaybackClock(performance.now());
+    });
+    const speedField = field('Playback speed', speed), timeline = el('div', '', 'presentation-timeline');
+    speedField.className = 'presentation-speed';
+    timeline.append(scrub, speedField);
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
@@ -1000,14 +1020,14 @@
     cues.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
     cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,pause,loop,next);
-    drillControls.append(back,advance); footer.append(phase,scrub,controls,drillControls);
+    drillControls.append(back,advance); footer.append(phase,timeline,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const supportsOpenPicker = CSS.supports('selector(select:open)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
     // Keep the loop's step on pause so resizing the pitch preserves the pose and its notes.
-    let loopIndex = null;
+    let loopIndex = null, loopHold = 0;
     const endHoldSeconds = .25;
     const observer = new ResizeObserver(() => paint());
     function renderDrill() {
@@ -1023,7 +1043,7 @@
       back.hidden = drillIndex === 0;
       advance.hidden = drillIndex === drills.length - 1;
       controls.hidden = frames.length < 2;
-      scrub.hidden = !total;
+      timeline.hidden = !total;
       progress.max = String(Number(total.toFixed(2)));
       footer.classList.toggle('presentation-steps', frames.length > 1);
       stepChoice.hidden = controls.hidden;
@@ -1132,26 +1152,33 @@
     function pastLoopMidpoint(seconds) {
       return seconds >= starts[loopIndex] + frames[loopIndex].duration / 2;
     }
+    function anchorPlaybackClock(now) {
+      // The loop's end pose can be partway through its short hold when the speed changes.
+      const position = loopIndex === null ? time : time + loopHold;
+      started = now - position * 1000 / Number(speed.value);
+    }
     function tick(now) {
       // Keep the selected option steady while the coach reads the open step list.
       if (document.activeElement === stepPicker && supportsOpenPicker && stepPicker.matches(':open')) {
-        started = now - time * 1000; raf = requestAnimationFrame(tick); return;
+        anchorPlaybackClock(now); raf = requestAnimationFrame(tick); return;
       }
-      const previousTime = time, elapsed = Math.max(0, (now - started) / 1000);
-      if (loopIndex === null) {
-        time = Math.min(total, elapsed);
-        if (time >= total) { pauseShow(); paint(); return; }
-      } else {
-        const start = starts[loopIndex], period = frames[loopIndex].duration + endHoldSeconds;
-        const offset = Math.max(0, elapsed - start) % period;
-        time = Math.min(start + offset, starts[loopIndex + 1]);
-      }
+      const elapsed = Math.max(0, (now - started) * Number(speed.value) / 1000);
+      if (loopIndex === null && elapsed >= total) { time = total; pauseShow(); paint(); return; }
       // Reduced motion shows discrete poses. Continuous playback draws at most 30 frames per second.
-      const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
       const reducedMotion = reduced();
-      if (reducedMotion ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
-      else if (reducedMotion) updateProgress();
-      else time = previousTime; // A pause between redraws should keep the time of the visible pose.
+      if (reducedMotion || now - lastPaint >= 1000 / 30) {
+        const previousTime = time;
+        if (loopIndex === null) time = elapsed;
+        else {
+          const start = starts[loopIndex], period = frames[loopIndex].duration + endHoldSeconds;
+          const position = start + Math.max(0, elapsed - start) % period;
+          time = Math.min(position, starts[loopIndex + 1]);
+          loopHold = position - time;
+        }
+        const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
+        if (!reducedMotion || poseChanged) { paint(); lastPaint = now; }
+        else updateProgress();
+      }
       if (raf) raf = requestAnimationFrame(tick);
     }
     function playDrill() {
@@ -1163,12 +1190,12 @@
     function toggleLoop() {
       if (raf && loopIndex !== null) { pauseShow(); return; }
       if (!frames[index + 1] || document.hidden) return;
-      loopIndex = index; time = starts[index];
+      loopIndex = index; loopHold = 0; time = starts[index];
       startPlayback();
     }
     function startPlayback() {
       cancelAnimationFrame(raf);
-      started = performance.now() - time * 1000; lastPaint = -Infinity;
+      anchorPlaybackClock(performance.now()); lastPaint = -Infinity;
       raf = requestAnimationFrame(tick); paint();
     }
     function close(restore = true) {
@@ -1182,7 +1209,7 @@
     dialog.addEventListener('keydown', event => {
       // A planner drawer or another dialog can be open behind the presentation.
       event.stopPropagation();
-      if (event.target === picker || event.target === stepPicker) return;
+      if (event.target === picker || event.target === stepPicker || event.target === speed) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
       if (event.target !== progress && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });

@@ -184,7 +184,8 @@
       coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
       coachCard.hidden=!coach.value;
     };
-    coach.value=T.coachId(params.get('coach'));
+    const requestedCoach=T.coachId(params.get('coach'));
+    coach.value=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
     coach.addEventListener('change',updateCoach);
     updateCoach();
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');

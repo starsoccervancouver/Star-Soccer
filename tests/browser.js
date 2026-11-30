@@ -75,12 +75,16 @@
           check(camps && camps.querySelector('.hero-action-title').textContent.trim()==='Soccer Camps Vancouver →' && !camps.textContent.includes('$250'),`Homepage at ${width}px leads with a descriptive winter soccer camp action`);
           check(doc.querySelector('h1').textContent === 'Soccer Lessons in Vancouver' && doc.querySelector('h1 + p')?.textContent === 'Weekly groups for ages 6–14 in Kitsilano.',`Homepage at ${width}px describes the weekly service, ages and location`);
           const profiles=[...doc.querySelectorAll('#coaching-team .home-coach-card')];
-          for(const [coach,preference] of [['Valentinos Dinglis','valentinos'],['Evan Lycos','evan'],['Romeo Dinglis','romeo'],['Owen Soroka','owen']]){
+          for(const [coach,preference] of [['Valentinos Dinglis','valentinos'],['Romeo Dinglis','romeo']]){
             const card=profiles.find(profile=>profile.querySelector('h3')?.textContent.trim()===coach);
             const links=card?.querySelectorAll('a');
             const link=links?.[0];
             check(links?.length===1 && link.getAttribute('href')===`program-private-small-group.html?coach=${preference}#private-form` &&
               link.getBoundingClientRect().height>=44 && link.getBoundingClientRect().width>=44,`${coach} has one usable private inquiry link at ${width}px`);
+          }
+          for(const coach of ['Evan Lycos','Owen Soroka']){
+            const card=profiles.find(profile=>profile.querySelector('h3')?.textContent.trim()===coach);
+            check(card?.querySelector('p')?.textContent.trim() && !card.querySelector('a[href*="program-private-small-group"],a[href*="coach="]'),`${coach} retains a homepage bio without a private inquiry link at ${width}px`);
           }
           const sidebarCards=[...doc.querySelectorAll('#coaching-team .home-cta-stack > .home-cta-card')];
           const sidebarDestinations=['registration.html?sessionId=tuesday&type=dropin','methodology.html','camps.html#camp-weeks'];
@@ -247,15 +251,17 @@
     const faq=doc.querySelector('.home-parent-faq details');
     faq.querySelector('summary').click();
     check(faq.open && faq.querySelector('p').getClientRects().length && [...faq.querySelectorAll('a')].every(link=>link.getAttribute('href')) && doc.documentElement.scrollWidth<=321,'Parent FAQ opens with working program links and fits a 320px screen');
-    const owenInquiry=doc.querySelector('#coaching-team a[href*="coach=owen"]');
-    if(owenInquiry){
-      doc=await load(owenInquiry.getAttribute('href'),320);
-      check(doc.querySelector('#private-inquiry').elements.namedItem('Preferred coach').value==='owen' && doc.querySelector('[data-coach-profile="owen"]').getClientRects().length,'Owen’s homepage inquiry link selects him and shows his profile');
+    const valentinosInquiry=doc.querySelector('#coaching-team a[href*="coach=valentinos"]');
+    doc=await load(valentinosInquiry.getAttribute('href'),320);
+    check(doc.querySelector('#private-inquiry').elements.namedItem('Preferred coach').value==='valentinos' && doc.querySelector('[data-coach-profile="valentinos"]').getClientRects().length,'Valentinos’s homepage inquiry link selects him and shows his profile');
+    for(const id of ['evan','owen','unknown']){
+      doc=await load('program-private-small-group.html?coach='+id,1024);
+      const select=doc.querySelector('[name="Preferred coach"]');
+      check(select.selectedOptions[0]?.textContent==='No preference' && doc.querySelector('.requested-coach').hidden && !doc.querySelector('[data-optional-fields]').open,`An inquiry link for ${id} starts at No preference with optional details closed`);
     }
-    doc=await load('program-private-small-group.html?coach=unknown',1024);
     const coachSelect=doc.querySelector('[name="Preferred coach"]');
-    check(!coachSelect.value && doc.querySelector('.requested-coach').hidden && !doc.querySelector('[data-optional-fields]').open,'An unknown coach starts at No preference with optional details closed');
-    for(const id of ['valentinos','evan','romeo','owen','']){
+    check([...coachSelect.options].map(option=>option.value).join(',')===',valentinos,romeo','Private inquiries offer only No preference, Valentinos and Romeo');
+    for(const id of ['valentinos','romeo','']){
       coachSelect.value=id;coachSelect.dispatchEvent(new frame.contentWindow.Event('change',{bubbles:true}));
       const visible=[...doc.querySelectorAll('[data-coach-profile]')].filter(profile=>profile.getClientRects().length);
       const payload=new frame.contentWindow.FormData(coachSelect.form);
@@ -268,8 +274,7 @@
       check(visible.length===1 && profile.dataset.coachProfile===id && profile.querySelector('h3').textContent.trim()===coachSelect.selectedOptions[0].textContent && profile.querySelector('p').textContent.trim(),'Selecting '+id+' displays only that coach’s name and training description');
       const portrait=profile?.querySelector('img'),initials=profile?.querySelector('.requested-coach-initials');
       if(portrait)await portrait.decode().catch(()=>{});
-      const expectedInitials={evan:'EL',romeo:'RD'};
-      check(portrait?portrait.naturalWidth>0:initials?.getClientRects().length && initials.textContent.trim()===expectedInitials[id],'Selecting '+id+' displays the verified portrait or that coach’s initials');
+      check(id==='valentinos'?portrait?.naturalWidth>0:initials?.getClientRects().length && initials.textContent.trim()==='RD','Selecting '+id+' displays the verified portrait or that coach’s initials');
     }
     doc=await load('program-private-small-group.html?coach=romeo',320);
     check(doc.querySelector('[data-coach-profile="romeo"]').getClientRects().length && !doc.querySelector('[data-optional-fields]').open,'Romeo’s direct link displays his profile with optional details closed');
@@ -281,10 +286,10 @@
       const placed=width===851?doc.querySelector('.registration-info').contains(choice):doc.querySelector('#private-estimate').nextElementSibling===choice;
       check(placed && linkedCoach.value==='romeo' && doc.querySelectorAll('[name="Preferred coach"]').length===1 && doc.querySelector('[data-coach-profile="romeo"]').getClientRects().length,`Resizing to ${width}px keeps the selected coach and profile in the visible selector`);
     }
-    doc=await load('program-private-small-group.html?format=smallgroup&coach=evan',320);
+    doc=await load('program-private-small-group.html?format=smallgroup&coach=valentinos',320);
     const groupForm=doc.querySelector('#private-inquiry'),groupPlayers=groupForm.elements.namedItem('Players');
     const groupChoice=groupForm.querySelector('[value="smallgroup"]'),privateChoice=groupForm.querySelector('[value="private"]');
-    check(groupChoice.checked && groupPlayers.value==='6' && groupPlayers.min==='6' && groupPlayers.max==='18' && groupForm.elements.namedItem('Preferred coach').value==='evan','Small group direct link restores the format, minimum headcount and coach');
+    check(groupChoice.checked && groupPlayers.value==='6' && groupPlayers.min==='6' && groupPlayers.max==='18' && groupForm.elements.namedItem('Preferred coach').value==='valentinos','Small group direct link restores the format, minimum headcount and coach');
     check(doc.querySelector('#private-estimate').textContent.includes('$180 total') && doc.querySelector('#private-summary-title').textContent==='Small Group Training','Small group starts with a clear whole-group total');
     groupPlayers.value='18';groupPlayers.dispatchEvent(new frame.contentWindow.Event('input',{bubbles:true}));
     const groupPlus=groupPlayers.closest('.ss-number-stepper').querySelector('[data-direction="1"]');
@@ -301,7 +306,7 @@
     check(!groupPlayers.checkValidity(),'Private selection rejects headcounts above five');
     groupChoice.click();groupPlayers.value='18';groupPlayers.dispatchEvent(new frame.contentWindow.Event('input',{bubbles:true}));
     groupForm.requestSubmit();groupForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
-    check(groupCalls===1 && groupData.get('Format')==='Small Group Training (6–18 players)' && groupData.get('Estimate CAD')==='30 per player; 540 group total' && groupData.get('Preferred coach')==='Evan Lycos','Small group submits the category, exact quote and coach once');
+    check(groupCalls===1 && groupData.get('Format')==='Small Group Training (6–18 players)' && groupData.get('Estimate CAD')==='30 per player; 540 group total' && groupData.get('Preferred coach')==='Valentinos Dinglis','Small group submits the category, exact quote and coach once');
     doc=await load('program-private-small-group.html?coach=romeo',375);
     check(!doc.querySelector('[data-private-format],.private-training-options .button,.private-training-guide .button') && doc.querySelectorAll('#private-inquiry [type="submit"]').length===1,'Private coaching has one clear inquiry action in its form and no duplicate return-to-form buttons');
     doc=await load('camps.html',320);

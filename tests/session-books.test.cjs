@@ -386,6 +386,17 @@ test('a due session links to its own booking and uses the ledger family name',as
   assert.equal(row.bookingUrl,'https://airtable.com/'+source.baseId+'/'+source.bookings+'/'+id);
 });
 
+test('payment confirmations deduplicate due bookings and distinguish unsettled accounts from an optional future visit',async()=>{
+ const {confirmedPayerBalance}=await books;
+ const payer={playerId:'unlinked'},row={...payer,scope:'session',status:'due',bookingId:'session',amountDue:10};
+ assert.deepEqual(confirmedPayerBalance([row,row,{...row,bookingId:'other',familyId:'linked',amountDue:50}],payer),{remainingDueCents:1000});
+ const upcoming={...payer,status:'upcoming',scope:'session',bookingId:'future',amountDue:0,amountUpcoming:45,amountOutstanding:45};
+ assert.deepEqual(confirmedPayerBalance([upcoming,upcoming],payer),{remainingDueCents:0,paidInFull:false,dueLaterCents:4500});
+ for(const extra of [{status:'review'}, {status:'package',amountDue:12}, {status:'package',amountOutstanding:20}]){
+  assert.deepEqual(confirmedPayerBalance([upcoming,{...payer,bookingId:'third',...extra}],payer),{remainingDueCents:0,paidInFull:false,balanceNeedsReview:true});
+ }
+ assert.deepEqual(confirmedPayerBalance([{...upcoming,amountUpcoming:0,amountOutstanding:0,advanceAvailable:45}],payer),{remainingDueCents:0,paidInFull:true});
+});
 test('Overview shares a pending read and refreshes on expiry, mutation or a direct Books read',async()=>{
   const {createBooksReader}=await books;
   let calls=0,now=0;

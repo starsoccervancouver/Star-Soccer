@@ -39,6 +39,8 @@ const receiptReview = {scope:'family',status:'review',bookingId:null,playerId:nu
   amountUnapplied:19.75,amountCharged:null,amountPaid:null,amountOutstanding:null,amountDue:null,amountUpcoming:null};
 const allBooks = [due,paid,siblingPackage,otherParent,noParent,review,unresolved,receiptReview];
 const reads = fixture => fixture.requests.filter(request=>request.path.endsWith('/session-books'));
+const overviewReceipt=(page,name,amount)=>page.locator('#overview-payment-confirmation [data-receipt]')
+  .filter({hasText:name+' paid $'+amount.toFixed(2)});
 
 async function checkWholeLedger(page) {
   for(const [id,amount] of [['outstanding','$166.25'],['due','$56.00'],['upcoming','$110.25']]){
@@ -556,7 +558,7 @@ module.exports = async function checkBooks(fixture) {
         assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'4300');
         await receipt.promise;
         return route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:5000},
-          balanceSnapshot:{rows:[{...due,amountDue:11.5},third,otherParent],checkedAt:Date.now()}}});
+          balanceSnapshot:{rows:[{...due,amountDue:11.5},third,{...third},otherParent],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
       await page.locator('#unpaid-booking-list').getByRole('heading',{name:'Upcoming bookings'}).waitFor();
@@ -599,7 +601,8 @@ module.exports = async function checkBooks(fixture) {
       await saving.getByText('$43.00 expected owing',{exact:true}).waitFor();
       assert(await saving.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=document.documentElement.clientWidth+1),'The family name, saving state and estimate fit the phone');
       receipt.resolve();await page.waitForLoadState('networkidle');
-      await page.locator('#overview-payment-confirmation').filter({hasText:due.familyName+' paid $50.00'}).waitFor();
+      // Older servers send the reconciled whole list. Count the sibling's booking once, and exclude the other payer.
+      await overviewReceipt(page,due.familyName,50).filter({hasText:'$43.00 still owing.'}).waitFor();
       assert.equal(submitted.familyId,due.familyId);assert.equal(submitted.reference,'FAMILY123');
       assert.deepEqual(submitted.items,[{bookingId:due.bookingId,dueCents:3150,applyCents:2000},{bookingId:siblingPackage.bookingId,dueCents:9525,applyCents:3000,timing:'advance'}]);
       assert.equal(new URL(page.url()).hash,'#view=home');assert.deepEqual(f.errors,[]);
@@ -787,7 +790,9 @@ module.exports = async function checkBooks(fixture) {
         assert.equal(route.request().headers()['x-coach-payment-balance'],'payer');
         assert.equal(payment.familyId,due.familyId);assert.equal(payment.items[0].bookingId,due.bookingId);
         assert.equal(payment.items[0].applyCents,3150);if(handoff==='during-payment')await paymentGate;rows.splice(0);
-        await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:3150},
+        await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:3150,
+          ...(handoff==='during-payment'?{remainingDueCents:0,paidInFull:false,dueLaterCents:2500}:
+            handoff==='during-entry'?{remainingDueCents:0,paidInFull:false,balanceNeedsReview:true}:{})},
           payerBalance:{familyId:due.familyId,rows:[],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a').first().click();
@@ -823,8 +828,11 @@ module.exports = async function checkBooks(fixture) {
         finishPayment();
       }
       await page.waitForFunction(()=>document.querySelector('#home-unpaid').hidden&&!document.querySelector('#opening-overview #unpaid-bookings'));
-      const confirmation=page.locator('#overview-payment-confirmation[role="status"]').filter({hasText:due.familyName+' paid $31.50'});
+      const reported=handoff==='during-payment'?'Nothing due now. $25.00 due later.':
+        handoff==='during-entry'?'See balance in Books.':'Nothing due now.';
+      const confirmation=overviewReceipt(page,due.familyName,31.5).filter({hasText:reported});
       await confirmation.waitFor();
+      assert.doesNotMatch(await confirmation.innerText(),/paid in full/i,'Zero due now alone does not settle upcoming or unresolved balances');
       // A check started before payment must never restore the settled debt.
       finishOldRead?.({json:{rows:[due],checkedAt:Date.parse('2026-10-29T17:59:00Z')}});
       openDetails();openRoster();await page.locator('#app').waitFor();
@@ -1543,7 +1551,7 @@ module.exports = async function checkBooks(fixture) {
         assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:1950,dueCents:1950}]);
         Object.assign(accountingRows[0],{amountDue:0,amountOutstanding:0,amountPaid:42,status:'paid'});
       }
-      await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:data.items[0].applyCents},payerBalance:{familyId:data.familyId,
+      await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:data.items[0].applyCents,remainingDueCents:submissions===1?1950:0,paidInFull:submissions===2},payerBalance:{familyId:data.familyId,
         rows:accountingRows.filter(row=>row.familyId===data.familyId&&row.amountDue>0),checkedAt:Date.now()}}});
     });
     await page.getByText('Unpaid sessions (2 families)',{exact:true}).waitFor();
@@ -1578,7 +1586,9 @@ module.exports = async function checkBooks(fixture) {
     assert(await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).isVisible());
     receipts[0].resolve();
     await family.getByText('$19.50',{exact:true}).waitFor();
-    await confirmation.filter({hasText:due.familyName+' paid $10.00'}).waitFor();
+    const firstReceipt=overviewReceipt(page,due.familyName,10);
+    await firstReceipt.filter({hasText:'$19.50 still owing.'}).waitFor();
+    assert.doesNotMatch(await firstReceipt.innerText(),/21\.50|Paid in full/i,'The estimate never substitutes for the confirmed balance');
     assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (2 families)');
     assert.equal(new URL(page.url()).hash,'#view=home');
     await family.click();
@@ -1591,7 +1601,8 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (2 families)');
     receipts[1].resolve();await saving.waitFor({state:'hidden'});
     await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).waitFor();
-    await confirmation.filter({hasText:due.familyName+' paid $19.50'}).waitFor();
+    await overviewReceipt(page,due.familyName,19.5).filter({hasText:'Paid in full.'}).waitFor();
+    assert.match(await firstReceipt.innerText(),/\$19\.50 still owing/,'A later receipt does not rewrite the balance following the earlier payment');
     assert.equal(new URL(page.url()).hash,'#view=home');
     assert.equal(await family.count(),0);
     assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (1 family)');
@@ -1619,7 +1630,7 @@ module.exports = async function checkBooks(fixture) {
         const first=familyId===due.familyId;
         await (first?earlier:later).promise;
         const checkedAt=receiptAt+(first?0:1);
-        const paymentConfirmation=first?{payerName:due.familyName,amountCents:3150}:{payerName:'Morgan Household',amountCents:2450};
+        const paymentConfirmation=first?{payerName:due.familyName,amountCents:3150}:{payerName:'Morgan Household',amountCents:2450,remainingDueCents:0,paidInFull:true};
         await route.fulfill({json:{saved:true,paymentConfirmation,...(compact?{payerBalance:{familyId,rows:[],checkedAt}}:
           {balanceSnapshot:{rows:first?[otherParent]:[],checkedAt}})}});
       });
@@ -1636,13 +1647,14 @@ module.exports = async function checkBooks(fixture) {
       later.resolve();
       await page.waitForFunction(()=>document.querySelectorAll('#home-unpaid-list .payment-saving-row').length===1);
       assert.equal(await saving.count(),1,'The other family stays visible while its receipt is unconfirmed');
-      const confirmation=page.locator('#overview-payment-confirmation');
-      await confirmation.filter({hasText:'Morgan Household paid $24.50'}).waitFor();
+      const laterReceipt=overviewReceipt(page,'Morgan Household',24.5).filter({hasText:'Paid in full.'});
+      await laterReceipt.waitFor();
+      assert.equal(await overviewReceipt(page,due.familyName,31.5).count(),0,'The still-pending payer has no confirmed receipt');
       if(!compact){await openDestination(page,'settings');await page.locator('#panel-settings').waitFor();}
       earlier.resolve();await page.waitForLoadState('networkidle');
       if(compact){
-        await confirmation.filter({hasText:due.familyName+' paid $31.50'}).waitFor();
-        assert(await confirmation.filter({hasText:'Morgan Household paid $24.50'}).isVisible(),'Both payments can be read when two saves finish together');
+        await overviewReceipt(page,due.familyName,31.5).filter({hasText:'Nothing due now.'}).waitFor();
+        assert(await laterReceipt.isVisible(),'Both payments can be read when two saves finish together');
       }else{
         assert(await page.locator('#panel-settings').isVisible(),'Late confirmation preserves the current screen');
         await openDestination(page,'home');await page.waitForLoadState('networkidle');
@@ -1675,9 +1687,9 @@ module.exports = async function checkBooks(fixture) {
           assert.deepEqual(input,{id:command.id});resumes++;resumed.resolve();
         }
         await confirm.promise;saved=true;
-        await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:name,amountCents:command.items[0].applyCents},
-          payerBalance:{...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId}),
-          ...balances()}}}).catch(()=>{}); // The originating document may have closed.
+        await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:name,amountCents:command.items[0].applyCents,
+          ...(reopen?{remainingDueCents:0,paidInFull:true}:{})},...(mode==='legacy'?{}:{
+          payerBalance:{...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId}),...balances()}})}}).catch(()=>{}); // The originating document may have closed.
       });
       await page.locator('#home-unpaid-list a').first().click();
       assert(await page.locator('#payment-amount').isVisible());
@@ -1688,7 +1700,8 @@ module.exports = async function checkBooks(fixture) {
       const pending={id:command.id,name,resumeOnOpen:true,...(mode==='legacy'?{}:{expectedDueCents}),...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId})};
       await f.context.route('**/workspace/api/bootstrap',route=>route.fulfill({json:{profile:f.state.profile,csrfToken:'fixture-csrf',
         paymentRecordingAvailable:true,balanceSnapshot:{...balances(),pendingPayments:[pending]}}}));
-      await f.context.route('**/workspace/api/session-books',route=>route.fulfill({json:balances()}));
+      await f.context.route('**/workspace/api/session-books',route=>route.fulfill({json:{...balances(),...(saved&&mode==='legacy'?{
+        paymentBalances:[{id:'unrelated-receipt',remainingDueCents:0,paidInFull:true},{id:command.id,remainingDueCents:1000}]}:{})}}));
       if(reopen){
         const url=page.url();await page.close();page=await f.context.newPage();page.setDefaultTimeout(6000);await page.goto(url);
       }else await page.reload();
@@ -1702,7 +1715,8 @@ module.exports = async function checkBooks(fixture) {
       confirm.resolve();
       if(remaining)await page.locator('#home-unpaid-list a').getByText('$10.00',{exact:true}).waitFor();
       else await page.locator('#home-unpaid').waitFor({state:'hidden'});
-      await page.locator('#overview-payment-confirmation').filter({hasText:name+' paid $'+(row.amountDue-remaining).toFixed(2)}).waitFor();
+      await overviewReceipt(page,name,row.amountDue-remaining)
+        .filter({hasText:remaining?'$10.00 still owing.':'Paid in full.'}).waitFor();
       assert.equal(resumes,1,'Reopening automatically follows the same receipt once');
       assert.deepEqual(f.errors,[]);
     }finally{confirm.resolve();await f.context.close();}
@@ -1717,15 +1731,19 @@ module.exports = async function checkBooks(fixture) {
       if(writes.length===1)return route.fulfill({status:503,json:{error:'PAYMENT_PENDING'}});
       assert.deepEqual(writes[1],writes[0],'Retry sends the original receipt ID and amounts');
       await retryResponse.promise;
-      await route.fulfill({json:{saved:true}});
+      await route.fulfill({json:{saved:true,paymentConfirmation:{payerName:walkIn.playerName,amountCents:writes[1].items[0].applyCents}}});
     });
     await page.locator('#home-unpaid-list a').click();
     assert(await page.locator('#payment-amount').isVisible());
     await page.getByRole('radio',{name:'Cash'}).check();
     await uncertain.context.route('**/workspace/api/session-books',async route=>{
       if(route.request().postDataJSON().view!=='unpaid')return route.fallback();
-      if(writes.length===2)await verify.promise;
-      await route.fulfill({json:{rows:[],checkedAt:Date.now()}});
+      const rows=[];
+      if(writes.length===2){
+        await verify.promise;
+        rows.push({...walkIn,bookingId:recordId(905),amountDue:9.75,amountOutstanding:9.75},due);
+      }
+      await route.fulfill({json:{rows,checkedAt:Date.now()}});
     });
     await page.locator('#payment-submit').click();
     const line=page.locator('#home-unpaid-list .payment-saving-row');
@@ -1741,8 +1759,14 @@ module.exports = async function checkBooks(fixture) {
     retryResponse.resolve();
     await line.getByText('Checking balance…').waitFor();
     await line.getByText('$0.00 expected owing',{exact:true}).waitFor();
+    const receipt=overviewReceipt(page,walkIn.playerName,writes[1].items[0].applyCents/100);
+    await receipt.filter({hasText:'Checking balance…'}).waitFor();
+    assert.doesNotMatch(await receipt.innerText(),/paid in full|nothing due now|still owing/i,'The recorded payment alone cannot confirm the remaining balance');
     verify.resolve();
-    await page.locator('#home-unpaid').waitFor({state:'hidden'});
+    await receipt.filter({hasText:'$9.75 still owing.'}).waitFor();
+    assert.equal(await receipt.count(),1,'The fresh check updates the original receipt');
+    assert.doesNotMatch(await receipt.innerText(),/Checking balance/i);
+    await page.locator('#home-unpaid-list a[href$="'+walkIn.playerId+'"]').getByText('$9.75',{exact:true}).waitFor();
     assert.equal(writes.length,2);
     assert.deepEqual(uncertain.errors,[]);
   }finally{retryResponse.resolve();verify.resolve();await uncertain.context.close();}

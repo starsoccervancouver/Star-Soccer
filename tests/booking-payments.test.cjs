@@ -296,8 +296,8 @@ test('one actual receipt reduces two exact bookings, supports partials and verif
  const recovered=await save({id:input.id});
  assert.equal(recovered.saved,true);
  assert.deepEqual(recovered.balanceSnapshot.rows.map(r=>[r.bookingId,r.amountDue,r.amountPaid]),[[rid(11),20.5,7.5]]);
- assert.deepEqual(recovered.paymentConfirmation,{payerName:'Fixture household',amountCents:4000});
- assert.deepEqual(await save(input),{saved:true,alreadySaved:true,confirmedAt:recovered.balanceSnapshot.checkedAt,paymentConfirmation:recovered.paymentConfirmation});
+ assert.deepEqual(recovered.paymentConfirmation,{payerName:'Fixture household',amountCents:4000,remainingDueCents:2050});
+ assert.deepEqual(await save(input),{saved:true,alreadySaved:true,payer:{familyId:input.familyId},confirmedAt:recovered.balanceSnapshot.checkedAt,paymentConfirmation:recovered.paymentConfirmation});
  assert.deepEqual(service.pending(),[]);assert.equal(tables.payments.length,1);assert.equal(tables.allocations.length,2);
  assert.deepEqual(tables.bookings.map(b=>b.fields['Due now CAD']),[0,20.5]);
  const receipt=tables.payments[0].fields;assert.equal(receipt['Payment date'],input.date);assert.equal(receipt['Amount CAD'],40);assert.equal(receipt.Method,'Cash');assert.deepEqual(receipt.Family,[input.familyId]);
@@ -307,12 +307,12 @@ test('the save returns the verified remainder and preserves other families for O
  tables.bookings[1].fields.Family=[rid(2)];
  const payment={...input,items:[{bookingId:rid(10),dueCents:3250,applyCents:250}]};
  const partial=await save(payment);
- assert.deepEqual(partial.paymentConfirmation,{payerName:'Fixture household',amountCents:250});
+ assert.deepEqual(partial.paymentConfirmation,{payerName:'Fixture household',amountCents:250,remainingDueCents:3000});
  assert.deepEqual(partial.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue,r.amountPaid]),[[rid(1),30,2.5],[rid(2),28,0]]);
  const settled=await save({...payment,id:randomUUID(),items:[{bookingId:rid(10),dueCents:3000,applyCents:3000}]});
  assert.deepEqual(settled.balanceSnapshot.rows.map(r=>[r.familyId,r.amountDue]),[[rid(2),28]]);
- assert.deepEqual(settled.paymentConfirmation,{payerName:'Fixture household',amountCents:3000});
- assert.deepEqual(await save(payment),{saved:true,alreadySaved:true,confirmedAt:partial.balanceSnapshot.checkedAt,paymentConfirmation:partial.paymentConfirmation});
+ assert.deepEqual(settled.paymentConfirmation,{payerName:'Fixture household',amountCents:3000,remainingDueCents:0,paidInFull:true});
+ assert.deepEqual(await save(payment),{saved:true,alreadySaved:true,payer:{familyId:input.familyId},confirmedAt:partial.balanceSnapshot.checkedAt,paymentConfirmation:partial.paymentConfirmation});
  assert.equal(tables.payments.length,2);
 });
 test('stale balances, wrong families, invalid amounts/dates and reused transfer evidence cannot post',async t=>{
@@ -336,7 +336,7 @@ test('a player-only receipt applies across the exact player’s bookings and res
  tables.bookings[1].fields.Player=[playerId];
  fail();await assert.rejects(save(input),/response lost/);
  const resumed=await Promise.all([save({id:input.id}),save(input)]);
- for(const saved of resumed)assert.deepEqual(saved.paymentConfirmation,{payerName:'Fixture player',amountCents:4000});
+ for(const saved of resumed)assert.deepEqual(saved.paymentConfirmation,{payerName:'Fixture player',amountCents:4000,remainingDueCents:2050});
  const [receipt]=tables.payments;
  assert.equal(tables.payments.length,1);assert.equal(tables.allocations.length,2);
  assert.deepEqual(receipt.fields['Players associated (not allocation)'],[playerId]);
@@ -417,7 +417,7 @@ test('a family-selected split posts one receipt across current and future bookin
  assert.equal(tables.payments.length,0);
  fail();await assert.rejects(save(payment),/response lost/);
  const result=await save({id:payment.id});assert.equal(result.saved,true);
- assert.deepEqual(result.paymentConfirmation,{payerName:'Fixture household',amountCents:5000});
+ assert.deepEqual(result.paymentConfirmation,{payerName:'Fixture household',amountCents:5000,remainingDueCents:4050});
  assert.equal((await save(payment)).alreadySaved,true);
  assert.deepEqual(tables.payments.map(p=>p.fields['Amount CAD']),[50]);
  assert.deepEqual(tables.allocations.map(a=>[a.fields.Booking[0],a.fields['Applied CAD']]),[[rid(10),20],[rid(11),30]]);
@@ -447,6 +447,18 @@ test('paying a mixed booking clears its current part first and verifies the bala
  const result=await save({...input,items:[{bookingId:rid(10),dueCents:4000,applyCents:1500,timing:'advance'}]});
  assert.equal(tables.bookings[0].fields['Due now CAD'],0);assert.equal(tables.bookings[0].fields['Balance CAD'],25);
  assert.deepEqual(result.balanceSnapshot.rows.map(r=>r.bookingId),[rid(11)]);
+});
+
+test('clearing current charges distinguishes future fees from optional attendance and full settlement',async t=>{
+ for(const [earned,later] of [[40,3000],[0,0]]){
+  const {input,save}=await fixture(t,[32.5,0],new Map([[1,{fee:40,earned}]]));
+  const result=await save({...input,items:[{bookingId:rid(10),dueCents:3250,applyCents:3250},{bookingId:rid(11),dueCents:4000,applyCents:1000,timing:'advance'}]});
+  assert.deepEqual(result.paymentConfirmation,{payerName:'Fixture household',amountCents:4250,remainingDueCents:0,
+   paidInFull:!later,...(later?{dueLaterCents:later}:{})});
+ }
+ const {input,save}=await fixture(t,[10],new Map([[0,{fee:40,earned:40}]]));
+ const received=await save({...input,items:[{bookingId:rid(10),dueCents:4000,applyCents:4000,timing:'advance'}]});
+ assert.deepEqual(received.paymentConfirmation,{payerName:'Fixture household',amountCents:4000,remainingDueCents:0,paidInFull:true});
 });
 
 test('receipts and allocations already bearing the new command’s keys are checked before any write',async t=>{

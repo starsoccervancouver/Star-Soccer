@@ -71,7 +71,8 @@ test('Review checks the exact attended visit and the confirmed balance before of
  const due={state:'due',bookingId:row.bookingId,familyId:row.familyId,payerName:'Parent',dueCents:1875,payerDueCents:1875};
  assert.deepEqual(await read(),due);
  const command={id:'fictional-payment-12345',familyId:row.familyId};coaches.rememberPayment(owner,command,'Parent');
- assert.deepEqual(await read(),{state:'pending'});coaches.awaitPaymentBalance(owner,command.id);assert.deepEqual(await read(),due);
+ assert.deepEqual(await read(),{state:'pending'});coaches.awaitPaymentBalance(owner,command.id);
+ assert.deepEqual(await read(),{...due,paymentBalances:[{id:command.id,remainingDueCents:1875}]});
  pending.push({id:rid(10),familyId:row.familyId});assert.deepEqual(await read(),{state:'pending'});pending.pop();
  row.attendanceStatus='Absent';assert.deepEqual(await read(),{state:'review'});row.attendanceStatus='Present';
  rows.push({...row});assert.deepEqual(await read(),{state:'review'});rows.pop();
@@ -791,20 +792,30 @@ test('a confirmed receipt remains recoverable until a fresh unpaid read checks i
  assert.equal((await request(owner,'booking-payment',input)).status,200);
  oldRead.resolve();await stale;assert.equal(coaches.pendingPayments(owner).length,1);
  await request(owner,'session-books',{view:'unpaid'});assert.equal(coaches.pendingPayments(owner).length,1);
- assert.equal((await fresh()).status,200);assert.deepEqual(coaches.pendingPayments(owner),[]);
+ const checked=await fresh();
+ assert.equal(checked.status,200);assert.deepEqual((await checked.json()).paymentBalances,[{id:input.id,remainingDueCents:0,paidInFull:true}]);
+ assert.deepEqual(coaches.pendingPayments(owner),[]);
 });
 test('retrying a saved receipt returns only an Overview checked after the payment',async t=>{
  let last={checkedAt:10,rows:[{amountDue:25}]};
  const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{
   lastUnpaid:()=>last,invalidate:({balanceSnapshot})=>{last=balanceSnapshot??null;}
  });
- const paymentConfirmation={payerName:'Verified family',amountCents:1250};
- const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20,paymentConfirmation})});
- const replay=async()=> (await request(owner,'booking-payment',{id:'fixture-retry'})).json();
- assert.deepEqual(await replay(),{saved:true,paymentConfirmation,balanceSnapshot:null});
+ const payer={familyId:rid(2)},receipt={payerName:'Verified family',amountCents:1250};
+ const paymentConfirmation={...receipt,remainingDueCents:0,paidInFull:true};
+ const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20,payer,paymentConfirmation})});
+ const replay=async headers=> (await request(owner,'booking-payment',{id:'fixture-retry'},headers)).json();
+ assert.deepEqual(await replay(),{saved:true,paymentConfirmation:receipt,balanceSnapshot:null});
  assert.equal(last,null);
+ last={checkedAt:20,rows:[]};
+ assert.deepEqual(await replay(),{saved:true,paymentConfirmation,balanceSnapshot:last});
+ const other={scope:'session',status:'due',familyId:rid(3),bookingId:rid(4),amountDue:30};
+ const sibling={...other,...payer,bookingId:rid(5),amountDue:8.25};
+ last={checkedAt:25,rows:[other,sibling]};
+ assert.deepEqual(await replay({'X-Coach-Payment-Balance':'payer'}),{saved:true,paymentConfirmation:{...receipt,remainingDueCents:825},
+  payerBalance:{...payer,checkedAt:25,rows:[sibling]}});
  last={checkedAt:30,rows:[]};
- assert.deepEqual(await replay(),{saved:true,paymentConfirmation,balanceSnapshot:{checkedAt:30,rows:[]}});
+ assert.deepEqual(await replay(),{saved:true,paymentConfirmation:{...receipt,remainingDueCents:0},balanceSnapshot:last});
 });
 
 test('phone receipts return just the confirmed payer and retain the full Overview for reloads',async t=>{

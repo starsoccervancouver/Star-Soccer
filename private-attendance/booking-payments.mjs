@@ -1,4 +1,4 @@
-import {collectibleBooking,playerPaymentReference,unpaidSessionRows} from './session-books.mjs';
+import {collectibleBooking,confirmedPayerBalance,playerPaymentReference,unpaidSessionRows} from './session-books.mjs';
 import {deny} from './coach-store.mjs';
 import {retireAllocation,wasReturnedToReceipt} from './receipt-returns.mjs';
 
@@ -141,7 +141,7 @@ function receiptMoveState(report,plan){
 }
 
 function paymentConfirmation(plan){
- return {payerName:plan.name,amountCents:plan.total};
+ return {payerName:plan.name,amountCents:plan.total,...plan.confirmedBalance};
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
@@ -349,7 +349,8 @@ export function createBookingPayments({store,db,books,today}){
   if(resume&&!old)deny('PAYMENT_CONFLICT',409);
   if(old?.done){
    const saved=JSON.parse(old.plan);
-   return {saved:true,alreadySaved:true,confirmedAt:saved.confirmedAt,...(saved.receiptId?{allocationSaved:true}:{paymentConfirmation:paymentConfirmation(saved)})};
+   return {saved:true,alreadySaved:true,confirmedAt:saved.confirmedAt,...(saved.receiptId?{allocationSaved:true}:{
+    payer:saved.familyId?{familyId:saved.familyId}:{playerId:saved.playerId},paymentConfirmation:paymentConfirmation(saved)})};
   }
   let plan,report;
   if(old)plan=JSON.parse(old.plan);
@@ -397,10 +398,11 @@ export function createBookingPayments({store,db,books,today}){
    throw error;
   }
   plan.confirmedAt=Date.now();
+  const balanceSnapshot=plan.receiptId?null:overviewAfterPayment(report,plan);
+  if(balanceSnapshot)plan.confirmedBalance=confirmedPayerBalance(report.rows,plan,balanceSnapshot.rows,plan.items);
   store.run('UPDATE booking_payment_commands SET done=1,plan=? WHERE id=?',JSON.stringify(plan),input.id);
   // Matching existing money may release collection holds on other bookings. Refresh from the normal Books projection.
   if(plan.receiptId)return {saved:true,allocationSaved:true};
-  const balanceSnapshot=overviewAfterPayment(report,plan);
   return {saved:true,paymentConfirmation:paymentConfirmation(plan),...(balanceSnapshot?{balanceSnapshot:{...balanceSnapshot,pendingPayments:pending()}}:{})};
  }
  // Keep the balance check and its writes in order across concurrent owner submissions.

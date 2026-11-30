@@ -1,4 +1,30 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
+test('the public entry document is compressed without transforming or caching private responses',async()=>{
+ const {serveCoachAssets}=await import('../private-attendance/cloudflare/coach-assets.mjs');
+ const {brotliDecompressSync,gunzipSync}=require('node:zlib');
+ for(const url of ['https://starsoccer.ca/coachdesk','https://attendance.starsoccer.ca/workspace']){
+  const identity=await serveCoachAssets(new Request(url)).text();
+  for(const [accept,coding] of [['gzip, deflate, br','br'],['gzip;q=1, br;q=0.5','gzip'],['*;q=1, br;q=0','gzip'],['br;q=0, gzip;q=0','identity']]){
+   const response=serveCoachAssets(new Request(url,{headers:{'Accept-Encoding':accept}}));
+   assert.equal(response.headers.get('Vary'),'Accept-Encoding');
+   assert.equal(response.headers.get('Cache-Control'),'no-store, no-transform');
+   assert.equal(response.headers.get('Content-Encoding'),coding==='identity'?null:coding);
+   const bytes=Buffer.from(await response.arrayBuffer());
+   if(coding==='identity')assert.equal(bytes.toString(),identity);
+   else{
+    const decode=coding==='br'?brotliDecompressSync:gunzipSync;
+    assert.equal(decode(bytes).toString(),identity);
+    assert(bytes.length<Buffer.byteLength(identity)/3,'Most of the first HTML transfer should be eliminated');
+   }
+  }
+  const head=new Request(url,{method:'HEAD',headers:{'Accept-Encoding':'br, gzip'}});
+  Object.defineProperty(head,'cf',{value:{clientAcceptEncoding:'gzip'}});
+  const response=serveCoachAssets(head);
+  assert.equal(response.headers.get('Content-Encoding'),'gzip');assert.equal((await response.arrayBuffer()).byteLength,0);
+  assert.equal(serveCoachAssets(new Request(url,{headers:{'Accept-Encoding':'*;q=0'}})).status,406);
+  assert.equal(serveCoachAssets(new Request(url+'/api/bootstrap',{headers:{'Accept-Encoding':'br'}})),null);
+ }
+});
 test('public bundles bypass the coordinator; private APIs and parent routes retain their writer',async()=>{
  const [{default:worker},{publicCoachBuilds:builds,coachBuildMetrics:metrics}]=await Promise.all([import('../private-attendance/cloudflare/production-worker.mjs'),import('../private-attendance/cloudflare/assets.generated.mjs')]);
  let calls=0;const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',ADMIN_KEY:'preview',COOKIE_KEY:'preview',AIRTABLE_TOKEN:'preview',AIRTABLE_CONFIG:'{}',COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true',ATTENDANCE_COORDINATOR:{idFromName:()=>1,get:()=>({fetch:()=>{calls++;return new Response('private',{headers:{'Cache-Control':'no-store'}});}})}};

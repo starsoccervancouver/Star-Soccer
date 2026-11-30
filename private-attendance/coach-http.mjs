@@ -479,7 +479,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/families'&&request.method==='GET'){
    coaches.requireFamilyAccess(actor);
-   return json(200,{families:await familyLedger.directory({reuseRecent:true})});
+   const includePlayerLinks=request.headers.get('X-Coach-Family-View')!=='names';
+   const families=await familyLedger.directory({reuseRecent:true,includePlayerLinks});
+   coaches.requireFamilyAccess(currentSession(raw,signed).actor);
+   return json(200,{families});
   }
   if(path==='/workspace/api/parent-contact'&&request.method==='POST'){
    const {sessionId,playerId}=await body(request,['sessionId','playerId']);

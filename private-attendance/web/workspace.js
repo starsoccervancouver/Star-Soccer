@@ -39,6 +39,7 @@
  async function api(path,body,includeDesk=false,openingOverview=false,balanceTarget=''){
   const flow=generation;
   const headers=includeDesk?{'X-Coach-Desk':'full'}:{};
+  if(path==='families'&&familyMode!=='session')headers['X-Coach-Family-View']='names';
   if(balanceTarget)headers['X-Coach-Balance']=balanceTarget;
   if(openingOverview&&path==='session-books')headers['X-Coach-Refresh']='unpaid';
   else if(openingOverview){headers['X-Coach-Overview']='unpaid';headers['X-Coach-Start']='balances-first';}
@@ -638,17 +639,18 @@
   if(!confirm('Stop syncing and remove this Gmail connection from Coach Desk?'))return;
   try{await api('gmail-sync/disconnect',{});await mailStatus();}catch(e){notice(e.message,true);}
  });
- let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, lastFamilyLink=null;
+ let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, familyLinksLoaded=false, lastFamilyLink=null;
+ const familyDirectoryReads=new Map();
  function renderFamilyDirectory(){
   const container=$('family-directory');
   container.replaceChildren();
   for(const b of document.querySelectorAll('[data-family-mode]'))b.setAttribute('aria-pressed',String(b.dataset.familyMode===familyMode));
+  if(!familyDirectoryLoaded||(familyMode==='session'&&!familyLinksLoaded))return;
   function collection(families,layout){
    const list=node('ul','','families-'+layout);
    for(const family of families){
     const li=node('li'),link=node('a',family.name,'family-choice');
     link.href='#view=families&family='+encodeURIComponent(family.id);
-    if(layout==='grid'&&Array.isArray(family.playerIds))link.append(node('small',family.playerIds.length+' linked '+(family.playerIds.length===1?'player':'players')));
     link.addEventListener('click',event=>{
      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
      event.preventDefault();lastFamilyLink=link;go('families',false,family.id);
@@ -681,7 +683,8 @@
   if(unplaced.length)group('No linked session',unplaced);
  }
  for(const button of document.querySelectorAll('[data-family-mode]'))button.addEventListener('click',()=>{
-  familyMode=button.dataset.familyMode;renderFamilyDirectory();
+  if(familyMode===button.dataset.familyMode)return;
+  familyMode=button.dataset.familyMode;renderFamilyDirectory();showFamilyView(null);
  });
  let followupRequest=0;
  async function loadOwnerFollowups(check=false){
@@ -2353,7 +2356,7 @@
  $('books-clear-search').addEventListener('click',()=>{$('books-search').value='';filterBooks();$('books-search').focus();});
  $('books-more').addEventListener('click',()=>{booksLimit+=booksPageSize;renderBooks();});
  function resetFamilyRecords() {
-  familyRequest++;familyDirectory=[];familyDirectoryLoaded=false;activeFamilyId=null;lastFamilyLink=null;
+  familyRequest++;familyDirectory=[];familyDirectoryLoaded=false;familyLinksLoaded=false;familyDirectoryReads.clear();activeFamilyId=null;lastFamilyLink=null;
   $('family-directory').replaceChildren();$('family-results').replaceChildren();
   $('family-status').textContent='';$('family-back').hidden=true;$('family-browse').hidden=false;
   if(tab==='families')$('page-title').textContent=titles.families[1];
@@ -2452,7 +2455,7 @@
    $('page-title').textContent=familyDirectory.find(f=>f.id===id)?.name||'Family profile';
    $('page-copy').textContent='';
    $('page-title').focus();
-  }else if(familyDirectoryLoaded){
+  }else if(familyDirectoryLoaded&&(familyMode!=='session'||familyLinksLoaded)){
    if(previous && lastFamilyLink?.isConnected)lastFamilyLink.focus();
    if(!familyDirectory.length)$('family-status').textContent='No families in the ledger.';
    return;
@@ -2460,14 +2463,23 @@
   loadFamilyRecords(id,request);
  }
  async function loadFamilyRecords(id,request) {
-  $('family-status').textContent=id?'Loading family record…':'Loading families…';
+  const view=familyMode==='session'?'linked':'names';
+  $('family-status').textContent=id?'Loading family record…':view==='linked'?'Loading families by session…':'Loading families…';
   try{
-   const records=id?await api('family',{familyId:id}):await api('families');
+   if(!id&&!familyDirectoryReads.has(view)){
+    const lookup=api('families');
+    familyDirectoryReads.set(view,lookup);
+    lookup.catch(()=>{if(familyDirectoryReads.get(view)===lookup)familyDirectoryReads.delete(view);});
+   }
+   const records=id?await api('family',{familyId:id}):await familyDirectoryReads.get(view);
    if(request!==familyRequest||!profile?.familyAccess||tab!=='families')return;
    $('family-status').textContent='';
    if(id)renderFamilyRecord(records.family);
    else{
-    familyDirectory=records.families;familyDirectoryLoaded=true;renderFamilyDirectory();
+    familyDirectory=records.families;familyDirectoryLoaded=true;
+    // Older servers include player links in their first response.
+    familyLinksLoaded=view==='linked'||familyDirectory.every(family=>Array.isArray(family.playerIds));
+    renderFamilyDirectory();
     if(!familyDirectory.length)$('family-status').textContent='No families in the ledger.';
    }
   }catch(error){

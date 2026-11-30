@@ -41,18 +41,21 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     }
     return results;
   }
-  async function readDirectory() {
-    const [rows, players] = await Promise.all([
-      read('families', ['Family', 'Guardian name', 'Players']), read('players', ['Player', 'Family'])
-    ]);
-    const byId = new Map(players.map(player => [player.id, player.fields]));
+  async function readDirectory(cache, includePlayerLinks) {
+    // Grid and List need only names. Share the family read if By session opens next.
+    cache.families ??= read('families', ['Guardian name', 'Players']);
+    if (includePlayerLinks) cache.players ??= read('players', ['Family']);
+    const [rows, players] = await Promise.all([cache.families, includePlayerLinks ? cache.players : null]);
+    const familiesByPlayer = players && new Map(players.map(player => [player.id, player.fields.Family]));
     return rows.map(({id, fields}) => {
-      const linked = [...new Set(fields.Players || [])].filter(playerId => {
-        const parents = byId.get(playerId)?.Family;
+      const name = fields['Guardian name']?.trim() || 'Parent name unavailable';
+      if (!includePlayerLinks) return {id, name};
+      const playerIds = [...new Set(fields.Players || [])].filter(playerId => {
+        const parents = familiesByPlayer.get(playerId);
         return parents?.length === 1 && parents[0] === id;
       });
-      return {id, playerIds:linked, name:familyName(fields, linked.map(playerId => ({name:byId.get(playerId).Player})))};
-    }).sort((a, b) => a.name.localeCompare(b.name));
+      return {id, name, playerIds};
+    }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   return {
     async paidPlayerBookings(playerId) {
@@ -106,19 +109,17 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     invalidateDirectory() {
       recentDirectory = undefined;
     },
-    async directory({reuseRecent = false} = {}) {
-      if (!reuseRecent) return readDirectory();
+    async directory({reuseRecent = false, includePlayerLinks = true} = {}) {
+      if (!reuseRecent) return readDirectory({}, includePlayerLinks);
       const now = clock();
-      if (!recentDirectory || now >= recentDirectory.expires) {
-        const lookup = readDirectory();
-        recentDirectory = {expires: now + 30000, lookup};
-        try { return await lookup; }
-        catch (error) {
-          if (recentDirectory?.lookup === lookup) recentDirectory = undefined;
-          throw error;
-        }
+      if (!recentDirectory || now >= recentDirectory.expires) recentDirectory = {expires: now + 30000};
+      const cache = recentDirectory, view = includePlayerLinks ? 'linked' : 'names';
+      cache[view] ??= readDirectory(cache, includePlayerLinks);
+      try { return await cache[view]; }
+      catch (error) {
+        if (recentDirectory === cache) recentDirectory = undefined;
+        throw error;
       }
-      return recentDirectory.lookup;
     },
     async detail(id) {
       if (!recordId.test(id)) throw Error('INVALID_FAMILY');

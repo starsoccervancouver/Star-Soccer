@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const { openDestination } = require('./coach-fixture-navigation.cjs');
+const { runObservationLog } = require('./coach-observation-log-walkthrough.cjs');
 
 const origin = 'https://starsoccer.ca';
 const basePath = '/coachdesk';
@@ -89,7 +90,7 @@ async function walkthrough() {
     cases.map(item => item.messageId), 'Both parent emails enter the inquiry queue');
   const store = openStore();
   const ownerEmail = 'coach@example.test';
-  const coaches = createCoachStore({ store, ownerEmail, ownerName: 'Demo Coach' });
+  const coaches = createCoachStore({ store, ownerEmail, ownerName: 'Demo Coach', clock: () => new Date(mailbox.now) });
   const auth = createCoachAuth({ store, coaches, origin, basePath });
   const signed = auth.createVerifiedSession(ownerEmail);
   const handler = createCoachHandler({
@@ -255,11 +256,15 @@ async function walkthrough() {
       await analysis.getByText(/no .*inquir|no match analysis/i).waitFor();
       const siblingCard = await analysis.innerText();
       assert.ok(cases.every(item => !siblingCard.includes(item.focus)));
+      await runObservationLog({
+        page, card, maya, milo, cases, openOtherCard,
+        output: process.argv[3] || path.resolve('outputs/match-observation-log')
+      });
       assert.deepEqual(errors, []);
       console.log('Maya Rowan: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left Milo with zero. Fictional walkthrough images in ' + output);
     } catch (error) {
       if (errors.length) console.error(errors.join('\n'));
-      console.error((await page.locator('#panel-attention').innerText()).slice(-1200));
+      console.error((await page.locator('.tab-panel:visible').innerText()).slice(-2000));
       throw error;
     }
   } finally { await browser.close(); store.close(); }

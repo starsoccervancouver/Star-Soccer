@@ -109,7 +109,7 @@ test('inquiry reads and linked card history respect family and individual mailbo
     assert.equal(src.status,200);assert.equal(src.intake.kind,'observation');
     assert.equal('mailboxes' in src.intake,false);
   }
-  for(const path of ['source','link','player'])assert.equal((await req(restricted,path,{playerId,messageId:obs,version:0})).status,403);
+  for(const path of ['source','link','player'])assert.equal((await req(restricted,path,path==='player'?{playerId}:{playerId,messageId:obs,version:0})).status,403);
   assert.equal((await req(personal,'source',{messageId:vid})).status,404);
   assert.equal((await req(personal,'link',{playerId,messageId:vid,version:0})).status,404);
   assert.deepEqual((await req(personal,'player',{playerId})).intakes.map(i=>i.messageId),[obs]);
@@ -155,4 +155,98 @@ test('verified source requires a ledger question and an eligible exact original,
   rows[0].fields.Review='';rows[0].fields.Kind='Payment';assert.equal(await source(vid),null);
   rows[0].fields.Kind='Question';messages.set(vid,message(vid,'Video analysis announcement'));assert.equal(await source(vid),null);
   assert.equal(await source('aa55555555555555'),null);
+});
+
+const commandId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const clipEntry=(playerId)=>({playerId,requestId:commandId(1),matchDate:'2026-12-06',matchLabel:'Harbour U13',moment:'08:40',observed:'Received square to the ball and could not turn away from pressure.'});
+const planEntry=(playerId,observationIds)=>({playerId,requestId:commandId(3),observationIds,title:'Check the far shoulder',practice:'Receive on the half-turn with a recovering defender.',measure:'Count shoulder checks before the first five pressured receptions.'});
+const checkEntry=(playerId,priorityId)=>({playerId,priorityId,requestId:commandId(4),matchDate:'2026-12-13',matchLabel:'Riverside U13',moment:'Minutes 6–41',result:'Four scans in five pressured receptions.',nextStep:'Repeat with the defender approaching from either side.'});
+
+test('a timestamp and a live moment support one priority and a later game check; retries and corrected intakes stay isolated',async t=>{
+  const {owner,req,store,personal}=await setup(t),playerId=rid(2),otherPlayer=rid(1);
+  for(const messageId of [vid,obs])await req(owner,'link',{messageId,playerId,version:0});
+  const clip={...clipEntry(playerId),messageId:vid,clipReference:'Harbour U13 first half, wide camera'};
+  const live={...clip,requestId:commandId(2),messageId:obs,clipReference:'',moment:'24th minute, defending a throw-in',observed:'Missed the runner on the far side.'};
+  const first=await req(owner,'observation',clip);
+  assert.equal(first.status,200);assert.equal(first.observation.kind,'video');
+  assert.equal((await req(owner,'player',{playerId})).observations[0].clipReference,clip.clipReference);
+  assert.deepEqual(await req(owner,'observation',clip),first);
+  assert.equal((await req(owner,'observation',{...clip,observed:'Changed after saving'})).error,'MATCH_LOG_REUSED');
+  const second=await req(owner,'observation',live);
+  assert.equal(second.observation.kind,'observation');
+  const plan=planEntry(playerId,[second.observation.id,first.observation.id]);
+  const savedPlan=await req(owner,'priority',plan);
+  assert.equal(savedPlan.status,200);
+  assert.deepEqual(await req(owner,'priority',{...plan,observationIds:[...plan.observationIds].reverse()}),savedPlan);
+  const followup=checkEntry(playerId,savedPlan.priority.id);
+  const savedCheck=await req(owner,'check',followup);
+  assert.equal(savedCheck.status,200);assert.deepEqual(await req(owner,'check',followup),savedCheck);
+  const summary=async(actor,id)=>{
+    const log=await req(actor,'player',{playerId:id});
+    return [log.observations.length,log.priorities.length,log.checks.length];
+  };
+  assert.deepEqual(await summary(owner,playerId),[2,1,1]);
+  assert.deepEqual(await summary(owner,otherPlayer),[0,0,0]);
+  // This coach can see the live evidence but the priority and check also depend on the shared inbox's private clip.
+  assert.deepEqual(await summary(personal,playerId),[1,0,0]);
+  for(const [action,payload] of [['observation',clip],['priority',plan],['check',followup]]){
+    assert.equal((await req(personal,action,payload)).error,'MATCH_EVIDENCE_UNAVAILABLE');
+    assert.equal((await req(owner,action,{...payload,playerId:otherPlayer})).error,'MATCH_EVIDENCE_UNAVAILABLE');
+  }
+  assert.equal((await req(owner,'move',{messageId:obs,fromPlayerId:playerId,playerId:otherPlayer,version:1})).status,200);
+  assert.deepEqual(await summary(owner,playerId),[1,0,0]);assert.deepEqual(await summary(owner,otherPlayer),[0,0,0]);
+  assert.equal((await req(owner,'check',followup)).error,'MATCH_EVIDENCE_UNAVAILABLE');
+  assert.equal((await req(owner,'move',{messageId:obs,fromPlayerId:otherPlayer,playerId,version:2})).status,200);
+  assert.deepEqual(await summary(owner,playerId),[2,1,1]);
+  assert.equal(store.get('SELECT COUNT(*) AS n FROM coach_match_log').n,4);
+  assert.equal(store.get("SELECT COUNT(*) AS n FROM coach_audit WHERE action IN ('match-observation-recorded','match-priority-recorded','match-check-recorded')").n,4);
+});
+
+test('a coach without a personal inbox can record an assigned player directly, with author and current assignment checks',async t=>{
+  const {coaches,owner,req,restricted,players}=await setup(t),playerId=rid(2),sessionId=rid(12);
+  coaches.saveUser(owner,{name:'Another fictional coach',email:'othercoach@example.test',role:'coach'});
+  const colleague=coaches.actor('othercoach@example.test');
+  for(const actor of [restricted,colleague])coaches.assign(owner,{email:actor.email,sessionId,assigned:true});
+  const clip={...clipEntry(playerId),kind:'video'};
+  assert.equal((await req(restricted,'observation',clip)).status,200);
+  assert.deepEqual((await req(restricted,'player',{playerId})).intakes,[]);
+  const live={...clip,requestId:commandId(2),kind:'observation',moment:'Second-half throw-in'};
+  assert.equal((await req(owner,'observation',live)).status,200);
+  const plan=planEntry(playerId,[clip.requestId]);
+  assert.equal((await req(restricted,'priority',plan)).status,200);
+  const check=checkEntry(playerId,plan.requestId);
+  assert.equal((await req(restricted,'check',check)).status,200);
+  assert.deepEqual((await req(owner,'player',{playerId})).observations.map(e=>e.id),[live.requestId,clip.requestId]);
+  assert.deepEqual((await req(restricted,'player',{playerId})).observations.map(e=>e.id),[clip.requestId]);
+  const colleagueLog=await req(colleague,'player',{playerId});
+  for(const key of ['observations','priorities','checks'])assert.deepEqual(colleagueLog[key],[]);
+  assert.equal((await req(colleague,'priority',plan)).error,'MATCH_EVIDENCE_UNAVAILABLE');
+  assert.equal((await req(colleague,'check',check)).error,'MATCH_EVIDENCE_UNAVAILABLE');
+  assert.equal((await req(restricted,'source',{messageId:vid})).status,403);
+  assert.equal((await req(restricted,'observation',{...clip,playerId:rid(1)})).status,403);
+  coaches.assign(owner,{email:restricted.email,sessionId,assigned:false});
+  assert.equal((await req(restricted,'player',{playerId})).status,403);
+  assert.equal((await req(restricted,'check',check)).status,403);
+  assert.equal((await req(owner,'observation',{...clip,playerId:rid(55)})).error,'PLAYER_NOT_FOUND');
+  coaches.removePlayerProfile(owner,playerId,players[1]);assert.equal((await req(owner,'player',{playerId})).status,404);
+});
+
+test('log rejects invalid dates and clip timestamps, missing evidence and a reassessment in the original game',async t=>{
+  const {owner,req}=await setup(t),playerId=rid(1);
+  const clip={...clipEntry(playerId),kind:'video'};
+  for(const bad of [{moment:'24:71'},{moment:'24th minute'},{matchDate:'2026-02-30'},{observed:'   '},{kind:'unknown'},{requestId:'abc'},
+    {kind:'observation',clipReference:'A video'},{clipReference:'x'.repeat(501)}]){
+    assert.equal((await req(owner,'observation',{...clip,...bad})).status,400);
+  }
+  assert.equal((await req(owner,'observation',{...clip,moment:'1:05:48'})).status,200);
+  const plan=planEntry(playerId,[clip.requestId]);
+  assert.equal((await req(owner,'priority',{...plan,observationIds:[]})).status,400);
+  assert.equal((await req(owner,'priority',{...plan,observationIds:[commandId(99)]})).status,404);
+  for(const key of ['title','practice','measure'])assert.equal((await req(owner,'priority',{...plan,[key]:' '})).status,400);
+  assert.equal((await req(owner,'priority',plan)).status,200);
+  const followup=checkEntry(playerId,plan.requestId);
+  for(const bad of [{matchDate:'2026-12-05'},{matchDate:clip.matchDate,matchLabel:' HArbour  U13 '}]){
+    assert.equal((await req(owner,'check',{...followup,...bad})).error,'MATCH_CHECK_DATE');
+  }
+  assert.equal((await req(owner,'check',{...followup,matchDate:clip.matchDate,matchLabel:'Tournament second game vs Riverside'})).status,200);
 });

@@ -650,7 +650,9 @@ test('both private owner addresses can read the operations report without giving
    assert.equal((await read(base,'owner-workflows',coachCookie)).status,403);
    const response=await read(base,'owner-workflows',ownerCookie);
    assert.equal(response.status,200);
-   assert.deepEqual(await response.json(),report);
+   const {coachRevision,...body}=await response.json();
+   assert.equal(coachRevision,(await import('../private-attendance/cloudflare/assets.generated.mjs')).coachRevision);
+   assert.deepEqual(body,report);
  }
  assert.equal(operations.length,2);
  assert.equal((await read(legacy,'gmail-sync/status',ownerCookie)).status,404);

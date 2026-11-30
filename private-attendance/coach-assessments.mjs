@@ -95,29 +95,36 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
     }
     return output;
   }
-  function read(actor, id, roster) {
+  function read(actor, id, roster, captureView=false) {
     const row = rowFor(actor, id), packet = JSON.parse(row.packet);
-    const history = store.all("SELECT actor_email AS coach,occurred_at AS at,detail FROM coach_audit WHERE target=? AND action='assessment-saved' ORDER BY CAST(json_extract(detail,'$.version') AS INTEGER) DESC", id)
+    const history = captureView ? [] : store.all("SELECT actor_email AS coach,occurred_at AS at,detail FROM coach_audit WHERE target=? AND action='assessment-saved' ORDER BY CAST(json_extract(detail,'$.version') AS INTEGER) DESC", id)
       .map(({detail,...event}) => ({...event, ...JSON.parse(detail)}));
     const fixtures = fixtureCounts(packet);
     return {id, playerId:row.player_id, playerName:row.player_name, lead:row.lead, version:row.version,
       packet, approval:JSON.parse(row.approval), counts:matchCounts(packet,fixtures), fixtures,
-      linkedObservations:linkedObservations(actor,row.player_id,packet,roster), history,
+      linkedObservations:captureView ? {} : linkedObservations(actor,row.player_id,packet,roster), history,
+      ...(captureView ? {captureView:true} : {}),
       ...(roster ? {bookedSessions:playerBookings(row.player_id,roster)} : {})};
   }
-  return {
+  const assessments = {
     assessmentDesk(actor) {
       const fresh = coaches.actor(actor.email);
       const cases = store.all(`SELECT a.id,a.player_id AS playerId,a.player_name AS playerName,a.lead,u.name AS coach,
         json_extract(a.packet,'$.intake.stage') AS stage,json_extract(a.packet,'$.intake.next') AS next,
-        json_extract(a.packet,'$.priorities[0].title') AS priority,a.updated_at AS updatedAt
+        json_extract(a.packet,'$.priorities[0].title') AS priority,a.updated_at AS updatedAt,
+        EXISTS(SELECT 1 FROM json_each(a.packet,'$.sources') src WHERE
+          json_extract(src.value,'$.sample') IN ('Baseline','Follow-up') AND
+          json_extract(src.value,'$.mode') IN ('Live','Video') AND
+          json_extract(a.packet,'$.intake.mode') IN ('Combined',json_extract(src.value,'$.mode')) AND
+          coalesce(json_extract(a.packet,'$.permissions.reference'),'')!='' AND
+          CASE json_extract(src.value,'$.mode') WHEN 'Live' THEN json_extract(a.packet,'$.permissions.live') ELSE json_extract(a.packet,'$.permissions.video') END='Confirmed') AS canCapture
         FROM coach_assessments a JOIN coach_users u ON u.email=a.lead WHERE ` + visible + ' ORDER BY a.updated_at DESC,a.id', ...access(fresh));
       const leads = coaches.full(fresh) ? coaches.coachingTeam(fresh).filter(u => u.active) : [fresh];
       return {cases, form:assessmentForm, leads:leads.map(({email,name}) => ({email,name})),
         drills:store.all('SELECT id,title FROM coach_drills WHERE archived=0 AND (author_email=? OR ?=1) ORDER BY title,id', ...access(fresh))};
     },
     requireAssessment(actor, id) { rowFor(coaches.actor(actor.email), id); },
-    assessment(actor, id, roster) { return read(coaches.actor(actor.email), id, roster); },
+    assessment(actor, id, roster, captureView=false) { return read(coaches.actor(actor.email), id, roster, captureView); },
     playerAssessmentReportSources(actor, playerId) {
       const rows=store.all("SELECT a.id,a.packet,a.version FROM coach_assessments a WHERE a.player_id=? AND json_type(a.approval)='object' AND "+visible+" ORDER BY a.updated_at DESC,a.id",playerId,...access(coaches.actor(actor.email)));
       return rows.flatMap(assessmentParentSources);
@@ -161,7 +168,27 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
         return {cues:sessionCues(fresh,sessionId,roster)};
       });
     },
-    saveAssessment(actor, input, {roster, registered = []} = {}) {
+    captureMoment(actor, {id,expectedVersion,moment}) {
+      const fresh=coaches.actor(actor.email), row=rowFor(fresh,id);
+      const fields=['captureId','sourceId','priorityId','time','action','code','outcome','limit'];
+      if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || !moment || !uuid(moment.captureId) ||
+          Object.keys(moment).some(k => !fields.includes(k) || typeof moment[k] !== 'string') ||
+          !['Success','Other outcome','Uncoded','Excluded'].includes(moment.code)) deny('INVALID_ASSESSMENT',400);
+      const packet=JSON.parse(row.packet);
+      const previous=packet.evidence.find(e => e.captureId===moment.captureId);
+      if (previous) {
+        if (!fields.every(k => (previous[k] || '') === (moment[k] || '').trim())) deny('ASSESSMENT_CHANGED',409);
+        return {id,refresh:true};
+      }
+      if (row.version!==expectedVersion) deny('ASSESSMENT_CHANGED',409);
+      const source=packet.sources.find(s => s.id===moment.sourceId);
+      const validTime=source?.mode==='Live' ? /^(?:\d{1,3}(?::[0-5]\d)?|\d{1,3}\+\d{1,2})$/ : /^(?:\d{1,3}:[0-5]\d|\d{1,2}:[0-5]\d:[0-5]\d)$/;
+      if (!source?.mode || !source.sample || !validTime.test(moment.time || '')) deny('INVALID_ASSESSMENT',400);
+      const nextId='E'+(Math.max(0,...packet.evidence.map(e => Number(e.id.slice(1))))+1);
+      packet.evidence.push({...moment,id:nextId});
+      return assessments.saveAssessment(fresh,{id,expectedVersion,playerId:row.player_id,lead:row.lead,packet},{captureId:moment.captureId});
+    },
+    saveAssessment(actor, input, {roster, registered = [], captureId} = {}) {
       const {id = null, requestId, expectedVersion, playerId, lead, approve = false} = input;
       if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || typeof approve !== 'boolean' ||
         typeof lead !== 'string' || !/^rec[A-Za-z0-9]{14}$/.test(playerId) || typeof playerId !== 'string' ||
@@ -186,7 +213,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
           const legacyKey = source.sample === 'Baseline' ? 'baselineReviewed' : 'followupReviewed';
           if (!source.reviewState && oldSource?.sample !== source.sample && previous.review[legacyKey] === 'Reviewed') source.reviewState = 'Pending';
         }
-        const links = linkedObservations(fresh,playerId,packet,roster);
+        const links = captureId ? {} : linkedObservations(fresh,playerId,packet,roster);
         for (const e of packet.evidence.filter(e => e.logId)) {
           const before=previous?.evidence.find(item => item.id===e.id && item.logId===e.logId);
           const source=packet.sources.find(s => s.id===e.sourceId);
@@ -246,9 +273,16 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
           store.run('INSERT INTO coach_assessments(id,player_id,player_name,lead,created_by,request_id,create_hash,last_hash,packet,approval,updated_by,updated_at,version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
             caseId, playerId, playerName, lead, fresh.email, requestId, hash, hash, JSON.stringify(packet), JSON.stringify(approval), fresh.email, at, version);
         }
-        audit(fresh, 'assessment-saved', caseId, {version, stage:packet.intake.stage, approved:!!approval});
+        const entry={version,stage:packet.intake.stage,approved:!!approval};
+        audit(fresh,'assessment-saved',caseId,entry);
+        if (captureId) {
+          const fixtures=fixtureCounts(packet);
+          return {id:caseId,version,approval,entry:{...entry,at,coach:fresh.email},fixtures,
+            counts:matchCounts(packet,fixtures),moment:packet.evidence.find(e => e.captureId===captureId)};
+        }
         return read(fresh, caseId, roster);
       });
     }
   };
+  return assessments;
 }

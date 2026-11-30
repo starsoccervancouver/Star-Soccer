@@ -345,8 +345,7 @@ async function checkStepLoop(context, origin) {
         return (svg.width>svg.height)===(s.clientWidth>s.clientHeight);
       });
       const box = await screenView.boundingBox();
-      const layoutWidth = await page.evaluate(() => document.documentElement.getBoundingClientRect().width);
-      assert(box.x===0 && box.y===0 && box.width===layoutWidth && box.height===height, 'Presentation fills the viewport area beside the reserved scrollbar');
+      assert(box.x===0 && box.y===0 && box.width===width && box.height===height, 'Presentation fills the visual viewport');
       const [pitchBounds,stageBounds]=await screenView.locator('.presentation-stage').evaluate(el=>
         [el.querySelector('[data-field-view]'),el].map(n=>n.getBoundingClientRect().toJSON()));
       assert(pitchBounds.width<=stageBounds.width+1 && pitchBounds.height<=stageBounds.height+1);

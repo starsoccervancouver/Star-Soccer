@@ -1,4 +1,5 @@
 import {readFile,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {dirname,join} from 'node:path';
@@ -6,7 +7,11 @@ import {build} from 'esbuild';
 import {buildCoachFrontend,digest} from './build-coach-frontend.mjs';
 import {validateClubConfig,clubConfigScript} from '../club-config.mjs';
 const files={assessmentsJS:'workspace-assessments.js',assessmentsCSS:'workspace-assessments.css',teamJS:'workspace-team.js',teamCSS:'workspace-team.css',navigationJS:'workspace-navigation.js',goalsJS:'workspace-goals.js',presetsJS:'workspace-presets.js',presetsCSS:'workspace-presets.css',startersJS:'workspace-starters.js',startersCSS:'workspace-starters.css',blocksJS:'workspace-blocks.js',blocksCSS:'workspace-blocks.css',statusJS:'workspace-status.js',statusCSS:'workspace-status.css',html:'respond.html',landing:'landing.html',css:'app.css',parentJS:'parent.js',logo:'logo.svg',coachDeskMark:'coach-desk-mark.svg',overview:'overview.html',overviewCSS:'overview.css',overviewJS:'overview.js',emailPreview:'email-preview.html',emailPreviewJS:'email-preview.js',workspace:'workspace.html',workspaceCSS:'workspace.css',workspaceJS:'workspace.js',groupsJS:'workspace-groups.js',viewsJS:'workspace-views.js',viewsCSS:'workspace-views.css',resourcesJS:'workspace-resources.js',resourcesCSS:'workspace-resources.css',profilesJS:'workspace-profiles.js',profilesCSS:'workspace-profiles.css',foldersJS:'workspace-folders.js',foldersCSS:'workspace-folders.css',dictationJS:'workspace-dictation.js',coachingJS:'workspace-coaching.js',coachingCSS:'workspace-coaching.css',sessionJS:'workspace-session.js',sessionCSS:'workspace-session.css',libraryJS:'workspace-library.js',libraryCSS:'workspace-library.css',plannerJS:'workspace-planner.js',tacticsJS:'workspace-tactics.js',tacticsCSS:'workspace-tactics.css'};
-const values={};
+const values={coachRevision:null};
+try{
+ const git=(...args)=>execFileSync('git',args,{cwd:fileURLToPath(new URL('../../',import.meta.url)),encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();
+ if(!git('status','--porcelain','--untracked-files=no'))values.coachRevision=git('rev-parse','HEAD');
+}catch{/* Source archives may not include Git metadata. */}
 const club=validateClubConfig(JSON.parse(await readFile(new URL('../club-config.json',import.meta.url),'utf8')));
 values.clubConfig=club;values.clubJS=clubConfigScript(club);
 for(const [name,file]of Object.entries(files))values[name]=await readFile(new URL('../web/'+file,import.meta.url),'utf8');

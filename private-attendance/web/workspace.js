@@ -15,6 +15,7 @@
  const fragment=new URLSearchParams(location.hash.slice(1));let googleFailure=location.hash==='#google-error',enrollment=fragment.get('enroll'),googleEnabled=false;
  window.CoachInitialRoute=fragment.has('view')?location.hash:'';
  const returnState=fragment.get('view')==='books'&&fragment.has('receipt')&&history.state?.fromPayments?{fromPayments:true}:
+  fragment.get('view')==='reports'&&fragment.has('item')&&history.state?.fromOverviewReport?{fromOverviewReport:true}:
   window.CoachInitialRoute&&history.state?.fromFamilyDirectory?{fromFamilyDirectory:true}:null;
  history.replaceState(returnState,'',location.pathname);
  let hasOpenedGroup=false,workspaceView='plan',noteFolder='',groupSource=null,groupCache=[];
@@ -1368,14 +1369,35 @@
  async function saveReport(kind,item){
   const request=attentionRequest,token=item.completionToken,completed=!item.completed;
   if(pendingReports.has(token))return;
+  const source=location.hash;
+  const fromOverview=completed&&history.state?.fromOverviewReport===true&&reportKind===kind&&reportItem===reportRouteId(item);
+  const failure='Could not save that report change. Please try again.';
+  let saved=false;
   pendingReports.add(token);reportSaved='';renderReports();
   try{
    const result=await api('needs-attention/'+kind,{completionToken:token,receipt:item.receipt,completed});
    if(request!==attentionRequest)return;
+   if(result.completed!==completed)throw Error('Report change was not confirmed.');
    Object.assign(item,{completed,reopened:!completed,completedAt:result.completedAt||null});
    reportSaved=completed?'Moved to completed.':'Moved to inbox.';
-  }catch(e){if(request===attentionRequest)notice('Could not save that report change. Please try again.',true);}
-  finally{if(request===attentionRequest){pendingReports.delete(token);renderReports();if(reportView!=='roster'&&tab==='attention'){const target=$('attention-groups').querySelector('button:not(:disabled)')||$(reportView==='completed'?'report-completed':'report-open');target.focus();}}}
+   saved=true;
+   if($('global-error').textContent===failure){$('global-error').hidden=true;$('global-error').textContent='';}
+  }catch{if(request===attentionRequest)notice(failure,true);}
+  if(request!==attentionRequest)return;
+  pendingReports.delete(token);renderReports();
+  if(tab!=='attention'||location.hash!==source||reportView==='roster')return;
+  if(saved&&fromOverview&&history.state?.fromOverviewReport===true){
+   window.addEventListener('popstate',()=>{
+    if(tab!=='home')return;
+    const cards=$('home-report-shortcuts');
+    const next=cards.querySelector('a.home-report-subject[data-kind="'+kind+'"]')||cards.querySelector('a')||$('page-title');
+    next.focus();
+   },{once:true});
+   history.back();
+  }else{
+   const next=$('attention-groups').querySelector('button:not(:disabled)')||$(reportView==='completed'?'report-completed':'report-open');
+   next.focus();
+  }
  }
  function ownerReviewControls(controls){
   const panel=document.createElement('section');panel.className='owner-review-tools';
@@ -1750,7 +1772,9 @@
   if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();$('report-search').value='';
   go('attention',false,null,{reportView:'open',reportKind:link.dataset.kind,reportItem:link.dataset.item||''});
-  if(tab==='attention'&&!link.dataset.item)$('report-filters').querySelector('[aria-pressed="true"]')?.focus();
+  if(tab!=='attention')return;
+  if(link.dataset.item&&location.hash===link.hash)history.replaceState({...history.state,fromOverviewReport:true},'');
+  if(!link.dataset.item)$('report-filters').querySelector('[aria-pressed="true"]')?.focus();
  });
  $('home-mail-summary').addEventListener('click',()=>{$('report-search').value='';go('attention',false,null,{reportView:'open',reportKind:$('home-mail-summary').dataset.kind||'all'});});
  $('attention-refresh').addEventListener('click',()=>loadAttention(true));

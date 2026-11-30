@@ -23,9 +23,9 @@ body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation :is(#presentation-drill-picker,#presentation-step-picker)::picker(select) { appearance:auto; }
 #tactics-presentation .presentation-stage { min-width:0; min-height:0; }
 #tactics-presentation .presentation-stage svg { display:block; width:100%; height:100%; }
-#tactics-presentation .presentation-playing { cursor:pointer; }
+#tactics-presentation .presentation-playable { cursor:pointer; touch-action:manipulation; }
 /* Keep the pitch itself under the pointer as animation frames replace the artwork. */
-#tactics-presentation .presentation-playing svg, #tactics-presentation .presentation-playing svg * { pointer-events:none; }
+#tactics-presentation .presentation-playable svg, #tactics-presentation .presentation-playable svg * { pointer-events:none; }
 #tactics-presentation .presentation-written { display:flex; overflow:auto; overscroll-behavior:contain; }
 #tactics-presentation .presentation-written-copy { box-sizing:border-box; width:min(100%,40rem); padding:clamp(12px,4vw,42px); margin:auto; }
 #tactics-presentation .presentation-written h2 { font-size:clamp(1.6rem,5vw,2.5rem); }

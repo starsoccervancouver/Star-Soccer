@@ -70,6 +70,38 @@ test('a last-checked roster can be marked before revalidation finishes while att
  assert.deepEqual(started,['desk','attendance','attendance']);
  roster.resolve();await read;
 });
+test('roster reloads and status checks can see accepted attendance before either Airtable write finishes',async()=>{
+ const {AttendanceCoordinator}=await loaded;
+ const main='https://starsoccer.ca/coachdesk/api/',legacy='https://attendance.starsoccer.ca/workspace/api/';
+ const kept=[],accepted=[],writing=[],finished=[],first=Promise.withResolvers(),second=Promise.withResolvers();
+ const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}},waitUntil:job=>kept.push(job)},{COACH_MAIN_ORIGIN:'https://starsoccer.ca'});
+ worker.handler=()=>{};
+ worker.handle=async(request,onAccepted)=>{
+  const path=new URL(request.url).pathname;
+  if(path.endsWith('/attendance')){
+   const id=accepted.length+1;accepted.push(id);
+   await onAccepted();writing.push(id);
+   await (id===1?first:second).promise;finished.push(id);
+  }
+  return Response.json({accepted,writing,finished});
+ };
+ const post={method:'POST'},cached={headers:{'X-Coach-Roster':'last-checked','X-Coach-Desk':'full'}};
+ const saves=[worker.fetch(new Request(main+'attendance',post)),worker.fetch(new Request(legacy+'attendance',post))];
+ const nav=worker.fetch(new Request(main+'session',post));
+ const live={accepted:[1,2],writing:[1],finished:[]};
+ assert.deepEqual(await (await worker.fetch(new Request(legacy+'bootstrap',cached))).json(),live);
+ assert.deepEqual(await (await worker.fetch(new Request(main+'desk',cached))).json(),live);
+ assert.deepEqual(await (await worker.fetch(new Request(main+'attendance/status',post))).json(),live);
+ assert.equal(kept.length,2,'the original requests finish even if both callers leave');
+ const logout=worker.fetch(new Request(main+'logout',post));
+ let reopened=false;
+ const afterLogout=worker.fetch(new Request(main+'bootstrap',cached)).then(response=>{reopened=true;return response.json();});
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(reopened,false,'a cached read must wait for an earlier sign-out');
+ first.resolve();await saves[0];second.resolve();
+ await Promise.all([...saves,nav,logout,...kept]);
+ assert.deepEqual(await afterLogout,{accepted:[1,2],writing:[1,2],finished:[1,2]});
+});
 test('reopening sees all accepted payments while ledger writes remain in order',async()=>{
  const {AttendanceCoordinator}=await loaded,origin='https://starsoccer.ca',kept=[];
  const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}},waitUntil:p=>kept.push(p)},{COACH_MAIN_ORIGIN:origin});
@@ -173,6 +205,50 @@ test('adding a parent from either Coach Desk entry updates only the missing Airt
  assert.equal(choice.error,'PARENT_FAMILY_CHOICE_REQUIRED');
  assert.deepEqual(choice.candidates,[{id:familyId,name,players:['Linked sibling']}]);
  assert.equal(changes.length,1);
+});
+test('both Coach Desk entries retain Saving until the Airtable row is read back',async t=>{
+ const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth},{createRosterSnapshotStore}]=await Promise.all([
+  loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs'),import('../private-attendance/owner-overview.mjs')
+ ]);
+ const {storage,config}=coordinatorFixture(t),main='https://starsoccer.ca/coachdesk',legacy='https://attendance.starsoccer.ca/workspace';
+ const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'true',
+  ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:JSON.stringify(config),
+  COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true'};
+ const kept=[],worker=new AttendanceCoordinator({storage,waitUntil:job=>kept.push(job)},env);
+ const command={commandId:'fictional_attendance_01',sessionId:'rec00000000000001',playerId:'rec00000000000002',
+  attendanceId:'rec00000000000003',expectedStatus:'Not marked',status:'Absent'};
+ const date='2025-10-03';
+ const verifiedRead=Promise.withResolvers(),release=Promise.withResolvers(),originalFetch=globalThis.fetch;
+ let writes=0,status='Not marked';
+ globalThis.fetch=async(url,options)=>{
+  assert.equal(new URL(url).pathname,'/v0/'+config.baseId+'/'+config.tables.attendance+'/'+command.attendanceId);
+  if(options.method==='PATCH'){
+   const patch=JSON.parse(options.body);status=patch.fields['Attendance status'];writes++;
+  }else if(writes){verifiedRead.resolve();await release.promise;}
+  return Response.json({id:command.attendanceId,fields:{Player:[command.playerId],Session:[command.sessionId],
+   'Coverage state':'Active','Session date':date,'Web session date':[date],'Web session status':['Completed'],'Attendance status':status}});
+ };
+ t.after(()=>{release.resolve();globalThis.fetch=originalFetch;});
+ await worker.fetch(new Request(main+'/api/bootstrap'));
+ createRosterSnapshotStore(worker.store,config).save({observedAt:new Date().toISOString(),sessions:[{id:command.sessionId,date,
+  status:'Completed',issues:[],players:[{playerId:command.playerId,attendanceId:command.attendanceId,actualAttendance:'Not marked'}]}]});
+ const coaches=createCoachStore({store:worker.store}),auth=createCoachAuth({store:worker.store,coaches}),ticket=auth.createVerifiedSession(OWNER_EMAIL);
+ const cookie='__Host-ss_staff='+ticket.token;
+ const post=(base,path,input)=>worker.fetch(new Request(base+'/api/'+path,{method:'POST',headers:{cookie,origin:new URL(base).origin,
+  'content-type':'application/json','x-csrf-token':ticket.csrf},body:JSON.stringify(input)}));
+ const opened=async()=>{const r=await worker.fetch(new Request(legacy+'/api/bootstrap',{headers:{cookie,'X-Coach-Roster':'last-checked','X-Coach-Desk':'full'}}));
+  assert.equal(r.status,200);return (await r.json()).desk;};
+ const lookup=async()=>{const r=await post(legacy,'attendance/status',{commandId:command.commandId});assert.equal(r.status,200);return r.json();};
+ const original=post(main,'attendance',command);
+ await Promise.race([verifiedRead.promise,original.then(async r=>{throw Error('Mark ended before readback: '+r.status+' '+JSON.stringify(await r.json()));})]);
+ const pending=await opened();
+ assert.equal(pending.pendingAttendance[0].commandId,command.commandId);
+ assert.equal((await lookup()).state,'pending');
+ release.resolve();assert.equal((await original).status,200);
+ const confirmed=await lookup();assert.equal(confirmed.state,'confirmed');assert.equal(confirmed.status,'Absent');
+ const final=await opened();assert.equal(final.pendingAttendance?.length||0,0);
+ assert.equal(final.sessions[0].players[0].actualAttendance,'Absent');
+ assert.equal(writes,1);await Promise.all(kept);
 });
 test('either Coach Desk restores the last roster after a worker restart without waiting on Airtable',async t=>{
  const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth}]=await Promise.all([

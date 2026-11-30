@@ -338,6 +338,10 @@ module.exports = async function checkBooks(fixture) {
       hash:roster?'#view=sessions':'#view=reports&section=roster&filter=attendance',viewport:{width:360,height:820}});
     try{
       const {page,context}=f,receipts=[],lookups=[],marks=[];let cents=3150;
+      if(roster&&result==='Cash')await context.route('**/workspace/api/attendance/status',route=>{
+        assert.deepEqual(route.request().postDataJSON(),{commandId:marks[0].commandId});
+        return route.fulfill({status:404,json:{error:'NOT_FOUND'}});
+      });
       await context.route('**/workspace/api/attendance',route=>{
         const mark=route.request().postDataJSON();marks.push(mark);
         if(roster&&result==='Cash'&&marks.length===1)return route.fulfill({status:503,json:{error:'ATTENDANCE_SYNC_PENDING',message:'Attendance not confirmed'}});

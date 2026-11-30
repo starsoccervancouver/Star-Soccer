@@ -97,7 +97,8 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     const params=[['maxResults','50']];if(scan.page)params.push(['pageToken',scan.page]);
     if(scan.phase!=='history'){
       if(scan.phase==='recent'){
-        const incoming=followupEnabled||campPlacementSince?'{-in:sent (in:sent subject:confirmed)}': '{-in:sent (in:sent subject:"private lesson confirmed")}';
+        const confirmed=followupEnabled||campPlacementSince?'subject:confirmed':'subject:"private lesson confirmed"';
+        const incoming='{-in:sent (in:sent '+confirmed+') (in:sent subject:"Private Coaching Availability")}';
         params.push(['q','after:'+Math.floor((scan.start-300000)/1000)+' '+incoming+' -in:drafts -in:spam -in:trash']);
       }
       else params.push(['labelIds',labels[depositLabel]]);
@@ -188,7 +189,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
             }
             const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
-            await syncLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock())});
+            await syncLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
+              readPrivateForm:async id=>{
+                try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
+                catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+              }});
             processedDeposit=event?.type==='payment'&&event.verified;
         }
         }catch(err){

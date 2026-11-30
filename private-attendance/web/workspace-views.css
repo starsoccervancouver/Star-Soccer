@@ -248,10 +248,21 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 }
 @media screen and (max-width:600px) {
   .opening-main { padding:18px 14px 36px; }
+  /* Reserve the roster action column before the live overview takes over. */
+  #opening-overview:not(.opening-books) .opening-heading,
+  #app .desk-main:has(#panel-home:not([hidden])) > .page-heading {
+    display:grid; grid-template-columns:minmax(0,1fr) 7rem; gap:10px;
+  }
   .opening-stats { font-size:12px; }
   .opening-stats > span { align-items:flex-start; justify-content:flex-start; flex-direction:column; gap:4px; }
   .opening-stats i { margin:3px 0 2px; height:19px; }
   #opening-content > :is(#home-attention,.opening-groups) { padding:12px; }
+}
+@media screen and (max-width:360px) {
+  #opening-overview:not(.opening-books) .opening-heading,
+  #app .desk-main:has(#panel-home:not([hidden])) > .page-heading {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(44px,auto); justify-items:start;
+  }
 }
 
 #session-add-player { margin:10px 0 16px; }

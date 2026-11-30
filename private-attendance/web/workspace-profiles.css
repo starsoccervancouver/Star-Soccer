@@ -75,5 +75,23 @@
   #player-profile-detail .profile-actions button { white-space:normal; }
 }
 body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;transform:none}
+.profile-match-record { border-top:1px solid var(--desk-line); padding:12px 0; overflow-wrap:anywhere; }
+.profile-match-record h3, .profile-match-record p { margin:0 0 4px; }
+.profile-match-record dl { margin:10px 0; }
+.profile-match-record dt { font-size:.8rem; font-weight:650; color:var(--desk-muted); }
+.profile-match-record dd { margin:2px 0 8px; white-space:pre-wrap; }
+#app .match-intake-trigger { display:block; min-height:44px; margin-top:4px; }
+#match-analysis-editor { min-width:0; margin:12px; padding:16px; border:1px solid var(--desk-control-line); border-radius:12px; background:var(--desk-surface); }
+#match-analysis-editor[hidden], #match-analysis-editor [hidden] { display:none; }
+.match-intake-header, .match-intake-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.match-intake-header { justify-content:space-between; }
+.match-intake-header h3 { margin:0; font-size:1.1rem; }
+#match-analysis-subject { overflow-wrap:anywhere; color:var(--desk-muted); }
+#match-analysis-form fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:12px; min-width:0; padding:0; border:0; margin:12px 0; }
+#match-analysis-form label { display:grid; align-content:start; gap:5px; min-width:0; font-weight:650; }
+#match-analysis-form :is(input,textarea,select) { min-width:0; width:100%; }
+#match-analysis-editor button { min-height:44px; white-space:normal; }
+#match-analysis-move label { display:grid; gap:5px; max-width:30rem; margin-bottom:12px; font-weight:650; }
+#match-analysis-move select { width:100%; min-width:0; }
 .profile-note-composer{display:grid;gap:1rem;min-width:0;padding:1.25rem;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-surface)}.profile-note-composer h3,.profile-note-composer p{margin:0}.profile-note-composer>label{display:grid;gap:.45rem;min-width:0;font-weight:650}.profile-note-composer input,.profile-note-composer textarea,.profile-note-composer select{width:100%;min-width:0}.profile-note-composer button{min-height:44px}.profile-note-composer textarea{resize:vertical}@media(max-width:650px){.profile-note-composer{padding:1rem}}
 .profile-actions,.profile-goal-progress{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center}.profile-actions button{min-height:44px;border-radius:999px}.coach-goal-fields{display:grid;gap:.9rem;min-width:0;margin:.5rem 0 1rem;padding:1rem;border:1px solid var(--desk-line);border-radius:18px;background:var(--desk-surface)}.coach-goal-fields[hidden]{display:none!important}.coach-goal-fields legend{padding:0 .5rem;font-weight:700;font-size:.9rem}.coach-goal-fields label{display:grid;gap:.45rem;min-width:0}.coach-goal-fields textarea,.coach-goal-fields select{width:100%;min-width:0}.coach-goal-fields p{margin:0}.coach-goal-summary{display:grid;gap:.35rem;margin:.65rem 0;white-space:normal}.coach-goal-summary p{white-space:pre-wrap;overflow-wrap:anywhere}.coach-goal-summary strong{font-size:.8rem;color:var(--desk-muted)}.goal-progress{justify-self:start;display:inline-flex;padding:.35rem .65rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid var(--desk-line);background:var(--desk-inset);color:var(--desk-ink)}.goal-progress-in-progress{background:var(--desk-warning-soft);color:var(--desk-amber)}.goal-progress-achieved{background:var(--desk-inset);color:var(--desk-green)}@media(max-width:650px){.profile-actions{display:grid;grid-template-columns:1fr;width:100%}.profile-actions button{width:100%}.coach-goal-fields{padding:.85rem}}

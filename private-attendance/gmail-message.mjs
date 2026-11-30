@@ -1,4 +1,5 @@
 import {addressedToCoach} from './coach-mailboxes.mjs';
+import {matchAnalysisType} from './match-analysis-type.mjs';
 import {Buffer} from 'node:buffer';
 import campaign from '../campaign-source.js';
 import {privateReference,confirmationTitle} from './private-booking.mjs';
@@ -103,6 +104,14 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   const version = fields['registration version'] || fields['intake version'] || '';
   const child = fields['player name'] || fields['child name'];
   const reference = fields['player reference'] || fields['registration reference'] || fields['client reference'];
+  // These two website mailto links prefill only the subject. A parent may leave the body empty.
+  const analysisType = matchAnalysisType(subject);
+  if (analysisType) {
+    if (!sender || sender === ownerEmail || header('list-unsubscribe') || /no-?reply|notifications?@/i.test(sender)
+      || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted'))) return null;
+    return {...meta, type:'inquiry', form:false, contact:sender, child, guardian:fields['parent name'],
+      option:analysisType === 'video' ? 'Video Analysis' : 'Match Observation', excerpt:flat.trim().slice(0,360)};
+  }
   const isForm = provider && /star\s?soccer|starsoccer\.ca/i.test(subject+' '+flat.slice(0,500));
   const known = /^SS-(?:WEEKLY-V2|PASS-V1|CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/.test(version);
   const registration = has('Registrations') || (isForm && (/registration|camp request/i.test(subject) || known));

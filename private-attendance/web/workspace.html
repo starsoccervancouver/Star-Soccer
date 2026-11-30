@@ -359,6 +359,36 @@
 <button id="attention-refresh" type="button" class="secondary">Refresh</button>
 </div>
 <div id="report-filters" role="group" aria-label="Filter by category"></div>
+<section id="match-analysis-editor" aria-labelledby="match-analysis-heading" hidden>
+<div class="match-intake-header">
+<h3 id="match-analysis-heading" tabindex="-1">Match Analysis intake</h3>
+<button type="button" class="secondary" id="match-analysis-close">Close</button>
+</div>
+<p id="match-analysis-subject" class="small"></p>
+<a id="match-analysis-original" target="_blank" rel="noopener noreferrer" hidden>Read original inquiry</a>
+<p id="match-analysis-status" role="status"></p>
+<button type="button" class="secondary" id="match-analysis-retry" hidden>Reload intake</button>
+<form id="match-analysis-form" hidden>
+<fieldset aria-label="Inquiry details">
+<label>Player card<select name="playerId" required></select></label>
+<label>Development focus<textarea name="focus" rows="2" maxlength="600"></textarea></label>
+<label><span id="match-analysis-details-label">Match details</span><textarea name="details" rows="2" maxlength="1600"></textarea></label>
+<label>Next action<input name="nextAction" type="text" maxlength="600"></label>
+</fieldset>
+<div class="match-intake-actions">
+<button type="submit" class="button">Link inquiry to player card</button>
+<button type="button" class="secondary" id="match-analysis-card" hidden>Open player card</button>
+<button type="button" class="secondary" id="match-analysis-change" hidden>Change linked player</button>
+</div>
+</form>
+<form id="match-analysis-move" hidden>
+<label>New player card<select name="playerId" required></select></label>
+<div class="match-intake-actions">
+<button type="submit" class="button">Move inquiry</button>
+<button type="button" class="secondary" id="match-analysis-cancel-move">Cancel</button>
+</div>
+</form>
+</section>
 <div id="attention-groups" class="report-list"></div>
 <p id="attention-status" role="status"></p>
 </div>

@@ -12,7 +12,11 @@
  function applyPreferences(){const changed=document.body.dataset.deskSessionView!==preferences.sessionView;document.body.dataset.deskTextSize=preferences.textSize;document.body.dataset.deskSessionView=preferences.sessionView;if(changed)window.CoachViews?.setDefaultView(preferences.sessionView);}
  applyPreferences();
  const settingsTabs=['settings','team','activity','legacy'];
- const fragment=new URLSearchParams(location.hash.slice(1));let googleFailure=location.hash==='#google-error',enrollment=fragment.get('enroll'),googleEnabled=false;window.CoachInitialRoute=fragment.has('view')?location.hash:'';history.replaceState(window.CoachInitialRoute&&history.state?.fromFamilyDirectory?{fromFamilyDirectory:true}:null,'',location.pathname);
+ const fragment=new URLSearchParams(location.hash.slice(1));let googleFailure=location.hash==='#google-error',enrollment=fragment.get('enroll'),googleEnabled=false;
+ window.CoachInitialRoute=fragment.has('view')?location.hash:'';
+ const returnState=fragment.get('view')==='books'&&fragment.has('receipt')&&history.state?.fromPayments?{fromPayments:true}:
+  window.CoachInitialRoute&&history.state?.fromFamilyDirectory?{fromFamilyDirectory:true}:null;
+ history.replaceState(returnState,'',location.pathname);
  let hasOpenedGroup=false,workspaceView='plan',noteFolder='',groupSource=null,groupCache=[];
  let generation=0,csrf='',profile=null,data=null,selected='',tab=preferences.start,notes=[],tasks=[],users=[],editingNote=null,editingUser=null,plan={version:0,content:{}},saveBusy=false,loadingDesk=false,planSession=null,planLoad=0,attendanceView='upcoming',attendancePastDay='all',taskView='open';const attendanceCommands=new Map(),attendancePending=new Map(),attendanceErrors=new Map();
  const titles={assessments:['Player development','Player Assessments','Match observations, training priorities and follow-up for each player.'],books:['Coach Desk','Books','Session charges, verified payments and balances in Canadian dollars.'],attention:['Coach Desk','Reports','Review messages and coaching follow-ups.'],families:['Coach Desk','Families','Choose a family to see their players, attendance and payments.'],coaches:['Your coaching team','Coaching team','View coach notes, assigned groups and their players.'],profiles:['Player development','Player profiles','Get to know each player. Review their goals, notes and attendance by training group.'],library:['Your coaching toolkit','Drills & resources','Your drills, inspiration and practical coaching guides in one place.'],home:['Coach Desk','Your coaching week',''],attendance:['On the field','Attendance','Parent replies and actual attendance stay separate.'],notes:['Player development','Player notes & goals','Private observations, useful goals and coaching progress.'],plan:['Your training groups','Choose your group','Open a recurring group to see attendance, session plans and each player’s notes.'],tasks:['Follow through','Tasks & follow-ups','Your preparation, equipment and player follow-ups.'],settings:['Your workspace','Settings & profile','Your account, preferences and administrative tools.'],team:['Owner controls','Team & access','Approve accounts, assign sessions and control full access.'],activity:['Accountability','Activity log','Recent attendance, notes, planning and permission updates.'],legacy:['Admin-only history','Existing coaching records','Unattributed Airtable notes stay restricted to full-access accounts.']};
@@ -3317,6 +3321,7 @@
   if(tab==='books')go('home');
  }
  function renderSelectedReceipt(report,target,receiptId){
+  showBooksReturn();
   const [kind,id]=target.split('-'),list=$('unpaid-booking-list'),status=$('selected-balance-status');
   const receipt=report.receipts?.find(row=>row.id===receiptId&&matchesTarget(row,kind,id));
   list.replaceChildren();

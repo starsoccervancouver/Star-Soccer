@@ -13,23 +13,23 @@ const basePath = '/coachdesk';
 const output = process.argv[2] || path.resolve('outputs/match-analysis-intake');
 const recordId = n => 'rec' + String(n).padStart(14, '0');
 const familyId = recordId(100);
-const maya = { id: recordId(101), name: 'Maya Rowan', familyId };
-const milo = { id: recordId(102), name: 'Milo Rowan', familyId };
+const testPlayer = { id: recordId(101), name: 'Test Player', familyId };
+const sibling = { id: recordId(102), name: 'Test Sibling', familyId };
 const cases = [
   {
     kind: 'video', messageId: 'a100000000000001', subject: 'Video analysis pilot inquiry',
-    emailBody: 'Could a coach review how Maya receives the ball under pressure? She wears blue, number 8.',
-    focus: 'First touch when receiving with a defender behind her.',
-    details: 'Blue #8. Review the build-up at 08:40 and 16:12 in the family’s first-half clip.',
-    nextAction: 'Coach to review both clips and select one receiving drill.',
+    emailBody: 'Could you review the player’s corner kicks in the practice recording?',
+    focus: 'Corner-kick delivery into the six-yard area.',
+    details: 'The two corner kicks start at 03:15 and 12:05 in the practice recording.',
+    nextAction: 'Review both deliveries and choose a target for corner practice.',
     detailLabel: 'Video link or reference'
   },
   {
     kind: 'observation', messageId: 'a100000000000002', subject: 'Match observation pilot inquiry',
-    emailBody: 'Can a coach watch Maya in her next game and see how she receives under pressure?',
-    focus: 'Does Maya check her shoulder before receiving?',
-    details: 'Dec 6, 10 a.m., Fictional Park, Field 2. Blue #8.',
-    nextAction: 'Coach to watch the next five pressured receptions.',
+    emailBody: 'Could a coach watch the player take corners in our next practice match?',
+    focus: 'How often does a corner land inside the six-yard area?',
+    details: 'Jan 10, practice field A. The player takes the corners.',
+    nextAction: 'Record where the first three corner kicks land.',
     detailLabel: 'Match date, time and field'
   }
 ];
@@ -44,7 +44,7 @@ async function fictionalMailbox() {
     id: item.messageId, threadId: item.messageId, labelIds: ['INBOX'],
     internalDate: String(now + i), payload: {
       mimeType: 'text/plain', headers: [
-        { name: 'Subject', value: item.subject }, { name: 'From', value: 'Alex Rowan <alex@example.test>' },
+        { name: 'Subject', value: item.subject }, { name: 'From', value: 'Test Guardian <guardian@example.test>' },
         { name: 'To', value: mailbox }
       ], body: { data: Buffer.from(item.emailBody).toString('base64url') }
     }
@@ -52,7 +52,7 @@ async function fictionalMailbox() {
   const intake = [];
   const ledger = {
     async list(table, fields, filter) {
-      if (table === 'families') return [{ id: familyId, fields: { Email: 'alex@example.test' } }];
+      if (table === 'families') return [{ id: familyId, fields: { Email: 'guardian@example.test' } }];
       assert.equal(table, 'intake');
       return filter ? intake.filter(({fields}) => filter === "{Message ID}='" + fields['Message ID'] + "'") : intake;
     },
@@ -88,7 +88,7 @@ async function walkthrough() {
     import('../private-attendance/cloudflare/coach-assets.mjs'), import('../private-attendance/attention-inbox.mjs')
   ]);
   const mailbox = await fictionalMailbox();
-  const email = await reportEmailFixture({maya,milo,familyId,recordId,now:mailbox.now});
+  const email = await reportEmailFixture({testPlayer,sibling,familyId,recordId,now:mailbox.now});
   assert.deepEqual((await inbox.attentionPage(mailbox, 'inquiries')).items.map(item => item.messageId),
     cases.map(item => item.messageId), 'Both parent emails enter the inquiry queue');
   const store = openStore();
@@ -161,7 +161,7 @@ async function walkthrough() {
       const editor = page.locator('#match-analysis-editor');
       const card = page.locator('#player-profile-detail');
       const analysis = card.locator('#profile-match-analysis');
-      async function openHistory(player = maya) {
+      async function openHistory(player = testPlayer) {
         await card.getByRole('heading', { level: 2, name: player.name, exact: true }).waitFor();
         if (!await analysis.evaluate(element => element.open)) await analysis.locator('summary').click();
       }
@@ -180,7 +180,7 @@ async function walkthrough() {
         assert.equal(await player.inputValue(), '', 'The parent email must not pick either sibling');
         const original = editor.getByRole('link', { name: 'Read original inquiry' });
         assert.equal(new URL(await original.getAttribute('href')).hash, '#all/' + item.messageId);
-        await player.selectOption(maya.id);
+        await player.selectOption(testPlayer.id);
         await editor.getByLabel('Development focus').fill(item.focus);
         await editor.getByLabel(item.detailLabel).fill(item.details);
         await editor.getByLabel('Next action').fill(item.nextAction);
@@ -199,7 +199,7 @@ async function walkthrough() {
       assert.equal(saved.length, 2);
       for (const [i, { input, output: reply }] of saved.entries()) {
         assert.equal(input.messageId, cases[i].messageId);
-        assert.equal(reply.intake.playerId, maya.id);
+        assert.equal(reply.intake.playerId, testPlayer.id);
         assert.equal(reply.intake.kind, cases[i].kind);
       }
       // Replaying a successful write models a lost response and retry with the original version.
@@ -211,8 +211,8 @@ async function walkthrough() {
       assert.equal(replay.status, 200);
       await page.reload();
       await openDestination(page, 'profiles');
-      if (!await card.getByRole('heading', { level: 2, name: maya.name, exact: true }).isVisible())
-        await page.locator('[data-profile-id="' + maya.id + '"]').click();
+      if (!await card.getByRole('heading', { level: 2, name: testPlayer.name, exact: true }).isVisible())
+        await page.locator('[data-profile-id="' + testPlayer.id + '"]').click();
       await openHistory();
       for (const item of cases) {
         await analysis.getByText(item.focus, { exact: false }).first().waitFor();
@@ -220,7 +220,7 @@ async function walkthrough() {
         assert.ok((await analysis.innerText()).includes(item.details));
         assert.ok((await analysis.innerText()).includes(item.nextAction));
       }
-      await card.screenshot({ path: path.join(output, 'maya-player-card.png') });
+      await card.screenshot({ path: path.join(output, 'test-player-card.png') });
       for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Player card fits ' + width + 'px');
@@ -259,27 +259,27 @@ async function walkthrough() {
         await analysis.getByText(cases[1].focus, {exact:true}).waitFor();
         assert.ok((await analysis.innerText()).includes(cases[1].nextAction));
       }
-      await move(milo, maya, true);
+      await move(sibling, testPlayer, true);
       assert.equal(await analysis.locator('article').count(), 1);
-      await openOtherCard(maya);
+      await openOtherCard(testPlayer);
       await analysis.getByText(cases[0].focus, {exact:true}).waitFor();
       assert.equal(await analysis.locator('article').count(), 1);
-      await openOtherCard(milo);
+      await openOtherCard(sibling);
       await observation.getByRole('button', {name:'Review intake'}).click();
-      await move(maya, milo);
+      await move(testPlayer, sibling);
       assert.equal(await analysis.locator('article').count(), 2);
       assert.deepEqual(moves.map(({messageId,fromPlayerId,playerId}) => [messageId,fromPlayerId,playerId]),
-        [[cases[1].messageId,maya.id,milo.id],[cases[1].messageId,milo.id,maya.id]]);
-      await openOtherCard(milo);
+        [[cases[1].messageId,testPlayer.id,sibling.id],[cases[1].messageId,sibling.id,testPlayer.id]]);
+      await openOtherCard(sibling);
       await analysis.getByText(/no .*inquir|no match analysis/i).waitFor();
       const siblingCard = await analysis.innerText();
       assert.ok(cases.every(item => !siblingCard.includes(item.focus)));
       await runObservationLog({
-        page, card, maya, milo, cases, openOtherCard,
+        page, card, testPlayer, sibling, cases, openOtherCard,
         output: process.argv[3] || path.resolve('outputs/match-observation-log')
       });
       await runParentReport({
-        page, card, maya, milo, openOtherCard, fixtureNetwork, email,
+        page, card, testPlayer, sibling, openOtherCard, fixtureNetwork, email,
         async seedNewerReport(input) {
           const response = await handler(new Request(origin + basePath + '/api/match-analysis/report',{
             method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+signed.token,'x-csrf-token':signed.csrf},
@@ -287,12 +287,12 @@ async function walkthrough() {
           }));
           assert.equal(response.status,200,'A second saved report is available on the same fictional player card');
         },
-        output: process.argv[4] || path.resolve('outputs/maya-parent-report'),
-        pdfOutput: process.argv[5] || path.resolve('outputs/maya-parent-pdf'),
-        emailOutput: process.argv[6] || path.resolve('outputs/maya-parent-email')
+        output: process.argv[4] || path.resolve('outputs/test-parent-report'),
+        pdfOutput: process.argv[5] || path.resolve('outputs/test-parent-pdf'),
+        emailOutput: process.argv[6] || path.resolve('outputs/test-parent-email')
       });
       assert.deepEqual(errors, []);
-      console.log('Maya Rowan: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left Milo with zero. Fictional walkthrough images in ' + output);
+      console.log('Test Player: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left the sibling with zero. Fictional walkthrough images in ' + output);
     } catch (error) {
       if (errors.length) console.error(errors.join('\n'));
       console.error((await page.locator('.tab-panel:visible').innerText()).slice(-2000));

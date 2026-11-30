@@ -177,6 +177,43 @@ async function verifyDurableMark(browser) {
   }
 }
 
+async function verifyRosterRendering(browser) {
+  const {page,state} = await fixture(browser);
+  const players = Array.from({length:24}, (_,i) => player(i+1, 'Fixture Player '+(i+1)));
+  state.live = desk(Array.from({length:104}, (_,i) => ({
+    ...session(players.map((p,index)=>({...p,attendanceId:rid(201+i*players.length+index)}))), id:rid(i+1), capacity:players.length,
+    date:new Date(Date.parse(today+'T12:00:00Z')-i*7*86400000).toISOString().slice(0,10),
+  })));
+  const save = gate(); state.marks.set(players[0].playerId, save);
+  await page.addInitScript(()=>{
+    window.rosterPaints=0;
+    new MutationObserver(records=>{
+      for(const record of records)for(const item of record.addedNodes)if(item.matches?.('.roster-row'))window.rosterPaints++;
+    }).observe(document,{childList:true,subtree:true});
+  });
+  const paints=()=>page.evaluate(()=>window.rosterPaints);
+  try {
+    await page.goto(direct.replace('section=attendance','section=plan'));
+    await page.waitForFunction(()=>!document.getElementById('plan-focus').disabled);
+    const plan=await paints();
+    await page.locator('#session-workspace-tabs [data-session-view="attendance"]').click();
+    await seat(page,1).waitFor(); const opened=await paints();
+    await page.locator('#roster-search').fill('Fixture');
+    const searched=await paints();
+    await seat(page,1).getByRole('button',{name:'Absent',exact:true}).click();
+    await save.started();await seat(page,1).getByText('Absent · Saving…').waitFor();const saving=await paints();
+    save.respond({body:{saved:true,status:'Absent'}});
+    await statusIs(page,1,'Absent');const confirmed=await paints();
+    const phases={plan,opened:opened-plan,searched:searched-opened,saving:saving-searched,confirmed:confirmed-saving};
+    assert.equal(phases.plan,0,'Opening the session plan does not build hidden player rows');
+    assert.equal(phases.opened,players.length,'Each player renders once when opening Attendance');
+    assert.equal(phases.searched,0,'Matching player rows remain in place while filtering');
+    assert(phases.saving<=1&&phases.confirmed<=1,'Only the marked player may need a new row');
+    assert.equal(await page.locator('#roster .roster-row').count(),players.length);
+    assert.deepEqual(state.errors,[]);
+  } finally {save.respond({body:{saved:true,status:'Absent'}});await page.close();}
+}
+
 async function verifyAcceptanceRace(browser) {
   const { page, state } = await fixture(browser);
   const originalReply = gate(), confirmation = gate();
@@ -409,6 +446,7 @@ async function verifyInterruptedCommand(browser) {
     await verifyRestoredConflict(browser);
     await verifyInterruptedCommand(browser);
     await verifyAcceptanceRace(browser);
+    await verifyRosterRendering(browser);
     console.log('Last-checked roster passed on mobile, including a pending mark across navigation and reload, confirmation, and account isolation.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

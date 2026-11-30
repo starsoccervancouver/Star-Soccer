@@ -539,7 +539,9 @@ require('./coach-fixture-fonts.cjs')(assets);
     assert.equal(await attached.page.evaluate(() => CoachLibrary.isDirty()), true, 'Removing only a diagram protects the unsaved draft');
     await clean(attached); checks++;
 
-    const f = await fixture(); assert.equal(count(f, '/drills/list'), 0, 'Closed archive makes no server request'); await open(f);
+    const f = await fixture(); assert.equal(count(f, '/drills/list'), 0, 'Closed archive makes no server request');
+    assert.equal(await f.page.locator('#library-list .library-card').count(), 0, 'Closed session library defers card and pitch construction');
+    await open(f);
     await f.page.locator('#library-source-filter').selectOption('saved');
     assert.equal(count(f, '/drills/list'), 1); assert.equal(await f.page.locator('#library-list .library-card').count(), 8);
     await f.page.locator('#library-more').click(); assert.equal(await f.page.locator('#library-list .library-card').count(), 10);

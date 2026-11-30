@@ -1,6 +1,8 @@
 /* Coach Resources: private bookmarks and reusable coaching references. */
-(() => {
+window.addEventListener('coach:context', function initializeResources(firstContext) {
   'use strict';
+  if (!firstContext.detail?.profile || firstContext.detail.tab !== 'library') return;
+  window.removeEventListener('coach:context', initializeResources);
   const $ = id => document.getElementById(id), host = $('coach-resources'); if (!host) return;
   const node = (tag, text = '', cls = '') => { const el = document.createElement(tag); el.textContent = String(text ?? ''); if (cls) el.className = cls; return el; };
   const button = (text, handler, cls = 'secondary') => { const el = node('button', text, cls); el.type = 'button'; el.addEventListener('click', handler); return el; };
@@ -118,12 +120,14 @@
   const kit=node('article','','resource-guide');kit.append(node('h3','Session kit'),node('p','A reusable checklist for this visit. Checks reset at sign-out.','small'));
   for(const [index,text]of ['Balls and pump','Cones or markers','Bibs for teams','Goals or targets','Session plan and player roster','Water and weather-appropriate gear'].entries()){const input=node('input');input.type='checkbox';input.id='resource-kit-'+index;const item=label(text,input);item.className='resource-check';kit.append(item);}
   kit.append(button('Reset checklist',()=>kit.querySelectorAll('input').forEach(input=>input.checked=false)));guideHost.append(kit);
-  window.addEventListener('coach:context',event=>{
+  function updateContext(event){
     const next=event.detail,key=next?.profile?[next.profile.email,next.profile.role,next.profile.sessionVersion].join(':'):'';
     if(key!==identity){epoch++;identity=key;context=next;records=[];loaded=loading=writing=false;active='drills';search.value=filter.value='';favourite.checked=false;limit=9;reset();notify('');list.replaceChildren();count.textContent='';kit.querySelectorAll('input').forEach(input=>input.checked=false);guideStatus.textContent='';guideHost.querySelectorAll('textarea').forEach(el=>el.remove());}
     else context=next;
     if(!next?.profile)return;
-    if(ready())selectPane(active);renderState();
-  });
-  reset();window.dispatchEvent(new CustomEvent('coach:request-context'));
-})();
+    if(ready()){selectPane(active);renderState();}
+  }
+  window.addEventListener('coach:context',updateContext);
+  reset();updateContext(firstContext);
+});
+window.dispatchEvent(new CustomEvent('coach:request-context'));

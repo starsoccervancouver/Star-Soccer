@@ -13,6 +13,10 @@
   const parse = hash => {
     const p = new URLSearchParams(hash.replace(/^#/, '')), view = p.get('view')==='reports'?'attention':p.get('view');
     if (!views.has(view)) return null;
+    if (p.has('player')) {
+      const playerId = p.get('player');
+      return view === 'profiles' && p.size === 2 && /^rec[A-Za-z0-9]{14}$/.test(playerId) ? {view, playerId} : null;
+    }
     const sessionId = p.get('session'), section = p.get('section') || 'plan';
     if (p.has('balance')) {
       const bookTarget=p.get('balance');
@@ -32,31 +36,36 @@
   };
   const hashFor = route => { const p = new URLSearchParams({view:route.view==='attention'?'reports':route.view}); if (route.sessionId) { p.set('session', route.sessionId); p.set('section', route.section); } if (route.view==='attention' && route.reportView!=='open') {
     p.set('section',route.reportView); if(route.reportView==='roster' && route.reviewFilter!=='all') p.set('filter',route.reviewFilter);
-  } if(route.view==='books'&&route.bookTarget)p.set('balance',route.bookTarget); if (route.familyId) p.set('family', route.familyId); return '#' + p; };
+  } if(route.view==='books'&&route.bookTarget)p.set('balance',route.bookTarget); if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
   let context = null, saved = '', applying = false, pending = parse(window.CoachInitialRoute || '');
   function current() {
     if (!context?.profile) return null;
-    return {view:context.tab,bookTarget:context.bookTarget,reportView:context.reportView,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
+    return {view:context.tab,bookTarget:context.bookTarget,reportView:context.reportView,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
   }
   function remember(replace = false) {
-    const route = current(); if (!route || !views.has(route.view) || applying) return;
+    const route = current(); if (!route || !views.has(route.view) || applying || pending) return;
     const hash = hashFor(route); if (hash === saved) return;
-    const state = replace ? history.state : {fromFamilyDirectory:!!route.familyId && saved === '#view=families'};
+    const state = replace ? history.state : {fromFamilyDirectory:!!(route.familyId || route.playerId) && saved === '#view=families'};
     history[replace || !saved ? 'replaceState' : 'pushState'](state, '', location.pathname + location.search + hash); saved = hash;
   }
-  function apply(route, initial = false) {
+  function apply(route, initial = false, push = false) {
     if (!route || applying || (!initial && !context?.profile)) return false;
     let opened = false;
     applying = true;
-    window.dispatchEvent(new CustomEvent('coach:navigate-route', {detail:{...route, resolve:accepted => {
+    const fromFamilyDirectory = push || history.state?.fromFamilyDirectory === true;
+    window.dispatchEvent(new CustomEvent('coach:navigate-route', {detail:{...route, fromFamilyDirectory, resolve:accepted => {
       applying = false;
       opened = accepted;
-      if (!accepted && saved) history.replaceState(null, '', location.pathname + location.search + saved);
+      if (push) { if (accepted) remember(); }
+      else if (!accepted && saved) history.replaceState(null, '', location.pathname + location.search + saved);
       else { saved = ''; remember(true); }
     }}}));
     return opened;
   }
   window.CoachNavigation = {
+    openFamilyPlayer(playerId) {
+      return context?.tab === 'families' && context.profile?.familyAccess && apply({view:'profiles', playerId}, false, true);
+    },
     signInFragment() {
       return pending ? hashFor(pending) : '';
     },
@@ -71,6 +80,7 @@
     remember();
   });
   window.addEventListener('coach:focus-changed', () => remember());
+  window.addEventListener('coach:profile-selection', () => remember());
   window.addEventListener('popstate', () => { if (!context?.profile) return; const route = parse(location.hash); if (route) apply(route); else if (saved) history.replaceState(null, '', location.pathname + location.search + saved); });
   window.addEventListener('hashchange', () => { if (!context?.profile || location.hash === saved || applying) return; const route = parse(location.hash); if (route) apply(route); else if (saved) history.replaceState(null, '', location.pathname + location.search + saved); });
 })();

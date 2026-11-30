@@ -978,7 +978,8 @@
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
-    const play = button('Play', 'presentation-play', toggle);
+    const play = button('Play', 'presentation-play', playDrill);
+    const pause = button('Pause', 'presentation-pause', pauseShow);
     const loop = button('Loop step', 'presentation-loop-step', toggleLoop);
     const next = button(session ? 'Next step' : 'Next', 'presentation-next', () => step(1));
     const drillControls = el('div', '', 'presentation-drill-controls');
@@ -988,7 +989,7 @@
     heading.tabIndex = -1;
     cues.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
-    cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,loop,next);
+    cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,pause,loop,next);
     drillControls.append(back,advance); footer.append(phase,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
@@ -1038,10 +1039,15 @@
       focusTarget.focus({preventScroll:true});
     }
     function updatePlay() {
-      const looping = !!raf && loopIndex !== null;
-      let label = time >= total && loopIndex === null ? 'Replay' : 'Play';
-      if (raf) label = looping ? 'Play drill' : 'Pause';
+      const running = !!raf, looping = running && loopIndex !== null;
+      const focus = document.activeElement;
+      const label = looping ? 'Play drill' : time >= total && loopIndex === null ? 'Replay' : 'Play';
       if (play.textContent !== label) play.textContent = label;
+      play.disabled = running && !looping;
+      pause.disabled = !running;
+      if (focus === play && play.disabled) pause.focus({preventScroll:true});
+      if (focus === pause && pause.disabled) play.focus({preventScroll:true});
+      stage.classList.toggle('presentation-playing', running);
       if (loop.getAttribute('aria-pressed') !== String(looping)) {
         loop.setAttribute('aria-pressed', String(looping));
         loop.textContent = looping ? 'Stop loop' : 'Loop step';
@@ -1050,6 +1056,7 @@
     function pauseShow() {
       cancelAnimationFrame(raf); raf = 0; updatePlay();
     }
+    stage.addEventListener('click', () => { if (raf) pauseShow(); });
     setup.addEventListener('toggle', () => { if (setup.open) pauseShow(); });
     function paint() {
       if (!dialog.open || !starts) return;
@@ -1119,9 +1126,8 @@
       if (reduced() ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
       if (raf) raf = requestAnimationFrame(tick);
     }
-    function toggle() {
-      if (raf && loopIndex === null) { pauseShow(); return; }
-      if (!total || document.hidden) return;
+    function playDrill() {
+      if (!total || document.hidden || (raf && loopIndex === null)) return;
       if (time >= total) time = loopIndex === null ? 0 : starts[loopIndex];
       loopIndex = null;
       startPlayback();

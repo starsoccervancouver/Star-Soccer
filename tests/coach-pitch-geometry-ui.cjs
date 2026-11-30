@@ -25,6 +25,8 @@ async function checkStepLoop(context, origin) {
     }, diagram));
     const view = page.locator('#tactics-presentation'), loop = view.locator('#presentation-loop-step');
     const pick = view.getByRole('combobox',{name:'Choose a step'});
+    const play = view.getByRole('button', {name:'Play', exact:true});
+    const pause = view.getByRole('button', {name:'Pause', exact:true});
     const ballX = () => view.locator('[data-preview-piece="ball"]').evaluate(ball => ball.transform.baseVal.consolidate().matrix.e);
     const click = control => control.evaluate(button => button.click());
     const samplePositions = async () => {
@@ -35,6 +37,32 @@ async function checkStepLoop(context, origin) {
       }
       return positions;
     };
+    assert(await play.isEnabled() && await pause.isDisabled());
+    await play.focus();
+    await page.keyboard.press('Enter');
+    assert(await play.isDisabled() && await pause.isEnabled());
+    assert(await pause.evaluate(el => el === document.activeElement));
+    await page.clock.runFor(240);
+    await page.keyboard.press('Space');
+    const paused = await ballX();
+    assert(paused > 100 && paused < 350);
+    await page.clock.runFor(900);
+    assert.equal(await ballX(), paused, 'Pause holds the exact pose');
+    assert(await play.evaluate(el => el === document.activeElement));
+    await page.keyboard.press('Enter');
+    await page.clock.runFor(100);
+    assert(await ballX() > paused, 'Play continues from the paused pose');
+    const pitch = await view.locator('.presentation-stage').boundingBox();
+    await page.mouse.move(pitch.x + pitch.width / 2, pitch.y + pitch.height / 2);
+    await page.mouse.down();
+    const mouseDownPose = await ballX();
+    await page.clock.runFor(160);
+    assert(await ballX() > mouseDownPose, 'A new frame is drawn while the pointer is held');
+    await page.mouse.up();
+    assert(await pause.isDisabled(), 'Releasing on the animated pitch pauses playback');
+    const pitchPause = await ballX();
+    await page.clock.runFor(1000);
+    assert.equal(await ballX(), pitchPause);
     await pick.selectOption('1');
     await click(loop);
     assert.equal(await loop.getAttribute('aria-pressed'),'true');
@@ -224,7 +252,8 @@ async function checkStepLoop(context, origin) {
       assert(pitchBounds.width<=stageBounds.width+1 && pitchBounds.height<=stageBounds.height+1);
       assert(pitchBounds.width>=stageBounds.width-1 || pitchBounds.height>=stageBounds.height-1,'The whole pitch fits edge to edge on one axis');
       for(const b of await screenView.getByRole('button').all()){
-        const rect=await b.boundingBox();assert(rect.height>=44 && rect.y>=0 && rect.y+rect.height<=height);
+        const rect=await b.boundingBox();
+        assert(rect.width>=44 && rect.height>=44 && rect.x>=0 && rect.y>=0 && rect.x+rect.width<=width+1 && rect.y+rect.height<=height+1);
       }
     }
     // Reduced-motion playback holds the phase in place until the next step.

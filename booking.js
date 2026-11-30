@@ -148,6 +148,8 @@
   };
   const privateForm=document.querySelector('#private-inquiry');
   if(privateForm) {
+    const analysisChoice=document.querySelector('#choose-analysis');
+    if(analysisChoice && params.get('service')==='match-analysis') analysisChoice.checked=true;
     const youngest=privateForm.elements.namedItem('Youngest age'),oldest=privateForm.elements.namedItem('Oldest age');
     const validateAges=()=>{
       const group=Number(privateForm.elements.namedItem('Players').value)>1;

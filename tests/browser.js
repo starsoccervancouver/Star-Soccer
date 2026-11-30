@@ -246,6 +246,16 @@
         }
       }
     }
+    for(const width of [320,390]){
+      const approach=await load('methodology.html',width);
+      const exampleLink=approach.querySelector('#technical-feedback + section a');
+      const analysis=await load(exampleLink.getAttribute('href'),width);
+      check(analysis.querySelector('#choose-analysis').checked && analysis.querySelector('#analysis-heading').getClientRects().length,
+        `The match example opens the selected Match Analysis view at ${width}px`);
+      const lessons=await load('program-private-small-group.html',width);
+      check(lessons.querySelector('[name="coaching-service"][value="lessons"]').checked && lessons.querySelector('#private-inquiry').getClientRects().length,
+        `A standard private coaching link opens the lesson form at ${width}px`);
+    }
     let doc=await load('',320);
     check(doc.querySelector('h1')?.textContent === 'Soccer Lessons in Vancouver' && doc.querySelector('.site-header a[aria-label="Star Soccer home"]')?.getAttribute('href')==='/', 'Root home navigation serves the current homepage');
     const faq=doc.querySelector('.home-parent-faq details');

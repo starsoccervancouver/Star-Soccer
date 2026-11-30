@@ -2688,6 +2688,7 @@
   openingView=null;
  }
  function startOpeningView(snapshot,canRecord){
+  document.getElementById("app").style.removeProperty('--overview-scroll-space');
   if(!hasFinanceRole())return null;
   booksDenied=false;
   const marker=document.createComment('Overview attention'),card=$('home-attention');
@@ -3551,6 +3552,8 @@
     hasFinanceRole()&&opening.canRecord===(data.paymentRecordingAvailable===true);
    const editing=keepSelection&&$('unpaid-bookings').contains(document.activeElement)?document.activeElement:null;
    const balanceFocus=opening&&!opening.target?rememberUnpaidFocus():null;
+   const anchor=opening&&!opening.target&&$('home-unpaid-list').querySelector('a');
+   const anchorTop=anchor?.getBoundingClientRect?.().top;
    clearAttention(refresh);resetFamilyRecords();
    const keepOverviewLinks=opening&&opening===openingView&&!opening.target&&!opening.denied&&data.booksAvailable===true&&hasFinanceRole();
    if(keepSelection)closeOpeningView();else resetBooks(data.booksAvailable===true&&profile.role==='owner'&&data.paymentRecordingAvailable===true&&!opening?.denied,keepOverviewLinks);
@@ -3585,7 +3588,21 @@
    const requested=opening?.target&&canViewBooks()?{view:'books',bookTarget:opening.target,keepSelection}:undefined;
    if(!window.CoachNavigation?.openInitial(requested))go(requested?.view||tab,false,null,{bookTarget:requested?.bookTarget||refreshedBookTarget,keepSelection});
    if(editing?.isConnected)editing.focus({preventScroll:true});
-   if(tab==='home')restoreUnpaidFocus(balanceFocus);
+   if(tab==='home'){
+    restoreUnpaidFocus(balanceFocus);
+    // The opening and full mobile headers can wrap differently. Keep the
+    // visible family under the reader's finger when switching shells.
+    if(anchor?.isConnected&&anchorTop>=0&&anchorTop<window.innerHeight){
+     const delta=anchor.getBoundingClientRect().top-anchorTop;
+     if(Math.abs(delta)>1){
+      const targetScroll=Math.max(0,window.scrollY+delta);
+      if(targetScroll+window.innerHeight>document.documentElement.scrollHeight){
+       $('app').style.setProperty('--overview-scroll-space',Math.ceil(targetScroll)+'px');
+      }
+      window.scrollTo({top:targetScroll,behavior:'instant'});
+     }
+    }
+   }
    if(fresh.rosterLastChecked)checkRosterInBackground();
   }catch(e){
    rosterLoadFailed=true;

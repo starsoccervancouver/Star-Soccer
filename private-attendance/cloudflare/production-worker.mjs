@@ -29,10 +29,12 @@ import {createCoachHandler} from '../coach-http.mjs';
 import {requestId,logFailure,mailConnectionError} from '../coach-diagnostics.mjs';
 import {createCoachGoogleAuth} from '../coach-google-auth.mjs';
 import {deploymentIdentity,STAR_SOCCER_ORIGIN} from '../deployment-config.mjs';
-import {coachRevision,html,landing,css,parentJS,logo,coachDeskMark,overview,overviewCSS,overviewJS,emailPreview,emailPreviewJS,workspace,workspaceCSS,workspaceJS,groupsJS,viewsJS,viewsCSS,resourcesJS,resourcesCSS,profilesJS,profilesCSS,goalsJS,navigationJS,foldersJS,foldersCSS,dictationJS,coachingJS,coachingCSS,sessionJS,sessionCSS,libraryJS,libraryCSS,plannerJS,tacticsJS,tacticsCSS,clubConfig,clubJS,passkeysJS,workspaceManropeFont,workspaceInstrumentSerifFont,workspaceManropeLicense,workspaceInstrumentSerifLicense} from './assets.generated.mjs';
+import {coachRevision,html,landing,css,parentJS,logo,coachDeskMark,overview,overviewCSS,overviewJS,emailPreview,emailPreviewJS,workspace,workspaceCSS,workspaceJS,groupsJS,viewsJS,viewsCSS,resourcesJS,resourcesCSS,profilesJS,profilesCSS,assessmentsJS,assessmentsCSS,goalsJS,navigationJS,foldersJS,foldersCSS,dictationJS,coachingJS,coachingCSS,sessionJS,sessionCSS,libraryJS,libraryCSS,plannerJS,tacticsJS,tacticsCSS,clubConfig,clubJS,passkeysJS,workspaceManropeFont,workspaceInstrumentSerifFont,workspaceManropeLicense,workspaceInstrumentSerifLicense} from './assets.generated.mjs';
 // Public visual assets used by the unbundled workspace.
 const fontBody=value=>Uint8Array.from(atob(value),character=>character.charCodeAt(0));
 const workspaceVisualAssets={
+ '/workspace/assets/assessments.js':{body:assessmentsJS,type:'text/javascript; charset=utf-8'},
+ '/workspace/assets/assessments.css':{body:assessmentsCSS,type:'text/css; charset=utf-8'},
  '/workspace/assets/coach-desk-mark.svg':{body:coachDeskMark,type:'image/svg+xml'},
  '/workspace/assets/manrope.woff2':{body:fontBody(workspaceManropeFont),type:'font/woff2'},
  '/workspace/assets/instrument-serif.woff2':{body:fontBody(workspaceInstrumentSerifFont),type:'font/woff2'},

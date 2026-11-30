@@ -546,17 +546,30 @@
       const box = node('article', '', 'match-log-record'), title = node(level, heading);
       title.tabIndex = -1; title.dataset.recordId = id; box.append(title); return box;
     }
+    function openAssessment(detail) {
+      window.dispatchEvent(new CustomEvent('coach:open-player-assessments',{detail:{player:{id:entry.id,name:entry.name},...detail}}));
+    }
     function renderLog() {
       body.replaceChildren();
       const actions = node('div', '', 'match-log-actions');
       actions.append(button('Add observation', event => openEditor('observation', null, event.currentTarget), 'button'));
       if (data.observations.length) actions.append(button('Set training priority', event => openEditor('priority', null, event.currentTarget)));
       body.append(actions);
-      if (!data.observations.length) { body.append(node('p', 'No match observations recorded yet.', 'small')); return; }
+      if (!data.observations.length && !data.assessmentMoments.length) { body.append(node('p', 'No match observations recorded yet.', 'small')); return; }
       body.append(node('h3', 'Match observations'));
       for (const row of data.observations) {
         const box = recordBox(row.id, sourceLabel(row.kind) + ' · ' + row.moment);
-        box.append(node('p', [fixture(row),row.clipReference].filter(Boolean).join(' · '), 'small'), node('p', row.observed)); body.append(box);
+        box.append(node('p', [fixture(row),row.clipReference].filter(Boolean).join(' · '), 'small'), node('p', row.observed));
+        box.append(button('Use in assessment', () => openAssessment({observation:{
+          id:row.id,kind:row.kind,matchLabel:row.matchLabel,matchDate:row.matchDate,moment:row.moment,observed:row.observed
+        }})));
+        body.append(box);
+      }
+      for (const row of data.assessmentMoments) {
+        const box = recordBox(row.caseId+'-'+row.evidenceId, 'Assessment moment · '+row.moment);
+        box.append(node('p',[row.fixture,row.date].filter(Boolean).join(' · '),'small'),node('p',row.observed || 'Marked for review'),
+          button('Open in assessment', () => openAssessment({caseId:row.caseId,evidenceId:row.evidenceId})));
+        body.append(box);
       }
       if (data.priorities.length) body.append(node('h3', 'Training priorities'));
       for (const priority of data.priorities) {
@@ -586,7 +599,7 @@
       }
     }
     return {section, status, addFrom(source) {openEditor('observation',source);}, show(records) {
-      data = {intakes:records.intakes || [], observations:records.observations || [], priorities:records.priorities || [], checks:records.checks || []};
+      data = {intakes:records.intakes || [], observations:records.observations || [], assessmentMoments:records.assessmentMoments || [], priorities:records.priorities || [], checks:records.checks || []};
       status.textContent = ''; renderLog();
     }};
   }
@@ -1160,7 +1173,9 @@
     const add = button('Add private note', () => openComposer(entry, rows, 'General'), 'button'); add.id = 'profile-add-note'; add.disabled = open.disabled;
     const goalAction = button('Add development goal', () => openComposer(entry, rows, 'Goal')); goalAction.id = 'profile-add-goal'; goalAction.disabled = open.disabled;
     const actions = node('div', '', 'profile-actions'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'Player notes and goals');
-    actions.append(add, goalAction, open, status); detail.append(actions); renderComposer();
+    const assessments = button('Player Assessments', () => window.dispatchEvent(new CustomEvent('coach:open-player-assessments', {detail:{player:{id:entry.id,name:entry.name}}})));
+    assessments.disabled = pending || saving || context.busy;
+    actions.append(add, goalAction, open, assessments, status); detail.append(actions); renderComposer();
     detail.append(parentContact(entry.id,rows[0].session.id));
     const currentDate = today();
     const upcoming = entry.rows.filter(({session}) => session.date >= currentDate && !['Cancelled', 'Completed'].includes(session.status));

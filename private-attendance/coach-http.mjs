@@ -1,6 +1,7 @@
 import {rosterReviewKey} from './owner-overview.mjs';
 import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
+import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
 import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
@@ -158,7 +159,13 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
 
  function anon(request){const raw=cookie(request,'__Host-ss_coach_browser');if(!raw)return null;const p=raw.split('.');if(p.length!==3||!/^\d{13}$/.test(p[1])||+p[1]<=clock()||+p[1]>clock()+1800000||!/^[A-Za-z0-9_-]{43}$/.test(p[0])||!same(p[2],sign('staff-browser:'+p[0]+'.'+p[1])))return null;return {browser:p[0],csrf:sign('staff-csrf:'+raw)};}
  async function body(request,allowed){if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))deny('INVALID_CONTENT_TYPE',415);const reader=request.body?.getReader();if(!reader)deny('INVALID_REQUEST',400);const parts=[];let size=0;for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>64000){await reader.cancel();deny('REQUEST_TOO_LARGE',413);}parts.push(value);}let v;try{v=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{deny('INVALID_JSON',400);}if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))deny('INVALID_REQUEST',400);return v;}
- return async (request,writeAccepted)=>{const id=requestId(),json=(status,body,extra={})=>new Response(JSON.stringify(body),{status,headers:{...headers,'Content-Type':'application/json','X-Request-ID':id,...extra}});try{
+ return async (request,writeAccepted)=>{
+  const id=requestId();
+  const json=(status,body,extra={})=>{
+   const payload=status>=400 && Object.hasOwn(assessmentMessages,body?.error) ? {...body,message:assessmentMessages[body.error]} : body;
+   return new Response(JSON.stringify(payload),{status,headers:{...headers,'Content-Type':'application/json','X-Request-ID':id,...extra}});
+  };
+  try{
   const url=new URL(request.url),path=normalizeCoachPath(url.pathname,basePath),isGoogleCallback=path==='/workspace/api/auth/google/callback';if(url.origin!==origin||!path||url.search&&!isGoogleCallback)deny('NOT_FOUND',404);
   const ip=request.headers.get('CF-Connecting-IP')||'unknown',now=clock(),old=rates.get(ip),rate=old&&now-old.at<60000?old:{at:now,count:0};rate.count++;if(path.startsWith('/workspace/api/auth/'))rate.auth=(rate.auth||0)+1;rates.set(ip,rate);for(const [key,r]of rates)if(now-r.at>=60000)rates.delete(key);if(rate.count>100||(rate.auth||0)>20||rates.size>5000)deny('RATE_LIMITED',429);
   if(path==='/workspace/operations-preview'||path==='/workspace/operations-preview/sign-in'){
@@ -554,7 +561,11 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(action==='player'||Object.hasOwn(matchLogFields,action)){
     const input=await body(request,action==='player'?['playerId']:matchLogFields[action]);
     const roster=sessionActor().familyAccess?null:await overview({});
-    if(action==='player')return json(200,coaches.playerMatchLog(sessionActor(),input.playerId,roster));
+    if(action==='player'){
+     const current=sessionActor(),log=coaches.playerMatchLog(current,input.playerId,roster);
+     const moments=coaches.playerAssessmentMoments(current,input.playerId);
+     return json(200,moments.length?{...log,assessmentMoments:moments}:log);
+    }
     if(action==='report')return json(200,{report:coaches.saveParentReport(sessionActor(),input,roster)});
     // Linked evidence already proves a player exists. A new direct observation
     // needs the same active player check used when linking an inquiry.
@@ -750,7 +761,13 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    await body(request,[]);familyLedger?.invalidateDirectory?.();sessionBooks?.invalidate?.({keepLastChecked:true});
    return json(200,await readDesk(raw,signed,{refresh:true,full:fullDesk}));
   }
-  if(path==='/workspace/api/session'){const v=await body(request,['sessionId']);coaches.requireSession(actor,v.sessionId);return json(200,{plan:coaches.plan(actor,v.sessionId),notes:coaches.notes(actor,{sessionId:v.sessionId})});}
+  if(path==='/workspace/api/session'){
+   const {sessionId}=await body(request,['sessionId']);coaches.requireSession(actor,sessionId);
+   const roster=coaches.hasSessionAssessment(sessionId)?await overview({}):null;
+   const current=currentSession(raw,signed).actor;
+   return json(200,{plan:coaches.plan(current,sessionId),notes:coaches.notes(current,{sessionId}),
+    ...(roster?{assessmentCues:coaches.sessionAssessmentCues(current,sessionId,roster)}:{})});
+  }
   if(path==='/workspace/api/notes/save'){
    const v=await body(request,['id','playerId','sessionId','category','body','reviewDate','expectedVersion','goal']);coaches.requireSession(actor,v.sessionId);const data=await overview({}),s=data.sessions.find(s=>s.id===v.sessionId);if(!s||!v.id&&v.playerId&&!s.players.some(p=>p.playerId===v.playerId))deny('PLAYER_NOT_IN_SESSION',403);return json(200,{note:coaches.saveNote(actor,v)});
   }
@@ -764,6 +781,40 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    return json(200,coaches.archiveDiagram(actor,v));
   }
   if(path==='/workspace/api/tasks/save'){const v=await body(request,['id','title','sessionId','dueDate','status','expectedVersion']);return json(200,{tasks:coaches.saveTask(actor,v)});}
+  if(path==='/workspace/api/assessments/list'){
+   await body(request,[]);return json(200,coaches.assessmentDesk(currentSession(raw,signed).actor));
+  }
+  if(path==='/workspace/api/assessments/get'){
+   const {id}=await body(request,['id']),fresh=()=>currentSession(raw,signed).actor;
+   coaches.requireAssessment(fresh(),id);
+   let roster;
+   try{roster=await overview({});}catch{
+    return json(200,{...coaches.assessment(fresh(),id),bookedSessionsUnavailable:true});
+   }
+   return json(200,coaches.assessment(fresh(),id,roster));
+  }
+  if(path==='/workspace/api/assessments/practice'){
+   const v=await body(request,['sessionId','caseId','trainingId','expectedVersion','practiceRevision','practiceSuccess','practiceTotal','delivered']);
+   coaches.requireSession(actor,v.sessionId);
+   const roster=await overview({});
+   return json(200,coaches.saveAssessmentPractice(currentSession(raw,signed).actor,v,roster));
+  }
+  if(path==='/workspace/api/assessments/save'){
+   const input=await body(request,['id','requestId','expectedVersion','playerId','lead','packet','approve']);
+   const fresh=()=>currentSession(raw,signed).actor;
+   const old=input.id?coaches.assessment(fresh(),input.id):null;
+   let roster,registered;
+   const needsSession=changedAssessmentBookings(input.packet?.training,old?.packet.training).length>0;
+   const needsProfile=!fresh().familyAccess && Array.isArray(input.packet?.evidence) && input.packet.evidence.some(e=>e?.logId);
+   if(!old||needsSession||needsProfile){
+    roster=await overview({});
+    const current=fresh();
+    if(!old&&current.familyAccess&&!roster.sessions.some(s=>s.players?.some(p=>p.playerId===input.playerId))){
+     registered=await familyLedger?.registeredPlayers?.()||[];
+    }
+   }
+   return json(200,coaches.saveAssessment(fresh(),input,{roster,registered}));
+  }
   if(path==='/workspace/api/resources/list'){await body(request,[]);return json(200,{resources:coaches.resources(actor)});}
   if(path==='/workspace/api/resources/save'){const v=await body(request,['id','requestId','title','url','kind','topic','notes','favourite','expectedVersion']);return json(200,{resource:coaches.saveResource(actor,v)});}
   if(path==='/workspace/api/resources/archive'){const v=await body(request,['id','expectedVersion']);return json(200,coaches.archiveResource(actor,v));}

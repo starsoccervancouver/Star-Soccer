@@ -735,7 +735,8 @@ module.exports = async function checkBooks(fixture) {
         }
         assert(await current.isVisible()&&await settled.count()===0,'A late roster cannot replace the new amounts with an older snapshot');
         const readyPosition=await current.boundingBox();
-        assert(Math.abs(readyPosition.y-openingPosition.y)<8&&Math.abs(readyPosition.x-openingPosition.x)<8,'The first family stays in place as the roster loads');
+        assert(Math.abs(readyPosition.y-openingPosition.y)<8&&Math.abs(readyPosition.x-openingPosition.x)<8,
+          `The first family stays in place as the roster loads (${order}): ${JSON.stringify(openingPosition)} → ${JSON.stringify(readyPosition)}`);
         assert(await current.evaluate(el=>el===document.activeElement),'The focused family stays selected through the balance update and roster handoff');
       }
       await page.waitForLoadState('networkidle');

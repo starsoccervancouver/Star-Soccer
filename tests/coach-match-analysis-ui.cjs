@@ -119,11 +119,21 @@ async function walkthrough() {
     const context = await browser.newContext({ viewport: { width: 1120, height: 850 }, serviceWorkers: 'block' });
     await context.addCookies([{ name: '__Host-ss_staff', value: signed.token, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
     const errors = [], saved = [], moves = [];
-    const fixtureNetwork = { pdfModuleDelay: null };
+    const fixtureNetwork = { pdfModuleDelay: null, emailDraftDelay: null };
     await context.route('**/*', async route => {
       try {
         const req = route.request(), url = new URL(req.url());
+        if (url.origin === 'https://mail.google.com') {
+          // Capture the actual clicked destination in an isolated tab. Nothing
+          // is forwarded to Gmail. The walkthrough resolves the tab's URL
+          // against stored test messages after Chromium applies its fragment.
+          assert.equal(req.method(),'GET');
+          assert.ok(req.isNavigationRequest());
+          return route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated draft navigation</title>'});
+        }
         assert.equal(url.origin, origin, 'Every browser request must stay inside the fixture');
+        if (url.pathname.endsWith('/match-analysis/report-email-draft') && fixtureNetwork.emailDraftDelay)
+          await fixtureNetwork.emailDraftDelay;
         if (url.pathname === basePath + '/assets/parent-report-pdf.js' && fixtureNetwork.pdfModuleDelay)
           await fixtureNetwork.pdfModuleDelay;
         let response = serveCoachAssets(new Request(req.url(), { method: req.method() }));

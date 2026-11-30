@@ -21,7 +21,8 @@ import {airtableClient} from '../gmail-ledger.mjs';
 import {createBookingPayments} from '../booking-payments.mjs';
 import {createSessionRoster} from '../coach-session-roster.mjs';
 import {addFamilyParentName,validateParentNameInput} from '../family-parent-name.mjs';
-import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily} from '../unlinked-player-parent.mjs';
+import {addParentForUnlinkedPlayer} from '../unlinked-player-parent.mjs';
+import {createPlayerFamilyWriter} from '../player-family-transfer.mjs';
 import {CoachError} from '../coach-store.mjs';
 import {createCoachAttendance} from '../coach-attendance.mjs';
 import {createCoachHandler} from '../coach-http.mjs';
@@ -118,12 +119,19 @@ export class AttendanceCoordinator{
   });
  }
  mail(){return this.mailSync??=createCloudMail(this.ctx.storage,this.env);}
+ familyWriter(){
+  if(!this.familyChanges){
+   const db=this.familyContactsDb??=airtableClient(JSON.parse(this.env.AIRTABLE_CONFIG),this.env.AIRTABLE_TOKEN,createAirtableTransport());
+   this.familyChanges=createPlayerFamilyWriter(db,this.store);
+  }
+  return this.familyChanges;
+ }
  roster(){
   if(!this.rosterManager){
    const config=JSON.parse(this.env.AIRTABLE_CONFIG);
    const db=airtableClient(config,this.env.AIRTABLE_TOKEN,createAirtableTransport());
    const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:clubConfig.timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-   this.rosterManager=createSessionRoster({db,store:this.store,today,
+   this.rosterManager=createSessionRoster({db,store:this.store,today,heldPlayers:()=>this.familyWriter().heldPlayers(),
     sessionRateField:config.baseId==='appnaG94HQpEaRios'?'Session rate CAD':null});
   }
   return this.rosterManager;
@@ -153,11 +161,15 @@ export class AttendanceCoordinator{
   if(new URL(request.url).hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();
    const operation=new URL(request.url).pathname.slice(1);
+   if(operation==='family-transfer-active'){
+    const {playerId}=await request.json();
+    return Response.json({active:this.familyWriter().active(playerId)});
+   }
    if(operation==='family-parent-name'||operation==='family-player-link'){
     try{
      const {input}=await request.json();
      const db=this.familyContactsDb??=airtableClient(JSON.parse(this.env.AIRTABLE_CONFIG),this.env.AIRTABLE_TOKEN,createAirtableTransport());
-     if(operation==='family-player-link')return Response.json(await linkPlayerToExistingFamily(db,input));
+     if(operation==='family-player-link')return Response.json(await this.familyWriter().change(input));
      const validated=validateParentNameInput(input);
      if(validated.playerId){
       const {id,name,changed}=await addParentForUnlinkedPlayer(db,validated);
@@ -166,7 +178,8 @@ export class AttendanceCoordinator{
      return Response.json(await addFamilyParentName(db,validated));
     }catch(error){
      if(!(error instanceof CoachError))return Response.json({error:operation==='family-player-link'?'FAMILY_LINK_UNAVAILABLE':'FAMILY_NAME_UNAVAILABLE'},{status:503});
-     return Response.json({error:error.code,...(error.code==='PARENT_FAMILY_CHOICE_REQUIRED'?{candidates:error.candidates}:{})},{status:error.status});
+     return Response.json({error:error.code,...(error.code==='PARENT_FAMILY_CHOICE_REQUIRED'?{candidates:error.candidates}:{}),
+      ...(error.issues && {issues:error.issues}),...(error.pendingMove && {pendingMove:error.pendingMove})},{status:error.status});
     }
    }
    if(operation==='coach-roster-schedule'){
@@ -206,6 +219,7 @@ export class AttendanceCoordinator{
      if(operation==='pending-booking-payments')return Response.json(this.bookingPayments.pending());
      const {actor,input}=await request.json();
      if(operation==='receipt-allocation-options')return Response.json(await this.bookingPayments.allocationOptions(input));
+     this.familyWriter().guardPayment(input);
      return Response.json(await this.bookingPayments.save(actor,input));
     }catch(error){return Response.json({error:error instanceof CoachError?error.code:'PAYMENT_PENDING'},{status:error instanceof CoachError?error.status:503});}
    }
@@ -256,9 +270,16 @@ export class AttendanceCoordinator{
     };
     const liveWeeklyBilling=!this.coachOnly && env.LIVE_AIRTABLE_WRITES==='true' &&
       config.baseId==='appnaG94HQpEaRios' && config.tables.attendance==='tbliDdm4ZHEtbZM31';
-    const prepareVisit=this.coachOnly?undefined:(input,session)=>prepareAttendedVisit(billingDb,input,session,{
-      holdWeeklyCharge:liveWeeklyBilling, checkPassVisit:liveWeeklyBilling?checkAutomaticPassVisit:undefined
-    });
+    const prepareVisit=this.coachOnly?undefined:async(input,session)=>{
+      const key='family-transfer:'+input.playerId;
+      if(this.store.get('SELECT key FROM runtime_state WHERE key=?',key)){
+       if((await bookingPayments('family-transfer-active',{playerId:input.playerId})).active)throw new CoachError('FAMILY_TRANSFER_IN_PROGRESS',409);
+       this.store.run('DELETE FROM runtime_state WHERE key=?',key);
+      }
+      return prepareAttendedVisit(billingDb,input,session,{
+       holdWeeklyCharge:liveWeeklyBilling, checkPassVisit:liveWeeklyBilling?checkAutomaticPassVisit:undefined
+      });
+    };
     // Both owner use and attendance go through this coordinator's serialized write queue.
     const passVisits=liveWeeklyBilling?async(action,input,actor)=>{
       if (action==='preview') return previewPassVisits(billingDb,input);
@@ -302,14 +323,24 @@ export class AttendanceCoordinator{
     if(!response.ok){
      const error=new CoachError(result.error,response.status);
      if(operation==='family-parent-name'&&error.code==='PARENT_FAMILY_CHOICE_REQUIRED')error.candidates=result.candidates;
+     if(operation==='family-player-link'){
+      if(result.issues)error.issues=result.issues;
+      if(result.pendingMove)error.pendingMove=result.pendingMove;
+     }
      throw error;
     }
     return result;
    }:null;
    const sessionRoster=!this.coachOnly&&env.LIVE_AIRTABLE_WRITES==='true'?bookingPayments:null;
    const familyWriter=operation=>bookingPayments?async(actor,input)=>{
-    try{return await bookingPayments(operation,{actor,input});}
-    finally{this.invalidateRoster({keepLastChecked:true});}
+    const move=operation==='family-player-link'&&input.familyId&&input.expectedFamilyId;
+    const key='family-transfer:'+input.playerId;
+    if(move)this.store.run("INSERT OR REPLACE INTO runtime_state(key,value) VALUES(?,'1')",key);
+    try{
+     const result=await bookingPayments(operation,{actor,input});
+     if(move)this.store.run('DELETE FROM runtime_state WHERE key=?',key);
+     return result;
+    }finally{this.invalidateRoster({keepLastChecked:!move});}
    }:null;
    const familyParentName=familyWriter('family-parent-name'),familyPlayerLink=familyWriter('family-player-link');
    const parentReportEmail=gmailSync?payload=>gmailSync('parent-report-email-draft',payload):null;

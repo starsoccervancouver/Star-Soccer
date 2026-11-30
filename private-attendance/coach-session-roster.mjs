@@ -19,7 +19,7 @@ const fields = {
   enrollments:['Enrollment','Player','Family','Weekly program','Enrollment status','Effective from','Effective until','Billing schedule','Billing approval','Agreed per-session CAD','Prepaid covered from','Prepaid covered until']
 };
 
-export function createSessionRoster({db, store, today, sessionRateField=null}) {
+export function createSessionRoster({db, store, today, sessionRateField=null,heldPlayers=()=>new Set()}) {
   const readColumns = table => table === 'sessions' && sessionRateField ? [...fields.sessions,sessionRateField] : fields[table];
   const usesSessionRate = session => !!sessionRateField && session.fields.Date >= sessionRateCutover;
   const rateFor = (data, session) => {
@@ -199,6 +199,7 @@ export function createSessionRoster({db, store, today, sessionRateField=null}) {
       let command = store.get('SELECT * FROM coach_roster_commands WHERE id=?', id);
       if (command && (command.actor !== actor || command.payload !== payload)) deny('ROSTER_REQUEST_REUSED', 409);
       if (command?.result) return {...JSON.parse(command.result),duplicate:true};
+      if (playerId && heldPlayers().has(playerId)) deny('FAMILY_TRANSFER_IN_PROGRESS',409);
       if (!command) {
         store.run('INSERT INTO coach_roster_commands(id,actor,payload) VALUES(?,?,?)', id, actor, payload);
         command = {id,actor,payload};
@@ -278,7 +279,8 @@ export function createSessionRoster({db, store, today, sessionRateField=null}) {
       return result;
     },
     async sync() {
-      const memberships = store.all('SELECT * FROM coach_roster_memberships');
+      const held=heldPlayers();
+      const memberships = store.all('SELECT * FROM coach_roster_memberships').filter(row=>!held.has(row.player_id));
       if (!memberships.length) return {added:0,issues:[]};
       const tablesToRead=['sessions','attendance','enrollments',...(sessionRateField?['programs']:[])];
       const data=Object.fromEntries(await Promise.all(tablesToRead.map(async name=>[name,await db.list(name,readColumns(name))])));

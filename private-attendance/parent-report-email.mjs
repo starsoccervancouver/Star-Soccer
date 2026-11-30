@@ -21,7 +21,7 @@ export async function draftParentReportEmail({storage,mail,payload,owner=''}) {
       filename:state.filename,digest:state.attachmentDigest});
     if (!current) review();
     if (!state.draftId) await storage.put(key,{...state,draftId:current.id});
-    return {draftId:current.id};
+    return {draftId:current.id,...(current.draftUrl?{draftUrl:current.draftUrl}:{})};
   }
 
   const prior = await storage.get(key);

@@ -22,13 +22,16 @@ export function airtableClient(config, token, fetchFn=fetch) {
     return res.json();
   }
   const urlFor = name=>new URL('https://api.airtable.com/v0/'+config.baseId+'/'+encodeURIComponent(config.tables[name]||defaults[name]));
-  async function saveMany(name, fields, {key, id} = {}) {
-    const records = fields.map(fields => ({...(id ? {id} : {}), fields:compact(fields)}));
+  async function writeRecords(name,records,options={}) {
     const data = await request(urlFor(name), {method:'PATCH',body:JSON.stringify({
-      records,...(!id?{performUpsert:{fieldsToMergeOn:[key]}}:{})
+      records,...options
     })});
     if(data.records?.length!==records.length)throw Error('AIRTABLE_WRITE_UNCERTAIN');
     return data.records;
+  }
+  function saveMany(name,values,{key,id}={}) {
+    const records=values.map(fields=>({...(id ? {id} : {}),fields:compact(fields)}));
+    return writeRecords(name,records,id ? {} : {performUpsert:{fieldsToMergeOn:[key]}});
   }
   return {
     async listPage(name,fields,filter,offset){
@@ -52,6 +55,10 @@ export function airtableClient(config, token, fetchFn=fetch) {
       }while(true);
     },
     saveMany,
+    updateExisting(name,ids,fields) {
+      if (!ids.length || ids.length>10 || !ids.every(id=>/^rec[A-Za-z0-9]{14}$/.test(id))) throw Error('INVALID_AIRTABLE_UPDATE');
+      return writeRecords(name,ids.map(id=>({id,fields})));
+    },
     async save(name,fields,{key,id}={}) {
       const [row] = await saveMany(name,[fields],{key,id});
       return row;

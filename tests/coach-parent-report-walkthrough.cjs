@@ -32,6 +32,7 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
   };
   const button = name => panel.getByRole('button',{name,exact:true});
   const draftButton = button('Draft parent email');
+  const draftLink = panel.getByRole('link',{name:'Open draft in Gmail',exact:true});
   const draftRequests = () => requests.filter(r => r.path.endsWith('/match-analysis/report-email-draft'));
   const input = name => panel.getByRole('textbox',{name,exact:true});
   async function reopenMayaReport() {
@@ -40,6 +41,19 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     if (!await card.getByRole('heading',{name:maya.name,exact:true}).isVisible())
       await page.locator('[data-profile-id="'+maya.id+'"]').click();
     await openPanel();
+  }
+  async function followDraftLink() {
+    const href = await draftLink.getAttribute('href');
+    const rel = (await draftLink.getAttribute('rel') || '').split(/\s+/);
+    assert.ok(rel.includes('noopener') && rel.includes('noreferrer'));
+    const [tab] = await Promise.all([page.context().waitForEvent('page'),draftLink.click()]);
+    try {
+      await tab.waitForURL(href);
+      assert.equal(await tab.title(),'Isolated draft navigation');
+      return new URL(tab.url());
+    } finally {
+      await tab.close();
+    }
   }
   const containsPrivateData = /First-half sideline video|pilot inquiry|https?:\/\/|mailto:|[\w.+-]+@[\w.-]+|rec\d{14}|a10000000000000[12]|Source training priority|Supporting observations|Save draft|Milo Rowan/i;
   async function checkSize(label) {
@@ -115,6 +129,7 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     await draftButton.click();
     await panel.getByText('Save this report in Coach Desk before drafting the parent email.',{exact:true}).waitFor();
     assert.equal(draftRequests().length,0,'An unsaved preview cannot create a draft or fall back to an older saved report');
+    assert.equal(await draftLink.count(),0);
     await downloadReport(path.join(output,'pending-preview.pdf'),path.join(output,'pending-preview.expected.json'),{
       ...familyCopy,
       Strengths:pendingStrength,
@@ -177,15 +192,56 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
       assert.ok(Math.abs(download.y-draft.y)<2 && draft.x>=download.x+download.width-1,'The two report actions sit beside each other');
     }
     const draftResponse = () => page.waitForResponse(res=>res.url().endsWith('/match-analysis/report-email-draft'));
-    const [created] = await Promise.all([draftResponse(),draftButton.evaluate(el=>{el.click();el.click();})]);
+    assert.equal(await draftLink.count(),0,'No draft link before the saved report has a verified draft');
+    const initialCount = email.drafts.length;
+    assert.equal(initialCount,1,'A different family already has a draft in the mailbox');
+    const existingCalls = email.gmailCalls.length;
+    const releaseDraft = Promise.withResolvers();
+    fixtureNetwork.emailDraftDelay = releaseDraft.promise;
+    const creating = draftResponse();
+    try {
+      await Promise.all([
+        page.waitForRequest(req=>req.url().endsWith('/match-analysis/report-email-draft')),
+        draftButton.evaluate(el=>{el.click();el.click();})
+      ]);
+      assert.equal(await draftLink.count(),0,'The link is hidden while Gmail verification is pending');
+    } finally {
+      fixtureNetwork.emailDraftDelay=null;
+      releaseDraft.resolve();
+    }
+    const created = await creating;
     assert.equal(created.status(),200);
-    const {recipient,draftId} = await created.json();
+    const {recipient,draftId,draftUrl} = await created.json();
     const success = 'Unsent Gmail draft for alex@example.test. Maya Rowan’s report is attached.';
     await panel.getByText(success,{exact:true}).waitFor();
+    await draftLink.waitFor();
+    for (const width of [320,390]) {
+      await page.setViewportSize({width,height:844});
+      await checkSize('Ready Gmail draft link at '+width);
+      const bounds = await draftLink.boundingBox();
+      assert.ok(bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= width);
+    }
+    const opened = await followDraftLink();
+    assert.equal(opened.href,draftUrl);
+    assert.equal(opened.origin,'https://mail.google.com');
+    assert.equal(opened.pathname,'/mail/u/');
+    assert.deepEqual([...opened.searchParams],[['authuser',email.mailbox]]);
+    assert.ok(opened.hash.startsWith('#drafts?'));
+    const compose = new URLSearchParams(opened.hash.slice('#drafts?'.length)).get('compose');
+    const target = /^#thread-f:(\d+)\+msg-a:(r-\d+)$/.exec(compose);
+    assert.ok(target,'Gmail should receive both the thread and the individual draft selector');
+    const thread = BigInt(target[1]).toString(16);
+    const threadDrafts = email.drafts.filter(d=>d.message.threadId===thread);
+    assert.equal(threadDrafts.length,2,'The thread alone cannot identify the intended draft');
+    const selected = threadDrafts.filter(d=>d.id===target[2]);
+    assert.equal(selected.length,1,'The clicked destination selects exactly one stored draft');
     assert.equal(recipient,'alex@example.test');
-    assert.equal(email.drafts.length,1);
-    const captured = email.drafts[0];
+    assert.equal(email.drafts.length,initialCount+1);
+    const [captured] = selected;
     assert.equal(captured.id,draftId);
+    assert.notEqual(captured.id,email.otherDraftId);
+    assert.deepEqual(captured.message.payload.headers.filter(h=>/^(?:to|cc|bcc)$/i.test(h.name)),
+      [{name:'To',value:'alex@example.test'}]);
     assert.deepEqual(captured.message.labelIds,['DRAFT']);
     assert.deepEqual(draftRequests().map(r=>JSON.parse(r.body)),[
       {playerId:maya.id,reportId:report.id,version:report.version}
@@ -197,40 +253,52 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     const attachedPDF = Buffer.from(attachments[0].body.data,'base64url');
     const downloadedPDF = await fs.readFile(path.join(pdfOutput,'Maya Rowan - Parent match report.pdf'));
     assert.ok(attachedPDF.equals(downloadedPDF),'Maya’s attached PDF is the same file as Download PDF');
+    const other = email.drafts.find(d=>d.id===email.otherDraftId);
+    assert.equal(other.message.payload.headers.find(h=>h.name==='To').value,'jordan@example.test');
+    assert.equal(other.message.payload.parts.find(p=>p.filename).filename,'Quinn Reed - Parent match report.pdf');
     await fs.writeFile(path.join(emailOutput,'Maya Rowan - fictional unsent draft.eml'),captured.raw);
     await fs.copyFile(path.join(pdfOutput,'maya-parent-report.expected.json'),path.join(emailOutput,'family-preview.json'));
     await reopenMayaReport();
+    assert.equal(await draftLink.count(),0,'A freshly opened card must verify the current Gmail draft again');
     const [reopened] = await Promise.all([draftResponse(),draftButton.click()]);
     assert.equal(reopened.status(),200);
     assert.equal((await reopened.json()).draftId,draftId);
-    assert.equal(email.drafts.length,1,'Reopening the saved report reuses the same unsent draft');
-    assert.deepEqual(email.gmailCalls.filter(call=>call.method!=='GET'),[{method:'POST',resource:'drafts'}]);
+    await draftLink.waitFor();
+    assert.equal(await draftLink.getAttribute('href'),opened.href,'The reopened card links to the same verified draft');
+    assert.equal(email.drafts.length,initialCount+1,'Reopening the saved report reuses the same unsent draft');
+    assert.deepEqual(email.gmailCalls.slice(existingCalls).filter(call=>call.method!=='GET'),[{method:'POST',resource:'drafts'}]);
     assert.ok(!email.gmailCalls.some(call=>/send/i.test(call.resource)));
     // A coach may switch siblings while a slow connection is loading the exporter.
     await reopenMayaReport();
     const modulePath = '**' + assetDirectory + 'parent-report-pdf.js';
     const release = Promise.withResolvers();
     fixtureNetwork.pdfModuleDelay = release.promise;
+    fixtureNetwork.emailDraftDelay = release.promise;
     const previousControl = await button('Download PDF').elementHandle();
+    const previousEmail = await draftButton.elementHandle();
     try {
       await Promise.all([page.waitForRequest(modulePath), button('Download PDF').click()]);
+      await Promise.all([page.waitForRequest(req=>req.url().endsWith('/match-analysis/report-email-draft')),draftButton.click()]);
       await openOtherCard(milo);
     } finally {
       release.resolve();
       fixtureNetwork.pdfModuleDelay = null;
+      fixtureNetwork.emailDraftDelay = null;
     }
     await page.waitForFunction(el => !el.hasAttribute('aria-busy'), previousControl);
+    await page.waitForFunction(el => !el.hasAttribute('aria-busy'), previousEmail);
     await openPanel();
     await panel.getByText(/no .*priorit|record .*priorit|add .*priority|create .*priority|needs .*priority|save .*priority/i).first().waitFor();
     assert.equal(await panel.getByRole('button',{name:'Edit report'}).count(),0);
     assert.equal(await button('Download PDF').count(),0,'A sibling with no report cannot download Maya’s file');
     assert.equal(await draftButton.count(),0,'A sibling with no report cannot draft an email about Maya');
+    assert.equal(await draftLink.count(),0,'A delayed response must not expose Maya’s draft on her sibling’s card');
     assert.ok(!(await panel.innerText()).includes('Maya'));
     assert.equal(requests.filter(r=>r.path.endsWith('/match-analysis/report')).length,1);
     assert.deepEqual(downloads, Array(2).fill('Maya Rowan - Parent match report.pdf'));
     assert.ok(!requests.some(r=>/\/(?:send|mail|reply|confirm|outbox)(?:\/|$)/i.test(r.path)),'No delivery operation was called');
     console.log('Downloaded PDFs from Maya’s pending preview and reopened measured report. No save, message or external request from either download; Milo has no download. See '+pdfOutput);
-    console.log('One fictional unsent Gmail draft for Alex Rowan <alex@example.test>, with Maya’s PDF. A second click after reopening returned the same draft. See '+emailOutput);
+    console.log('The Gmail link selected Maya’s unsent draft to Alex Rowan from two drafts sharing a thread. Its PDF matched Download PDF and reopening reused the same draft. Mailbox and navigation were isolated. See '+emailOutput);
   } finally {
     page.off('request',logRequest);
     page.off('download',logDownload);

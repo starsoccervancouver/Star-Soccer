@@ -63,7 +63,21 @@
    options.body=JSON.stringify(body);
    if(['booking-payment','attendance'].includes(path)&&new Blob([options.body]).size<64000)options.keepalive=true;
   }
-  const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(path==='attendance'&&e.code==='ATTENDANCE_CHANGED'&&['Present','Absent','Not marked'].includes(v.currentStatus))e.currentStatus=v.currentStatus;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
+  const response=await fetch('/workspace/api/'+path,options),v=await response.json();
+  if(!response.ok){
+   if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();
+   const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;
+   if(path==='attendance'&&e.code==='ATTENDANCE_CHANGED'&&['Present','Absent','Not marked'].includes(v.currentStatus))e.currentStatus=v.currentStatus;
+   if(path==='families/link-player'&&flow===generation){
+    if(e.code==='FAMILY_TRANSFER_REVIEW'&&Array.isArray(v.issues))e.issues=v.issues;
+    if(v.pendingMove?.playerId===body.playerId)e.pendingMove=v.pendingMove;
+   }
+   if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;
+   throw e;
+  }
+  if(flow!==generation)throw Error('Your session changed. Please try again.');
+  return v;
+ }
  const plannerDirty=()=>!!window.CoachPlanner?.isDirty()||!!window.CoachLibrary?.isDirty()||!!window.CoachResources?.isDirty()||!!window.CoachProfiles?.isDirty()||!!window.CoachAssessments?.isDirty();
  const plannerBusy=()=>!!window.CoachPlanner?.isBusy()||!!window.CoachLibrary?.isBusy()||!!window.CoachResources?.isBusy()||!!window.CoachProfiles?.isBusy()||!!window.CoachAssessments?.isBusy();
  const discardPlanner=()=>{window.CoachPlanner?.discard();window.CoachLibrary?.discard();window.CoachResources?.discard();window.CoachProfiles?.discard();window.CoachAssessments?.discard();};
@@ -3056,6 +3070,10 @@
   const openFamily=activeFamilyId;
   resetFamilyRecords();
   if(tab==='families')showFamilyView(openFamily);
+  if(canViewBooks()){
+   booksRequest++;displayedUnpaid=null;homeUnpaidState='idle';
+   refreshPaymentBalances(null);
+  }
  }
  familyUpdates?.addEventListener('message',event=>{
   if(event.data!=='membership-changed'||!profile?.familyAccess)return;
@@ -3076,8 +3094,13 @@
   const {playerId,familyId,expectedFamilyId,resolve,reject}=event.detail;
   try{
    if(!onPlayerProfile(playerId)||saveBusy||loadingDesk)throw Error('Open the player profile to change their family.');
-   const result=await api('families/link-player',{playerId,familyId,expectedFamilyId});
+   const change={playerId,familyId,expectedFamilyId};
+   if(expectedFamilyId&&familyId)change.transferFinances=true;
+   const result=await api('families/link-player',change);
    if(result.playerId!==playerId||result.familyId!==familyId)throw Error('The family link could not be confirmed. Try again.');
+   if(change.transferFinances&&![result.transferred?.bookings,result.transferred?.payments].every(count=>Number.isSafeInteger(count)&&count>=0)){
+    throw Error('Coach Desk could not confirm the booking and payment transfer. Refresh the profile and check Books.');
+   }
    refreshFamilyMembership();
    familyUpdates?.postMessage('membership-changed');
    resolve(result);

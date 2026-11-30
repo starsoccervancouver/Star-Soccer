@@ -672,10 +672,19 @@
         email.disabled = true; email.setAttribute('aria-busy','true');
         emailStatus.textContent = 'Preparing Gmail draft…';
         try {
-          const {recipient} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
+          const {recipient,draftUrl} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
             detail:{playerId:entry.id,reportId:savedReport.id,version:savedReport.version,resolve,reject}
           })));
-          if (sameReport()) emailStatus.textContent = 'Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.';
+          if (!sameReport()) return;
+          emailStatus.replaceChildren(node('span','Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.'));
+          if (typeof draftUrl === 'string' && draftUrl.startsWith('https://mail.google.com/mail/')) {
+            const link = node('a','Open draft in Gmail','parent-report-draft-link');
+            link.href = draftUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
+            emailStatus.append(link);
+          } else {
+            emailStatus.append(' Open Gmail Drafts to review it.');
+            email.disabled = false;
+          }
         } catch (error) {
           if (sameReport()) {
             emailStatus.textContent = error.message || 'Could not prepare the email draft.';
@@ -960,8 +969,11 @@
       }
       buttons.append(save, cancel);
       if (currentId) editor.append(prompt);
+      if (currentId && !unlinking) editor.append(node('p', 'Bookings and payments that belong to this player will move with them. Shared records need review first.', 'small'));
       if (!unlinking) editor.append(searchLabel, choiceLabel);
-      editor.append(buttons); section.append(editor);
+      const review = node('div', '', 'family-transfer-review');
+      review.hidden = true;
+      editor.append(review, buttons); section.append(editor);
       (unlinking ? cancel : query).focus();
       status.textContent = 'Loading families…';
       let options;
@@ -984,8 +996,9 @@
         if (!options || (!unlinking && !destination) || saving || pending || context?.busy || logDraft?.saving ||
             !editor.isConnected || selected !== entry.id || !context?.profile?.familyAccess) return;
         const familyId = destination?.id || null, ticket = epoch, version = loadVersion;
+        review.hidden = true; review.replaceChildren();
         saving = true; query.disabled = choice.disabled = save.disabled = cancel.disabled = true;
-        status.textContent = unlinking ? 'Removing family link…' : currentId ? 'Moving player…' : 'Saving family link…';
+        status.textContent = unlinking ? 'Removing family link…' : currentId ? 'Checking bookings and payments and moving the player…' : 'Saving family link…';
         try {
           const saved = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:link-player-family', {
             detail:{playerId:entry.id, familyId, ...(currentId && {expectedFamilyId:currentId}), resolve, reject}
@@ -1001,7 +1014,12 @@
           buildDirectory(); render();
           const confirmed = detail.querySelector('.profile-family-link');
           if (confirmed?.dataset.familyId === (familyId || '')) {
-            confirmed.querySelector('[role="status"]').textContent = destination ? (currentId ? 'Moved to ' : 'Linked to ') + destination.label + '.' : 'Family link removed.';
+            let message = destination ? (currentId ? 'Moved to ' : 'Linked to ') + destination.label + '.' : 'Family link removed.';
+            if (currentId && destination && saved.transferred) {
+              const {bookings,payments} = saved.transferred;
+              message += ' ' + bookings + (bookings === 1 ? ' booking' : ' bookings') + ' and ' + payments + (payments === 1 ? ' payment' : ' payments') + ' moved.';
+            }
+            confirmed.querySelector('[role="status"]').textContent = message;
             confirmed.querySelector(familyId ? 'a' : 'button').focus();
           }
         } catch (error) {
@@ -1009,9 +1027,30 @@
           saving = false;
           query.disabled = choice.disabled = save.disabled = cancel.disabled = false;
           status.textContent = error.message || 'Could not confirm the family change. Try again.';
+          if (error.issues?.length) {
+            const list = node('ul'), money = new Intl.NumberFormat('en-CA', {style:'currency',currency:'CAD',currencyDisplay:'code'});
+            for (const issue of error.issues) {
+              const item = node('li');
+              item.append(node('strong',[issue.reference || issue.id,Number.isFinite(issue.amount) ? money.format(issue.amount) : ''].filter(Boolean).join(' · ')),node('p',issue.reason));
+              list.append(item);
+            }
+            const books = node('a', 'Review this family in Books');
+            books.href = '#view=books&balance=family-' + encodeURIComponent(currentId);
+            review.append(list,books); review.hidden = false;
+          }
+          if (error.pendingMove?.expectedFamilyId === currentId && !unlinking) {
+            const waiting = options.find(option => option.id === error.pendingMove.familyId);
+            if (waiting) {
+              const resume = button('Resume move to ' + waiting.label, () => {
+                query.value = ''; filterOptions(); choice.value = waiting.id; save.disabled = false;
+                editor.requestSubmit(save);
+              });
+              review.append(resume); review.hidden = false;
+            }
+          }
           render();
           if (editor.isConnected) save.focus();
-          if (error.status === 409) loadRegisteredPlayers();
+          if (error.status === 409 && !error.issues && !error.pendingMove) loadRegisteredPlayers();
         }
       });
       try {

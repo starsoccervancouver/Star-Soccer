@@ -23,7 +23,7 @@ def verify(pdf_path, preview_path):
         expected.extend([section["heading"], section["text"]])
 
     reader = PdfReader(pdf_path, strict=True)
-    assert len(reader.pages) == 1, "Maya’s report should fit on one page"
+    assert len(reader.pages) == 1, "The player’s report should fit on one page"
     extracted = words(reader.pages[0].extract_text())
     assert extracted == words(" ".join(expected)), "Downloaded text differs from the visible family preview"
 

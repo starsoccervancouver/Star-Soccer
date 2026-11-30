@@ -7,11 +7,11 @@ const {chromium} = require('playwright');
 
 const origin = 'https://assessment.example.test';
 const basePath = '/coachdesk';
-const player = {id:'rec00000000000001', name:'Robin Handoff (fictional)'};
+const player = {id:'rec00000000000001', name:'Assessment test player'};
 const bookedSession = 'rec00000000000002';
 const ownerEmail = 'lead@example.test';
 const cue = 'Open your hips before the ball arrives.';
-const privateMarker = 'INTERNAL-ROBIN';
+const privateMarker = 'INTERNAL-ASSESSMENT';
 const headings = ['Match observations', 'Strengths', 'Training priority', 'Next-game progress'];
 const output = path.resolve(process.argv[2] || 'outputs/test-assessment-parent-report');
 
@@ -139,15 +139,15 @@ async function main() {
       assert.equal(download.suggestedFilename(),player.name+' - Parent match report.pdf');
       assert.equal(new URL(download.url()).protocol,'blob:');
       await fs.mkdir(output,{recursive:true});
-      const pdf=path.join(output,'Robin - Assessment parent report.pdf');
+      const pdf=path.join(output,'Assessment parent report.pdf');
       await download.saveAs(pdf);
       assert.equal(await download.failure(),null);
       assert.ok((await fs.readFile(pdf)).subarray(0,5).equals(Buffer.from('%PDF-')));
-      await fs.writeFile(path.join(output,'robin-parent-report.expected.json'),JSON.stringify(expected,null,2)+'\n');
+      await fs.writeFile(path.join(output,'assessment-parent-report.expected.json'),JSON.stringify(expected,null,2)+'\n');
       assert.equal(store.get('SELECT count(*) n FROM coach_match_log').n,0,'No duplicate priority or next-game check should exist');
       assert.equal(store.get('SELECT count(*) n FROM coach_parent_reports').n,1);
       assert.deepEqual(errors,[]);
-      console.log('Robin’s saved player-card PDF uses reviewed game scores 0/1 and 2/3, with practice 6/8 kept separate. No legacy records or mail requests.');
+      console.log('The saved player-card PDF uses reviewed game scores 0/1 and 2/3, with practice 6/8 kept separate. No legacy records or mail requests.');
     } catch(error) {
       if(errors.length) throw new Error(errors.join('\n'),{cause:error});
       throw error;

@@ -102,6 +102,7 @@ async function checkFootballNews(page, base) {
   const barcaHighlight='https://www.uefa.com/uefachampionsleague/video/02ab-222871ca3407-ab3f8f54d19d-1000/';
   const barcaThumbnail='https://editorial.uefa.com/resources/02ab-222871ca3406-f80aec914f45-1000/format/wide1/sabah-barcelona_hl_-_facebook.jpeg';
   const uefaHighlight='https://www.uefa.com/uefachampionsleague/video/02ab-2228984630a6-db8bc83542cb-1000/';
+  const parisMatchCentre='https://www.uefa.com/uefachampionsleague/match/2049634/';
   const uefaThumbnail='https://editorial.uefa.com/resources/02ab-2228984630a5-647331bf682b-1000/format/wide1/psg-roma.jpeg';
   const otherHighlight='https://www.uefa.com/uefachampionsleague/video/02ab-2228bc00c56a-d1df30a90905-1000/';
   const otherThumbnail='https://editorial.uefa.com/resources/02ab-2228bc00c569-748e620c9c7e-1000/format/wide1/inter-stuttgart.jpeg';
@@ -120,7 +121,7 @@ async function checkFootballNews(page, base) {
       {...game,home:'Sabah',away:'FC Barcelona',goals:[1,4],date:'2026-11-25',competition:'Champions League',
         ...video,highlightUrl:barcaHighlight,highlightThumbnail:barcaThumbnail},
       {...game,home:'Paris St. Germain',away:'AS Rom',goals:[2,2],competition:'Champions League',
-        officialYoutubeId:'psgDAZNcard',highlightUrl:uefaHighlight,highlightThumbnail:uefaThumbnail},
+        officialYoutubeId:'psgDAZNcard',highlightUrl:uefaHighlight,highlightThumbnail:uefaThumbnail,uefaMatchId:'2049634'},
       {...game,home:'Inter Mailand',away:'VfB Stuttgart',goals:[2,0],competition:'Champions League',
         highlightUrl:otherHighlight,highlightThumbnail:otherThumbnail},
     ]},
@@ -185,7 +186,7 @@ async function checkFootballNews(page, base) {
   assert.equal(await paris.getByRole('link',{name:/Watch highlights on YouTube/}).getAttribute('href'),
     'https://www.youtube.com/watch?v=psgDAZNcard');
   assert.equal(await paris.locator('img').getAttribute('src'),'https://i.ytimg.com/vi/psgDAZNcard/hqdefault.jpg');
-  assert.equal(await paris.getByRole('link',{name:/Watch on UEFA/}).getAttribute('href'),uefaHighlight);
+  assert.equal(await paris.getByRole('link',{name:/Watch on UEFA/}).getAttribute('href'),parisMatchCentre);
   assert.equal(await section.getByText(/Old result|Future result|Canada beat|No media|Villarreal/).count(),0,
     'Expired, future, duplicate-team and imageless items are omitted');
 
@@ -194,7 +195,7 @@ async function checkFootballNews(page, base) {
   await paris.scrollIntoViewIfNeeded();
   const uefaOnly=paris.getByRole('link',{name:/Watch highlights on UEFA/});
   await uefaOnly.waitFor();
-  assert.equal(await uefaOnly.getAttribute('href'),uefaHighlight,'Lost YouTube thumbnail switches this match to UEFA');
+  assert.equal(await uefaOnly.getAttribute('href'),parisMatchCentre,'Lost YouTube thumbnail switches to the same match centre');
   assert.equal(await paris.locator('img').getAttribute('src'),uefaThumbnail);
   assert.equal(await paris.getByRole('link',{name:/Watch on UEFA/}).count(),0);
 

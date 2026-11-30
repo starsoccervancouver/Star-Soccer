@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { openSession, openDestination } = require('./coach-fixture-navigation.cjs');
 const origin = 'https://attendance.starsoccer.ca', now = '2026-10-29T18:00:00Z';
+const reportToken = letter => letter.repeat(43) + '.' + 's'.repeat(43);
 const key = 'coach-desk-display-v1', rid = n => 'rec' + String(n).padStart(14, '0');
 const sessions = [1, 2].map(n => ({ id: rid(n), date: n === 1 ? '2026-10-29' : '2026-10-30', time: '4:00–5:00 PM', location: 'Fictional practice field', status: 'Scheduled', capacity: 20, capacityUsed: 1, expected: 1, counts: { yes: 0, no: 0, awaiting: 1, confirmed: 0 }, issues: [], players: [{ playerId: rid(100 + n), attendanceId: rid(200 + n), name: 'Fictional player ' + n, kind: 'dropin', status: 'Not yet asked', actualAttendance: 'Not marked', issues: [] }] }));
 const sampleFamilies = [
@@ -31,7 +32,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], recentPayments, openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [], reportItems = {} } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [], reportItems = {}, personalInquiryInbox = false } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -51,7 +52,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         let value;
         if (path.endsWith('/refresh') && refreshRoster !== undefined) roster = refreshRoster;
         const desk = { profile: state.profile, sessions:roster, notes: [], tasks: [], observedAt: now, ...(booksAvailable?{booksAvailable:true}:{}), ...(paymentRecording?{paymentRecordingAvailable:true}:{}),
-          attentionAvailable: homeQueues && familyAccess, familyFollowupsAvailable: (followups || homeQueues) && role==='owner' };
+          attentionAvailable: homeQueues && (familyAccess||personalInquiryInbox), personalInquiryInbox, familyFollowupsAvailable: (followups || homeQueues) && role==='owner' };
         const recent=recentPayments?{recentPayments}:{};
         const snapshot=openingUnpaid?{rows:Array.isArray(openingUnpaid)?openingUnpaid:books,checkedAt:Date.parse(now)-10000,...recent}:null;
         if(snapshot&&booksAvailable&&request.headers()['x-coach-overview']==='unpaid')desk.unpaid={...snapshot,refresh:false};
@@ -78,9 +79,9 @@ require('./coach-fixture-fonts.cjs')(assets);
           if(familyReads){const override=await familyReads(namesOnly);if(override)return route.fulfill(override);}
           value={families:namesOnly?families.map(({playerIds,...card})=>card):families,canAddParentName:true};
         }
-        else if (path.endsWith('/needs-attention/inquiries') && familyAccess && payload.completionToken==='fixture-row') {reportCompleted=payload.completed;value={completed:reportCompleted};}
-        else if (path.includes('/needs-attention/') && familyAccess) {
-          const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:'fixture-row',receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
+        else if (path.endsWith('/needs-attention/inquiries') && familyAccess && payload.completionToken===reportToken('i')) {reportCompleted=payload.completed;value={completed:reportCompleted};}
+        else if (path.includes('/needs-attention/') && (familyAccess||personalInquiryInbox&&path.endsWith('/inquiries'))) {
+          const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:reportToken('i'),receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
           const show=openInquiry&&path.endsWith('/inquiries')&&(payload.history?reportCompleted!==null:reportCompleted===null);
           value={items:show?[item]:!payload.history?(reportItems[path.split('/').at(-1)]||[]):[],resolved:[],next:null,inbox:'https://mail.google.com/'};
           if(!payload.history&&request.headers()['x-coach-report-history']==='first-page'){
@@ -109,12 +110,13 @@ require('./coach-fixture-fonts.cjs')(assets);
     }
     {
       const f=await fixture({homeQueues:true,roster:[]});
-      const inbox=f.page.getByRole('link',{name:'Inquiries in Reports, 1 open. Session question'});
+      const inbox=f.page.locator('#home-report-shortcuts .home-report-subject');
       await inbox.waitFor();
       await inbox.click();
-      await f.page.locator('#report-filters [aria-pressed=true]').getByText('Inquiries').waitFor();
+      await f.page.locator('#report-item-back').waitFor();
       await f.page.getByRole('button',{name:'Mark complete: Session question'}).click();
       await f.page.getByText('Moved to completed.').waitFor();
+      await f.page.getByRole('button',{name:'Reopen: Session question'}).waitFor();
       await openDestination(f.page,'home');
       await f.page.waitForLoadState('networkidle');
       assert(await f.page.locator('#home-attention').isHidden());
@@ -129,35 +131,83 @@ require('./coach-fixture-fonts.cjs')(assets);
       assert.deepEqual(f.errors,[]); await f.context.close(); checks++;
     }
     {
-      const item=(title,key)=>({title,key,completed:false,status:'To review',date:'2026-10-29'});
-      const reportItems={registrations:[item('Sample clinic registration','r1'),item('Sample camp registration','r2')],payments:[item('Sample transfer','p1')]};
+      const item=(title,letter,date)=>({title,key:'fixture-'+letter,completed:false,status:'To review',date,
+        completionToken:reportToken(letter),receipt:'fixture-receipt-'+letter,href:'https://mail.google.com/mail/u/0/#all/'+letter.repeat(12)});
+      const subject='Sample clinic registration';
+      const older=item(subject,'a','2026-10-28'),latest=item(subject,'b','2026-10-29');
+      const reportItems={registrations:[older,latest],payments:[item('Sample transfer','c','2026-10-29')]};
       const f=await fixture({homeQueues:true,roster:[],reportItems});
-      const {page}=f,links=page.locator('#home-report-shortcuts a');
+      const {page}=f,cards=page.locator('#home-report-shortcuts .home-report-card');
+      const category='#view=reports&filter=registrations',itemRoute=category+'&item='+latest.completionToken.split('.')[0];
+      const countLink=cards.locator('a[href="'+category+'"]'),subjectLink=cards.locator('a[href="'+itemRoute+'"]');
+      const list=page.locator('#attention-groups'),rows=list.locator('.report-row');
       await page.waitForLoadState('networkidle');
-      assert.deepEqual(await links.locator('strong').allTextContents(),['Inquiries','Registrations']);
+      assert.equal(await cards.count(),2);
+      assert.equal(await subjectLink.textContent(),subject);
+      assert.equal(await countLink.locator('.report-count').textContent(),'2');
       const extra=page.getByRole('button',{name:'Open report · Payments (1)'});
       await extra.click();await page.locator('#attention-groups').getByText('Sample transfer').waitFor();
       assert.equal(new URL(page.url()).hash,'#view=reports&filter=payments');
       await openDestination(page,'home');
-      const registration=links.filter({hasText:'Registrations'});
-      assert.equal(await registration.getAttribute('href'),'#view=reports&filter=registrations');
       assert(await page.locator('#home-unpaid').evaluate(el=>!!(el.compareDocumentPosition(document.getElementById('home-report-shortcuts'))&Node.DOCUMENT_POSITION_FOLLOWING)));
       for(const width of [1365,320]){
         await page.setViewportSize({width,height:844});
-        const rect=await registration.boundingBox();
-        assert(rect.height>=44&&rect.x>=0&&rect.x+rect.width<=width+1);
-        if(width===1365)assert.equal(rect.y,(await links.first().boundingBox()).y,'The two report shortcuts share a desktop row');
+        const [count,headline]=await Promise.all([countLink.boundingBox(),subjectLink.boundingBox()]);
+        for(const rect of [count,headline])assert(rect.height>=44&&rect.x>=0&&rect.x+rect.width<=width+1);
+        assert(count.y+count.height<=headline.y+1||headline.x+headline.width<=count.x+1,'The count and subject have separate tap targets');
+        if(width===1365)assert.equal((await cards.first().boundingBox()).y,(await cards.last().boundingBox()).y,'The two report cards share a desktop row');
       }
-      await links.first().click();await page.locator('#report-search').fill('does not match');
-      await openDestination(page,'home');await registration.click();
+      const inquiryLink=cards.locator('a[href*="filter=inquiries&item="]');
+      await inquiryLink.focus();await page.keyboard.press('Enter');
+      await list.getByRole('button',{name:'Mark complete: Session question'}).waitFor();
+      assert.equal(await rows.count(),1);
+      await page.goBack();await page.locator('#panel-home').waitFor();
+      await countLink.click();await page.locator('#report-search').fill('does not match');
+      await openDestination(page,'home');await subjectLink.click();
       assert.equal(await page.locator('#report-search').inputValue(),'');
-      assert.equal(new URL(page.url()).hash,'#view=reports&filter=registrations');
-      await page.locator('#attention-groups').getByText('Sample clinic registration').waitFor();
-      assert.deepEqual(await page.locator('#attention-groups .report-subject').allTextContents(),['Sample camp registration','Sample clinic registration']);
-      await page.reload();await page.locator('#attention-groups').getByText('Sample clinic registration').waitFor();
+      assert.equal(new URL(page.url()).hash,itemRoute);
+      async function checkExact(){
+        await list.getByRole('button',{name:'Mark complete: '+subject}).waitFor();
+        assert.equal(await rows.count(),1);
+        assert.equal(await rows.locator('.report-subject').getAttribute('href'),latest.href,'An identical subject never opens the older source');
+      }
+      await checkExact();await page.reload();await checkExact();
+      await page.goBack();await subjectLink.waitFor();
+      // Activate the visible number itself, rather than another part of its link.
+      await countLink.locator('.report-count').click();
+      assert.equal(new URL(page.url()).hash,category);
+      await page.waitForFunction(()=>document.querySelectorAll('#attention-groups .report-row').length===2);
       assert.equal(await page.locator('#report-filters [aria-pressed=true]').textContent(),'Registrations2');
-      await page.goBack();await registration.waitFor();assert.deepEqual(f.errors,[]);
+      assert.deepEqual((await rows.locator('.report-subject').evaluateAll(nodes=>nodes.map(n=>n.href))).sort(),[older.href,latest.href].sort());
+      await page.goBack();await subjectLink.click();await checkExact();
+      reportItems.registrations=[older];
+      await page.reload();await page.locator('#report-item-back').waitFor();
+      await page.getByText('This report item is unavailable.',{exact:true}).waitFor();
+      assert.equal(await rows.count(),0,'An unavailable target must not silently show the item with the same subject');
+      await page.locator('#report-item-back').click();
+      await list.getByRole('button',{name:'Mark complete: '+subject}).waitFor();
+      assert.equal(await rows.locator('.report-subject').getAttribute('href'),older.href);
+      assert.equal(f.context.pages().length,1);
+      assert.equal(f.requests.filter(r=>r.payload?.completionToken||r.payload?.completed!==undefined).length,0,'Opening an item or its category only reads the reports');
+      assert.deepEqual(f.errors,[]);
       await f.context.close();checks++;
+    }
+    {
+      const subject='Upcoming coaching session',key='1ab2345c6789';
+      const reportItems={inquiries:[{key,title:subject,status:'Awaiting reply',date:'2026-10-29'},
+        {key:'2ab2345c6789',title:subject,status:'Awaiting reply',date:'2026-10-28'}]};
+      const f=await fixture({role:'coach',homeQueues:true,personalInquiryInbox:true,openInquiry:false,roster:[],reportItems});
+      try{
+        const {page}=f,items=page.locator('#attention-groups'),category='#view=reports&filter=inquiries';
+        await page.locator('#home-report-shortcuts a[href="'+category+'&item='+key+'"]').click();
+        const original=items.getByRole('link',{name:subject,exact:true});
+        await original.waitFor();assert.equal(await original.getAttribute('href'),'/workspace/api/coach-inquiry/'+key);
+        assert.equal(await items.getByRole('button').count(),0,'Personal inquiries are read-only');
+        await page.reload();await original.waitFor();
+        await page.locator('#report-item-back').click();await page.waitForFunction(()=>document.querySelectorAll('#attention-groups .report-row').length===2);
+        assert(f.requests.filter(r=>r.path.includes('/needs-attention/')).every(r=>r.path.endsWith('/inquiries')&&!r.payload?.completionToken));
+        assert.deepEqual(f.errors,[]);checks++;
+      }finally{await f.context.close();}
     }
     const clickSettings = async f => { if (await f.page.locator('body').evaluate(body => body.classList.contains('planner-focus-mode'))) { await f.page.locator('#planner-home').click(); if (await f.page.locator('body').evaluate(body => body.classList.contains('planner-focus-mode'))) return; } await openDestination(f.page, 'settings'); };
     const section = (f, name) => f.page.locator('#settings-navigation [data-settings-tab="' + name + '"]');
@@ -588,7 +638,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         await reopen.click();await f.page.getByText('Moved to inbox.').waitFor();
         await f.page.locator('#report-open').click();await done.waitFor();
         await f.page.locator('#attention-refresh').click();await done.waitFor();
-        assert.equal(await f.page.locator('#home-report-shortcuts a').getAttribute('aria-label'),'Inquiries in Reports, 1 open. Session question');
+        assert.equal(await f.page.locator('#home-report-shortcuts .home-report-subject').textContent(),'Session question');
         await f.page.locator('#logout').click();
         await f.page.locator('#login').waitFor();
         assert.equal(await f.page.locator('#family-results').textContent(),'');

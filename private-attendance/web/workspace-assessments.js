@@ -946,7 +946,7 @@
   }
   function guide() {
     const box = node('details','','assessment-guide');
-    box.append(node('summary','Coach guide and fictional example'));
+    box.append(node('summary','Coach guide'));
     const steps = node('ol');
     for (const step of [
       'Start with the player’s own goal and record the parent or team coach’s observation separately. Confirm permissions, who can view footage and when to remove it.',
@@ -957,13 +957,7 @@
       'At the next match, apply the same opportunity and success definitions. Record role, minutes and both counts. Choose whether to continue, progress, revise or close.',
       'Record time by stage in Pilot log. Use the first completed cases to review workload and decide what the service can offer.'
     ]) steps.append(node('li',step));
-    box.append(steps,node('h3','Fictional walkthrough · Robin, U13 midfielder'));
-    for (const p of [
-      'Robin’s goal was to play the pass they could see before someone closed them down. In the first match, Robin needed a settling touch at 08:14 and 21:06. At 29:10 a touch across the body left the outlet open.',
-      'Measure each controlled ground pass received in the middle third with a defender closing and a visible outlet. Count a success when the first touch keeps an outlet playable on touch two. Exclude deliberate one-touch passes and obscured touches.',
-      'The coach chose first-touch direction and weight. The cue was “Leave yourself the pass.” After angled receiving and 3v1, Robin kept the outlet open on 5 of 8 chances in a directional 2v2.',
-      'In two comparable 30-minute match samples Robin went from 2/6 to 4/6. The coach continued the priority and removed the verbal cue before a third match. Different opponents and a small sample limit the conclusion.'
-    ]) box.append(node('p',p));
+    box.append(steps);
     const messages = node('details'); messages.append(node('summary','Parent communication templates'));
     for (const [title,body] of [
       ['Missing footage','Could you share [period or angle] through [approved route] and confirm [shirt number and colours]? Please include a few seconds before and after the action.'],

@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 EDITORIAL = "https://editorial.uefa.com/api/cachedsearch/build?"
 MATCHES = "https://match.uefa.com/v5/matches?"
+MATCH_ID = re.compile(r"[1-9][0-9]{0,9}")
 VIDEO_ID = re.compile(r"[0-9a-f]{4}-[0-9a-f]{12}-[0-9a-f]{12}-[0-9]{4}")
 UEFA_URL = re.compile(
     r"https://www\.uefa\.com/(?:news-media/video|uefachampionsleague/video(?:/highlights)?)/[a-z0-9-]+/"
@@ -94,7 +95,7 @@ def valid_video(node, now):
         return None
     match = entities[0]
     match_id = str(match.get("matchId", ""))
-    if not match_id.isdecimal() or not match.get("homeTeamId") or not match.get("awayTeamId"):
+    if not MATCH_ID.fullmatch(match_id) or not match.get("homeTeamId") or not match.get("awayTeamId"):
         return None
     kickoff = datetime.fromisoformat(match["kickoffTime"].replace("Z", "+00:00")).date()
     score = SCORE.search(node.get("title", ""))
@@ -196,7 +197,7 @@ def discover_highlights(items, download, now=None):
         if len(possible) == 1:
             matched.append((match_key(item), possible[0]))
     occurrences = Counter(candidate["id"] for _, candidate in matched)
-    return {key: {"url": candidate["url"], "thumbnail": candidate["thumbnail"]}
+    return {key: {"url": candidate["url"], "thumbnail": candidate["thumbnail"], "matchId": candidate["id"]}
             for key, candidate in matched if occurrences[candidate["id"]] == 1}
 
 

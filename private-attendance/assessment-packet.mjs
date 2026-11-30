@@ -26,7 +26,8 @@ export const assessmentForm = [
     field('fixture', 'Match and date'), field('date', 'Match date', 'date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
     field('context', 'Team instructions and match context'), field('limits', 'Gaps, angle and player identification'),
     field('reference', 'Source or notes reference'), field('url', 'Restricted footage link', 'url'),
-    field('sameFixture', 'Another source from the same fixture (optional)', 'fixtureSource')
+    field('sameFixture', 'Another source from the same fixture (optional)', 'fixtureSource'),
+    choice('reviewState', 'Fixture review', ['Pending', 'Reviewed'])
   ], {prefix:'S', max:24, singular:'source'}),
   group('evidence', 'Match evidence', [
     field('sourceId', 'Match source', 'source'), field('time', 'Original timestamp or match minute'),
@@ -100,7 +101,7 @@ export function validatePacket(input, deny) {
   const packet = {};
   for (const section of assessmentForm) {
     const record = item => {
-      if (!object(item) || Object.keys(item).some(k => !(k === 'id' && section.prefix) && !(k === 'logId' && section.key === 'evidence') && !section.fields.some(f => f.key === k))) invalid();
+      if (!object(item) || Object.keys(item).some(k => !(k === 'id' && section.prefix) && !(['logId','captureId'].includes(k) && section.key === 'evidence') && !section.fields.some(f => f.key === k))) invalid();
       return Object.fromEntries(section.fields.map(spec => [spec.key, normalize(item[spec.key], spec)]));
     };
     if (section.prefix) {
@@ -112,6 +113,10 @@ export function validatePacket(input, deny) {
         if (section.key === 'evidence' && item.logId !== undefined) {
           if (typeof item.logId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(item.logId) || data.time || data.action) invalid();
           data.logId = item.logId;
+        }
+        if (section.key === 'evidence' && item.captureId !== undefined) {
+          if (item.logId || typeof item.captureId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.captureId)) invalid();
+          data.captureId = item.captureId;
         }
         if (typeof item.id !== 'string' || !new RegExp('^' + section.prefix + '[1-9]\\d{0,5}$').test(item.id) || ids.has(item.id)) invalid();
         ids.add(item.id);
@@ -127,8 +132,12 @@ export function validatePacket(input, deny) {
   }
   const priorities = new Set(packet.priorities.map(row => row.id));
   const evidence = new Set(packet.evidence.map(row => row.id));
-  const linked = new Set();
+  const linked = new Set(), captures = new Set();
   for (const row of packet.evidence) {
+    if (row.captureId) {
+      if (captures.has(row.captureId)) invalid();
+      captures.add(row.captureId);
+    }
     if (row.logId && (!row.sourceId || linked.has(row.logId))) invalid();
     if (row.logId) linked.add(row.logId);
     if (row.sourceId && !sources.has(row.sourceId) || row.priorityId && !priorities.has(row.priorityId)) invalid();
@@ -145,20 +154,24 @@ export function validatePacket(input, deny) {
   return packet;
 }
 
-export function matchCounts(packet) {
-  const sources = new Map(packet.sources.map(s => [s.id, s.sample]));
+export function matchCounts(packet, fixtures = fixtureCounts(packet)) {
   return packet.priorities.map(p => {
-    const sample = (name, reviewed) => {
-      if (reviewed !== 'Reviewed') return null;
-      const rows = packet.evidence.filter(e => e.priorityId === p.id && sources.get(e.sourceId) === name && ['Success', 'Other outcome'].includes(e.code));
-      return {success:rows.filter(e => e.code === 'Success').length, total:rows.length};
+    const sample = name => {
+      const matches = fixtures.filter(f => f.sample === name);
+      if (!matches.length || matches.some(f => !f.reviewed)) return null;
+      return matches.reduce((count, match) => {
+        const result = match.priorities.find(row => row.id === p.id);
+        count.success += result.success;
+        count.total += result.total;
+        return count;
+      }, {success:0, total:0});
     };
-    return {id:p.id, title:p.title, baseline:sample('Baseline', packet.review.baselineReviewed), followup:sample('Follow-up', packet.review.followupReviewed)};
+    return {id:p.id, title:p.title, baseline:sample('Baseline'), followup:sample('Follow-up')};
   });
 }
 
-// A second camera or touchline view of a fixture still describes one match.
-export function fixtureCounts(packet) {
+// Different views of one fixture share one review and one set of counts.
+function fixtureGroups(packet) {
   const groups = packet.sources.map(source=>({sources:[source],sample:source.sample}));
   const bySource = new Map(groups.map(group=>[group.sources[0].id,group]));
   function sameMatch(primary, secondary) {
@@ -172,9 +185,26 @@ export function fixtureCounts(packet) {
   }
   for (const source of packet.sources) if (source.sameFixture) sameMatch(source.sameFixture,source.id);
   for (const e of packet.evidence) if (e.secondSource) sameMatch(e.sourceId,e.secondSource);
+  return {groups, bySource};
+}
+
+export function checkFixtureDates(packet, previous, deny) {
+  const conflicts = value => fixtureGroups(value).groups
+    .filter(g => new Set(g.sources.map(s => s.date).filter(Boolean)).size > 1)
+    .map(g => JSON.stringify(g.sources.map(s => [s.id,s.date]).sort()));
+  const current = conflicts(packet);
+  if (current.length) {
+    const existing = new Set(previous ? conflicts(previous) : []);
+    if (current.some(key => !existing.has(key))) deny('ASSESSMENT_FIXTURE_DATE',400);
+  }
+}
+
+export function fixtureCounts(packet) {
+  const {groups, bySource} = fixtureGroups(packet);
   return groups.map(group => {
     const field = key => [...new Set(group.sources.map(s => s[key]).filter(Boolean))].join(' · ');
-    const reviewed = (group.sample === 'Baseline' ? packet.review.baselineReviewed : packet.review.followupReviewed) === 'Reviewed';
+    const legacy = group.sample === 'Baseline' ? packet.review.baselineReviewed : packet.review.followupReviewed;
+    const reviewed = !!group.sample && group.sources.every(source => (source.reviewState || legacy) === 'Reviewed');
     const events = packet.evidence.filter(e => bySource.get(e.sourceId) === group);
     const priorities = packet.priorities.map(p => {
       const coded = events.filter(e => e.priorityId === p.id);
@@ -183,7 +213,7 @@ export function fixtureCounts(packet) {
         excluded:coded.filter(e => e.code === 'Excluded').length,
         uncoded:coded.filter(e => !e.code || e.code === 'Uncoded').length};
     });
-    return {id:group.sources[0].id, fixture:field('fixture') || group.sources[0].id, date:field('date'),
+    return {id:group.sources[0].id, sourceIds:group.sources.map(s => s.id), fixture:field('fixture') || group.sources[0].id, date:field('date'),
       role:field('role'), coverage:field('coverage'), sample:group.sample, reviewed, priorities,
       unassigned:events.filter(e => !e.priorityId && e.code !== 'Excluded').length,
       excluded:events.filter(e => !e.priorityId && e.code === 'Excluded').length};
@@ -208,8 +238,10 @@ export function checkCollection(packet, previous, deny) {
   }
   for (const row of packet.evidence) {
     const before = previous?.evidence.find(e => e.id === row.id);
+    const changedView = [row.sourceId,row.secondSource].filter(Boolean).some(id =>
+      previous?.sources.find(s => s.id === id)?.mode !== packet.sources.find(s => s.id === id)?.mode);
     if ((row.logId || row.time || row.action || row.outcome || row.situation || row.secondTime) && !permittedMoment(row) &&
-        (!before || JSON.stringify(before) !== JSON.stringify(row))) deny('ASSESSMENT_PERMISSION', 400);
+        (!before || changedView || JSON.stringify(before) !== JSON.stringify(row))) deny('ASSESSMENT_PERMISSION', 400);
   }
 }
 
@@ -218,7 +250,9 @@ export function reportBasis(packet) {
   const baseline = sources.filter(s => s.sample === 'Baseline');
   const ids = new Set(baseline.map(s => s.id));
   return JSON.stringify([intake.goal, intake.mode, intake.playerContext, intake.identity, intake.perspective, permissions.live, permissions.video,
-    permissions.reference, baseline, evidence.filter(e => ids.has(e.sourceId)), priorities, report]);
+    permissions.reference, baseline.map(({reviewState,...source}) => source),
+    evidence.filter(e => ids.has(e.sourceId)).map(({captureId,...moment}) => moment),
+    priorities.map(({metLabel,otherLabel,...priority}) => priority), report]);
 }
 
 export function readyForApproval(packet) {

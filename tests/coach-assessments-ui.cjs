@@ -48,8 +48,19 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
       page.setDefaultTimeout(9000);
       page.on('pageerror',e => errors.push(e.message));
       const scope = page.locator('#player-assessments');
-      const action = name => scope.getByRole('button',{name,exact:true}).click();
-      const field = name => scope.getByRole('combobox',{name,exact:true}).or(scope.getByRole('textbox',{name,exact:true})).or(scope.getByRole('spinbutton',{name,exact:true}));
+      const sections=['Intake','Match evidence','Coach report','Training','Reassessment','Pilot log'];
+      const action = async name => {
+        const picker=scope.getByRole('combobox',{name:'Assessment section',exact:true});
+        if (sections.includes(name) && await picker.isVisible()) return picker.selectOption({label:name});
+        return scope.getByRole('button',{name,exact:true}).click();
+      };
+      const refreshRoster = () => page.evaluate(() => {
+        let current;
+        window.addEventListener('coach:context',e=>{current=e.detail;},{once:true});
+        window.dispatchEvent(new CustomEvent('coach:request-context'));
+        window.dispatchEvent(new CustomEvent('coach:context',{detail:{...current,sessions:[...current.sessions]}}));
+      });
+      const field = name => scope.getByRole('combobox',{name,exact:true}).or(scope.getByRole('textbox',{name,exact:true})).or(scope.getByRole('spinbutton',{name,exact:true})).or(scope.getByRole('searchbox',{name,exact:true}));
       if (width > 600) {
         await page.goto(origin+basePath+'#view=profiles');
         await page.locator('[data-profile-id="'+playerId+'"]').first().click();
@@ -57,6 +68,9 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         await scope.getByRole('heading',{name:'Fictional Robin'}).waitFor();
         await action('New assessment'); assert.equal(await field('Player record').inputValue(),playerId);
         await field('What does the player want to improve?').fill('Keep a pass available');
+        const freshList=page.waitForResponse(r=>r.url().endsWith('/assessments/list'));
+        await refreshRoster(); await freshList;
+        assert.equal(await field('What does the player want to improve?').inputValue(),'Keep a pass available');
         await field('Assessment mode').selectOption('Live'); await field('Live observation permission').selectOption('Confirmed');
         await field('Report sharing permission').selectOption('Confirmed'); await field('Approved report recipients').fill('Fictional guardian');
         await field('Who confirmed, when and for what use?').fill('Fictional approval for this case');
@@ -86,9 +100,9 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         await field('Training priority').selectOption('P1'); await field('Booked Coach Desk session').selectOption(sessionId);
         await field('Practice successes').fill('5'); await field('Practice opportunities').fill('8');
         await field('Activities completed and coach observations').fill('Directional 2v2');
-        await action('Reassessment'); await field('Baseline sample').selectOption('Reviewed'); await field('Follow-up sample').selectOption('Reviewed');
+        await action('Reassessment'); await field('Review Fictional match A').selectOption('Reviewed');
         await action('Save assessment'); await scope.getByText('Baseline · 1 / 1').waitFor();
-        await scope.getByText('Follow-up · Unmeasured · 0 opportunities').waitFor();
+        await scope.getByText('Follow-up · Awaiting fixture').waitFor();
         await action('Pilot log'); await field('Match observation minutes').fill('30'); await action('Save assessment');
         await scope.getByText('Recorded staff time · 30 minutes').waitFor();
         await action('Training');
@@ -134,19 +148,44 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         await action('Save assessment'); await scope.getByText('Assessment saved.',{exact:true}).last().waitFor();
 
         await field('Capture fixture').selectOption('S2');
-        await field('Match minute or clock offset').fill('17:30'); await action('Start match clock');
+        await scope.getByText('Enter a match minute',{exact:true}).click();
+        await field('Match minute or clock offset').fill('17:30'); await action('Start match clock'); await action('Pause clock');
+        const paused=await scope.getByRole('timer').innerText(); assert.match(paused,/^17:3[0-9]$/);
         await field('Short note (optional)').fill('Fictional touchline mark');
+        const refreshed=page.waitForResponse(r=>r.url().endsWith('/assessments/list'));
+        await refreshRoster(); await refreshed;
+        assert.equal(await field('Short note (optional)').inputValue(),'Fictional touchline mark');
+        assert.equal(await scope.getByRole('timer').innerText(),paused);
+        page.once('dialog',d=>d.dismiss()); await field('Capture fixture').selectOption('S1');
+        assert.equal(await field('Capture fixture').inputValue(),'S2');
+        page.once('dialog',d=>d.dismiss()); await action('All assessments');
+        assert.equal(await field('Short note (optional)').inputValue(),'Fictional touchline mark');
+        function saveOtherPractice(result) {
+          const row=store.get('SELECT id,version FROM coach_assessments');
+          coaches.saveAssessmentPractice(coaches.actor(ownerEmail),{caseId:row.id,trainingId:'T1',sessionId,expectedVersion:row.version,
+            practiceSuccess:result,practiceTotal:8,delivered:'Independent booked-session edit'},roster);
+        }
+        saveOtherPractice(7);
         loseCaptureResponse=true;
         await action('Pass stayed open');
+        await scope.getByRole('button',{name:'Retry saving moment'}).waitFor();
+        await page.waitForFunction(()=>!document.querySelector('.assessment-body').disabled);
+        saveOtherPractice(8);
         await action('Retry saving moment');
-        await scope.getByText('Match moment saved.',{exact:true}).last().waitFor();
+        await scope.getByText('Saved at '+paused+' · Pass stayed open',{exact:true}).last().waitFor();
+        assert.equal(await scope.getByRole('timer').innerText(),paused);
+        assert.equal(await scope.getByRole('button',{name:'Pass stayed open'}).evaluate(el=>el===document.activeElement),true);
+        await action('Resume clock'); assert.match(await scope.getByRole('timer').innerText(),/^17:3[0-9]$/);
         const packet=JSON.parse(store.get('SELECT packet FROM coach_assessments').packet);
         assert.equal(packet.evidence.filter(e=>e.logId===logId).length,1);
+        assert.equal(packet.training[0].practiceSuccess,8,'both independent session changes survived');
         assert.equal(packet.evidence.length,3,'a lost response did not duplicate the touchline moment');
         assert.equal(packet.evidence[2].sourceId,'S2');assert.ok(/^17:3[0-9]$/.test(packet.evidence[2].time));
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
         await action('Reassessment');
         const fixture=scope.locator('.assessment-fixture').filter({hasText:'Second match'});
+        await fixture.getByText('Receiving across the body · 2 / 2 · pending review',{exact:true}).waitFor();
+        await field('Review Second match').selectOption('Reviewed'); await action('Save assessment');
         await fixture.getByText('Receiving across the body · 2 / 2',{exact:true}).waitFor();
         await page.goto(origin+basePath+'#view=profiles');
         await page.locator('[data-profile-id="'+playerId+'"]').first().click();
@@ -155,11 +194,56 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         await captured.getByRole('button',{name:'Open in assessment'}).click();
         await scope.locator('[data-row="E3"][open]').waitFor();
         assert.equal(await scope.locator('[data-row="E3"]').getByLabel('What did the player do?').inputValue(),'Fictional touchline mark');
+
+        const row=store.get('SELECT id FROM coach_assessments'), actor=coaches.actor(ownerEmail);
+        const record=coaches.assessment(actor,row.id,roster);
+        for (let n=4;n<=103;n++) record.packet.evidence.push({id:'E'+n,sourceId:'S2',time:String(n),code:'Uncoded',action:'Fictional reception '+n});
+        coaches.saveAssessment(actor,{id:row.id,playerId,lead:ownerEmail,expectedVersion:record.version,packet:record.packet},{roster});
+        await action('All assessments');await action('Quick capture');
+        await scope.locator('[data-row="E103"] summary').waitFor();
+        assert.equal(await scope.locator('.assessment-row').count(),105);
+        assert.equal(await scope.locator('.assessment-row :is(input,select,textarea)').count(),0,'collapsed entries have no mounted controls');
+        assert.equal(await field('Capture fixture').inputValue(),'','two matches require an explicit fixture');
+        await field('Capture fixture').selectOption('S2');
+        for (const size of [320,390,768,1280]) {
+          await page.setViewportSize({width:size,height:844});
+          assert.ok(await scope.evaluate(el=>el.scrollWidth <= el.clientWidth+1),'assessment width at '+size);
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1),'page width at '+size);
+          const targets=await scope.locator('.assessment-quick-actions button').evaluateAll(els=>els.map(el=>{
+            const {width,height,left,right}=el.getBoundingClientRect(); return {width,height,left,right};
+          }));
+          assert.ok(targets.every(b=>b.height>=44 && b.width>=44 && b.left>=0 && b.right<=size+1),'scoring target size at '+size);
+        }
+        const first=scope.locator('[data-row="E1"]');
+        await first.locator('summary').focus(); await page.keyboard.press('Enter');
+        await first.getByLabel('Original timestamp or match minute').waitFor({state:'visible'});
+        assert.ok(await scope.locator('.assessment-row :is(input,select,textarea)').count()<=12);
+        await first.locator('summary').focus(); await page.keyboard.press('Enter');
+        await first.getByLabel('Original timestamp or match minute').waitFor({state:'detached'});
+
+        await action('All assessments');
+        await field('Find an assessment').fill('No such fixture');
+        await action('Clear filters');
+        assert.equal(await field('Find an assessment').inputValue(),'');
+        await action('New assessment'); await field('Player record').selectOption(playerId);
+        await field('Assessment mode').selectOption('Video'); await action('Match evidence'); await action('Set up a match');
+        await field('Source type').selectOption('Video'); await field('Match and date').fill('Fictional replay');
+        await action('Confirm match permission in Intake');
+        await field('Footage analysis permission').selectOption('Confirmed');
+        await field('Who confirmed, when and for what use?').fill('Fictional guardian, private coaching use');
+        await action('Save assessment'); await scope.getByText('Assessment saved.',{exact:true}).waitFor();
+        await action('Match evidence');
+        await field('Original video timestamp').fill('12:65'); await action('Mark moment');
+        await scope.getByText('Enter the original video time, for example 08:14.',{exact:true}).first().waitFor();
+        await field('Original video timestamp').fill('01:02:03');await field('Short note (optional)').fill('Fictional replay note');
+        await action('Mark moment');await scope.getByText('Saved at 01:02:03 · Mark moment',{exact:true}).first().waitFor();
+        const video=JSON.parse(store.get("SELECT packet FROM coach_assessments WHERE json_extract(packet,'$.intake.mode')='Video'").packet);
+        assert.equal(video.evidence.length,1);assert.equal(video.evidence[0].time,'01:02:03');
       }
       await page.locator('#logout').click(); await page.locator('#signin-form').waitFor({state:'visible'});
       assert.equal(await scope.textContent(),''); assert.deepEqual(errors,[]);
       await context.close();
     }
-    console.log('Player Assessments passed desktop and phone capture, shared profile evidence, session practice, match-by-match review and sign-out.');
+    console.log('Player Assessments passed intake through reassessment, roster refresh, clock resume, concurrent practice and capture, lost-response recovery, 103 moments, keyboard disclosure, four viewport sizes and sign-out.');
   } finally { await browser.close(); store.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });

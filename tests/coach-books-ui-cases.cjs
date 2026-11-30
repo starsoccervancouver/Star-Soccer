@@ -175,6 +175,78 @@ async function finishReadAfterExit({page,context}, exit) {
 }
 
 module.exports = async function checkBooks(fixture) {
+  {
+    const firstRead=Promise.withResolvers(),refreshRead=Promise.withResolvers();
+    const f=await fixture({hash:'#view=books',books:[due],detailGate:firstRead.promise,viewport:{width:320,height:800}});
+    try{
+      const {page,context}=f,sync=page.locator('#books-sync-status'),rows=page.locator('#books-list .books-group');
+      await sync.filter({hasText:'Loading family accounts'}).waitFor();
+      assert(await page.locator('#books-summary').isHidden());
+      assert.equal(await page.locator('#books-status').textContent(),'');
+      firstRead.resolve();await rows.first().waitFor();
+      await context.route('**/workspace/api/session-books',async route=>{
+        await refreshRead.promise;
+        return route.fulfill({status:503,json:{message:'Temporarily unavailable.'}});
+      },{times:1});
+      const refresh=page.getByRole('button',{name:'Refresh books'}),search=page.locator('#books-search');
+      await refresh.click();await search.fill(due.familyName);
+      assert.equal(await sync.getAttribute('data-loading'),'true');
+      assert(await rows.first().isVisible());
+      refreshRead.resolve();await sync.filter({hasText:'last checked balances'}).waitFor();
+      await search.fill('Missing family');
+      assert(await sync.isVisible(),'Search keeps the stale balance warning visible');
+      assert.match(await page.locator('#books-status').innerText(),/No records match/);
+      await refresh.click();await sync.waitFor({state:'hidden'});
+      assert.equal(await search.inputValue(),'Missing family');
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await search.fill('');await rows.first().waitFor();
+      await context.route('**/workspace/api/session-books',route=>route.fulfill({status:403,json:{message:'Access revoked.'}}),{times:1});
+      await refresh.click();await page.locator('#panel-home').waitFor();
+      assert.equal(await page.locator('#books-list').textContent(),'');
+      assert(await sync.isHidden());
+      assert.deepEqual(f.errors,[]);
+    }finally{firstRead.resolve();refreshRead.resolve();await f.context.close();}
+  }
+  {
+    const groupedRead=Promise.withResolvers(),retryRead=Promise.withResolvers();
+    let groupedAttempts=0;
+    const f=await fixture({hash:'#view=families',viewport:{width:320,height:800},familyReads:async namesOnly=>{
+      if(!namesOnly&&++groupedAttempts===1){
+        await groupedRead.promise;
+        return {status:503,json:{message:'Session groups unavailable.'}};
+      }
+      if(!namesOnly)await retryRead.promise;
+    }});
+    try{
+      const {page}=f,family=page.locator('#family-directory .family-choice').first(),status=page.locator('#family-status');
+      await family.waitFor();await page.getByRole('button',{name:'By session'}).click();
+      await status.filter({hasText:'Grouping families by session'}).waitFor();
+      assert(await family.isVisible(),'Known family cards remain available while groups load');
+      groupedRead.resolve();await status.filter({hasText:'Showing family names'}).waitFor();
+      assert(await family.isVisible());
+      await status.getByRole('button',{name:'Retry'}).click();
+      await family.focus();const focusedHref=await family.getAttribute('href');retryRead.resolve();
+      await page.locator('#family-directory .family-session').first().waitFor();
+      assert(await status.isHidden());assert.equal(groupedAttempts,2);
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')),focusedHref,'The same family keeps focus after regrouping');
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await f.context.route('**/workspace/api/family',route=>route.fulfill({status:403,json:{message:'Access revoked.'}}),{times:1});
+      await page.locator('#family-directory a:focus').click();
+      await status.filter({hasText:'Access revoked.'}).waitFor();
+      assert.equal(await page.locator('#family-directory').textContent(),'');
+      assert.equal(await page.locator('#family-results').textContent(),'');
+      const grid=page.getByRole('button',{name:'Grid',exact:true}),denial=Promise.withResolvers();
+      await grid.click();await family.waitFor();
+      await f.context.route('**/workspace/api/families',async route=>{
+        await denial.promise;return route.fulfill({status:403,json:{message:'Family access revoked.'}});
+      },{times:1});
+      await page.getByRole('button',{name:'By session'}).click();await status.filter({hasText:'Grouping families by session'}).waitFor();
+      await grid.click();assert(await family.isVisible());denial.resolve();
+      await status.filter({hasText:'Family access revoked.'}).waitFor();
+      assert.equal(await page.locator('#family-directory').textContent(),'','A view change cannot hide a permission loss');
+      assert.deepEqual(f.errors,[]);
+    }finally{groupedRead.resolve();retryRead.resolve();await f.context.close();}
+  }
   const weekly = {...due, amountPaid:0, amountCharged:25, amountDue:25, amountOutstanding:25};
   for (const [role,enabled] of [['owner',true],['admin',true],['owner',false]]) {
     const f=await fixture({role,familyAccess:true,homeQueues:true,hash:'#view=books',roster:[],books:[{...weekly,canPreviewPassVisit:enabled}],openInquiry:false});
@@ -593,8 +665,16 @@ module.exports = async function checkBooks(fixture) {
     try {
       await f.page.setViewportSize({width:390,height:844});
       const family=f.page.locator('#home-unpaid-list').getByRole('link',{name:/Avery Fictional.*31.50/});
-      if(!warm)openBooks();
+      if(!warm){
+        await f.page.emulateMedia({reducedMotion:'reduce'});
+        assert(await f.page.locator('#home-unpaid-status').getByText('Checking balances…',{exact:true}).isVisible());
+        assert(await f.page.locator('.balance-placeholder').isVisible());
+        assert.equal(await f.page.locator('#home-unpaid-list li').count(),0);
+        assert.equal(await f.page.locator('#opening-overview').evaluate(el=>el.getAnimations({subtree:true}).filter(animation=>animation.playState==='running').length),0);
+        openBooks();
+      }
       await family.waitFor();
+      assert(await f.page.locator('.balance-placeholder').isHidden());
       assert(await f.page.locator('#app').isHidden(),'Balances are visible while the roster is still pending');
       if(warm){
         await family.click();openRoster();
@@ -625,6 +705,8 @@ module.exports = async function checkBooks(fixture) {
       await stale.waitFor();await settled.waitFor();
       assert(await page.locator('#app').isHidden(),'Last checked amounts render before either live request finishes');
       assert.match(await status.innerText(),/last checked/i);
+      if(order==='balances-first'||order==='roster-first')await stale.focus();
+      const openingPosition=await stale.boundingBox();
       if(order==='roster-first'){
         releaseRoster();await page.locator('#panel-home').waitFor();
         assert(await stale.isVisible()&&await settled.isVisible(),'The roster handoff preserves the pending balances');
@@ -652,6 +734,9 @@ module.exports = async function checkBooks(fixture) {
           releaseRoster();await page.locator('#panel-home').waitFor();
         }
         assert(await current.isVisible()&&await settled.count()===0,'A late roster cannot replace the new amounts with an older snapshot');
+        const readyPosition=await current.boundingBox();
+        assert(Math.abs(readyPosition.y-openingPosition.y)<8&&Math.abs(readyPosition.x-openingPosition.x)<8,'The first family stays in place as the roster loads');
+        assert(await current.evaluate(el=>el===document.activeElement),'The focused family stays selected through the balance update and roster handoff');
       }
       await page.waitForLoadState('networkidle');
       assert.equal(reads(f).length,order==='refresh-fails'?2:1);

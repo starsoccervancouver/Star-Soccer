@@ -1,6 +1,8 @@
 /* Session preparation only. Saves diagrams through the authenticated Coach Desk bridge. */
-(() => {
+window.addEventListener('coach:context', function initializeTactics(firstContext) {
   'use strict';
+  if (!firstContext.detail?.profile || !['plan', 'library'].includes(firstContext.detail.tab)) return;
+  window.removeEventListener('coach:context', initializeTactics);
   const $ = id => document.getElementById(id), mount = $('tactics-board-tools');
   if (!mount) return;
   mount.classList.add('tactics-studio');
@@ -74,7 +76,7 @@
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt, showDiagram, showDrill, showSession, canPresent,
+    previewAt, showDiagram, showDrill, showSession, canPresent, createViewerSpeedControl,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -913,12 +915,27 @@
             frame.positions.some(p => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return null;
         if (i < frames.length - 1) {
           if (!(Number.isFinite(frame.duration) && frame.duration > 0)) return null;
-          starts.push(starts[i] + frame.duration);
+          // Keep decimal step boundaries aligned with times selected on the slider.
+          starts.push(Number((starts[i] + frame.duration).toFixed(12)));
         }
       }
       previewAt(diagram, 0);
       return starts;
     } catch { return null; }
+  }
+  const defaultViewerSpeed = 1.25;
+  let viewerSpeed = defaultViewerSpeed;
+  function createViewerSpeedControl(id, onChange) {
+    const rates = [0.5, 0.75, 1, defaultViewerSpeed, 1.5, 2];
+    const control = select(id, rates.map(rate => [rate, rate + '×' + (rate === defaultViewerSpeed ? ' (default)' : '')]));
+    control.value = String(viewerSpeed);
+    control.dataset.viewerSpeed = '';
+    control.addEventListener('change', () => {
+      viewerSpeed = Number(control.value);
+      for (const other of document.querySelectorAll('select[data-viewer-speed]')) other.value = control.value;
+      onChange();
+    });
+    return control;
   }
   function showDiagram(content, title, origin = document.activeElement) {
     return showDrill({diagram:content, title}, origin);
@@ -975,6 +992,21 @@
     const cues = el('div'), setup = el('details', '', 'presentation-setup'), setupText = el('div');
     setup.append(el('summary', 'Setup instructions'),setupText);
     stepPicker.addEventListener('change', () => goToStep(stepPicker.selectedIndex));
+    const progress = input('presentation-progress', 'range');
+    progress.min = '0'; progress.step = '0.01';
+    const scrub = field('Playback position', progress), scrubTime = el('span', '', 'presentation-scrub-time');
+    scrub.className = 'presentation-scrub'; scrubTime.setAttribute('aria-hidden','true'); scrub.append(scrubTime);
+    progress.addEventListener('pointerdown', pauseShow);
+    progress.addEventListener('input', () => {
+      const seconds = progress.valueAsNumber;
+      seekTo(seconds === Number(progress.max) ? total : seconds);
+    });
+    const speed = createViewerSpeedControl('presentation-speed', () => {
+      if (raf) anchorPlaybackClock(performance.now());
+    });
+    const speedField = field('Playback speed', speed), timeline = el('div', '', 'presentation-timeline');
+    speedField.className = 'presentation-speed';
+    timeline.append(scrub, speedField);
     const controls = el('div', '', 'presentation-controls');
     const done = button('Done', 'presentation-done', () => close());
     const previous = button(session ? 'Previous step' : 'Previous', 'presentation-previous', () => step(-1));
@@ -990,14 +1022,14 @@
     cues.setAttribute('aria-live','polite');
     headingGroup.append(heading); header.append(headingGroup, done);
     cues.append(phaseTitle,notes); stepCopy.append(cues,setup); phase.append(stepChoice,stepCopy); controls.append(previous,play,pause,loop,next);
-    drillControls.append(back,advance); footer.append(phase,controls,drillControls);
+    drillControls.append(back,advance); footer.append(phase,timeline,controls,drillControls);
     dialog.append(header,stage,footer); document.body.append(dialog);
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const supportsOpenPicker = CSS.supports('selector(select:open)');
     const reduced = () => reduce.matches || document.body.dataset.deskReducedMotion === 'true';
     let time = 0, index = -1, raf = 0, started = 0, lastPaint = -Infinity;
     // Keep the loop's step on pause so resizing the pitch preserves the pose and its notes.
-    let loopIndex = null;
+    let loopIndex = null, loopHold = 0;
     const endHoldSeconds = .25;
     const observer = new ResizeObserver(() => paint());
     function renderDrill() {
@@ -1013,6 +1045,8 @@
       back.hidden = drillIndex === 0;
       advance.hidden = drillIndex === drills.length - 1;
       controls.hidden = frames.length < 2;
+      timeline.hidden = !total;
+      progress.max = String(Number(total.toFixed(2)));
       footer.classList.toggle('presentation-steps', frames.length > 1);
       stepChoice.hidden = controls.hidden;
       stepPicker.replaceChildren(...frames.map((frame, i) => new Option((i + 1) + '. ' + (frame.title || 'Step ' + (i + 1)), String(i))));
@@ -1063,6 +1097,11 @@
       else playDrill();
     });
     setup.addEventListener('toggle', () => { if (setup.open) pauseShow(); });
+    function updateProgress() {
+      progress.value = String(time);
+      progress.setAttribute('aria-valuetext', progress.value + ' of ' + progress.max + ' seconds');
+      scrubTime.textContent = progress.value + ' / ' + progress.max + ' s';
+    }
     function paint() {
       if (!dialog.open || !starts) return;
       const activeIndex = loopIndex ?? starts.findLastIndex(start => start <= time);
@@ -1097,12 +1136,15 @@
         loop.disabled = next.disabled;
         loop.title = loop.disabled ? 'This is the finishing position.' : 'Repeat the movement from this step to the next.';
       }
-      updatePlay();
+      updateProgress(); updatePlay();
+    }
+    function seekTo(seconds) {
+      pauseShow(); loopIndex = null; time = seconds; paint();
     }
     function goToStep(target) {
       if (frames.length < 2 || target < 0 || target >= frames.length) return;
       const focus = document.activeElement;
-      pauseShow(); loopIndex = null; time = starts[target]; paint();
+      seekTo(starts[target]);
       if (focus === next && next.disabled) previous.focus({preventScroll:true});
       if (focus === previous && previous.disabled) next.focus({preventScroll:true});
     }
@@ -1112,25 +1154,33 @@
     function pastLoopMidpoint(seconds) {
       return seconds >= starts[loopIndex] + frames[loopIndex].duration / 2;
     }
+    function anchorPlaybackClock(now) {
+      // The loop's end pose can be partway through its short hold when the speed changes.
+      const position = loopIndex === null ? time : time + loopHold;
+      started = now - position * 1000 / Number(speed.value);
+    }
     function tick(now) {
       // Keep the selected option steady while the coach reads the open step list.
       if (document.activeElement === stepPicker && supportsOpenPicker && stepPicker.matches(':open')) {
-        started = now - time * 1000; raf = requestAnimationFrame(tick); return;
+        anchorPlaybackClock(now); raf = requestAnimationFrame(tick); return;
       }
-      const previousTime = time, elapsed = Math.max(0, (now - started) / 1000);
-      if (loopIndex === null) {
-        time = Math.min(total, elapsed);
-        if (time >= total) { pauseShow(); paint(); return; }
-      } else {
-        const start = starts[loopIndex], period = frames[loopIndex].duration + endHoldSeconds;
-        const offset = Math.max(0, elapsed - start) % period;
-        time = Math.min(start + offset, starts[loopIndex + 1]);
-      }
+      const elapsed = Math.max(0, (now - started) * Number(speed.value) / 1000);
+      if (loopIndex === null && elapsed >= total) { time = total; pauseShow(); paint(); return; }
       // Reduced motion shows discrete poses. Continuous playback draws at most 30 frames per second.
-      const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
       const reducedMotion = reduced();
-      if (reducedMotion ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
-      else if (!reducedMotion) time = previousTime; // A pause between redraws should keep the time of the visible pose.
+      if (reducedMotion || now - lastPaint >= 1000 / 30) {
+        const previousTime = time;
+        if (loopIndex === null) time = elapsed;
+        else {
+          const start = starts[loopIndex], period = frames[loopIndex].duration + endHoldSeconds;
+          const position = start + Math.max(0, elapsed - start) % period;
+          time = Math.min(position, starts[loopIndex + 1]);
+          loopHold = position - time;
+        }
+        const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
+        if (!reducedMotion || poseChanged) { paint(); lastPaint = now; }
+        else updateProgress();
+      }
       if (raf) raf = requestAnimationFrame(tick);
     }
     function playDrill() {
@@ -1142,12 +1192,12 @@
     function toggleLoop() {
       if (raf && loopIndex !== null) { pauseShow(); return; }
       if (!frames[index + 1] || document.hidden) return;
-      loopIndex = index; time = starts[index];
+      loopIndex = index; loopHold = 0; time = starts[index];
       startPlayback();
     }
     function startPlayback() {
       cancelAnimationFrame(raf);
-      started = performance.now() - time * 1000; lastPaint = -Infinity;
+      anchorPlaybackClock(performance.now()); lastPaint = -Infinity;
       raf = requestAnimationFrame(tick); paint();
     }
     function close(restore = true) {
@@ -1161,9 +1211,9 @@
     dialog.addEventListener('keydown', event => {
       // A planner drawer or another dialog can be open behind the presentation.
       event.stopPropagation();
-      if (event.target === picker || event.target === stepPicker) return;
+      if (event.target === picker || event.target === stepPicker || event.target === speed) return;
       if (event.key === 'Escape') { event.preventDefault(); close(); }
-      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
+      if (event.target !== progress && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) { event.preventDefault(); step(event.key === 'ArrowRight' ? 1 : -1); }
     });
     dialog.addEventListener('close', () => { if (presentation?.dialog === dialog) close(false); });
     presentation = {dialog, close, pause:pauseShow, session};
@@ -1218,6 +1268,7 @@
   function render() {
     if (stepChooser && !stepChooser.stillCurrent()) stepChooser.close(false);
     if (!context?.profile) { mount.replaceChildren(); return; }
+    if (!mount.childElementCount && !libraryBinding && !$('tactics-disclosure')?.open) return;
     if (!mount.childElementCount) mount.append(workbar, editor, library, reuse);
     title.value = record.title; pitch.value = record.content.pitch; purpose.value = record.content.purpose || 'drill';
     workbar.firstElementChild.hidden = !!libraryBinding;
@@ -1805,7 +1856,7 @@
     catch (error) { if (ticket === requestEpoch && identity === startedIdentity) tell(error.message || 'The setup could not be archived. Your changes are still here.', true); }
     finally { if (ticket === requestEpoch && identity === startedIdentity) { pending = false; render(); } }
   }
-  window.addEventListener('coach:context', event => {
+  function updateContext(event) {
     const next = event.detail || null, nextIdentity = next?.profile && next.session ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session.id].join(':') : '';
     if (presentation && (!next?.profile || next.tab !== context?.tab || next.selected !== context?.selected ||
         (presentation.session && (!next.planReady || next.selected !== next.session?.id)) ||
@@ -1813,18 +1864,25 @@
     if (libraryBinding && (next?.tab !== 'library' || next?.profile?.email !== context?.profile?.email || next?.profile?.sessionVersion !== context?.profile?.sessionVersion || next?.profile?.role !== context?.profile?.role)) closeLibrary();
     if (libraryBinding) { context = next; if (next.busy) stopPlayback(); render(); return; }
     const changed = identity !== nextIdentity;
+    const remainsOffscreen = !['plan', 'library'].includes(next?.tab) && !['plan', 'library'].includes(context?.tab);
     if (changed || !next || next.busy || next.tab !== 'plan') { pause(); pointer = null; }
     context = next;
+    if (!changed && remainsOffscreen && next?.profile) return;
     if (changed) { identity = nextIdentity; requestEpoch++; pending = false; loaded = false; loadAttempted = false; diagrams = []; sourceSessionId = ''; sourceDiagrams = []; sourceStatus.textContent = ''; reuse.open = false; clear(); tell(nextIdentity ? 'Open the board to load this session’s setups.' : 'Choose a session, then open the tactics board.'); }
     if (!next?.profile) { loaded = false; diagrams = []; }
     render();
     if (!loaded && !loadAttempted && !pending && active() && $('tactics-disclosure')?.open) load();
+  }
+  window.addEventListener('coach:context', updateContext);
+  $('tactics-disclosure')?.addEventListener('toggle', event => {
+    if (!event.currentTarget.open) pause();
+    else if (!loaded && active() && !context.busy && !pending) load();
+    else render();
   });
-  $('tactics-disclosure')?.addEventListener('toggle', event => { if (!event.currentTarget.open) pause(); else if (!loaded) load(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); presentation?.pause(); } });
   window.addEventListener('pagehide', () => { stopPlayback(); presentation?.close(false); stepChooser?.close(false); });
   let boardSize = '';
   new ResizeObserver(() => { const bounds = board.getBoundingClientRect(), size = bounds.width + ':' + bounds.height; if (bounds.width && size !== boardSize) { boardSize = size; draw(); } }).observe(board);
-  render();
-  window.dispatchEvent(new CustomEvent('coach:request-context'));
-})();
+  updateContext(firstContext);
+});
+window.dispatchEvent(new CustomEvent('coach:request-context'));

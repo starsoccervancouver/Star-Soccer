@@ -82,6 +82,9 @@ require('./coach-fixture-fonts.cjs')(assets);
           const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:'fixture-row',receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
           const show=openInquiry&&path.endsWith('/inquiries')&&(payload.history?reportCompleted!==null:reportCompleted===null);
           value={items:show?[item]:[],resolved:[],next:null,inbox:'https://mail.google.com/'};
+          if(!payload.history&&request.headers()['x-coach-report-history']==='first-page'){
+            value.firstHistory={items:openInquiry&&path.endsWith('/inquiries')&&reportCompleted!==null?[item]:[],next:null};
+          }
         }
         else if (path.endsWith('/family') && familyAccess && payload.familyId === rid(50)) value = {family:sampleRecord};
         else if (path.endsWith('/family') && familyAccess && payload.familyId === rid(51)) value = {family:{
@@ -128,6 +131,33 @@ require('./coach-fixture-fonts.cjs')(assets);
     const count = (f, suffix) => f.requests.filter(r => r.path.endsWith(suffix)).length;
 
     {
+      const f=await fixture({hash:'#view=families',viewport:{width:390,height:844}});
+      const {page}=f,reads=[],gate=Promise.withResolvers();
+      const summary={...sampleRecord,playerProfiles:sampleRecord.playerProfiles.map(({attendance,...player})=>player)};
+      for(const key of ['registrations','payments','bookings'])delete summary[key];
+      await page.route('**/api/family',async route=>{
+        const {view}=route.request().postDataJSON();
+        reads.push(view||'history');
+        if(view==='profile')return route.fulfill({json:{family:summary,historyDeferred:true}});
+        if(reads.length===2)return route.fulfill({status:503,json:{error:'UNAVAILABLE'}});
+        await gate.promise;
+        return route.fulfill({json:{family:sampleRecord}});
+      });
+      try{
+        await page.locator('#family-directory .family-choice').first().click();
+        const profile=page.locator('#family-results'),toggle=profile.getByText('Family history',{exact:true});
+        await profile.getByText('morgan@example.test').waitFor();
+        assert.deepEqual(reads,['profile']);
+        await toggle.click();await profile.getByRole('button',{name:'Retry history'}).click();
+        await profile.getByText('Loading family history…').waitFor();
+        await toggle.click();await toggle.click();gate.resolve();
+        await profile.getByText(/EXAMPLE-001/).waitFor();await toggle.click();await toggle.click();
+        assert.deepEqual(reads,['profile','history','history']);assert.deepEqual(f.errors,[]);
+      }finally{gate.resolve();await f.context.close();}
+      checks++;
+    }
+
+    {
       const familyUrl='https://airtable.com/app00000000000001/tbl00000000000003/'+rid(50);
       const roster=[{...sessions[0],issues:[{player:'Jamie',reason:'Parent email missing',action:{label:'Review family contact',href:familyUrl}}]}];
       const f=await fixture({followups:true,roster});
@@ -145,6 +175,62 @@ require('./coach-fixture-fonts.cjs')(assets);
     }
     await require('./coach-navigation-load-cases.cjs')(fixture); checks++;
     await require('./coach-books-ui-cases.cjs')(fixture); checks++;
+
+    {
+      const f=await fixture({homeQueues:true,hash:'#view=reports',viewport:{width:390,height:844}});
+      const {page}=f,subject=page.getByRole('link',{name:'Session question'});
+      const refresh=page.locator('#attention-refresh'),action=page.getByRole('button',{name:'Mark complete: Session question'});
+      await action.click({trial:true});
+      let release;
+      const held=new Promise(resolve=>release=resolve);
+      await page.route('**/needs-attention/inquiries',async route=>{
+        await held;
+        await route.fulfill({status:503,contentType:'application/json',body:'{}'});
+      });
+      await refresh.click();
+      await subject.waitFor();assert(await action.isDisabled());
+      assert.equal(await page.locator('#attention-status').innerText(),'Updating reports…');
+      await subject.focus();release();
+      await page.getByText(/Couldn’t update Inquiries/).waitFor();
+      assert(await subject.evaluate(el=>el===document.activeElement),'The focused report survives the background check');
+      assert(await action.isDisabled());
+      await page.unroute('**/needs-attention/inquiries');await refresh.click();
+      await action.click({trial:true});assert(await page.locator('#attention-status').isHidden());
+      await page.route('**/needs-attention/inquiries',route=>route.fulfill({status:403,contentType:'application/json',body:'{}'}));
+      await refresh.click();await subject.waitFor({state:'hidden'});
+      await page.unroute('**/needs-attention/inquiries');
+      const pages=[];
+      await page.route('**/needs-attention/inquiries',route=>{
+        const input=route.request().postDataJSON();pages.push(input);
+        const saved={title:'Returned inquiry',completionToken:'restored',completed:false,reopened:true};
+        return route.fulfill({json:input.history?{items:[saved],next:null}:{items:[],resolved:[],next:null,firstHistory:{items:[],next:'more-history'}}});
+      });
+      await refresh.click();await page.getByText('Returned inquiry',{exact:true}).waitFor();
+      assert.deepEqual(pages,[{cursor:''},{cursor:'more-history',history:true}]);
+      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+    }
+    {
+      const f=await fixture({hash:'#view=settings',viewport:{width:390,height:844}});
+      const {page}=f;
+      let release,requests=0;
+      const held=new Promise(resolve=>release=resolve);
+      await page.route('**/api/audit',async route=>{requests++;await held;await route.fallback();});
+      await section(f,'activity').click();await page.getByText('Loading recent activity…').waitFor();
+      await clickSettings(f);await section(f,'activity').click();release();
+      await page.getByText('plan updated',{exact:true}).waitFor();assert.equal(requests,1);
+      await page.unroute('**/api/audit');
+      await page.route('**/api/audit',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));
+      await clickSettings(f);await section(f,'activity').click();
+      await page.getByText('Couldn’t refresh. Showing the last checked recent activity.').waitFor();
+      assert(await page.getByText('plan updated',{exact:true}).isVisible());
+      await page.unroute('**/api/audit');await page.getByRole('button',{name:'Retry activity'}).click();
+      await page.locator('#activity-read-status').waitFor({state:'hidden'});
+      await page.route('**/api/audit',route=>route.fulfill({status:403,contentType:'application/json',body:'{}'}));
+      await clickSettings(f);await section(f,'activity').click();
+      await page.getByText('Access to recent activity is unavailable.').waitFor();
+      assert(await page.getByText('plan updated',{exact:true}).isHidden());
+      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+    }
 
     for (const role of ['owner', 'admin', 'coach']) {
       const f = await fixture({ role }); await clickSettings(f);

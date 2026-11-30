@@ -1,6 +1,8 @@
 /* Private, reusable drills and explicit suggestions from authorized notes. No external AI or browser storage. */
-(() => {
+window.addEventListener('coach:context', function initializeLibrary(firstContext) {
   'use strict';
+  if (!firstContext.detail?.profile || !['plan', 'library'].includes(firstContext.detail.tab)) return;
+  window.removeEventListener('coach:context', initializeLibrary);
   const $ = id => document.getElementById(id), emit = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
   const node = (tag, text = '', cls = '') => { const el = document.createElement(tag); el.textContent = String(text ?? ''); if (cls) el.className = cls; return el; };
   const mount = $('coach-drill-library'); if (!mount) return;
@@ -23,7 +25,8 @@
   const standalone = () => context?.tab === 'library';
   const ready = () => !!context?.profile && ['plan', 'library'].includes(context.tab);
   const sessionHome = mount.parentNode, sessionAnchor = document.createComment('session drill library'); sessionHome.insertBefore(sessionAnchor, mount);
-  const locked = () => !ready() || !!context.busy || writing || loading;
+  const browseLocked = () => !ready() || !!context.busy || writing;
+  const locked = () => browseLocked() || loading;
   const canInsert = () => !locked() && !standalone() && context.planReady && context.session?.status !== 'Cancelled';
   const values = () => ({ ...Object.fromEntries(fields.map(key => [key, key === 'minutes' ? Number($('library-' + key).value) : $('library-' + key).value.trim()])), diagram: record.diagram || null });
   const fingerprint = value => encode({ ...Object.fromEntries(fields.map(key => [key, value[key]])), diagram: value.diagram || null });
@@ -94,7 +97,8 @@
     updateFilterSummary();
   }
   compactLibrary.addEventListener('change', layoutFilters); layoutFilters();
-  const results = node('p', '', 'small'); results.id = 'library-results'; results.setAttribute('role', 'status');
+  const results = node('p', '', 'small collection-read-status'); results.id = 'library-results'; results.setAttribute('role', 'status');
+  let resultSummary = '';
   const clearFilters = action('Clear filters', () => {
     sourceFilter.value = focus.value = 'all';
     search.value = ageFilter.value = skillFilter.value = durationFilter.value = typeFilter.value = '';
@@ -217,6 +221,9 @@
   const viewMeta = node('p', '', 'library-view-meta'), viewLayout = node('div', '', 'library-view-layout'), viewVisual = node('section', '', 'library-view-visual');
   const viewBoard = node('div', '', 'library-view-board'); viewBoard.id = 'library-view-board'; viewBoard.setAttribute('role', 'img');
   const viewControls = node('div', '', 'library-view-controls'), viewPlay = action('Play', playView, 'button'), viewPause = action('Pause', pauseView), viewRestart = action('Back to start', () => seekView(0));
+  const viewSpeed = window.CoachTactics?.createViewerSpeedControl?.('library-view-speed', () => {
+    if (viewPlaying) startViewAnimation();
+  });
   viewPlay.id = 'library-view-play'; viewPause.id = 'library-view-pause'; viewRestart.id = 'library-view-restart';
   const viewProgress = node('input'); viewProgress.id = 'library-view-progress'; viewProgress.type = 'range'; viewProgress.min = '0'; viewProgress.step = '.01';
   const viewScrub = label('Playback position', viewProgress), viewPhases = node('div', '', 'library-view-phases'); viewPhases.id = 'library-view-phases'; viewPhases.setAttribute('role', 'group'); viewPhases.setAttribute('aria-label', 'Drill steps');
@@ -227,7 +234,12 @@
     if (viewedDrill) window.CoachTactics.showDrill({title:viewedDrill.title, diagram:viewedDrill.diagram, instructions:viewedDrill.setup}, viewPresent);
   });
   viewPresent.id = 'library-view-present'; viewPresent.hidden = true;
-  viewControls.append(viewPlay, viewPause, viewRestart); viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
+  viewControls.append(viewPlay, viewPause, viewRestart);
+  if (viewSpeed) {
+    const speedLabel = label('Playback speed', viewSpeed);
+    speedLabel.className = 'library-view-speed'; viewControls.append(speedLabel);
+  }
+  viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
   let viewedDrill = null, viewOrigin = null, viewTime = 0, viewTotal = 0, viewAnimation = 0, viewPlaying = false, viewPhaseIndex = -1;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let viewStepStarts = [];
@@ -241,7 +253,14 @@
   }
   function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; setViewPlaying(false); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
-  function closeView(restoreFocus = true) { const origin = viewOrigin; viewOrigin = null; clearView(); if (viewer.open) viewer.close(); if (restoreFocus && origin?.isConnected) origin.focus(); }
+  function closeView(restoreFocus = true) {
+    const origin = viewOrigin, drillId = viewedDrill?.id;
+    viewOrigin = null; clearView(); if (viewer.open) viewer.close();
+    if (restoreFocus && origin) {
+      const current = origin.isConnected ? origin : Array.from(list.children).find(card => card.dataset.drillId === drillId)?.querySelector('[data-view-drill]');
+      (current || search).focus();
+    }
+  }
   viewer.addEventListener('cancel', event => { event.preventDefault(); closeView(); });
   viewer.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
   viewer.addEventListener('close', clearView);
@@ -251,13 +270,16 @@
     if (viewPlaying) pauseView();
     else if (!viewControls.hidden) playView();
   });
+  function updateViewProgress() {
+    viewProgress.value = String(viewTime);
+    viewProgress.setAttribute('aria-valuetext', viewProgress.value + ' of ' + viewTotal + ' seconds');
+  }
   function renderView(poseTime = viewTime) {
     if (!viewedDrill) return;
     let result = null;
     try { result = window.CoachTactics?.previewAt?.(viewedDrill.diagram, poseTime); } catch { /* Keep instructions available for an invalid legacy diagram. */ }
     if (!viewVisual.hidden) viewBoard.replaceChildren(result ? result.image : node('p', 'This drawing could not be previewed.', 'small'));
-    viewProgress.value = String(viewTime);
-    viewProgress.setAttribute('aria-valuetext', Math.round(viewTime) + ' of ' + viewTotal + ' seconds');
+    updateViewProgress();
     viewBoard.setAttribute('aria-label', result ? viewedDrill.title + ' — ' + viewedDrill.diagram.frames[result.index].title : 'Drill diagram unavailable');
     viewControls.hidden = viewScrub.hidden = !result || !viewTotal; viewPhases.hidden = !result;
     viewBoard.classList.toggle('is-playable', !viewControls.hidden);
@@ -274,25 +296,30 @@
     if (viewPlaying || !viewedDrill || !viewTotal || !viewer.open) return;
     if (viewTime >= viewTotal) viewTime = 0;
     setViewPlaying(true);
-    const started = performance.now() - viewTime * 1000;
+    startViewAnimation();
+  }
+  function startViewAnimation() {
+    cancelAnimationFrame(viewAnimation);
+    const started = performance.now(), startTime = viewTime, rate = Number(viewSpeed?.value ?? 1);
     let lastFrame = -1, lastReduced;
     const tick = now => {
       if (!viewPlaying || !viewer.open || !viewedDrill) return;
-      const nextTime = Math.min(viewTotal, (now - started) / 1000);
+      const elapsed = Math.max(0, now - started) / 1000;
+      const nextTime = Math.min(viewTotal, startTime + elapsed * rate);
       const reduced = reducedMotion.matches || document.body.dataset.deskReducedMotion === 'true';
-      const frame = reduced ? viewStepStarts.findLastIndex(seconds => seconds <= nextTime) : Math.floor(nextTime * 30);
+      const frame = reduced ? viewStepStarts.findLastIndex(seconds => seconds <= nextTime) : Math.floor(elapsed * 30);
       const redraw = frame !== lastFrame || reduced !== lastReduced || nextTime >= viewTotal;
       if (redraw || reduced) viewTime = nextTime;
       if (redraw) {
         renderView(reduced ? viewStepStarts[frame] : viewTime);
         lastReduced = reduced; lastFrame = frame;
-      }
+      } else if (reduced) updateViewProgress();
       if (viewTime >= viewTotal) pauseView(); else viewAnimation = requestAnimationFrame(tick);
     };
     viewAnimation = requestAnimationFrame(tick);
   }
   function viewDrill(drill, origin) {
-    if (locked() || recovery || drill.source === 'saved' && !permitted(drill)) return;
+    if (browseLocked() || recovery || drill.source === 'saved' && !permitted(drill)) return;
     clearView(); viewedDrill = clone(drill); viewOrigin = origin; viewTitle.textContent = drill.title;
     viewVisual.hidden = !hasDrawing(drill.diagram);
     viewLayout.classList.toggle('library-view-written', viewVisual.hidden);
@@ -313,7 +340,12 @@
   search.addEventListener('input', () => { historyLimit = 8; renderList(); });
   for (const filter of [focus, sourceFilter, ageFilter, skillFilter, durationFilter, typeFilter]) filter.addEventListener('change', () => { historyLimit = 8; renderList(); });
   scope.addEventListener('change', renderSuggestions);
-  disclosure.addEventListener('toggle', () => { if (disclosure.open && ready() && !loaded && !loading) load(); });
+  disclosure.addEventListener('toggle', () => {
+    if (!disclosure.open || !ready()) return;
+    if (!list.children.length) renderList();
+    renderSuggestions();
+    if (!loaded && !loading) load();
+  });
   editor.addEventListener('invalid', event => { if (drillDetails.contains(event.target)) drillDetails.open = true; }, true);
   editor.addEventListener('submit', event => {
     event.preventDefault(); if (locked() || recovery || conflict || !editor.reportValidity()) return;
@@ -359,10 +391,20 @@
     newDrill.hidden = !standalone(); newDrill.disabled = locked() || !!recovery;
     suggestions.hidden = reuse.hidden = standalone();
     capture.disabled = !canInsert() || !!recovery; reload.disabled = locked() || loading;
-    clearFilters.disabled = search.disabled = sourceFilter.disabled = ageFilter.disabled = focus.disabled = skillFilter.disabled = durationFilter.disabled = typeFilter.disabled = scope.disabled = locked();
-    reload.textContent = loading ? 'Loading…' : loaded ? 'Refresh library' : 'Load library';
+    clearFilters.disabled = search.disabled = sourceFilter.disabled = ageFilter.disabled = focus.disabled = skillFilter.disabled = durationFilter.disabled = typeFilter.disabled = scope.disabled = browseLocked();
+    reload.textContent = loaded ? 'Refresh library' : 'Load library';
+    list.setAttribute('aria-busy', String(loading));
+    results.dataset.loading = String(loading);
+    const pendingLabel = loaded ? 'Updating saved drills…' : 'Loading saved drills…';
+    const summary = [loading && pendingLabel, resultSummary].filter(Boolean).join(' · ');
+    if (results.textContent !== summary) results.textContent = summary;
+    if (viewer.open) viewAdd.disabled = locked() || !!recovery || (!standalone() && !canInsert());
     save.textContent = writing ? 'Saving…' : record.id ? 'Save changes' : record.variation ? 'Save private variation' : 'Save ' + currentType.toLowerCase();
-    for (const el of list.querySelectorAll('button')) { el.disabled = locked() || !!recovery || (el.dataset.insert === 'true' && !canInsert()); if (el.dataset.insert === 'true') el.hidden = standalone(); }
+    for (const el of list.querySelectorAll('button')) {
+      const readOnly = el.matches('[data-view-drill], .library-pitch-preview');
+      el.disabled = (readOnly ? browseLocked() : locked()) || !!recovery || (el.dataset.insert === 'true' && !canInsert());
+      if (el.dataset.insert === 'true') el.hidden = standalone();
+    }
     for (const el of list.querySelectorAll('[data-use-session]')) el.hidden = !standalone();
     if (sessionPicker.open && (!standalone() || !sessionChoice)) closeSessionPicker(false);
     for (const el of sessionGrid.querySelectorAll('button')) el.disabled = locked() || !!recovery || !!pendingUse;
@@ -445,7 +487,9 @@
     clearFilters.hidden = !query && !hasFilters;
     clearFilters.textContent = query && hasFilters ? 'Clear search and filters' : query ? 'Clear search' : 'Clear filters';
     const matching = available.filter(drill => (!typeFilter.value || purpose(drill) === typeFilter.value) && (sourceFilter.value === 'all' || sourceFilter.value === drill.source) && (!ageFilter.value || ageBand(drill) === ageFilter.value) && (focus.value === 'all' || drill.target === focus.value) && (!skillFilter.value || drill.skill.trim().toLowerCase() === skillFilter.value) && (!durationFilter.value || (durationFilter.value === 'short' ? drill.minutes <= 10 : durationFilter.value === 'medium' ? drill.minutes > 10 && drill.minutes <= 20 : drill.minutes > 20)) && (!query || [drill.title, drill.skill, drill.setup, drill.coaching, drill.progression, drill.equipment, typeName(drill), sourceNames[drill.source]].join(' ').toLowerCase().includes(query)));
-    results.textContent = Math.min(matching.length, historyLimit) + ' of ' + matching.length + ' matching drills and team patterns' + (loaded ? '' : ' · Load saved drills to include your private library.');
+    const visibleCount = Math.min(matching.length, historyLimit);
+    const countLabel = visibleCount < matching.length ? visibleCount + ' of ' + matching.length : String(matching.length);
+    resultSummary = matching.length || loaded ? countLabel + (matching.length === 1 ? ' activity' : ' activities') : '';
     list.replaceChildren();
     for (const drill of matching.slice(0, historyLimit)) {
       const card = node('article', '', 'library-card' + (drill.source === 'saved' ? '' : ' library-' + drill.source)); card.dataset.drillId = drill.id; card.dataset.source = drill.source; card.dataset.purpose = purpose(drill);
@@ -461,7 +505,7 @@
         const preview = node('figure', '', 'library-diagram-preview');
         if (window.CoachTactics?.canPresent?.(drill.diagram)) {
           const present = action('', () => {
-            if (!locked() && !recovery && !window.CoachTactics.showDrill({diagram:drill.diagram,title:drill.title,instructions:drill.setup}, present)) viewDrill(drill, present);
+            if (!browseLocked() && !recovery && !window.CoachTactics.showDrill({diagram:drill.diagram,title:drill.title,instructions:drill.setup}, present)) viewDrill(drill, present);
           }, 'library-pitch-preview');
           present.setAttribute('aria-label', 'Show players: ' + drill.title);
           present.append(thumbnail, node('span', 'Show players')); preview.append(present);
@@ -493,10 +537,10 @@
       }
       card.append(actions); list.append(card);
     }
-    if (!matching.length) {
+    if (!matching.length && loaded) {
       let message = 'No drills or team patterns match these filters.';
       if (query) message = 'No drills or team patterns match “' + search.value.trim() + '”.';
-      else if (!hasFilters) message = loaded ? 'Your drill library is empty.' : 'Load the library to see your saved activities.';
+      else if (!hasFilters) message = 'Your drill library is empty.';
       list.append(node('p', message, 'empty-state'));
     }
     more.hidden = matching.length <= historyLimit; renderState();
@@ -564,6 +608,7 @@
         else notify('This drill is no longer available. Keep your draft as a new drill to preserve it.', true);
       } else if (force || conflict) notify(conflict ? 'Saved drills refreshed. Open the latest saved drill or keep your draft as a new drill.' : 'Saved drills refreshed.');
       renderList(); renderSuggestions();
+      if (viewedDrill?.source === 'saved' && !records.some(drill => drill.id === viewedDrill.id)) closeView();
     } catch (error) { if (ticket === epoch && identity === started) notify(error.message || 'Your library could not load. Try again.', true); }
     finally { if (ticket === epoch && identity === started) { loading = false; renderState(); } }
   }
@@ -611,7 +656,7 @@
     value.accepted = true; writeEditor(draft); baseline = fingerprint(blank()); disclosure.open = true; editor.hidden = false; openDiagram(); renderState();
     notify(catalogIdea ? 'Private variation draft. Your changes will stay in your private drill library; the original remains unchanged.' : 'Practice idea copied to a new drill draft. Review it and choose Save drill to keep it.'); focusEditor();
   });
-  window.addEventListener('coach:context', event => {
+  function updateContext(event) {
     const next = event.detail, nextIdentity = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session?.id || ''].join(':') : '';
     if (nextIdentity !== identity || next?.tab !== context?.tab) closeView(false);
     if (pendingUse && (accountKey(next) !== pendingUse.account || !['library', 'plan'].includes(next?.tab) || pendingUse.navigated && next.tab !== 'plan' || ![pendingUse.fromSession, pendingUse.sessionId].includes(next.session?.id || '') || next.tab === 'plan' && next.session?.id !== pendingUse.sessionId)) pendingUse = null;
@@ -619,7 +664,7 @@
     if (nextIdentity !== identity || next?.tab !== 'library') closeSessionPicker(false);
     if (nextIdentity !== identity || next?.tab !== 'library') closeDiagram();
     if (nextIdentity !== identity) {
-      epoch++; writing = loading = false; records = []; loaded = false; recovery = lastAttempt = null; identity = nextIdentity; context = next;
+      epoch++; writing = loading = false; records = []; loaded = false; resultSummary = ''; recovery = lastAttempt = null; identity = nextIdentity; context = next;
       disclosure.open = advancedFilters.open = false; search.value = ''; focus.value = sourceFilter.value = 'all'; ageFilter.value = skillFilter.value = durationFilter.value = typeFilter.value = ''; scope.value = ''; historyLimit = 8; suggestionInputs = null; writeEditor(); notify(''); list.replaceChildren(); recommendationList.replaceChildren(); results.textContent = ''; scope.replaceChildren(); skillFilter.replaceChildren(...select('', [['', 'Every skill focus']]).options);
     } else context = next;
     if (!next?.profile) { mount.hidden = true; sessionAnchor.after(mount); return; }
@@ -633,8 +678,16 @@
     }
     disclosure.querySelector('summary').hidden = standalone();
     mount.classList.toggle('library-standalone', standalone());
-    mount.hidden = false; if (ready() && !list.children.length) renderList(); renderState(); renderSuggestions();
+    mount.hidden = false;
+    if (!ready()) return;
+    if (disclosure.open && !list.children.length) renderList();
+    renderState();
+    if (disclosure.open) renderSuggestions();
     if (standalone() && !loaded && !loading) { disclosure.open = true; load(); }
-  });
-  writeEditor(); emit('coach:request-context');
-})();
+  }
+  window.addEventListener('coach:context', updateContext);
+  writeEditor();
+  emit('coach:library-ready');
+  updateContext(firstContext);
+});
+window.dispatchEvent(new CustomEvent('coach:request-context'));

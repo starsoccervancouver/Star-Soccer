@@ -54,7 +54,7 @@
 <a class="return-site" data-club-site href="https://starsoccer.ca/"><span aria-hidden="true">←</span><span><span data-club-name>Star Soccer</span> website</span></a>
 <div class="signin-layout">
 <section class="signin-story">
-<img data-club-logo src="/assets/logo.svg" alt="Star Soccer Vancouver">
+<img data-club-logo src="/assets/logo.svg" width="150" height="51" alt="Star Soccer Vancouver">
 <p class="signin-intro">Player attendance, session plans and coaching notes for <span data-club-name>Star Soccer</span>.</p>
 </section>
 <section class="card signin-card">
@@ -97,7 +97,7 @@
 <a class="desk-skip" href="#desk-main">Skip to coach workspace</a>
 <header class="desk-header">
 <a data-club-site href="https://starsoccer.ca/" aria-label="Club website">
-<img data-club-logo src="/assets/logo.svg" alt="Star Soccer Vancouver">
+<img data-club-logo src="/assets/logo.svg" width="150" height="51" alt="Star Soccer Vancouver">
 </a>
 <div>
 <strong class="desk-wordmark"><img src="/workspace/assets/coach-desk-mark.svg" width="26" height="26" alt="">Coach Desk</strong>
@@ -247,6 +247,7 @@
 <button type="button" class="secondary" id="home-registration-review" hidden>Review registration follow-ups</button>
 <details id="home-unpaid" open hidden>
 <summary id="home-unpaid-label">Unpaid sessions</summary>
+<div class="balance-placeholder" aria-hidden="true"><i></i><i></i></div>
 <ul id="home-unpaid-list" class="family-balance-list" aria-label="Family balances owing"></ul>
 <p id="home-unpaid-status" role="status"></p>
 <button id="home-unpaid-retry" type="button" class="secondary" hidden>Retry balances</button>
@@ -261,12 +262,12 @@
 </section>
 <section id="panel-families" class="tab-panel" hidden>
 <section class="card">
+<a href="#view=families" id="family-back" hidden>← Back to families</a>
+<p id="family-status" class="desk-read-status" role="status" hidden></p>
 <div id="family-browse">
 <div class="family-modes" role="group" aria-label="Family directory view"><button type="button" data-family-mode="grid" aria-pressed="true">Grid</button><button type="button" data-family-mode="list" aria-pressed="false">List</button><button type="button" data-family-mode="session" aria-pressed="false">By session</button></div>
 <div id="family-directory"></div>
 </div>
-<a href="#view=families" id="family-back" hidden>← Back to families</a>
-<p id="family-status" role="status"></p>
 <div id="family-results"></div>
 </section>
 </section>
@@ -299,7 +300,7 @@
 <button type="submit" id="payment-submit" class="button">Save payment</button>
 <p id="payment-result" role="status"></p>
 </form></details>
-<p class="small" id="selected-balance-status" role="status"></p>
+<p class="small desk-read-status" id="selected-balance-status" role="status"></p>
 <button id="selected-balance-retry" type="button" class="secondary" hidden>Retry</button>
 <ul id="unpaid-booking-list" class="books-list" aria-label="Booking details"></ul>
 </section>
@@ -326,6 +327,7 @@
 </div>
 <button id="books-refresh" class="secondary" type="button" aria-label="Refresh books">Refresh</button>
 </div>
+<p id="books-sync-status" class="desk-read-status" role="status" hidden></p>
 <div class="books-tools">
 <label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name, session"></label>
 <label>Status <select id="books-filter"><option value="attention">Open items</option><option value="all">All records</option><option value="outstanding">All outstanding</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="review">Needs review</option><option value="resolved">Resolved</option><option value="paid">Paid</option><option value="booking">Whole bookings</option></select></label>
@@ -385,8 +387,8 @@
 </div>
 </form>
 </section>
+<p id="attention-status" class="desk-read-status" role="status"></p>
 <div id="attention-groups" class="report-list"></div>
-<p id="attention-status" role="status"></p>
 </div>
 <section id="report-roster-panel" aria-label="Roster review" hidden>
 <div class="roster-review-tools">
@@ -700,6 +702,8 @@
 </section>
 <section class="card">
 <h2>Approved accounts</h2>
+<p id="team-read-status" class="desk-read-status" role="status"></p>
+<button type="button" id="team-retry" class="secondary" hidden>Retry accounts</button>
 <div id="user-list">
 </div>
 <h3>Assign coaches to the selected session</h3>
@@ -714,6 +718,8 @@
 <section class="card">
 <p class="eyebrow">A clear record of changes</p>
 <h2>Recent activity</h2>
+<p id="activity-read-status" class="desk-read-status" role="status"></p>
+<button type="button" id="activity-retry" class="secondary" hidden>Retry activity</button>
 <div id="activity-list">
 </div>
 </section>
@@ -724,6 +730,7 @@
 <h2>Existing Airtable coaching notes</h2>
 <p>These existing notes remain read-only here because their authors haven’t been reliably linked to individual sign-in accounts.</p>
 <button class="secondary" id="load-legacy">Load existing notes</button>
+<p id="legacy-read-status" class="desk-read-status" role="status"></p>
 <div id="legacy-list">
 </div>
 </section>
@@ -776,12 +783,38 @@
 <section id="planner-run-pane" hidden><details id="session-field-disclosure" class="coaching-tools-disclosure"><summary>Run this session</summary><section id="session-field-tools" aria-label="Saved session run sheet"></section></details></section>
 </div>
 </aside>
-<main id="opening-overview" hidden>
-<h1>Overview</h1>
-<p id="opening-roster-status" class="small" role="status">Loading roster…</p>
+<div id="opening-overview" hidden>
+<header class="desk-header opening-brand">
+<a data-club-site href="https://starsoccer.ca/" aria-label="Club website"><img data-club-logo src="/assets/logo.svg" width="150" height="51" alt="Star Soccer Vancouver"></a>
+<div><strong class="desk-wordmark"><img src="/workspace/assets/coach-desk-mark.svg" width="26" height="26" alt="">Coach Desk</strong></div>
+</header>
+<div class="desk-layout">
+<div class="opening-rail" aria-hidden="true">
+<p class="nav-section">WORKSPACE</p>
+<span class="opening-location" id="opening-location"></span>
+</div>
+<main class="desk-main opening-main">
+<div class="opening-heading">
+<div><h1 id="opening-title" tabindex="-1">Your coaching week</h1>
+<p id="opening-roster-status" role="status">Loading roster…</p></div>
 <button id="opening-roster-retry" type="button" class="secondary" hidden>Retry roster</button>
+</div>
+<div class="opening-stats" aria-hidden="true">
+<span><i></i>Sessions · next 7 days</span><span><i></i>Training groups</span><span><i></i>Notes to review</span>
+</div>
+<div id="opening-content">
+<div class="opening-groups" aria-hidden="true">
+<h2>Training groups</h2>
+<div class="opening-group-placeholder"><i></i><i></i></div>
+</div>
+</div>
 </main>
-<p id="boot" class="boot-message" role="status">Opening Coach Desk…</p>
+</div>
+</div>
+<div id="boot" class="boot-message" role="status">
+<img src="/workspace/assets/coach-desk-mark.svg" width="32" height="32" alt="">
+<span>Opening Coach Desk…</span>
+</div>
 <p id="global-error" class="global-error" role="alert" hidden>
 </p>
 <section id="print-roster-sheet" aria-label="Private printable session roster">

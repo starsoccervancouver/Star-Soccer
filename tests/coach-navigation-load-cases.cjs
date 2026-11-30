@@ -83,9 +83,8 @@ module.exports = async function checkNavigation(fixture, {benchmarkOnly = false}
   assert(!reports['family-followups']);
   for (const counts of [reports,home]) {
     for (const category of ['inquiries','registrations','payments','other']) {
-      for (const source of ['live','history']) {
-        assert.equal(counts['needs-attention/' + category + '/' + source],1,'An authorized owner sees current and saved reports');
-      }
+      assert.equal(counts['needs-attention/' + category + '/live'],1,'Load current and saved reports together');
+      assert(!counts['needs-attention/' + category + '/history'],'The first history page needs no second trip');
     }
   }
   assert(!Object.keys(restricted).some(key=>/family|families/.test(key)));

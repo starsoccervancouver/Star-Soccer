@@ -18,7 +18,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), { chromiu
       },role);
       for(const name of ['library','starters','presets']) await page.addScriptTag({content:fs.readFileSync('private-attendance/web/workspace-'+name+'.js','utf8')});
       await page.waitForFunction(()=>!document.querySelector('#library-source-filter').disabled);
-      assert.match(await page.locator('#library-results').innerText(),/8 of 20 matching drills/);
+      assert.match(await page.locator('#library-results').innerText(),/8 of 20 activities/);
       assert.equal(await page.locator('#library-presets,#library-starters').count(),0,'All sources share one library');
       if (await page.locator('#library-source-filter').isHidden()) await page.locator('#library-advanced-filters > summary').click();
       await page.selectOption('#library-source-filter','preset'); await page.locator('#library-more').click();
@@ -28,7 +28,7 @@ const assert = require('node:assert/strict'), fs = require('node:fs'), { chromiu
       for(const [band,count] of [['young',4],['middle',3],['older',3]]) { await page.selectOption('#library-age-filter',band); assert.equal(await page.locator('.library-preset').count(),count); }
       await page.selectOption('#library-filter','warmup'); assert.equal(await page.locator('.library-preset').count(),0); assert.match(await page.locator('#library-list').innerText(),/No drills or team patterns match/);
       await page.selectOption('#library-age-filter',''); await page.selectOption('#library-filter','all');
-      await page.locator('#library-search').fill('FIFA'); assert.match(await page.locator('#library-results').innerText(),/8 of 8 matching drills/);
+      await page.locator('#library-search').fill('FIFA'); assert.match(await page.locator('#library-results').innerText(),/8 activities/);
       await page.locator('#library-search').fill(''); await page.locator('#library-more').click();
       for(let index=0;index<10;index++) {
         const card=page.locator('.library-preset').nth(index); await card.locator('summary').click();

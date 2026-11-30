@@ -13,7 +13,7 @@ function message(id,subject,to=main,extras={}){
   return {id,threadId,labelIds:labels,payload:{headers:Object.entries({Subject:subject,To:to,From:'parent@example.test',
     'Message-ID':'<'+id+'@example.test>',...headers}).map(([name,value])=>({name,value}))}};
 }
-async function setup(t,{parentReportEmail,reportRecipient}={}){
+async function setup(t,{parentReportEmail,findParentReportEmail,reportRecipient}={}){
   const [{matchAnalysisSource},{createCoachStore},{openStore},{createCoachAuth},{createCoachHandler}]=await deps;
   const messages=new Map([
     [vid,message(vid,videoTitle)], [obs,message(obs,matchTitle,alias)],
@@ -43,7 +43,7 @@ async function setup(t,{parentReportEmail,reportRecipient}={}){
   const roster={sessions:[1,2].map(n=>({id:rid(n+10),label:'Session '+n,issues:[],players:[{
     playerId:rid(n),name:'Avery Example',guardianName:'Private guardian'
   }]}))};
-  const handler=createCoachHandler({coaches,auth,assets:{},cookieKey:'x'.repeat(43),overview:async()=>roster,parentReportEmail,familyLedger:{registeredPlayers:async()=>players,reportRecipient},
+  const handler=createCoachHandler({coaches,auth,assets:{},cookieKey:'x'.repeat(43),overview:async()=>roster,parentReportEmail,findParentReportEmail,familyLedger:{registeredPlayers:async()=>players,reportRecipient},
     attention:async payload=>{assert.equal(payload.action,'match-analysis-source');return source(payload.id,payload.mailbox);}});
   async function req(actor,path,body){
     const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';
@@ -261,9 +261,10 @@ const reportDraft=(playerId,observationIds,priorityId)=>({
 
 test('email drafts require family access, the selected player, the current saved report and its verified parent',async t=>{
   const writes=[],playerId=rid(2),reportId=commandId(10);
-  let contact=null;
+  let contact=null,existing=null,contactAfterRead;
   const {owner,restricted,coaches,req}=await setup(t,{
     parentReportEmail:async payload=>{writes.push(payload);return {draftId:'fictional-1'};},
+    findParentReportEmail:async()=>{if(contactAfterRead)contact=contactAfterRead;return existing;},
     reportRecipient:async id=>{assert.equal(id,playerId);return contact;}
   });
   const evidence={...clipEntry(playerId),kind:'video'},plan=planEntry(playerId,[evidence.requestId]);
@@ -285,6 +286,18 @@ test('email drafts require family access, the selected player, the current saved
   assert.deepEqual(created,{status:200,draftId:'fictional-1',recipient:contact.recipient});
   assert.deepEqual(writes,[{...input,...contact,report:{observationSummary:draft.observationSummary,
     strengths:draft.strengths,trainingFocus:draft.trainingFocus,progress:'',checkId:false}}]);
+  const lookup='report-email-draft-status';
+  for(const actor of [restricted,coaches.actor('ordinary-admin@example.test')])
+    assert.equal((await req(actor,lookup,input)).status,403);
+  assert.equal((await req(owner,lookup,{...input,playerId:rid(1)})).status,404);
+  assert.equal((await req(owner,lookup,{...input,version:2})).error,'PARENT_REPORT_CHANGED');
+  assert.equal((await req(owner,lookup,{...input,recipient:'other@example.test'})).status,400);
+  assert.deepEqual(await req(owner,lookup,input),{status:200,draft:null});
+  existing={draftId:'fictional-1',draftUrl:'https://mail.google.com/mail/u/?authuser=desk%40example.test#drafts?compose=abc'};
+  assert.deepEqual(await req(owner,lookup,input),{status:200,draft:{...existing,recipient:contact.recipient}});
+  contactAfterRead={...contact,recipient:'replacement@example.test'};
+  assert.equal((await req(owner,lookup,input)).error,'REPORT_DRAFT_REVIEW');
+  assert.equal(writes.length,1,'Status checks never call the draft writer');
 });
 
 test('parent report drafts use selected player evidence, survive reload and edits, and keep pending progress unmeasured',async t=>{

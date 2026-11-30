@@ -29,6 +29,7 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   await more.click();await page.locator('#navigation [data-tab="home"]').click();
   assert.equal(await more.getAttribute('aria-expanded'),'false','Choosing a main destination dismisses More');
   await page.locator('.desk-nav-more').click();await page.locator('#navigation [data-tab="settings"]').click();assert(await page.locator('#panel-settings').isVisible());assert.equal(await page.locator('.desk-nav-more').getAttribute('aria-expanded'),'false');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'page-title','Opening a More destination places keyboard focus in its content');
   await page.locator('#navigation [data-tab="home"]').click();await page.evaluate(()=>scrollTo(0,0));
   if(process.env.COACH_MOBILE_SCREENSHOT_DIR){fs.mkdirSync(process.env.COACH_MOBILE_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.COACH_MOBILE_SCREENSHOT_DIR,'overview-'+width+'.png'),fullPage:true});}
   await cue.click();assert(await page.locator('body').evaluate(el=>el.classList.contains('planner-focus-mode')));assert.equal(await page.locator('#session').inputValue(),rid(2));

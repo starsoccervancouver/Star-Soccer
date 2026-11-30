@@ -25,8 +25,9 @@
     nav.addEventListener('click', event => {
       const destination = event.target.closest('button[data-tab]');
       if (!destination || !media.matches || items.hidden) return;
+      if (destination.getAttribute('aria-current') !== 'page') return;
       close();
-      if (items.contains(destination)) toggle.focus({preventScroll:true});
+      if (items.contains(destination)) document.getElementById('page-title')?.focus({preventScroll:true});
     });
     nav.addEventListener('focusout', event => { if (event.relatedTarget && !nav.contains(event.relatedTarget)) close(); });
     nav.addEventListener('keydown', event => { if (event.key === 'Escape' && !items.hidden && media.matches) { close(); toggle.focus(); } });

@@ -166,7 +166,17 @@
  function printRoster(){const current=session();if(!current||saveBusy||loadingDesk)return;const sheet=$('print-roster-sheet');sheet.replaceChildren();sheet.append(node('p',club.name.toUpperCase()+' · PRIVATE COACH ROSTER','eyebrow'),node('h1',day(current.date)+' · '+current.date),node('p',current.time+' · '+current.location),node('p','Expected: '+current.expected+' · Reserved: '+current.capacityUsed+' / '+current.capacity+' · Roster read '+when(data.observedAt)));const table=node('table'),head=node('thead'),header=node('tr'),body=node('tbody');for(const label of ['Player','Session preparation','Coach-marked attendance'])header.append(node('th',label));head.append(header);for(const player of current.players){const row=node('tr');row.append(node('td',player.name),node('td',player.status||'Not yet asked'),node('td',player.actualAttendance||'Not marked'));body.append(row);}table.append(head,body);sheet.append(table,node('p','Parent replies help prepare the session. Physical attendance is recorded separately by the coach.','small'));if(!current.players.length)sheet.append(node('p','No named players are recorded for this session.'));document.body.classList.add('printing-roster');try{window.print();}catch{clearPrintRoster();notice('The print dialog could not open. Please try again in your browser.',true);}}
  function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Use the Google account approved by '+club.name+'.':enroll?'Choose this device or your phone to save your passkey.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for Coach Desk. Try again with your approved Google account.',true);}}
  function showSignedInRecovery(){$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;$('google-signin').hidden=true;$('passkey-options').hidden=true;$('signin-form').hidden=true;$('enroll-options').hidden=true;$('signin-recovery').hidden=false;$('passkey-security-copy').hidden=true;$('signin-title').textContent='Your sign-in worked';$('signin-copy').textContent='You are signed in. The roster could not load yet. Retry below to open Coach Desk.';}
- async function signInWithGoogle(){const button=$('google-signin-button');button.disabled=true;$('global-error').hidden=true;try{const b=await api('bootstrap');csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;if(!googleEnabled)throw Error('Google sign-in is not available yet. Please try again shortly.');const result=await api('auth/google/start',{}),url=new URL(result.url);if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash)throw Error('The sign-in destination could not be verified. Please try again.');location.assign(url.href);}catch(e){notice(e.message||'Google sign-in could not start. Please try again.',true);button.disabled=false;}}
+ async function signInWithGoogle(){
+  const button=$('google-signin-button');button.disabled=true;$('global-error').hidden=true;
+  try{
+   const b=await api('bootstrap');csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;
+   if(!googleEnabled)throw Error('Google sign-in is not available yet. Please try again shortly.');
+   const returnFragment=window.CoachNavigation?.signInFragment();
+   const result=await api('auth/google/start',returnFragment?{returnFragment}:{}),url=new URL(result.url);
+   if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash)throw Error('The sign-in destination could not be verified. Please try again.');
+   location.assign(url.href);
+  }catch(e){notice(e.message||'Google sign-in could not start. Please try again.',true);button.disabled=false;}
+ }
  function passkeyError(e,method){if(e.name==='NotAllowedError')return method==='phone'?'Your phone did not complete setup. Enable Bluetooth on your phone and computer, then try again in a normal Edge, Chrome or Safari browser. No USB security key is required.':'Your device did not complete sign-in. Try again with your device PIN, fingerprint or face, or choose Use my phone during setup. Open the page in a normal Edge, Chrome or Safari browser.';if(e.name==='NotSupportedError')return 'This browser or device cannot use that passkey option. Try Use my phone, or open the setup link in a normal Edge, Chrome or Safari browser. No USB security key is required.';if(e.name==='InvalidStateError')return 'A passkey may already be set up on this device. Choose Already set up? Sign in instead, or try your registered passkey.';return e.message;}
  async function authenticate(enroll,method='device'){$('global-error').hidden=true;const buttons=[$('enroll-button'),$('enroll-phone-button'),$('signin-button'),$('existing-signin-button')];buttons.forEach(b=>b.disabled=true);try{if(!window.PublicKeyCredential||!window.SimpleWebAuthnBrowser)throw Error('Passkeys need a supported browser. Open this setup link in a normal Edge, Chrome or Safari browser. You can use your device or phone; no USB security key is required.');const bootstrap=await api('bootstrap');csrf=bootstrap.csrfToken;let result;if(enroll){const challenge=await api('auth/register-options',{token:enrollment,method}),response=await SimpleWebAuthnBrowser.startRegistration({optionsJSON:challenge.options});result=await api('auth/register-finish',{challengeId:challenge.challengeId,response},false,opensOverview());enrollment=null;}else{const challenge=await api('auth/login-options',{email:$('signin-email').value.trim()}),response=await SimpleWebAuthnBrowser.startAuthentication({optionsJSON:challenge.options});result=await api('auth/login-finish',{challengeId:challenge.challengeId,response},false,opensOverview());}csrf=result.csrfToken;profile=result.profile;await loadDesk(false,null,result.balanceSnapshot,result.paymentRecordingAvailable);}catch(e){notice(passkeyError(e,enroll?method:null),true);}finally{buttons.forEach(b=>b.disabled=false);}}
  function stat(label,value){const e=node('div','','desk-stat');e.append(node('span',label),node('strong',value));return e;}
@@ -345,12 +355,13 @@
    if(oldRow)oldRow.replaceWith(row);else slot.prepend(row);
   });
  }
- let addPlayerSession='',addPlayerLoaded=false,addPlayerRequest=0,addPlayerCommand=null,addPlayerBusy=false;
+ let addPlayerSession='',addPlayerLoaded=false,addPlayerLoading=false,addPlayerRequest=0,addPlayerCommand=null,addPlayerBusy=false;
  function resetSessionPlayer(){
-  addPlayerRequest++;addPlayerLoaded=false;addPlayerCommand=null;
+  addPlayerRequest++;addPlayerLoaded=false;addPlayerLoading=false;addPlayerCommand=null;
   $('session-add-player').open=false;$('session-add-player-form').reset();
   $('session-add-player-choice').replaceChildren(new Option('Select player',''));
   $('session-add-player-family').replaceChildren(new Option('No family linked yet',''));
+  delete $('session-add-player').dataset.defaultRate;delete $('session-add-player').dataset.recurring;
   $('session-add-player-name-label').hidden=true;$('session-add-player-family-label').hidden=true;
   $('session-add-player-name').required=false;$('session-add-player-status').textContent='';
   $('session-add-player-retry').hidden=true;
@@ -372,16 +383,17 @@
   $('session-add-player-name').required=isNew;
   const selectedOption=$('session-add-player-choice').selectedOptions[0];
   const rate=$('session-add-player-rate');
-  if($('session-add-player').dataset.defaultRate || !rate.value)rate.value=selectedOption?.dataset.rate??$('session-add-player').dataset.defaultRate??'';
+  rate.value=selectedOption?.dataset.rate??$('session-add-player').dataset.defaultRate??'';
  }
  async function loadSessionPlayers(){
-  if(!addPlayerSession||addPlayerLoaded||addPlayerBusy)return;
+  if(!addPlayerSession||addPlayerLoaded||addPlayerLoading||addPlayerBusy)return;
+  addPlayerLoading=true;
   const ticket=++addPlayerRequest,flow=generation,id=addPlayerSession;
+  const choice=$('session-add-player-choice'),family=$('session-add-player-family'),previousChoice=choice.value,previousFamily=family.value;
   setSessionPlayerFields(true);$('session-add-player-retry').hidden=true;$('session-add-player-status').textContent='Loading players…';
   try{
    const result=await api('session-roster/options',{sessionId:id});
    if(ticket!==addPlayerRequest||flow!==generation||id!==addPlayerSession)return;
-   const choice=$('session-add-player-choice'),family=$('session-add-player-family');
    const families=new Map(result.families.map(item=>[item.id,item.name]));
    choice.replaceChildren(new Option('Select player',''),...result.players.map(item=>{
     const option=new Option(item.name+(item.familyId&&families.has(item.familyId)?' · '+families.get(item.familyId):''),item.id);
@@ -389,14 +401,21 @@
     return option;
    }),new Option('Add a new player','new'));
    family.replaceChildren(new Option('No family linked yet',''),...result.families.map(item=>new Option(item.name,item.id)));
+   if(previousChoice && Array.from(choice.options).some(option=>option.value===previousChoice))choice.value=previousChoice;
+   if(previousFamily && families.has(previousFamily))family.value=previousFamily;
    $('session-add-player').dataset.recurring=result.recurring?'yes':'';
+   if(!result.recurring)$('session-add-player-mode').querySelector('[value="dropin"]').checked=true;
    $('session-add-player').dataset.defaultRate=Number.isFinite(result.rate)?result.rate.toFixed(2):'';
    $('session-add-player-rate').readOnly=result.rateLocked===true;
-   $('session-add-player-status').textContent=result.recurring?'':'Permanent enrollment is available for repeating weekly sessions.';
+   $('session-add-player-status').textContent=previousChoice?'The session rate changed. Review the rate and tap Add player again.':
+    result.recurring?'':'Permanent enrollment is available for repeating weekly sessions.';
    addPlayerLoaded=true;setSessionPlayerFields(false);showNewPlayerFields();
   }catch(error){
-   if(ticket===addPlayerRequest&&flow===generation){$('session-add-player-status').textContent=error.message;$('session-add-player-retry').hidden=false;setSessionPlayerFields(false);}
-  }
+   if(ticket===addPlayerRequest&&flow===generation){
+    $('session-add-player-status').textContent=error.message;
+    $('session-add-player-retry').hidden=false;$('session-add-player-retry').disabled=false;
+   }
+  }finally{if(ticket===addPlayerRequest)addPlayerLoading=false;}
  }
  $('session-add-player').addEventListener('toggle',()=>{if($('session-add-player').open)loadSessionPlayers();});
  $('session-add-player-retry').addEventListener('click',loadSessionPlayers);
@@ -431,11 +450,16 @@
    if(choice==='new'&&result.playerId&&!Array.from($('session-add-player-choice').options).some(option=>option.value===result.playerId)){
     $('session-add-player-choice').add(new Option(playerName,result.playerId));
    }
+   if(Number.isFinite(result.sessionRate)){
+    $('session-add-player').dataset.defaultRate=result.sessionRate.toFixed(2);
+    $('session-add-player-rate').readOnly=true;
+   }
    form.reset();showNewPlayerFields();button.textContent='Add player';
    $('session-add-player-status').textContent=message;
   }catch(error){
    if(flow!==generation||id!==addPlayerSession)return;
    const retry=!error.code||error.code==='ROSTER_UNAVAILABLE';
+   if(error.code==='ROSTER_RATE_CHANGED')addPlayerLoaded=false;
    if(!retry)addPlayerCommand=null;
    $('session-add-player-status').textContent=error.message+(retry?' Tap Retry to finish adding this player.':'');
    button.textContent=retry?'Retry':'Add player';
@@ -1600,6 +1624,7 @@
   async function loadChoices(){
    if(loading)return;
    loading=true;
+   form.querySelector('.receipt-lookup-retry')?.remove();
    available=0;list.replaceChildren();choices.hidden=apply.hidden=true;apply.disabled=true;
    status.textContent='Checking this receipt and its bookings…';
    try{
@@ -1618,8 +1643,17 @@
     renderPaymentChoices(new Map(),list,{name:familyName,rows:options.rows},!!from);
     choices.hidden=apply.hidden=false;update();
    }catch(error){
-    if(flow!==generation)return;
-    status.textContent=error.code==='PAYMENT_LEDGER_CHANGED'?'This receipt has changed. Refresh Books to see its current balance.':error.message;
+    if(flow!==generation||!form.isConnected)return;
+    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
+    const changed=error.code==='PAYMENT_LEDGER_CHANGED';
+    status.textContent=changed?'This receipt has changed. Check its current balance.':error.message;
+    const retry=node('button',changed?'Refresh Books':'Retry','secondary receipt-lookup-retry');retry.type='button';
+    retry.onclick=async()=>{
+     retry.disabled=true;
+     try{if(changed)await loadBooks();else await loadChoices();}
+     finally{retry.disabled=false;}
+    };
+    status.after(retry);
    }finally{loading=false;}
   }
   toggle.addEventListener('click',()=>{
@@ -1848,7 +1882,7 @@
   }
   groups.sort((a,b)=>b.cents-a.cents||a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
   const shown=groups.slice(0,booksLimit);
-  $('books-clear-search').hidden=!!shown.length||!query;
+  $('books-clear-search').hidden=!query;
   $('books-more').hidden=groups.length<=booksLimit;
   function showCreditTotal(){
    const sum=groups.reduce((n,g)=>n+g.cents,0);
@@ -1901,7 +1935,7 @@
   if(filter==='attention')for(const group of groups)group.rows.sort((a,b)=>Number(b.amountDue>0)-Number(a.amountDue>0)||Number(b.amountUpcoming>0)-Number(a.amountUpcoming>0));
   const items=grouped?groups:groups.flatMap(group=>group.rows);
   const shown=items.slice(0,booksLimit);
-  $('books-clear-search').hidden=!!shown.length||!query;
+  $('books-clear-search').hidden=!query;
   const decisions=filter==='review'||filter==='resolved';
   const canPay=booksMode==='family'&&!decisions&&canRecordPayment();
   const accounts=booksMode==='family'?indexBookAccounts(booksRows):null;
@@ -1965,11 +1999,14 @@
    status.textContent='Check this payment in Overview.';return;
   }
   if(preserveForm&&paymentFamily){
-   // If a fresh read confirms the selected charges, keep the coach's open form and receipt.
-   const same=samePayer&&family.rows.length===paymentFamily.rows.length&&family.rows.every(row=>paymentFamily.rows.some(old=>
-    old.bookingId===row.bookingId&&old.amountDue===row.amountDue&&advanceLimit(old)===advanceLimit(row)&&old.date===row.date));
-   if(same){paymentFamily=family;return;}
-   status.textContent='The balance changed. Review the updated amount before recording a payment.';
+   const refreshed=new Map(family.rows.map(row=>[row.bookingId,row]));
+   const existingUnchanged=samePayer&&paymentFamily.rows.every(old=>{
+    const row=refreshed.get(old.bookingId);
+    return row&&old.amountDue===row.amountDue&&advanceLimit(old)===advanceLimit(row)&&old.date===row.date;
+   });
+   if(existingUnchanged&&family.rows.length===paymentFamily.rows.length){paymentFamily=family;return;}
+   // The first full statement can add pay-ahead options to an unchanged due-only preview.
+   if(!existingUnchanged||family.cents!==paymentFamily.cents)status.textContent='The balance changed. Review the updated amount before recording a payment.';
   }
   const target=$('payment-target').value;
   const keepDraft=preserveForm&&samePayer&&$('payment-entry').open&&(!target||target===chooseSessions||family.rows.some(row=>row.bookingId===target));
@@ -2287,6 +2324,30 @@
   const family=unpaidFamilies.find(item=>familyBalanceTarget(item)===target);
   return family?{rows:family.rows,checkedAt:displayedUnpaid?.checkedAt,complete:false}:null;
  }
+ function unpaidNameHints(families){
+  const byLabel=new Map(),hints=new Map();
+  for(const [id,family] of families){
+   const name=family.name.trim().toLocaleLowerCase(),key=JSON.stringify([name,family.save?'saving':family.cents]);
+   if(!byLabel.has(key))byLabel.set(key,[]);
+   byLabel.get(key).push({id,name,rows:family.rows||[]});
+  }
+  for(const accounts of byLabel.values()){
+   if(accounts.length<2)continue;
+   const seen=new Set(),repeated=new Set();
+   for(const account of accounts){
+    const players=account.rows.map(row=>row.playerName?.trim()).filter(value=>value&&value.toLocaleLowerCase()!==account.name);
+    account.label=[...new Set(players)].sort().join(' & ');
+    const key=account.label.toLocaleLowerCase();
+    if(seen.has(key))repeated.add(key);
+    seen.add(key);
+   }
+   for(const {id,label} of accounts){
+    const ref=!label||repeated.has(label.toLocaleLowerCase())?'Account …'+id.slice(-6):'';
+    hints.set(id,[label,ref].filter(Boolean).join(' · '));
+   }
+  }
+  return hints;
+ }
  function renderUnpaidRows(updateSummary=false){
   const list=$('home-unpaid-list');list.replaceChildren();
   const families=new Map(unpaidFamilies.map(family=>[payerOf(family)||familyBalanceTarget(family),family]));
@@ -2294,9 +2355,9 @@
    for(const pending of displayedUnpaid?.pendingPayments||[]){
     if(pending.resumeOnOpen&&observedPayments.has(pending.id))continue;
     const payer=pending.familyId||pending.playerId||pending.id;
-    families.set(payer,{name:pending.name,save:{payer,name:pending.name,command:{id:pending.id},state:'resume'}});
+    families.set(payer,{...families.get(payer),name:pending.name,save:{payer,name:pending.name,command:{id:pending.id},state:'resume'}});
    }
-   for(const save of paymentSaves.values())families.set(save.payer,{name:save.name,save});
+   for(const save of paymentSaves.values())families.set(save.payer,{...families.get(save.payer),name:save.name,save});
   }
   if(updateSummary){
    const count=families.size;
@@ -2305,16 +2366,18 @@
    updateHomeAttention();
   }
   if(!$('home-unpaid').open)return;
-  for(const family of [...families.values()].sort((a,b)=>a.name.localeCompare(b.name))){
-   const item=node('li'),save=family.save;
+  const hints=unpaidNameHints(families);
+  for(const [id,family] of [...families].sort((a,b)=>a[1].name.localeCompare(b[1].name))){
+   const item=node('li'),save=family.save,name=node('span',family.name),hint=hints.get(id);
+   if(hint)name.append(node('small',hint,'balance-player-context'));
    if(save){
     const row=node('div','','payment-saving-row');
     row.tabIndex=-1;row.dataset.paymentId=save.command.id;
-    row.append(node('span',family.name));
+    row.append(name);
     if(save.state==='retry'||save.state==='resume'){
      const label=save.state==='retry'?'Retry save':'Check payment';
      const retry=node('button',label,'secondary');retry.type='button';
-     retry.setAttribute('aria-label',label+' for '+family.name);
+     retry.setAttribute('aria-label',label+' for '+[family.name,hint].filter(Boolean).join(' · '));
      retry.addEventListener('click',()=>submitBookingPayment(save.command,save.payer,save.name));
      row.append(retry);
     }else{
@@ -2324,7 +2387,7 @@
     item.append(row);
    }else{
     const action=node('a');action.href='#view=books&balance='+familyBalanceTarget(family);
-    action.append(node('span',family.name),node('strong',familyMoney(family.cents/100)));
+    action.append(name,node('strong',familyMoney(family.cents/100)));
     item.append(action);
    }
    list.append(item);

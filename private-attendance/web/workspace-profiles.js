@@ -24,6 +24,7 @@
   search.id = 'profiles-search'; search.type = 'search'; search.placeholder = 'Search player names'; search.autocomplete = 'off'; searchLabel.htmlFor = search.id; searchLabel.append(search);
   const groupLabel = node('label', 'Training group'), filter = node('select'); filter.id = 'profiles-filter'; groupLabel.htmlFor = filter.id; groupLabel.append(filter);
   const count = node('p', '', 'small'); count.id = 'profiles-count'; count.setAttribute('role', 'status');
+  const retryRegistry = button('Retry loading players', loadRegisteredPlayers); retryRegistry.hidden = true;
   const cards = node('div', '', 'profiles-grid'); cards.id = 'profiles-list';
   const detail = node('section', '', 'profile-detail'); detail.id = 'player-profile-detail'; detail.hidden = true;
   const views = node('div', '', 'profile-directory-views'); views.setAttribute('role', 'group'); views.setAttribute('aria-label', 'Profile directory'); views.hidden = true;
@@ -33,7 +34,7 @@
   const deletedList = node('ul', '', 'deleted-profile-list'); deletedList.id = 'profiles-deleted-list';
   const retryList = button('Try again', () => loadDeletedProfiles(deletedView)); retryList.hidden = true;
   views.append(activeTab, deletedTab); deletedPanel.append(deletedStatus, retryList, deletedList);
-  toolbar.append(searchLabel, groupLabel); host.append(views, toolbar, count, cards, detail, deletedPanel);
+  toolbar.append(searchLabel, groupLabel); host.append(views, toolbar, count, retryRegistry, cards, detail, deletedPanel);
   function buildDirectory() {
     scopeBySession = new Map(); for (const group of window.CoachGroups.groups(context.sessions || [])) for (const id of group.sessionIds) scopeBySession.set(id, group);
     const players = new Map();
@@ -64,7 +65,7 @@
     const query = search.value.trim().toLocaleLowerCase();
     const visible = directory.filter(entry => entry.name.toLocaleLowerCase().includes(query) && (!filter.value || entry.rows.some(row => scopeKey(row.session) === filter.value)));
     count.textContent = visible.length + ' of ' + directory.length + ' players' +
-      (directoryError ? ' · Registered players could not load. Refresh to retry.' : context.profile.familyAccess ? '' : ' · From your accessible rosters');
+      (directoryError ? ' · Registered players could not load.' : context.profile.familyAccess ? '' : ' · From your accessible rosters');
     cards.replaceChildren();
     for (const entry of visible) {
       const card = button('', () => { selected = entry.id; group = filter.value; render(); detail.querySelector('h2')?.focus(); }, 'player-directory-card');
@@ -86,11 +87,14 @@
   }
   function loadRegisteredPlayers() {
     const version = ++loadVersion;
+    retryRegistry.disabled = true;
     new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:registered-players', {detail:{resolve,reject}})))
       .then(players => {
         if (version !== loadVersion) return;
+        const returnFocus = document.activeElement === retryRegistry;
         registered = players; directoryError = false; buildDirectory(); render();
-      }, () => { if (version === loadVersion) { directoryError = true; render(); } });
+        if (returnFocus && !search.closest('[hidden]')) search.focus();
+      }, () => { if (version === loadVersion) { retryRegistry.disabled = false; directoryError = true; render(); } });
   }
   function switchDirectory(showDeleted) {
     if (!context?.profile?.familyAccess || selected || saving || showDeleted === !!deletedView) return;
@@ -322,11 +326,11 @@
   }
   function paidBookings(entry) {
     const section = node('details', '', 'profile-history');
-    section.append(node('summary', 'Paid bookings'));
-    section.addEventListener('toggle', async () => {
-      if (!section.open || section.dataset.loaded) return;
-      section.dataset.loaded = 'true';
-      const content = node('div', 'Loading paid bookings…'); section.append(content);
+    const summary = node('summary', 'Paid bookings'), content = node('div');
+    content.setAttribute('role', 'status');
+    section.append(summary,content);
+    async function load() {
+      content.textContent = 'Loading paid bookings…';
       try {
         const bookings = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:paid-player-bookings',
           {detail:{playerId:entry.id, resolve, reject}})));
@@ -335,9 +339,12 @@
           content.append(node('p', [b.dates, b.type || 'Booking', '$' + b.applied.toFixed(2) + (b.shared ? ' paid for shared booking' : ' paid'), b.reference].filter(Boolean).join(' · ')));
         }
       } catch {
-        content.textContent = 'Could not load paid bookings. Close and reopen to retry.';
-        section.addEventListener('toggle', () => {content.remove(); delete section.dataset.loaded;}, {once:true});
+        content.textContent = 'Could not load paid bookings. ';
+        content.append(button('Retry paid bookings', () => { summary.focus(); load(); }));
       }
+    }
+    section.addEventListener('toggle', () => {
+      if (section.open && (!content.hasChildNodes() || content.querySelector('button'))) load();
     });
     return section;
   }
@@ -355,9 +362,11 @@
     header.append(name); detail.append(header);
     if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
-      const family=node('a','Open family profile');
-      family.href='#view=families&family='+encodeURIComponent(entry.familyId);
-      detail.append(node('p','No sessions on the current roster.'),family);
+      detail.append(node('p','No sessions on the current roster.'));
+      const family = node('a',entry.familyId ? 'Open family profile' : 'Open Families');
+      family.href = entry.familyId ? '#view=families&family=' + encodeURIComponent(entry.familyId) : '#view=families';
+      if (!entry.familyId) detail.append(node('p','No family linked yet.'));
+      detail.append(family);
       return;
     }
     const groups = new Map(); for (const row of entry.rows) groups.set(scopeKey(row.session), scopeLabel(row.session));
@@ -427,6 +436,7 @@
     activeTab.disabled = deletedTab.disabled = saving;
     deletedPanel.hidden = !deletedView;
     toolbar.hidden = count.hidden = cards.hidden = !!entry || !!deletedView; detail.hidden = !entry;
+    retryRegistry.hidden = !!entry || !!deletedView || !directoryError;
     if (deletedView) { cards.replaceChildren(); detail.replaceChildren(); renderDeleted(deletedView); return; }
     deletedList.replaceChildren(); deletedStatus.textContent = '';
     if (entry) { renderDetail(entry); renderDeleteAction(entry); }

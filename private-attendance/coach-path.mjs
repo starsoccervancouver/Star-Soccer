@@ -5,3 +5,7 @@ export function validateCoachPath(value='/workspace'){
 export function normalizeCoachPath(path,basePath){
  return path===basePath||path.startsWith(basePath+'/')?'/workspace'+path.slice(basePath.length):null;
 }
+// Only a Coach Desk fragment can follow the configured local entry path after sign-in.
+export function coachReturnFragment(value){
+ return typeof value==='string'&&value.length<=180&&/^#view=(?:home|plan|profiles|families|books|reports|library|coaches|settings|team|activity|legacy)(?:&(?:family|balance|session|section|filter)=[A-Za-z0-9-]+){0,3}$/.test(value)?value:'';
+}

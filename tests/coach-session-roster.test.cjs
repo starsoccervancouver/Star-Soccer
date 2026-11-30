@@ -68,7 +68,8 @@ test('the first price for an unpriced session applies to the whole session and s
  tables.sessions[0].fields['Weekly program']=[];
  const options=await roster.options(rid(1));
  assert.equal(options.rate,null);
- await roster.add('owner@example.test',{id:uid(21),sessionId:rid(1),playerId:rid(10),mode:'dropin',rateCents:4500});
+ const added=await roster.add('owner@example.test',{id:uid(21),sessionId:rid(1),playerId:rid(10),mode:'dropin',rateCents:4500});
+ assert.equal(added.sessionRate,45);
  assert.equal(tables.sessions[0].fields['Session rate CAD'],45);
  assert.equal((await roster.options(rid(1))).rateLocked,true);
  await assert.rejects(roster.add('owner@example.test',{id:uid(22),sessionId:rid(1),newName:'Another fictional player',mode:'dropin',rateCents:3000}),

@@ -38,6 +38,7 @@
     if (!standalone() || editor.hidden || diagramOpen && !reload || !window.CoachTactics?.openLibrary) return;
     const ticket = ++diagramEpoch; diagramOpen = true;
     window.CoachTactics.openLibrary({ host: diagramEditor, diagram: clone(record.diagram || null), title: record.title,
+      instructions: () => $('library-setup').value,
       onChange: diagram => { if (ticket !== diagramEpoch || !standalone() || locked() || recovery) return; record.diagram = diagram ? clone(diagram) : null; renderState(); },
       onSave: () => { if (ticket === diagramEpoch && standalone()) editor.requestSubmit(); }
     });
@@ -227,7 +228,9 @@
   });
   viewPresent.id = 'library-view-present'; viewPresent.hidden = true;
   viewControls.append(viewPlay, viewRestart); viewVisual.append(viewBoard, viewPresent, viewControls, viewScrub, viewPhases, viewPhaseTitle, viewPhaseNotes); viewLayout.append(viewVisual, viewInstructions); viewer.append(viewHeader, viewMeta, viewLayout); mount.append(viewer);
-  let viewedDrill = null, viewOrigin = null, viewTime = 0, viewTotal = 0, viewAnimation = 0, viewPlaying = false, viewLastTime = 0, viewPhaseIndex = -1;
+  let viewedDrill = null, viewOrigin = null, viewTime = 0, viewTotal = 0, viewAnimation = 0, viewPlaying = false, viewPhaseIndex = -1;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let viewStepStarts = [];
   function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; viewPlaying = false; viewPlay.textContent = 'Play movement'; viewPlay.setAttribute('aria-pressed', 'false'); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
   function closeView(restoreFocus = true) { const origin = viewOrigin; viewOrigin = null; clearView(); if (viewer.open) viewer.close(); if (restoreFocus && origin?.isConnected) origin.focus(); }
@@ -236,10 +239,10 @@
   viewer.addEventListener('close', clearView);
   document.addEventListener('visibilitychange', () => { if (document.hidden) pauseView(); });
   viewProgress.addEventListener('input', () => seekView(Number(viewProgress.value)));
-  function renderView() {
+  function renderView(poseTime = viewTime) {
     if (!viewedDrill) return;
     let result = null;
-    try { result = window.CoachTactics?.previewAt?.(viewedDrill.diagram, viewTime); } catch { /* Keep instructions available for an invalid legacy diagram. */ }
+    try { result = window.CoachTactics?.previewAt?.(viewedDrill.diagram, poseTime); } catch { /* Keep instructions available for an invalid legacy diagram. */ }
     if (!viewVisual.hidden) viewBoard.replaceChildren(result ? result.image : node('p', 'This drawing could not be previewed.', 'small'));
     viewProgress.value = String(viewTime);
     viewProgress.setAttribute('aria-valuetext', Math.round(viewTime) + ' of ' + viewTotal + ' seconds');
@@ -258,10 +261,18 @@
     if (viewPlaying) return pauseView();
     if (!viewedDrill || !viewTotal || !viewer.open) return;
     if (viewTime >= viewTotal) viewTime = 0;
-    viewPlaying = true; viewPlay.textContent = 'Pause movement'; viewPlay.setAttribute('aria-pressed', 'true'); viewLastTime = performance.now();
+    viewPlaying = true; viewPlay.textContent = 'Pause movement'; viewPlay.setAttribute('aria-pressed', 'true');
+    const started = performance.now() - viewTime * 1000;
+    let lastFrame = -1, lastReduced;
     const tick = now => {
       if (!viewPlaying || !viewer.open || !viewedDrill) return;
-      viewTime = Math.min(viewTotal, viewTime + (now - viewLastTime) / 1000); viewLastTime = now; renderView();
+      viewTime = Math.min(viewTotal, (now - started) / 1000);
+      const reduced = reducedMotion.matches || document.body.dataset.deskReducedMotion === 'true';
+      const frame = reduced ? viewStepStarts.findLastIndex(seconds => seconds <= viewTime) : Math.floor(viewTime * 30);
+      if (frame !== lastFrame || reduced !== lastReduced || viewTime >= viewTotal) {
+        renderView(reduced ? viewStepStarts[frame] : viewTime);
+        lastReduced = reduced; lastFrame = frame;
+      }
       if (viewTime >= viewTotal) pauseView(); else viewAnimation = requestAnimationFrame(tick);
     };
     viewAnimation = requestAnimationFrame(tick);
@@ -275,7 +286,8 @@
     if (!viewVisual.hidden) viewBoard.after(viewPresent);
     viewMeta.textContent = [typeName(drill), sourceNames[drill.source], drill.skill, drill.minutes + ' min', targets[drill.target], 'Read-only preview'].filter(Boolean).join(' · ');
     let time = 0;
-    for (const [index, phase] of (viewedDrill.diagram?.frames || []).entries()) { const start = time; const choice = action((index + 1) + '. ' + phase.title, () => seekView(start)); choice.setAttribute('aria-pressed', 'false'); viewPhases.append(choice); if (index < viewedDrill.diagram.frames.length - 1) time += phase.duration; }
+    viewStepStarts = [];
+    for (const [index, phase] of (viewedDrill.diagram?.frames || []).entries()) { const start = time; viewStepStarts.push(start); const choice = action((index + 1) + '. ' + phase.title, () => seekView(start)); choice.setAttribute('aria-pressed', 'false'); viewPhases.append(choice); if (index < viewedDrill.diagram.frames.length - 1) time += phase.duration; }
     viewTotal = time; viewProgress.max = String(time);
     for (const [key, title] of [['setup', 'Setup & instructions'], ['coaching', 'Coaching points'], ['progression', 'Adaptations'], ['equipment', 'Equipment']]) {
       if (drill[key]) viewInstructions.append(node('h3', title), node('p', drill[key], 'library-instructions'));
@@ -435,7 +447,7 @@
         const preview = node('figure', '', 'library-diagram-preview');
         if (window.CoachTactics?.canPresent?.(drill.diagram)) {
           const present = action('', () => {
-            if (!locked() && !recovery && !window.CoachTactics.showDiagram(drill.diagram, drill.title, present)) viewDrill(drill, present);
+            if (!locked() && !recovery && !window.CoachTactics.showDrill({diagram:drill.diagram,title:drill.title,instructions:drill.setup}, present)) viewDrill(drill, present);
           }, 'library-pitch-preview');
           present.setAttribute('aria-label', 'Show players: ' + drill.title);
           present.append(thumbnail, node('span', 'Show players')); preview.append(present);

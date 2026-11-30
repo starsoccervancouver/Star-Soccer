@@ -96,19 +96,25 @@ async function checkBookContrast(container,width,selector='a,strong,small,.book-
   assert.deepEqual(failures,[],'Books text has readable contrast at '+width+'px for '+selector);
 }
 
-async function checkLayout(page, row, width) {
+async function checkLayout(page, width) {
+  const selector = '#unpaid-booking-list > .books-entry';
+  const row = page.locator(selector).first();
   await page.setViewportSize({width,height:900});
-  await row.waitFor({state:'visible'});
-  const layout = await row.evaluate(el=>{
+  // The ledger can replace the row between waiting for it and measuring its fields.
+  const snapshot = await page.waitForFunction(({selector,width})=>{
+    const el = document.querySelector(selector);
+    if (window.innerWidth !== width || !el?.clientWidth) return false;
     const blocks = Array.from(el.children, child=>{
       const rect = child.getBoundingClientRect();
       return {top:rect.top,bottom:rect.bottom,left:rect.left,right:rect.right};
     });
     return {blocks,listWidth:el.clientWidth,screenWidth:document.documentElement.clientWidth,contentWidth:document.documentElement.scrollWidth};
-  });
+  },{selector,width});
+  const layout = await snapshot.jsonValue();
+  await snapshot.dispose();
   assert(layout.contentWidth <= width + 1,'No horizontal page overflow at ' + width);
   assert.equal(layout.blocks.length,3,'Session, balance and contact are all displayed');
-  assert(layout.blocks.every(b=>b.left>=0 && b.right<=layout.screenWidth+1 && b.bottom>b.top),'Every field fits at ' + width);
+  assert(layout.blocks.every(b=>b.left>=0 && b.right<=layout.screenWidth+1 && b.bottom>b.top),'Every field fits at ' + width + ': ' + JSON.stringify(layout));
   const [session,balance,contact] = layout.blocks;
   await checkBookContrast(row,width);
   if(layout.listWidth < 576) {
@@ -535,7 +541,7 @@ module.exports = async function checkBooks(fixture) {
     await record.getByRole('button',{name:'Record a payment for '+due.playerName}).click();
     assert.match(new URL(page.url()).hash,new RegExp('balance=booking-'+due.bookingId+'$'));
     await page.waitForLoadState('networkidle');
-    for(const width of [320,390,1365])await checkLayout(page,page.locator('#unpaid-booking-list > .books-entry').first(),width);
+    for(const width of [320,390,1365])await checkLayout(page,width);
     assert.deepEqual(account.errors,[]);
   }finally{checked.resolve();await account.context.close();}
   {

@@ -19,6 +19,18 @@ function bookReviewKey(row){
  return createHash('sha256').update(JSON.stringify([row.scope,row.bookingId,row.attendanceId,row.paymentId,row.familyId,
   row.playerId,row.reviewReason,row.reviewBalance,row.amountUnapplied,row.attendanceStatus,row.reviewEvidence])).digest('hex');
 }
+const samePayer=(row,payer)=>payer.familyId?row.familyId===payer.familyId:!row.familyId&&row.playerId===payer.playerId;
+function payerDueCents(rows,payer){
+ if(!payer?.familyId&&!payer?.playerId)return undefined;
+ let cents=0;
+ const bookings=new Set();
+ for(const row of rows){
+  if(!isUnpaidSession(row)||row.bookingId&&bookings.has(row.bookingId))continue;
+  if(row.bookingId)bookings.add(row.bookingId);
+  if(samePayer(row,payer))cents+=Math.round(row.amountDue*100);
+ }
+ return Number.isSafeInteger(cents)?cents:undefined;
+}
 function rosterProfileLabels(sessions,wanted){
  const labels=new Map();
  const newest=[...sessions].sort((a,b)=>(b.date||'').localeCompare(a.date||'')||(b.time||'').localeCompare(a.time||''));
@@ -268,7 +280,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const resume=Object.keys(submitted).length===1&&typeof submitted.id==='string';
    const input=resume?submitted:{id:submitted.id,...validateBookingPayment(submitted,new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone}).format(new Date(clock())))};
    const name=typeof payerName==='string'&&payerName.trim()?payerName.trim().slice(0,160):input.familyId?'Family':'Player';
-   const original=coaches.rememberPayment(current,input,name);
+   const estimate=request.headers.get('X-Coach-Expected-Owing-Cents');
+   const original=coaches.rememberPayment(current,input,name,/^\d{1,16}$/.test(estimate)?Number(estimate):null);
    let saved;
    try{
     await writeAccepted?.();
@@ -360,7 +373,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(row.status==='paid'||row.status==='no-charge')return json(200,{state:row.status});
    if(!isUnpaidSession(row)||!row.bookingId)return json(200,{state:'review'});
    return json(200,{state:row.scope==='booking'?'shared':'due',dueCents:Math.round(row.amountDue*100),bookingId:row.bookingId,
-    ...(row.familyId?{familyId:row.familyId}:{playerId}),payerName:row.familyName||row.playerName});
+    ...(row.familyId?{familyId:row.familyId}:{playerId}),payerName:row.familyName||row.playerName,
+    payerDueCents:actor.role==='owner'?payerDueCents(report.rows,row):undefined});
   }
   if(path==='/workspace/api/session-books'){
    coaches.requireFamilyAccess(actor);
@@ -420,7 +434,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     if(decision==='Deleted')return [];
     return [{...row,reviewKey,...(decision?{status:'resolved',decision}:{})}];
    });
-   return json(200,{rows:rows.map(passAction),...(statement?{checkedAt:report.checkedAt??clock()}:{}),...(report.asOf?{asOf:report.asOf}:{}),...(report.receipts?{receipts:report.receipts.filter(matches)}:{})});
+   const payer=statement&&selection[1]==='booking'&&actor.role==='owner'?rows[0]:null;
+   const owing=payer&&rows.every(row=>samePayer(row,payer))?payerDueCents(report.rows,payer):undefined;
+   return json(200,{rows:rows.map(passAction),payerDueCents:owing,...(statement?{checkedAt:report.checkedAt??clock()}:{}),...(report.asOf?{asOf:report.asOf}:{}),...(report.receipts?{receipts:report.receipts.filter(matches)}:{})});
   }
   if(path==='/workspace/api/automation-history'&&request.method==='POST'){
    coaches.owner(actor);if(!automationHistory)deny('NOT_FOUND',404);

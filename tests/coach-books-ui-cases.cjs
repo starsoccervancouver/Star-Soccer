@@ -547,11 +547,14 @@ module.exports = async function checkBooks(fixture) {
   {
     const third={...due,bookingId:recordId(210),playerName:'Another sibling'};
     const f=await fixture({...emptyHome,books:[due,siblingPackage,third,otherParent,paid],paymentRecording:true,viewport:{width:390,height:844}});
+    const receipt=Promise.withResolvers();
     try{
       const {page}=f;let submitted;
-      await f.context.route('**/workspace/api/booking-payment',route=>{
+      await f.context.route('**/workspace/api/booking-payment',async route=>{
         assert.equal(submitted,undefined);
         submitted=route.request().postDataJSON();
+        assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'4300');
+        await receipt.promise;
         return route.fulfill({json:{saved:true,balanceSnapshot:{rows:[{...due,amountDue:11.5},third,otherParent],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
@@ -589,11 +592,16 @@ module.exports = async function checkBooks(fixture) {
       assert.match(await page.locator('#payment-split').innerText(),/50\.00 across 2 sessions/);
       assert(await choices.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
       await page.getByRole('radio',{name:'E-transfer'}).check();await page.locator('#payment-reference').fill('family123');
-      await save.click();await page.waitForLoadState('networkidle');
+      await save.click();
+      const saving=page.locator('#home-unpaid-list .payment-saving-row');
+      await saving.getByText('Saving…',{exact:true}).waitFor();
+      await saving.getByText('$43.00 expected owing',{exact:true}).waitFor();
+      assert(await saving.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=document.documentElement.clientWidth+1),'The family name, saving state and estimate fit the phone');
+      receipt.resolve();await page.waitForLoadState('networkidle');
       assert.equal(submitted.familyId,due.familyId);assert.equal(submitted.reference,'FAMILY123');
       assert.deepEqual(submitted.items,[{bookingId:due.bookingId,dueCents:3150,applyCents:2000},{bookingId:siblingPackage.bookingId,dueCents:9525,applyCents:3000,timing:'advance'}]);
       assert.equal(new URL(page.url()).hash,'#view=home');assert.deepEqual(f.errors,[]);
-    }finally{await f.context.close();}
+    }finally{receipt.resolve();await f.context.close();}
   }
   {
     const sibling={...due,bookingId:recordId(211),playerName:'Sibling with an older balance'};
@@ -630,16 +638,20 @@ module.exports = async function checkBooks(fixture) {
       assert.deepEqual(f.errors,[]);
     }finally{verified.resolve();await f.context.close();}
   }
-  for(const start of ['home','books']){
-    const camp={...siblingPackage},ledger=start==='home'?[due,camp,paid]:[camp];
+  for(const scenario of ['home','books','partly-due']){
+    const start=scenario==='books'?'books':'home';
+    const camp={...siblingPackage,...(scenario==='partly-due'?{status:'due',attendanceBilled:true,amountDue:12,amountUpcoming:83.25}:{})};
+    const ledger=start==='home'?[due,camp,paid]:[camp];
     const f=await fixture({...emptyHome,hash:'#view='+start,books:ledger,paymentRecording:true});
+    const receipt=Promise.withResolvers();
     try{
       const {page}=f;let writes=0;
-      await f.context.route('**/workspace/api/booking-payment',route=>{
+      await f.context.route('**/workspace/api/booking-payment',async route=>{
         const command=route.request().postDataJSON();writes++;
         assert.equal(command.familyId,camp.familyId);
         assert.deepEqual(command.items,[{bookingId:camp.bookingId,applyCents:2000,dueCents:9525,timing:'advance'}]);
-        Object.assign(camp,{amountPaid:50,amountUpcoming:75.25,amountOutstanding:75.25});
+        await receipt.promise;
+        Object.assign(camp,{amountPaid:50,amountDue:0,amountUpcoming:75.25,amountOutstanding:75.25,status:'package'});
         return route.fulfill({json:{saved:true,balanceSnapshot:{rows:start==='home'?[due]:[],checkedAt:Date.now()}}});
       });
       if(start==='home'){
@@ -647,7 +659,7 @@ module.exports = async function checkBooks(fixture) {
         const statement=page.locator('#unpaid-booking-list .book-statement');
         await statement.getByText(paid.playerName,{exact:false}).first().waitFor();
         assert(await page.locator('#payment-amount').isVisible());
-        assert.equal(await page.locator('#payment-amount').inputValue(),'31.50');
+        assert.equal(await page.locator('#payment-amount').inputValue(),scenario==='partly-due'?'43.50':'31.50');
         await statement.getByRole('button',{name:/^Pay ahead/}).click();
       }else{
         await page.locator('#books-list').getByRole('button',{name:/Record a payment/}).click();
@@ -656,13 +668,15 @@ module.exports = async function checkBooks(fixture) {
       assert.equal(await page.locator('#payment-amount').inputValue(),'95.25');
       await page.locator('#payment-amount').fill('20');
       await page.getByRole('radio',{name:'Cash'}).check();
-      await page.locator('#payment-submit').click();await page.waitForLoadState('networkidle');
+      await page.locator('#payment-submit').click();
+      await page.locator('#home-unpaid-list .payment-saving-row').getByText(start==='home'?'$31.50 expected owing':'$0.00 expected owing',{exact:true}).waitFor();
+      receipt.resolve();await page.waitForLoadState('networkidle');
       assert.equal(writes,1);assert.equal(new URL(page.url()).hash,'#view=home');
       if(start==='home')await page.locator('#home-unpaid-list').getByText('$31.50',{exact:true}).waitFor();
       await openDestination(page,'books');
       await page.locator('#books-upcoming').getByText('$75.25',{exact:true}).waitFor();
       assert.deepEqual(f.errors,[]);
-    }finally{await f.context.close();}
+    }finally{receipt.resolve();await f.context.close();}
   }
   for (const warm of [true,false]) {
     let openRoster,openBooks;
@@ -795,11 +809,13 @@ module.exports = async function checkBooks(fixture) {
       if(handoff==='during-payment'){
         const saving=page.locator('#home-unpaid-list .payment-saving-row');
         await saving.getByText('Saving…').waitFor();
+        await saving.getByText('$0.00 expected owing',{exact:true}).waitFor();
         assert.equal(new URL(page.url()).hash,'#view=home');
         assert.match(await saving.innerText(),/Avery Fictional/);
         openRoster();await page.locator('#app').waitFor();
         assert(await page.locator('#panel-home').isVisible());
         assert(await saving.isVisible());
+        assert(await saving.getByText('$0.00 expected owing',{exact:true}).isVisible(),'The initial roster load retains the pending estimate');
         assert.equal(await page.locator('#home-unpaid-list a').count(),0);
         finishPayment();
       }
@@ -880,7 +896,10 @@ module.exports = async function checkBooks(fixture) {
     await detail.locator('#selected-balance').getByText('$15.00 owing').waitFor();
     assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),'15.00');
     assert(await detail.getByRole('radio',{name:'Cash'}).isChecked());
-    await tapped.context.route('**/workspace/api/booking-payment',route=>route.fulfill({status:409,json:{error:'PAYMENT_LEDGER_CHANGED'}}));
+    await tapped.context.route('**/workspace/api/booking-payment',route=>{
+      assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'800','The newer C$15 statement supersedes the old C$31.50 Overview balance');
+      return route.fulfill({status:409,json:{error:'PAYMENT_LEDGER_CHANGED'}});
+    });
     await detail.locator('#payment-submit').click();
     releases[2].resolve({json:{rows:[],checkedAt:Date.now()}});
     await page.locator('#panel-home').waitFor();
@@ -888,6 +907,31 @@ module.exports = async function checkBooks(fixture) {
     assert(await page.locator('#global-error').isVisible());
     assert.deepEqual(tapped.errors,[]);
   }finally{await tapped.context.close();}
+  {
+    const sibling={...due,bookingId:recordId(254),playerId:recordId(154),amountDue:24,amountOutstanding:24};
+    const detail={json:{rows:[due],payerDueCents:5550,checkedAt:Date.now()}};
+    const f=await fixture({...emptyHome,books:[sibling],hash:'#view=books&balance=booking-'+due.bookingId,
+      detailGate:Promise.resolve(detail),paymentRecording:true,viewport:{width:390,height:844}});
+    const receipt=Promise.withResolvers();
+    try{
+      const {page}=f;
+      await f.context.route('**/workspace/api/booking-payment',async route=>{
+        assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'2400');
+        assert.deepEqual(route.request().postDataJSON().items,[{bookingId:due.bookingId,dueCents:3150,applyCents:3150}]);
+        await receipt.promise;
+        await route.fulfill({json:{saved:true,balanceSnapshot:{rows:[sibling],checkedAt:Date.now()}}});
+      });
+      await page.locator('#selected-balance').getByText('$31.50 owing').waitFor();
+      if(!await page.locator('#payment-amount').isVisible())await page.locator('#payment-entry > summary').click();
+      await page.getByRole('radio',{name:'Cash'}).check();
+      assert.deepEqual(reads(f).map(r=>r.payload.view),['statement'],'The direct booking has never loaded the Overview or Books directory');
+      await page.locator('#payment-submit').click();
+      const saving=page.locator('#home-unpaid-list .payment-saving-row');
+      await saving.getByText('$24.00 expected owing',{exact:true}).waitFor();
+      receipt.resolve();await page.locator('#home-unpaid-list a').getByText('$24.00',{exact:true}).waitFor();
+      assert.deepEqual(f.errors,[]);
+    }finally{receipt.resolve();await f.context.close();}
+  }
   const empty = await fixture({...emptyHome,books:[]});
   try {
     await empty.page.waitForLoadState('networkidle');
@@ -1479,10 +1523,11 @@ module.exports = async function checkBooks(fixture) {
       if(submissions===1){
         assert.equal(data.method,'Cash');
         assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:1000,dueCents:3150}]);
-        Object.assign(accountingRows[0],{amountDue:21.5,amountOutstanding:21.5,amountPaid:20.5});
+        // The authoritative ledger also applied a C$2 credit that was absent from the last check.
+        Object.assign(accountingRows[0],{amountDue:19.5,amountOutstanding:19.5,amountPaid:22.5});
       }else{
         assert.equal(data.method,'E-transfer');assert.equal(data.reference,'EXAMPLE123');
-        assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:2150,dueCents:2150}]);
+        assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:1950,dueCents:1950}]);
         Object.assign(accountingRows[0],{amountDue:0,amountOutstanding:0,amountPaid:42,status:'paid'});
       }
       await route.fulfill({json:{saved:true,payerBalance:{familyId:data.familyId,
@@ -1511,21 +1556,24 @@ module.exports = async function checkBooks(fixture) {
     await page.locator('#payment-submit').click();
     const saving=page.locator('#home-unpaid-list .payment-saving-row');
     await saving.getByText('Saving…').waitFor();
+    await saving.getByText('$21.50 expected owing',{exact:true}).waitFor();
     assert.deepEqual(await page.evaluate(()=>window.receiptRequestedFrom),{hash:'#view=books&balance=family-'+due.familyId,priority:'high'},
       'The payment request starts before Overview renders or starts its background requests');
     assert.equal(new URL(page.url()).hash,'#view=home');
     assert.equal(await family.count(),0);
     assert(await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).isVisible());
     receipts[0].resolve();
-    await family.getByText('$21.50',{exact:true}).waitFor();
+    await family.getByText('$19.50',{exact:true}).waitFor();
     assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (2 families)');
     assert.equal(new URL(page.url()).hash,'#view=home');
     await family.click();
     assert(await page.locator('#payment-amount').isVisible());
-    assert.equal(await page.locator('#payment-amount').inputValue(),'21.50','The default reflects the remaining balance after a partial payment');
+    assert.equal(await page.locator('#payment-amount').inputValue(),'19.50','The confirmed balance replaces the estimate, including on the next receipt');
     await page.getByRole('radio',{name:'E-transfer'}).check();
     await page.locator('#payment-reference').fill('example123');await page.locator('#payment-submit').click();
     await saving.getByText('Saving…').waitFor();
+    await saving.getByText('$0.00 expected owing',{exact:true}).waitFor();
+    assert.equal(await page.locator('#home-unpaid-label').innerText(),'Unpaid sessions (2 families)');
     receipts[1].resolve();await saving.waitFor({state:'hidden'});
     await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).waitFor();
     assert.equal(new URL(page.url()).hash,'#view=home');
@@ -1535,7 +1583,7 @@ module.exports = async function checkBooks(fixture) {
     // Deliver the pre-settlement read last. It must not bring the paid family back.
     checks[1].resolve([{...otherParent,amountDue:18}]);
     await page.locator('#home-unpaid-list a').getByText('$18.00',{exact:true}).waitFor();
-    checks[0].resolve([{...due,amountDue:21.5},otherParent]);
+    checks[0].resolve([{...due,amountDue:19.5},otherParent]);
     await page.waitForLoadState('networkidle');
     assert.equal(await family.count(),0);
     assert.match(await page.locator('#home-unpaid-list').innerText(),/18\.00/);
@@ -1579,11 +1627,12 @@ module.exports = async function checkBooks(fixture) {
     }finally{earlier.resolve();later.resolve();await overlap.context.close();}
   }
 
-  for(const reopen of [false,true]){
+  for(const mode of ['reload','reopen','legacy']){
+    const reopen=mode==='reopen';
     const row=reopen?{...walkIn}:{...due},remaining=reopen?0:10;
     const f=await fixture({...emptyHome,books:[row],paymentRecording:true});
     const accepted=Promise.withResolvers(),confirm=Promise.withResolvers(),resumed=Promise.withResolvers();
-    let command,saved=false,resumes=0;
+    let command,expectedDueCents,saved=false,resumes=0;
     try{
       let page=f.page;
       const name=row.familyName||row.playerName;
@@ -1592,7 +1641,10 @@ module.exports = async function checkBooks(fixture) {
         const input=route.request().postDataJSON();
         if(input.items){
           assert.equal(command,undefined,'Only the original tap submits payment details');
-          command=input;accepted.resolve();
+          command=input;
+          assert.equal(route.request().headers()['x-coach-expected-owing-cents'],String(remaining*100));
+          expectedDueCents=Number(route.request().headers()['x-coach-expected-owing-cents']);
+          accepted.resolve();
         }else{
           assert.deepEqual(input,{id:command.id});resumes++;resumed.resolve();
         }
@@ -1606,7 +1658,7 @@ module.exports = async function checkBooks(fixture) {
       await page.getByRole('radio',{name:'Cash'}).check();
       await page.locator('#payment-submit').click();await accepted.promise;
       assert.equal(command.payerName,name);
-      const pending={id:command.id,name,resumeOnOpen:true,...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId})};
+      const pending={id:command.id,name,resumeOnOpen:true,...(mode==='legacy'?{}:{expectedDueCents}),...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId})};
       await f.context.route('**/workspace/api/bootstrap',route=>route.fulfill({json:{profile:f.state.profile,csrfToken:'fixture-csrf',
         paymentRecordingAvailable:true,balanceSnapshot:{...balances(),pendingPayments:[pending]}}}));
       await f.context.route('**/workspace/api/session-books',route=>route.fulfill({json:balances()}));
@@ -1617,6 +1669,8 @@ module.exports = async function checkBooks(fixture) {
       await line.getByText('Saving…').waitFor();await resumed.promise;
       await page.locator('#app').waitFor();
       assert(await line.getByText(name,{exact:true}).isVisible());
+      if(mode==='legacy')assert.doesNotMatch(await line.innerText(),/expected owing/i,'A legacy pending receipt has no verified basis for an estimate');
+      else await line.getByText('$'+remaining.toFixed(2)+' expected owing',{exact:true}).waitFor();
       assert.equal(await page.locator('#home-unpaid-list a').count(),0);
       confirm.resolve();
       if(remaining)await page.locator('#home-unpaid-list a').getByText('$10.00',{exact:true}).waitFor();
@@ -1648,13 +1702,16 @@ module.exports = async function checkBooks(fixture) {
     await page.locator('#payment-submit').click();
     const line=page.locator('#home-unpaid-list .payment-saving-row');
     await line.getByRole('button',{name:/Retry save/}).waitFor();
+    await line.getByText('$0.00 expected owing',{exact:true}).waitFor();
     await page.waitForLoadState('networkidle');
     assert.match(await line.innerText(),new RegExp(walkIn.playerName));
     assert.equal(await page.locator('#home-unpaid-list a').count(),0);
     await line.getByRole('button').click();
     await line.getByText('Saving…').waitFor();
+    await line.getByText('$0.00 expected owing',{exact:true}).waitFor();
     retryResponse.resolve();
     await line.getByText('Checking balance…').waitFor();
+    await line.getByText('$0.00 expected owing',{exact:true}).waitFor();
     verify.resolve();
     await page.locator('#home-unpaid').waitFor({state:'hidden'});
     assert.equal(writes.length,2);

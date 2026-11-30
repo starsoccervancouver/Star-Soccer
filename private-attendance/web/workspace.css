@@ -2667,10 +2667,11 @@ details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted);
   content:''; width:6px; height:6px; border-block-start:1.5px solid var(--desk-muted);
   border-inline-end:1.5px solid var(--desk-muted); transform:rotate(45deg);
 }
-.family-balance-list .payment-saving-row { grid-template-columns:minmax(0,1fr) auto; }
+.family-balance-list .payment-saving-row { grid-template-columns:minmax(0,1fr) fit-content(65%); }
 .payment-saving-row > span { font-weight:600; overflow-wrap:anywhere; }
-.payment-saving-row > strong { color:var(--desk-accent); font-size:.82rem; }
-.payment-saving-row > button { min-height:36px; padding:4px 10px; }
+.payment-save-status { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:1px 7px; color:var(--desk-accent); font-size:.82rem; text-align:end; }
+.payment-estimate { color:var(--desk-ink); font-weight:500; font-variant-numeric:tabular-nums; }
+.payment-save-status > button { min-height:36px; padding:4px 10px; }
 .payment-saving-row:focus-visible { outline:2px solid var(--desk-accent); }
 @media (hover:hover) {
   #home-attention .family-balance-list a:hover { background:var(--desk-option-hover); border-color:var(--desk-option-hover-border); }

@@ -7,12 +7,12 @@ const origin = 'https://attendance.starsoccer.ca', now = '2026-10-29T18:00:00Z';
 const key = 'coach-desk-display-v1', rid = n => 'rec' + String(n).padStart(14, '0');
 const sessions = [1, 2].map(n => ({ id: rid(n), date: n === 1 ? '2026-10-29' : '2026-10-30', time: '4:00–5:00 PM', location: 'Fictional practice field', status: 'Scheduled', capacity: 20, capacityUsed: 1, expected: 1, counts: { yes: 0, no: 0, awaiting: 1, confirmed: 0 }, issues: [], players: [{ playerId: rid(100 + n), attendanceId: rid(200 + n), name: 'Fictional player ' + n, kind: 'dropin', status: 'Not yet asked', actualAttendance: 'Not marked', issues: [] }] }));
 const sampleFamilies = [
-  {id:rid(50), name:'Morgan Sample / Jamie', playerIds:[rid(101),rid(102)]},
-  {id:rid(51), name:'Casey Example / Rowan', playerIds:[rid(103)]},
-  {id:rid(52), name:'Jordan West / Avery', playerIds:[rid(104)]},
+  {id:rid(50), name:'Morgan Sample', playerIds:[rid(101),rid(102)]},
+  {id:rid(51), name:'Casey Example', playerIds:[rid(103)]},
+  {id:rid(52), name:'Jordan West', playerIds:[rid(104)]},
 ];
 const sampleRecord = {
-  name:sampleFamilies[0].name, guardian:'Morgan Sample', email:'morgan@example.test', phone:'604-555-0100',
+  name:'Morgan Sample / Jamie', guardian:'Morgan Sample', email:'morgan@example.test', phone:'604-555-0100',
   players:['Jamie','Alex'], playerProfiles:[
     {id:rid(101),name:'Jamie',applied:45,dueNow:0,paymentStatus:'Paid to date',notes:[{body:'Practised looking up before passing.',category:'Development',updatedAt:now}],
       attendance:[{date:'2026-10-28',time:'3:45 PM',label:'Wednesday practice',location:'Connaught Park',status:'Present'}]},
@@ -31,7 +31,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}] } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -72,7 +72,11 @@ require('./coach-fixture-fonts.cjs')(assets);
         }
         else if (path.endsWith('/family-followups') && role==='owner' && followups) value = {state:'ready',enabled:true,eligibleBookings:1,checkedAt:now,items:[{label:'Sample booking',confirmationAt:'2026-10-28',bookingUrl:'https://airtable.com/app00000000000001/tbl00000000000002/'+rid(40)}]};
         else if (path.endsWith('/family-followups') && homeQueues && role==='owner') value={state:'ready',checkedAt:now,enabled:true,items:[],eligibleBookings:0};
-        else if (path.endsWith('/families') && familyAccess) value = { families };
+        else if (path.endsWith('/families') && familyAccess) {
+          const namesOnly=request.headers()['x-coach-family-view']==='names';
+          if(familyReads){const override=await familyReads(namesOnly);if(override)return route.fulfill(override);}
+          value={families:namesOnly?families.map(({id,name})=>({id,name})):families};
+        }
         else if (path.endsWith('/needs-attention/inquiries') && familyAccess && payload.completionToken==='fixture-row') {reportCompleted=payload.completed;value={completed:reportCompleted};}
         else if (path.includes('/needs-attention/') && familyAccess) {
           const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:'fixture-row',receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
@@ -188,12 +192,28 @@ require('./coach-fixture-fonts.cjs')(assets);
         slot(8,'2026-11-20',{proD:true,programId:null,location:'Kitsilano Turf',time:'12:00–3:00 PM'})
       ];
       const families = [sampleFamilies[0],{id:rid(51),name:'Unplaced family',playerIds:[]}];
-      const f = await fixture({roster,families});
+      let releaseLinks,reportRequest,attempts=0;
+      const requested=new Promise(resolve=>{reportRequest=resolve;});
+      const f = await fixture({roster,families,familyReads:async namesOnly=>{
+        if(namesOnly)return;
+        if(++attempts===1){reportRequest();await new Promise(resolve=>{releaseLinks=resolve;});return {status:503,json:{message:'Could not load player links.'}};}
+      }});
       await openDestination(f.page,'families');
+      await f.page.locator('.families-grid .family-choice').first().waitFor();
+      assert.equal(count(f,'/families'),1);
+      await f.page.getByRole('button',{name:'By session'}).click();
+      await requested;
+      await f.page.getByRole('button',{name:'List',exact:true}).click();
+      await f.page.locator('.families-list .family-choice').first().waitFor();
+      const failed=f.page.waitForResponse(response=>response.url().endsWith('/families')&&response.status()===503);
+      releaseLinks();await failed;
+      assert(await f.page.locator('.families-list .family-choice').first().isVisible());
+      assert.equal(await f.page.locator('#family-status').textContent(),'');
       await f.page.getByRole('button',{name:'By session'}).click();
       const sections = f.page.locator('.family-session');
       await sections.first().waitFor();
       const headings = await sections.locator('summary').allTextContents();
+      assert.equal(count(f,'/families'),3,'Grid/List share names; only the first By session request and its retry need links');
       assert.deepEqual(headings,[
         'Wednesday · 3:45–5:15 PM · Connaught Park1 family','Friday · 3:45–5:15 PM · Connaught Park1 family',
         'Sunday · 9:00–10:30 AM · Kitsilano Turf1 family','Winter Camp — Week 11 family','Winter Camp — Week 20 families',
@@ -273,6 +293,10 @@ require('./coach-fixture-fonts.cjs')(assets);
       const f = await fixture({families:sampleFamilies});
       const page = f.page, directory = page.locator('#family-directory'), profile = page.locator('#family-results');
       await openDestination(page,'families');
+      const gridCards = directory.locator('.families-grid .family-choice');
+      await gridCards.first().waitFor();
+      assert.deepEqual(await gridCards.allTextContents(),sampleFamilies.map(family=>family.name),'Cards show only the parent’s name');
+      assert((await gridCards.evaluateAll(links=>links.map(link=>link.getBoundingClientRect().height))).every(height=>height>=44 && height<=48),'Single-line family cards stay compact and tappable');
       const listMode = page.getByRole('button',{name:'List',exact:true});
       await listMode.click();
       const choices = directory.locator('.families-list .family-choice');
@@ -314,7 +338,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       const detailHash=new URL(page.url()).hash;
       assert.equal(detailHash,'#view=families&family='+rid(50));
       assert(await directory.isHidden());
-      assert.equal(await page.locator('#page-title').innerText(),sampleFamilies[0].name);
+      assert.equal(await page.locator('#page-title').innerText(),sampleRecord.name);
       const cards=profile.locator('.family-player');
       assert.match(await cards.nth(0).innerText(), /45\.00[\s\S]*0\.00[\s\S]*Paid to date/);
       assert.match(await cards.nth(1).innerText(), /15\.00[\s\S]*15\.00[\s\S]*Payment pending/);

@@ -15,10 +15,10 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
   const roster = {observedAt:new Date().toISOString(),sessions:[
     {id:sessionId, label:'Fictional session', date:'2026-12-01', time:'4:00–5:00 PM', location:'Fictional field', status:'Scheduled',
       capacity:20, expected:1, capacityUsed:1, counts:{yes:1,no:0,confirmed:0,awaiting:0}, issues:[],
-      players:[{playerId,attendanceId:'rec00000000000003', name:'Fictional Robin',age:12,kind:'dropin',status:'Confirmed',actualAttendance:'Not marked'}]}
+      players:[{playerId,attendanceId:'rec00000000000003', name:'Assessment test player',age:12,kind:'dropin',status:'Confirmed',actualAttendance:'Not marked'}]}
   ]};
   const handler = createCoachHandler({coaches,auth,origin,basePath,assets:{},cookieKey:'v'.repeat(43),overview:async()=>roster,
-    familyLedger:{registeredPlayers:async()=>[{id:playerId,name:'Fictional Robin'}]}});
+    familyLedger:{registeredPlayers:async()=>[{id:playerId,name:'Assessment test player'}]}});
   const logId=require('node:crypto').randomUUID();
   coaches.addMatchLogEntry(coaches.actor(ownerEmail),'observation',{playerId,requestId:logId,kind:'observation',
     matchDate:'2026-12-06',matchLabel:'Second match',moment:'14:22',observed:'Outlet stays playable from a pressured first touch.'},roster);
@@ -65,7 +65,7 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         await page.goto(origin+basePath+'#view=profiles');
         await page.locator('[data-profile-id="'+playerId+'"]').first().click();
         await page.locator('#player-profile-detail').getByRole('button',{name:'Player Assessments',exact:true}).click();
-        await scope.getByRole('heading',{name:'Fictional Robin'}).waitFor();
+        await scope.getByRole('heading',{name:'Assessment test player'}).waitFor();
         await action('New assessment'); assert.equal(await field('Player record').inputValue(),playerId);
         assert.ok(await field('Player record').isDisabled(),'Starting from a player card keeps its assessment on that player');
         await field('What does the player want to improve?').fill('Keep a pass available');
@@ -122,7 +122,7 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
       } else {
         await page.goto(origin+basePath);
         await openDestination(page,'assessments');
-        await scope.getByRole('button',{name:/Fictional Robin/}).click();
+        await scope.getByRole('button',{name:/Assessment test player/}).click();
         assert.equal(await field('What does the player want to improve?').inputValue(),'Keep a pass available');
         await action('Match evidence'); await scope.locator('[data-row="E1"] summary').click();
         assert.equal(await field('Original timestamp or match minute').inputValue(),'08:14');
@@ -131,15 +131,16 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         page.once('dialog',d=>d.dismiss()); await action('All assessments');
         assert.equal(await field('What did the player do?').inputValue(),'Unsaved edit');
         page.once('dialog',d=>d.accept()); await action('All assessments');
-        await scope.getByText('Coach guide and fictional example').click();
-        await scope.getByRole('heading',{name:/Fictional walkthrough/}).waitFor();
+        await scope.getByText('Coach guide',{exact:true}).click();
+        await scope.getByText('Parent communication templates',{exact:true}).waitFor();
+        assert.equal(await scope.locator('.assessment-guide ol li').count(),7);
 
         await page.goto(origin+basePath+'#view=profiles');
         await page.locator('[data-profile-id="'+playerId+'"]').first().click();
         const detail=page.locator('#player-profile-detail');
         await detail.getByText('Match observation log',{exact:true}).click();
         await detail.getByRole('button',{name:'Use in assessment'}).click();
-        await scope.getByRole('button',{name:/Fictional Robin/}).click();
+        await scope.getByRole('button',{name:/Assessment test player/}).click();
         await field('Fixture for this observation').selectOption('Follow-up');
         await action('Link this moment');
         await scope.getByText('Assessment saved.',{exact:true}).last().waitFor();

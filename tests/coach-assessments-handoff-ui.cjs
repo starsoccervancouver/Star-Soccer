@@ -22,9 +22,9 @@ const {openSession} = require('./coach-fixture-navigation.cjs');
   const roster = {observedAt:new Date().toISOString(),sessions:[leadSession,bookedSession].map((id,i)=>(
     {id, label:i?'Fictional practice':'Fictional lead session', date:i?'2026-12-08':'2026-12-01', time:'4:00–5:00 PM', location:'Fictional field', status:'Scheduled',
       capacity:20, expected:1, capacityUsed:1, counts:{yes:1,no:0,confirmed:0,awaiting:0}, issues:[],
-      players:[{playerId,attendanceId:i?'rec00000000000005':'rec00000000000003', name:'Fictional Robin',age:12,kind:'dropin',status:'Confirmed',actualAttendance:'Not marked'}]}))};
+      players:[{playerId,attendanceId:i?'rec00000000000005':'rec00000000000003', name:'Assessment test player',age:12,kind:'dropin',status:'Confirmed',actualAttendance:'Not marked'}]}))};
   const handler = createCoachHandler({coaches,auth,origin,basePath,assets:{},cookieKey:'v'.repeat(43),overview:async()=>roster,
-    familyLedger:{registeredPlayers:async()=>[{id:playerId,name:'Fictional Robin'}]}});
+    familyLedger:{registeredPlayers:async()=>[{id:playerId,name:'Assessment test player'}]}});
   const browser = await chromium.launch();
   try {
     const errors = [];
@@ -86,7 +86,7 @@ const {openSession} = require('./coach-fixture-navigation.cjs');
     await log.getByRole('button',{name:'Save observation'}).click();
     const baselineId=(await (await observed).json()).observation.id;
     await log.locator('.match-log-record').filter({hasText:notes}).getByRole('button',{name:'Use in assessment'}).click();
-    await scope.getByRole('heading',{name:'Fictional Robin'}).waitFor();
+    await scope.getByRole('heading',{name:'Assessment test player'}).waitFor();
     await action('New assessment'); assert.equal(await field('Player record').inputValue(),playerId);
     await field('What does the player want to improve?').fill('Keep a pass available');
     await field('Assessment mode').selectOption('Live'); await field('Live observation permission').selectOption('Confirmed');
@@ -141,17 +141,17 @@ const {openSession} = require('./coach-fixture-navigation.cjs');
     assert.equal(data.evidence[0].logId,baselineId);
     await practicePage.goto(origin+basePath+'#view=assessments');
     await practicePage.locator('#player-assessments').getByRole('button',{name:'New assessment',exact:true}).waitFor();
-    assert.equal(await practicePage.locator('#player-assessments').getByRole('button',{name:/Fictional Robin/}).count(),0);
+    assert.equal(await practicePage.locator('#player-assessments').getByRole('button',{name:/Assessment test player/}).count(),0);
     await page.reload();
     await page.locator('#app').waitFor({state:'visible'});
-    await scope.getByRole('button',{name:/Fictional Robin/}).click();
+    await scope.getByRole('button',{name:/Assessment test player/}).click();
     assert.equal(await field('What does the player want to improve?').inputValue(),'Keep a pass available');
     await action('Training'); await scope.locator('[data-row="T1"] summary').click();
     assert.equal(await field('Practice successes').inputValue(),'6');
     assert.equal(await field('Practice opportunities').inputValue(),'8');
     assert.equal(await field('Activities completed and coach observations').inputValue(),'Fictional directional practice on the booked session');
     await action('Open player card');
-    await page.locator('#player-profile-detail').getByRole('heading',{name:'Fictional Robin',level:2}).waitFor();
+    await page.locator('#player-profile-detail').getByRole('heading',{name:'Assessment test player',level:2}).waitFor();
     if(!await log.evaluate(el=>el.open)) await log.locator('summary').click();
     await log.getByText(notes,{exact:true}).waitFor();
     assert.equal(await log.locator('.match-log-record').filter({hasText:notes}).count(),1);

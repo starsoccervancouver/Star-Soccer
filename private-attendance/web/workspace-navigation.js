@@ -57,6 +57,9 @@
     return opened;
   }
   window.CoachNavigation = {
+    signInFragment() {
+      return pending ? hashFor(pending) : '';
+    },
     openInitial(route = pending) {
       pending = null;
       return apply(route, true);

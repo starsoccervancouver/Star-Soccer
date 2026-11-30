@@ -10,10 +10,37 @@ async function setup(t,contactFixture){
  const one=coaches.actor('one@example.test'),two=coaches.actor('two@example.test'),admin=coaches.actor('admin@example.test');
  coaches.assign(owner,{email:one.email,sessionId:rid(1),assigned:true});
  const ledgerCalls=[],familyLedger={async directory(){ledgerCalls.push('directory');return [];},async detail(id){ledgerCalls.push(id);return {balance:50};}};
- const auth=createCoachAuth({store,coaches}),handler=createCoachHandler({coaches,auth,familyLedger:contactFixture?.ledger||familyLedger,sessionBooks:contactFixture?.sessionBooks,bookingPayments:contactFixture?.bookingPayments,sessionRoster:contactFixture?.sessionRoster,bookOutcome:contactFixture?.bookOutcome,attention:contactFixture?.attention||(async({kind})=>({kind})),familyFollowups:async preview=>({preview}),cookieKey:'k'.repeat(43),assets:{},overview:contactFixture?.overview|| (async()=>{throw Error('Team reads must not fetch roster');})});
+ const auth=createCoachAuth({store,coaches}),handler=createCoachHandler({coaches,auth,familyLedger:contactFixture?.ledger||familyLedger,sessionBooks:contactFixture?.sessionBooks,bookingPayments:contactFixture?.bookingPayments,sessionRoster:contactFixture?.sessionRoster,bookOutcome:contactFixture?.bookOutcome,passVisits:contactFixture?.passVisits,attention:contactFixture?.attention||(async({kind})=>({kind})),familyFollowups:async preview=>({preview}),cookieKey:'k'.repeat(43),assets:{},overview:contactFixture?.overview|| (async()=>{throw Error('Team reads must not fetch roster');})});
  const request=(actor,path,payload)=>{const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';return handler(new Request(origin+'/workspace/api/'+path,{method:payload===undefined?'GET':'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+session.token,'x-csrf-token':session.csrf},...(payload===undefined?{}:{body:JSON.stringify(payload)})}));};
  return {store,coaches,owner,one,two,admin,request,auth,handler,ledgerCalls};
 }
+test('the fast roster uses current staff assignments, ignores unsigned requests and keeps legacy reads compatible',async t=>{
+ const modes=[];
+ const overview=async options=>{
+  modes.push(options);
+  return {observedAt:'2026-11-20T12:00:00Z',sessions:[1,2].map(i=>({
+   id:rid(i),issues:[],players:[{attendanceId:rid(i+10),playerId:rid(i+20),name:'Fixture '+i,guardianName:'Private guardian',actualAttendance:'Absent'}]
+  })),...(options.lastChecked?{rosterLastChecked:true}:{})};
+ };
+ const {coaches,auth,handler,owner,one}=await setup(t,{overview});
+ const token=auth.createVerifiedSession(one.email).token;
+ const read=async(path,mode,signed=true)=>handler(new Request('https://attendance.starsoccer.ca/workspace/api/'+path,{headers:{
+  'X-Coach-Desk':'full',...(mode?{'X-Coach-Roster':mode}:{}),...(signed?{cookie:'__Host-ss_staff='+token}:{})
+ }}));
+ assert.equal((await (await read('bootstrap','last-checked',false)).json()).desk,undefined);
+ assert.equal((await read('desk','last-checked',false)).status,401);assert.equal(modes.length,0);
+ for(const path of ['bootstrap','desk']){
+  const response=await (await read(path,'last-checked')).json(),desk=path==='bootstrap'?response.desk:response;
+  assert.equal(desk.rosterLastChecked,true);assert.deepEqual(desk.sessions.map(row=>row.id),[rid(1)]);
+  assert.equal(desk.sessions[0].players[0].guardianName,undefined);
+  assert.equal(desk.sessions[0].players[0].actualAttendance,'Absent');assert.deepEqual(desk.notes,[]);assert.deepEqual(desk.tasks,[]);
+ }
+ coaches.assign(owner,{email:one.email,sessionId:rid(1),assigned:false});
+ assert.deepEqual((await (await read('desk','last-checked')).json()).sessions,[]);
+ assert.equal((await (await read('desk','refresh')).json()).rosterLastChecked,undefined);
+ assert.deepEqual(modes.at(-1),{refresh:true});
+ await read('desk');assert.deepEqual(modes.at(-1),{refresh:false});
+});
 test('owners and admins get minimal team fields while account management stays owner-only',async t=>{
  const {coaches,owner,one,admin,request}=await setup(t);
  for(const actor of [owner,admin]){
@@ -764,6 +791,34 @@ test('Books retains owner review decisions and resurfaces changed discrepancies'
  assert.equal((await read())[0].status,'review');
  assert.equal((await decide(owner,'Deleted')).status,409);
 });
+test('pass visit preview and apply are owner-only and only a valid apply invalidates Books',async t=>{
+ const eligible={scope:'session',weeklySession:true,attendanceId:rid(71),bookingType:'Drop-in',attendanceStatus:'Present',status:'due'};
+ const calls=[],sessionBooks=async()=>({rows:[eligible,{...eligible,weeklySession:false},{...eligible,attendanceStatus:'Absent'}]});
+ let refreshed=0;sessionBooks.invalidate=()=>refreshed++;
+ const fixture=await setup(t,{sessionBooks,passVisits:async(action,input,actor)=>{
+  calls.push([action,input,actor.role]);
+  return action==='preview'?{attendanceId:input.attendanceId,options:[]}:{applied:true};
+ }});
+ const {one,admin,owner,request}=fixture,attendanceId=rid(71),target={attendanceId};
+ const command={attendanceId,passId:rid(72),sourceAttendanceId:null,revision:'a'.repeat(64),commandId:'fixture_pass_visit_01'};
+ assert.deepEqual((await (await request(owner,'session-books',{})).json()).rows.map(r=>!!r.canPreviewPassVisit),[true,false,false]);
+ for(const actor of [one,admin]){
+  assert.equal((await request(actor,'pass-visits/preview',target)).status,403);
+  assert.equal((await request(actor,'pass-visits/apply',command)).status,403);
+ }
+ assert.equal((await request(owner,'pass-visits/preview',{attendanceId:'wrong'})).status,400);
+ assert.equal((await request(owner,'pass-visits/apply',{...command,revision:null})).status,400);
+ assert.equal((await request(owner,'pass-visits/apply',{...command,commandId:''})).status,400);
+ assert.equal((await request(owner,'pass-visits/preview',target)).status,200);
+ assert.equal(refreshed,0);
+ assert.equal((await request(owner,'pass-visits/apply',command)).status,200);
+ assert.equal(refreshed,1);
+ assert.deepEqual(calls,[['preview',target,'owner'],['apply',command,'owner']]);
+ const disabled=await setup(t,{sessionBooks});
+ assert.equal((await disabled.request(disabled.owner,'pass-visits/preview',target)).status,404);
+ assert(!(await (await disabled.request(disabled.owner,'session-books',{})).json()).rows.some(row=>row.canPreviewPassVisit));
+});
+
 test('Books outcome writes are owner-only and bound to the current eligible booking or visit',async t=>{
  const calls=[],bid=rid(66),visit=rid(67),rows=[{bookingId:bid,absenceOptions:[{id:visit}]}];
  const {owner,admin,request}=await setup(t,{sessionBooks:async()=>({rows}),bookOutcome:async(...args)=>calls.push(args)});

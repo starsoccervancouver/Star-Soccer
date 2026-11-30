@@ -175,6 +175,89 @@ async function finishReadAfterExit({page,context}, exit) {
 }
 
 module.exports = async function checkBooks(fixture) {
+  const weekly = {...due, amountPaid:0, amountCharged:25, amountDue:25, amountOutstanding:25};
+  for (const [role,enabled] of [['owner',true],['admin',true],['owner',false]]) {
+    const f=await fixture({role,familyAccess:true,homeQueues:true,hash:'#view=books',roster:[],books:[{...weekly,canPreviewPassVisit:enabled}],openInquiry:false});
+    try {
+      const {page,context}=f;
+      await selectMode(page,'list');
+      const record=page.locator('#books-list .books-record');
+      await record.locator('summary').first().click();
+      const preview=record.getByRole('button',{name:'Use pass visit',exact:true});
+      if(role!=='owner'||!enabled){assert.equal(await preview.count(),0);continue;}
+      const calls=[],applications=[];
+      await context.route('**/workspace/api/pass-visits/preview',route=>{
+        calls.push('preview');assert.deepEqual(route.request().postDataJSON(),{attendanceId:weekly.attendanceId});
+        return route.fulfill({json:{attendanceId:weekly.attendanceId,options:[{label:'Four visits',passId:recordId(177),coveredFrom:'2026-10-01',
+          coveredUntil:'2026-11-30',used:4,total:4,sourceAttendanceId:recordId(671),sourceLabel:'Wednesday, Oct 21',resultingDue:0,revision:'a'.repeat(64)}]}});
+      });
+      let saved=false;
+      await context.route('**/workspace/api/pass-visits/apply',route=>{
+        calls.push('apply');applications.push(route.request().postDataJSON());
+        if(applications.length===1)return route.fulfill({status:503,json:{message:'Try again.'}});
+        saved=true;return route.fulfill({json:{applied:true}});
+      });
+      await context.route('**/workspace/api/session-books',route=>saved?route.fulfill({json:{rows:[],asOf:'2026-10-29'}}):route.fallback());
+      await preview.click();
+      await record.getByRole('button',{name:'Apply pass visit'}).waitFor();
+      assert.deepEqual(calls,['preview']);
+      const copy=await record.innerText();
+      assert.match(copy,/4 of 4 visits used/);assert.match(copy,/Wednesday, Oct 21/);assert.match(copy,/\$0\.00 due for this session/);
+      await record.getByRole('button',{name:'Apply pass visit'}).click();
+      await record.getByRole('button',{name:'Retry pass application'}).click();
+      await record.waitFor({state:'detached'});
+      assert.deepEqual(calls,['preview','apply','apply']);
+      assert.deepEqual(applications[0],applications[1]);
+      assert.equal(applications[0].sourceAttendanceId,recordId(671));assert.equal(applications[0].revision,'a'.repeat(64));
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
+  {
+    const second={...otherParent,amountDue:due.amountDue},detail=Promise.withResolvers();
+    const f=await fixture({homeQueues:true,openInquiry:false,roster:[],books:[due,second,siblingPackage],detailGate:detail.promise,paymentRecording:true,viewport:{width:320,height:820}});
+    try{
+      const {page}=f,list=page.locator('#home-unpaid-list');
+      const links=list.getByRole('link');await links.nth(1).waitFor();
+      const labels=await links.allTextContents();
+      assert.equal(new Set(labels).size,2,'Accounts with the same parent name and balance can be distinguished before opening a statement');
+      for(const row of [due,second]){
+        const link=links.filter({hasText:row.playerName});await link.waitFor();
+        assert.match(await link.getAttribute('href'),new RegExp(row.familyId+'$'));
+      }
+      assert(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+      await links.filter({hasText:due.playerName}).click();
+      await page.locator('#payment-entry summary').click();await page.locator('#payment-amount').fill('12');
+      detail.resolve();await page.getByRole('button',{name:/Pay ahead/}).first().waitFor();
+      assert.doesNotMatch(await page.locator('#selected-balance-status').innerText(),/balance changed/i,'Learning about an upcoming session did not change this balance');
+      assert.equal(await page.locator('#payment-amount').inputValue(),'12');
+    }finally{detail.resolve();await f.context.close();}
+  }
+  {
+    const receipt={id:recordId(911),familyId:due.familyId,method:'Cash',date:'2026-10-15',amount:40,unapplied:40,allocations:[]};
+    const f=await fixture({hash:'#view=books',books:[due],receipts:[receipt],paymentRecording:true});
+    try{
+      const {page}=f,list=page.locator('#books-list');await list.locator('.books-group').waitFor();
+      const search=page.locator('#books-search'),clear=page.getByRole('button',{name:'Clear search',exact:true});
+      await search.fill(due.playerName);await clear.click();
+      assert.equal(await search.inputValue(),'');assert(await search.evaluate(el=>document.activeElement===el));
+      await selectMode(page,'unapplied');
+      await search.fill(due.familyName);await clear.click();assert.equal(await search.inputValue(),'');
+      let attempts=0;
+      await f.context.route('**/workspace/api/receipt-allocation-options',async route=>{
+        attempts++;
+        if(attempts===1)return route.fulfill({status:503,json:{error:'SERVICE_UNAVAILABLE',message:'Temporary error.'}});
+        if(attempts===2)return route.fulfill({status:409,json:{error:'PAYMENT_LEDGER_CHANGED'}});
+        throw Error('Unexpected receipt lookup');
+      });
+      await list.getByRole('button',{name:/Choose sessions/}).click();
+      const form=list.locator('form:visible');await form.getByText('Temporary error.').waitFor();
+      await form.getByRole('button',{name:'Retry',exact:true}).click();
+      receipt.unapplied=0;
+      await form.getByRole('button',{name:'Refresh Books',exact:true}).click();
+      await page.getByText('No receipts awaiting allocation.',{exact:true}).waitFor();
+      assert.equal(attempts,2);assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
   const historical={...paid,scope:'booking',playerId:null,playerName:null,attendanceId:null,sessionId:null,date:null,
     time:null,location:null,attendanceStatus:null,coveredDates:[],pastSessionReceipt:true,
     sessionLabel:'Past Session',sessionGroupKey:'past-sessions',sessionGroupLabel:'Past Session'};

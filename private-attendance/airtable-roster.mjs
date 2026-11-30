@@ -141,9 +141,16 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   return pending;
  }
  let recentRoster=null, rosterGeneration=0;
+ function booksFields(name, fields) {
+  if (baseId==='appnaG94HQpEaRios') return fields;
+  if (name==='attendance') return fields.filter(f=>f!=='Pass visit assignment' && f!=='Coverage approved');
+  if (name==='bookings') return fields.filter(f=>f!=='Payments');
+  return fields;
+ }
  const booksReader=createBooksReader(({unpaid,refresh})=>{
   const snapshot=unpaid&&!refresh&&recentRoster&&clock().getTime()<recentRoster.expires?recentRoster:null;
   const readForBooks=(name,fields)=>{
+   fields=booksFields(name,fields);
    if(unpaid&&displayFields[name]&&fields.every(field=>displayFields[name].includes(field))){
     return snapshot?snapshot[name]:displayReads.get(name)||read(name,fields);
    }
@@ -152,7 +159,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   return readSessionBooks(readForBooks,clock(),timeZone,{baseId,bookings:tableMap.bookings,outcomes:true});
  },()=>clock().getTime(),summaryStore);
  const sessionBooks=options=>booksReader(options);
- const paymentBooks=payment=>readPaymentBooks(read,clock(),timeZone,payment);
+ const paymentBooks=payment=>readPaymentBooks((name,fields)=>read(name,booksFields(name,fields)),clock(),timeZone,payment);
  sessionBooks.lastUnpaid=booksReader.lastUnpaid;
  sessionBooks.invalidate=options=>{rosterGeneration++;recentRoster=null;displayReads.clear();booksReader.invalidate(options);};
  async function collect(forOverview=false){

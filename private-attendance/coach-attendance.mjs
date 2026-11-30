@@ -1,4 +1,4 @@
-import {deny} from './coach-store.mjs';
+import {CoachError,deny} from './coach-store.mjs';
 const defaultFields=Object.freeze({status:'Attendance status',player:'Player',session:'Session',coverage:'Coverage state',date:'Session date',linkedDate:'Web session date',sessionStatus:'Web session status'}),links=v=>Array.isArray(v)?v.map(x=>typeof x==='string'?x:x.id):[];
 export function createCoachAttendance({store,coaches,baseId,tableId,token,writesEnabled=false,prepareVisit,fieldMap=defaultFields,timeZone='America/Vancouver',fetchFn=fetch,clock=()=>new Date()}){
  const dayFormatter=new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'});
@@ -20,11 +20,17 @@ export function createCoachAttendance({store,coaches,baseId,tableId,token,writes
   // Prepare the allocation target before changing the mark. A failed write
   // leaves no collectible charge, and repeating the command reuses its target.
   if(prepareVisit && status==='Present' && (before===status || before===expectedStatus && old?.state!=='confirmed')){
-   try { await prepareVisit(input,session); } catch { deny('ATTENDANCE_SYNC_PENDING',503); }
+   try {
+    await prepareVisit(input,session);
+   } catch (error) {
+    if (error?.message === 'ATTENDANCE_BILLING_REVIEW') deny('ATTENDANCE_BILLING_REVIEW',409);
+    deny('ATTENDANCE_SYNC_PENDING',503);
+   }
   }
   if(old?.state==='confirmed')return {saved:true,duplicate:true,status:before,...(before!==status?{superseded:true}:{})};
   if(old&&before===status){store.run("UPDATE coach_attendance_commands SET state='confirmed' WHERE id=?",commandId);coaches.recordAudit(actor,'attendance-recovered',attendanceId,{status,sessionId});return {saved:true,recovered:true,status};}
-  if(before!==expectedStatus)deny('ATTENDANCE_CHANGED',409);if(before===status)return {saved:true,noChange:true,status};
+  if(before!==expectedStatus)throw Object.assign(new CoachError('ATTENDANCE_CHANGED',409),{currentStatus:before});
+  if(before===status)return {saved:true,noChange:true,status};
   if(!old)store.run('INSERT INTO coach_attendance_commands VALUES(?,?,?,?,?,?,?)',commandId,actor.email,sessionId,attendanceId,payload,'pending',clock().toISOString());
   try{await request(attendanceId,'PATCH',{fields:{[fields.status]:status}});if(inspect(await request(attendanceId))!==status)throw Error('ATTENDANCE_SYNC_PENDING');}catch{deny('ATTENDANCE_SYNC_PENDING',503);}
   store.run("UPDATE coach_attendance_commands SET state='confirmed' WHERE id=?",commandId);coaches.recordAudit(actor,'attendance-marked',attendanceId,{sessionId,previous:before,status});return {saved:true,status};

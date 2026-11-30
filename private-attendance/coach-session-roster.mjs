@@ -272,7 +272,8 @@ export function createSessionRoster({db, store, today, sessionRateField=null}) {
           reviewDates.push(row.fields.Date);
         }
       }
-      const result = {saved:true,playerId:player.id,added,recurring:!!member,reviewDates,historicalReview:session.fields.Date < '2026-11-21'};
+      const result = {saved:true,playerId:player.id,added,recurring:!!member,reviewDates,historicalReview:session.fields.Date < '2026-11-21',
+        ...(usesSessionRate(session) ? {sessionRate:rateCents/100} : {})};
       store.run('UPDATE coach_roster_commands SET result=? WHERE id=?', JSON.stringify(result), id);
       return result;
     },

@@ -48,6 +48,55 @@ test('roster invalidation keeps an older in-flight read from replacing newer dat
  await old;
  assert.equal((await cache.read()).sessions[0].id,'new');
 });
+test('last-checked rosters survive a worker restart, preserve marks during refresh, and never cross source configurations',async t=>{
+ const [{createOverviewCache,createRosterSnapshotStore},{openStore}]=await Promise.all([
+  import('../private-attendance/owner-overview.mjs'),import('../private-attendance/sqlite-store.mjs')
+ ]);
+ const store=openStore();t.after(()=>store.close());
+ const config={baseId:'fictional-base',tables:{attendance:'fixture-attendance'}};
+ const storage=createRosterSnapshotStore(store,config);
+ const observedAt='2026-11-20T12:00:00Z',name='⚽🙂'.repeat(40000);
+ const source=()=>({observedAt,sessions:[{id:'session',players:[{name,playerId:'player',attendanceId:'a',actualAttendance:'Not marked'}]}]});
+ const timed=()=>Date.parse(observedAt)+3600000;
+ const first=createOverviewCache(async()=>source(),timed,storage);
+ assert.equal((await first.read({lastChecked:true})).rosterLastChecked,undefined,'no snapshot is rendered as a previous check on first use');
+ assert(store.all('SELECT part FROM coach_roster_snapshot').length>2);
+ const pending=Promise.withResolvers();let reads=0;
+ const restarted=createOverviewCache(async()=>{reads++;return pending.promise;},timed,storage);
+ const cached=await restarted.read({lastChecked:true});
+ assert.equal(reads,0);assert.equal(cached.rosterLastChecked,true);
+ assert.equal(cached.sessions[0].players[0].name,name);assert.equal(cached.observedAt,observedAt);
+ const refreshing=restarted.read({refresh:true});assert.equal(reads,1);
+ const beforeParts=store.all('SELECT content FROM coach_roster_snapshot ORDER BY part').map(row=>row.content);
+ restarted.updateAttendance({sessionId:'session',playerId:'player',attendanceId:'a',status:'Present'});
+ assert.deepEqual(store.all('SELECT content FROM coach_roster_snapshot ORDER BY part').map(row=>row.content),beforeParts,'one mark leaves the large stored roster alone');
+ assert.equal(store.get('SELECT COUNT(*) AS n FROM coach_roster_snapshot_marks').n,1);
+ const saved=()=>storage.read().sessions[0].players[0].actualAttendance;
+ assert.equal(saved(),'Present');
+ assert.equal((await restarted.read({lastChecked:true})).sessions[0].players[0].actualAttendance,'Present');
+ pending.resolve(source());const refreshed=await refreshing;
+ assert.equal(refreshed.rosterLastChecked,undefined);assert.equal(refreshed.sessions[0].players[0].actualAttendance,'Present');
+ assert.equal(saved(),'Present');assert.equal(storage.read().rosterLastChecked,undefined);
+ assert.equal(store.get('SELECT COUNT(*) AS n FROM coach_roster_snapshot_marks').n,0,'the checked roster now contains the confirmed mark');
+ assert.equal(createRosterSnapshotStore(store,{...config,baseId:'other-club'}).read(),null);
+ assert.equal(createRosterSnapshotStore(store,{...config,tables:{attendance:'other-table'}}).read(),null);
+ restarted.invalidate({keepLastChecked:true});assert.equal((await restarted.read({lastChecked:true})).rosterLastChecked,true);
+ restarted.invalidate();assert.equal(storage.read(),null);
+});
+test('a concurrent confirmed mark never follows a relinked attendance row to another player or date',async()=>{
+ const {createOverviewCache}=await import('../private-attendance/owner-overview.mjs');
+ for(const [sessionId,playerId] of [['same-session','replacement-player'],['different-session','same-player']]){
+  const pending=Promise.withResolvers();let warm=false;
+  const row=(id,playerId)=>({observedAt:new Date().toISOString(),sessions:[{id,players:[{attendanceId:'seat',playerId,actualAttendance:'Not marked'}]}]});
+  const cache=createOverviewCache(async()=>warm?pending.promise:row('same-session','same-player'));
+  await cache.read();warm=true;
+  const refresh=cache.read({refresh:true});
+  cache.updateAttendance({sessionId:'same-session',playerId:'same-player',attendanceId:'seat',status:'Present'});
+  assert.equal((await cache.read({lastChecked:true})).sessions[0].players[0].actualAttendance,'Present');
+  pending.resolve(row(sessionId,playerId));
+  assert.equal((await refresh).sessions[0].players[0].actualAttendance,'Not marked');
+ }
+});
 test('Coach Desk additions appear when the player profile has no status',async()=>{
  const {buildOwnerOverview}=await import('../private-attendance/owner-overview.mjs');
  const row=(id,fields)=>({id,fields});

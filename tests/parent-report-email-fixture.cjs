@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 
-async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
+async function reportEmailFixture({testPlayer, sibling, familyId, recordId, now}) {
   const [{createFamilyLedger}, {createCloudMail}, {STAR_SOCCER_OWNER}, {depositLabel}] = await Promise.all([
     import('../private-attendance/family-ledger.mjs'), import('../private-attendance/gmail-cloud.mjs'),
     import('../private-attendance/deployment-config.mjs'), import('../private-attendance/gmail-message.mjs')
@@ -13,11 +13,11 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
   const tables = {
     families: [
       row(otherFamily, {'Guardian name':'Jordan Reed', Email:'jordan@example.test', Players:[otherPlayer]}),
-      row(familyId, {'Guardian name':'Alex Rowan', Email:'alex@example.test', Players:[maya.id,milo.id]})
+      row(familyId, {'Guardian name':'Test Guardian', Email:'guardian@example.test', Players:[testPlayer.id,sibling.id]})
     ],
     players: [
       row(otherPlayer, {Player:'Quinn Reed', Family:[otherFamily]}),
-      ...[maya,milo].map(player => row(player.id, {Player:player.name, Family:[familyId]}))
+      ...[testPlayer,sibling].map(player => row(player.id, {Player:player.name, Family:[familyId]}))
     ]
   };
   const familyLedger = createFamilyLedger(async (table, fields, ids) => {

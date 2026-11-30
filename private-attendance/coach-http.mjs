@@ -464,7 +464,16 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const {cursor=''}=input;
    if(typeof cursor!=='string'||cursor.length>512||!/^[a-zA-Z0-9_=-]*$/.test(cursor))deny('INVALID_REQUEST',400);
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
-   return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})}));
+   const scope={kind,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})};
+   const page=await attention({...scope,cursor,history:input.history});
+   if(input.history||request.headers.get('X-Coach-Report-History')!=='first-page'||page.next)return json(200,page);
+   // The live pages can record completions. Start history only after the last live page.
+   currentSession(raw,signed);
+   let firstHistory=null;
+   try{firstHistory=await attention({...scope,cursor:'',history:true});}
+   catch(error){if(error.status===401||error.status===403)throw error;}
+   currentSession(raw,signed);
+   return json(200,{...page,firstHistory});
   }
   if(path.startsWith('/workspace/api/match-analysis/')){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
@@ -665,18 +674,26 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/family'&&request.method==='POST'){
    coaches.requireFamilyAccess(actor);
-   const {familyId}=await body(request,['familyId']);
+   const {familyId,view}=await body(request,['familyId','view']);
    if(typeof familyId!=='string'||!/^rec[A-Za-z0-9]{14}$/.test(familyId))deny('INVALID_FAMILY',400);
-   const family=await familyLedger.detail(familyId);
+   if(view!==undefined&&view!=='profile')deny('INVALID_REQUEST',400);
+   const history=view!=='profile';
+   const family=await familyLedger.detail(familyId,{history});
+   const profileActor=currentSession(raw,signed).actor;
+   coaches.requireFamilyAccess(profileActor);
    if(!family)deny('FAMILY_NOT_FOUND',404);
+   for(const player of family.playerProfiles||[]){
+    player.notes=coaches.notes(profileActor,{playerId:player.id}).map(note=>({category:note.category,body:note.body,updatedAt:note.updated_at}));
+   }
+   if(!history)return json(200,{family,historyDeferred:true});
    if(family.playerProfiles?.length){
     const today=new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(clock());
-    const {sessions}=coaches.scope(actor,await overview({}));
+    const roster=await overview({});
+    const current=currentSession(raw,signed).actor;
+    coaches.requireFamilyAccess(current);
+    const {sessions}=coaches.scope(current,roster);
     const profiles=new Map(family.playerProfiles.map(player=>[player.id,player]));
-    for(const player of profiles.values()){
-     player.notes=coaches.notes(actor,{playerId:player.id}).map(note=>({category:note.category,body:note.body,updatedAt:note.updated_at}));
-     player.attendance=[];
-    }
+    for(const player of profiles.values())player.attendance=[];
     for(const session of sessions){
      if(!session.date||session.date>today||session.status==='Cancelled')continue;
      for(const entry of session.players){

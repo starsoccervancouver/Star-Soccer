@@ -25,7 +25,9 @@ for(const [path,file,type]of [['/workspace','workspace.html','text/html'],['/wor
   else{errors.push('Unexpected request '+url.pathname);status=403;value={error:'UNEXPECTED'};}return route.fulfill({status,json:value});
  });
  const page=await context.newPage();page.setDefaultTimeout(6000);page.on('pageerror',error=>errors.push(error.message));const count=suffix=>requests.filter(row=>row.path.endsWith(suffix)).length;
- await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});await page.getByRole('button',{name:'Drills & resources',exact:true}).click();
+ await page.goto(origin+'/workspace');await page.locator('#app').waitFor({state:'visible'});
+ assert.equal(await page.locator('#resources-search,#resource-kit-0').count(),0,'Overview defers resource tools');
+ await page.getByRole('button',{name:'Drills & resources',exact:true}).click();
  assert.equal(await page.locator('#resource-pane-drills').isVisible(),true);assert.equal(count('/resources/list'),0,'Inspiration loads only on demand');
  assert.equal(await page.locator('#refresh').isHidden(),true,'Resources shows its own refresh action');
  await page.getByRole('tab',{name:'Inspiration',exact:true}).click();

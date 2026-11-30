@@ -1,6 +1,8 @@
 /* Session preparation only. Saves diagrams through the authenticated Coach Desk bridge. */
-(() => {
+window.addEventListener('coach:context', function initializeTactics(firstContext) {
   'use strict';
+  if (!firstContext.detail?.profile || !['plan', 'library'].includes(firstContext.detail.tab)) return;
+  window.removeEventListener('coach:context', initializeTactics);
   const $ = id => document.getElementById(id), mount = $('tactics-board-tools');
   if (!mount) return;
   mount.classList.add('tactics-studio');
@@ -1266,6 +1268,7 @@
   function render() {
     if (stepChooser && !stepChooser.stillCurrent()) stepChooser.close(false);
     if (!context?.profile) { mount.replaceChildren(); return; }
+    if (!mount.childElementCount && !libraryBinding && !$('tactics-disclosure')?.open) return;
     if (!mount.childElementCount) mount.append(workbar, editor, library, reuse);
     title.value = record.title; pitch.value = record.content.pitch; purpose.value = record.content.purpose || 'drill';
     workbar.firstElementChild.hidden = !!libraryBinding;
@@ -1853,7 +1856,7 @@
     catch (error) { if (ticket === requestEpoch && identity === startedIdentity) tell(error.message || 'The setup could not be archived. Your changes are still here.', true); }
     finally { if (ticket === requestEpoch && identity === startedIdentity) { pending = false; render(); } }
   }
-  window.addEventListener('coach:context', event => {
+  function updateContext(event) {
     const next = event.detail || null, nextIdentity = next?.profile && next.session ? [next.profile.email, next.profile.role, next.profile.sessionVersion, next.session.id].join(':') : '';
     if (presentation && (!next?.profile || next.tab !== context?.tab || next.selected !== context?.selected ||
         (presentation.session && (!next.planReady || next.selected !== next.session?.id)) ||
@@ -1861,18 +1864,25 @@
     if (libraryBinding && (next?.tab !== 'library' || next?.profile?.email !== context?.profile?.email || next?.profile?.sessionVersion !== context?.profile?.sessionVersion || next?.profile?.role !== context?.profile?.role)) closeLibrary();
     if (libraryBinding) { context = next; if (next.busy) stopPlayback(); render(); return; }
     const changed = identity !== nextIdentity;
+    const remainsOffscreen = !['plan', 'library'].includes(next?.tab) && !['plan', 'library'].includes(context?.tab);
     if (changed || !next || next.busy || next.tab !== 'plan') { pause(); pointer = null; }
     context = next;
+    if (!changed && remainsOffscreen && next?.profile) return;
     if (changed) { identity = nextIdentity; requestEpoch++; pending = false; loaded = false; loadAttempted = false; diagrams = []; sourceSessionId = ''; sourceDiagrams = []; sourceStatus.textContent = ''; reuse.open = false; clear(); tell(nextIdentity ? 'Open the board to load this session’s setups.' : 'Choose a session, then open the tactics board.'); }
     if (!next?.profile) { loaded = false; diagrams = []; }
     render();
     if (!loaded && !loadAttempted && !pending && active() && $('tactics-disclosure')?.open) load();
+  }
+  window.addEventListener('coach:context', updateContext);
+  $('tactics-disclosure')?.addEventListener('toggle', event => {
+    if (!event.currentTarget.open) pause();
+    else if (!loaded && active() && !context.busy && !pending) load();
+    else render();
   });
-  $('tactics-disclosure')?.addEventListener('toggle', event => { if (!event.currentTarget.open) pause(); else if (!loaded) load(); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); presentation?.pause(); } });
   window.addEventListener('pagehide', () => { stopPlayback(); presentation?.close(false); stepChooser?.close(false); });
   let boardSize = '';
   new ResizeObserver(() => { const bounds = board.getBoundingClientRect(), size = bounds.width + ':' + bounds.height; if (bounds.width && size !== boardSize) { boardSize = size; draw(); } }).observe(board);
-  render();
-  window.dispatchEvent(new CustomEvent('coach:request-context'));
-})();
+  updateContext(firstContext);
+});
+window.dispatchEvent(new CustomEvent('coach:request-context'));

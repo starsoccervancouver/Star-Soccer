@@ -5,6 +5,7 @@ const path = require('node:path');
 const { chromium } = require('playwright');
 const { openDestination } = require('./coach-fixture-navigation.cjs');
 const { runObservationLog } = require('./coach-observation-log-walkthrough.cjs');
+const { runParentReport } = require('./coach-parent-report-walkthrough.cjs');
 
 const origin = 'https://starsoccer.ca';
 const basePath = '/coachdesk';
@@ -259,6 +260,10 @@ async function walkthrough() {
       await runObservationLog({
         page, card, maya, milo, cases, openOtherCard,
         output: process.argv[3] || path.resolve('outputs/match-observation-log')
+      });
+      await runParentReport({
+        page, card, maya, milo, openOtherCard,
+        output: process.argv[4] || path.resolve('outputs/maya-parent-report')
       });
       assert.deepEqual(errors, []);
       console.log('Maya Rowan: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left Milo with zero. Fictional walkthrough images in ' + output);

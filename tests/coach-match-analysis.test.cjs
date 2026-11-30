@@ -250,3 +250,80 @@ test('log rejects invalid dates and clip timestamps, missing evidence and a reas
   }
   assert.equal((await req(owner,'check',{...followup,matchDate:clip.matchDate,matchLabel:'Tournament second game vs Riverside'})).status,200);
 });
+
+const reportDraft=(playerId,observationIds,priorityId)=>({
+  id:commandId(10),playerId,version:0,priorityId,observationIds,checkId:null,
+  observationSummary:'A defender reached the ball after the first touch.',
+  strengths:'On two of the five passes the player checked over their shoulder before receiving.',
+  trainingFocus:'Practise a shoulder check as the pass travels, then take a first touch through the open gate.',
+  progress:''
+});
+
+test('parent report drafts use selected player evidence, survive reload and edits, and keep pending progress unmeasured',async t=>{
+  const {owner,restricted,coaches,req,store}=await setup(t),playerId=rid(2),otherPlayer=rid(1);
+  coaches.assign(owner,{email:restricted.email,sessionId:rid(12),assigned:true});
+  const evidence={...clipEntry(playerId),kind:'video'};
+  const plan=planEntry(playerId,[evidence.requestId]),check=checkEntry(playerId,plan.requestId);
+  await req(restricted,'observation',evidence);await req(restricted,'priority',plan);
+  const input=reportDraft(playerId,[evidence.requestId],plan.requestId);
+  const read=async(actor,id)=>(await req(actor,'player',{playerId:id})).reports;
+  assert.equal((await req(restricted,'report',{...input,progress:'Claims an improvement without a check.'})).status,400);
+  assert.equal((await req(restricted,'report',{...input,strengths:'  '})).status,400);
+  const created=await req(restricted,'report',input);
+  assert.equal(created.status,200);
+  assert.equal(created.report.version,1);assert.equal(created.report.canEdit,true);
+  assert.equal(created.report.checkId,null);assert.equal(created.report.progress,'');
+  assert.deepEqual(await req(restricted,'report',input),created);
+  assert.deepEqual(await read(restricted,playerId),[created.report]);
+  assert.deepEqual(await read(owner,otherPlayer),[]);
+  assert.equal((await req(owner,'report',{...input,playerId:otherPlayer})).status,404);
+  const second={...evidence,requestId:commandId(11),moment:'23:12'};
+  await req(restricted,'observation',second);
+  const secondPriority={...plan,requestId:commandId(12),observationIds:[second.requestId]};
+  await req(restricted,'priority',secondPriority);
+  const unrelatedCheck={...check,requestId:commandId(13),priorityId:secondPriority.requestId};
+  await req(restricted,'check',unrelatedCheck);
+  assert.equal((await req(restricted,'report',{...input,observationIds:[second.requestId]})).status,404);
+  assert.equal((await req(restricted,'report',{...input,checkId:unrelatedCheck.requestId,progress:'Four of five.'})).status,404);
+  await req(restricted,'check',check);
+  const update={...input,version:1,progress:'In the next game the player checked before four of five pressured receptions.',checkId:check.requestId};
+  const edited=await req(owner,'report',update);
+  assert.equal(edited.status,200);assert.equal(edited.report.version,2);
+  assert.deepEqual(await req(owner,'report',update),edited);
+  assert.equal((await req(restricted,'report',{...update,strengths:'Stale wording.'})).error,'PARENT_REPORT_CHANGED');
+  assert.equal((await req(restricted,'report',{...input,progress:'x'.repeat(1801)})).status,400);
+  assert.deepEqual(await read(restricted,playerId),[edited.report]);
+  assert.equal(store.get('SELECT COUNT(*) AS n FROM coach_parent_reports').n,1);
+  assert.equal(store.get("SELECT COUNT(*) AS n FROM coach_audit WHERE action LIKE 'parent-report-%'").n,2);
+  coaches.assign(owner,{email:restricted.email,sessionId:rid(12),assigned:false});
+  assert.equal((await req(restricted,'player',{playerId})).status,403);
+  assert.equal((await req(restricted,'report',{...update,version:2})).status,403);
+});
+
+test('saved parent wording follows the full evidence chain and never leaks with an inquiry correction',async t=>{
+  const {owner,personal,coaches,players,req}=await setup(t),playerId=rid(2),sibling=rid(1);
+  for(const messageId of [vid,obs])await req(owner,'link',{playerId,messageId,version:0});
+  const video={...clipEntry(playerId),messageId:vid};
+  const live={...clipEntry(playerId),requestId:commandId(2),messageId:obs,moment:'24th minute'};
+  for(const item of [video,live])await req(owner,'observation',item);
+  const plan=planEntry(playerId,[video.requestId,live.requestId]);
+  await req(owner,'priority',plan);
+  const privateDraft=reportDraft(playerId,[live.requestId],plan.requestId);
+  const privateReport=(await req(owner,'report',privateDraft)).report;
+  // The selected live observation is visible to this alias admin, but the training priority also uses a private clip.
+  assert.deepEqual((await req(personal,'player',{playerId})).reports,[]);
+  assert.equal((await req(personal,'report',privateDraft)).status,404);
+  const visiblePlan={...plan,requestId:commandId(5),observationIds:[live.requestId]};
+  await req(owner,'priority',visiblePlan);
+  const visibleDraft={...privateDraft,id:commandId(11),priorityId:visiblePlan.requestId};
+  await req(owner,'report',visibleDraft);
+  const [readOnly]=(await req(personal,'player',{playerId})).reports;
+  assert.equal(readOnly.id,visibleDraft.id);assert.equal(readOnly.canEdit,false);
+  assert.equal((await req(personal,'report',{...visibleDraft,version:1,strengths:'Changed.'})).status,403);
+  assert.equal((await req(owner,'move',{messageId:vid,fromPlayerId:playerId,playerId:sibling,version:1})).status,200);
+  assert.deepEqual((await req(owner,'player',{playerId:sibling})).reports,[]);
+  assert.deepEqual((await req(owner,'player',{playerId})).reports.map(r=>r.id),[visibleDraft.id]);
+  assert.equal((await req(owner,'report',{...visibleDraft,id:privateReport.id,version:1})).status,404);
+  coaches.removePlayerProfile(owner,playerId,players[1]);
+  assert.equal((await req(owner,'player',{playerId})).status,404);
+});

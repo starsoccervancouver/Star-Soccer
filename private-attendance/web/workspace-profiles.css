@@ -122,3 +122,32 @@ body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;tra
 #match-analysis-move select { width:100%; min-width:0; }
 .profile-note-composer{display:grid;gap:1rem;min-width:0;padding:1.25rem;border:1px solid var(--desk-line);border-radius:22px;background:var(--desk-surface)}.profile-note-composer h3,.profile-note-composer p{margin:0}.profile-note-composer>label{display:grid;gap:.45rem;min-width:0;font-weight:650}.profile-note-composer input,.profile-note-composer textarea,.profile-note-composer select{width:100%;min-width:0}.profile-note-composer button{min-height:44px}.profile-note-composer textarea{resize:vertical}@media(max-width:650px){.profile-note-composer{padding:1rem}}
 .profile-actions,.profile-goal-progress{display:flex;flex-wrap:wrap;gap:.65rem;align-items:center}.profile-actions button{min-height:44px;border-radius:999px}.coach-goal-fields{display:grid;gap:.9rem;min-width:0;margin:.5rem 0 1rem;padding:1rem;border:1px solid var(--desk-line);border-radius:18px;background:var(--desk-surface)}.coach-goal-fields[hidden]{display:none!important}.coach-goal-fields legend{padding:0 .5rem;font-weight:700;font-size:.9rem}.coach-goal-fields label{display:grid;gap:.45rem;min-width:0}.coach-goal-fields textarea,.coach-goal-fields select{width:100%;min-width:0}.coach-goal-fields p{margin:0}.coach-goal-summary{display:grid;gap:.35rem;margin:.65rem 0;white-space:normal}.coach-goal-summary p{white-space:pre-wrap;overflow-wrap:anywhere}.coach-goal-summary strong{font-size:.8rem;color:var(--desk-muted)}.goal-progress{justify-self:start;display:inline-flex;padding:.35rem .65rem;border-radius:999px;font-size:.75rem;font-weight:700;border:1px solid var(--desk-line);background:var(--desk-inset);color:var(--desk-ink)}.goal-progress-in-progress{background:var(--desk-warning-soft);color:var(--desk-amber)}.goal-progress-achieved{background:var(--desk-inset);color:var(--desk-green)}@media(max-width:650px){.profile-actions{display:grid;grid-template-columns:1fr;width:100%}.profile-actions button{width:100%}.coach-goal-fields{padding:.85rem}}
+.parent-report { min-width:0; overflow-wrap:anywhere; }
+.parent-report > p:empty, .parent-report [role="status"]:empty, .parent-report-form p:empty { display:none; }
+.parent-report [hidden] { display:none!important; }
+.parent-report > div > p { margin:.6rem 0; }
+.parent-report form, .parent-report-wording { display:grid; gap:.8rem; min-width:0; }
+.parent-report-form > fieldset { display:grid; gap:.7rem; margin:0; padding:0; border:0; min-width:0; }
+.parent-report-form .observation-choices { display:grid; gap:.4rem; padding:.55rem .8rem .8rem; border:1px solid var(--desk-line); border-radius:12px; min-width:0; }
+.parent-report-form legend { padding:0 .25rem; }
+.parent-report .observation-choices label { display:flex; gap:.55rem; align-items:flex-start; font-weight:400; }
+.parent-report .observation-choices input { flex:0 0 auto; margin:.25em 0 0; }
+.parent-report .observation-choices label span, .parent-report-form p { white-space:pre-line; }
+.parent-report label { display:grid; gap:.3rem; font-weight:650; min-width:0; }
+.parent-report-form :is(select,textarea), .parent-report > div > label select { width:100%; min-width:0; }
+.parent-report-form textarea { resize:vertical; }
+.parent-report-form legend, .parent-report-form label > span { font-size:.9rem; }
+.parent-report-wording h3 { margin:.55rem 0 0; }
+.parent-report :is(form, article) + .match-log-actions { margin-top:.75rem; }
+.parent-report button { min-height:44px; white-space:normal; }
+.parent-report-form > fieldset > button { justify-self:start; }
+.parent-report .family-report-paper {
+  color:#182c38; background:#f8fafb; border-radius:16px; border:1px solid #d1dce2;
+  padding:clamp(1rem,3.5vw,2rem); line-height:1.58; max-width:50rem; margin:1rem 0;
+}
+#app .family-report-paper header { display:block; position:static; min-height:0; background:none; padding:0 0 .9rem; margin:0; border:0; border-bottom:2px solid #215e7e; box-shadow:none; }
+#app .family-report-paper header p { color:#395967; font-size:.83rem; font-weight:650; margin:0 0 .2rem; }
+#app .family-report-paper h3 { font-size:clamp(1.5rem,3vw,2.15rem); line-height:1.15; margin:0; color:#132d3d; }
+#app .family-report-paper section { display:block; background:none; border:0; padding:0; box-shadow:none; margin:1rem 0 0; }
+#app .family-report-paper h4 { color:#215e7e; margin:0 0 .25rem; font-size:1rem; }
+#app .family-report-paper section p { color:#192f3c; margin:0; white-space:pre-line; }

@@ -70,6 +70,31 @@ test('a last-checked roster can be marked before revalidation finishes while att
  assert.deepEqual(started,['desk','attendance','attendance']);
  roster.resolve();await read;
 });
+test('payments can finish during an earlier Books refresh, and a queued sign-out still comes before the next payment',async()=>{
+ const {AttendanceCoordinator}=await loaded,main='https://starsoccer.ca',legacy='https://attendance.starsoccer.ca/workspace/api/';
+ const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}}},{COACH_MAIN_ORIGIN:main});
+ worker.handler=()=>{};
+ const release=Promise.withResolvers(),first=Promise.withResolvers(),started=[];
+ worker.handle=async(request,accepted)=>{
+  const route=new URL(request.url).pathname.split('/').at(-1);
+  if(accepted)await accepted();
+  started.push(route);
+  if(route==='session-books')await release.promise;
+  if(route==='booking-payment'&&started.filter(s=>s===route).length===1)await first.promise;
+  return new Response();
+ };
+ const post=(url,headers)=>worker.fetch(new Request(url,{method:'POST',headers}));
+ const statement=post(main+'/coachdesk/api/session-books',{'X-Coach-Balance':'family-rec00000000000001'});
+ const refresh=post(legacy+'session-books',{'X-Coach-Refresh':'unpaid'});
+ const one=post(legacy+'booking-payment'),two=post(main+'/coachdesk/api/booking-payment');
+ const logout=post(legacy+'logout'),three=post(legacy+'booking-payment');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(started,['session-books','session-books','booking-payment']);
+ first.resolve();await Promise.all([one,two]);
+ assert.deepEqual(started,['session-books','session-books','booking-payment','booking-payment']);
+ release.resolve();await Promise.all([statement,refresh,logout,three]);
+ assert.deepEqual(started.slice(-2),['logout','booking-payment']);
+});
 test('roster reloads and status checks can see accepted attendance before either Airtable write finishes',async()=>{
  const {AttendanceCoordinator}=await loaded;
  const main='https://starsoccer.ca/coachdesk/api/',legacy='https://attendance.starsoccer.ca/workspace/api/';

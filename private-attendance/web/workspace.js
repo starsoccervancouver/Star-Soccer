@@ -51,7 +51,9 @@
   if(rosterMode)headers['X-Coach-Roster']=rosterMode;
   if(openingOverview&&path==='session-books')headers['X-Coach-Refresh']='unpaid';
   else if(openingOverview){headers['X-Coach-Overview']='unpaid';headers['X-Coach-Start']='balances-first';}
+  if(path==='booking-payment'&&Number.isFinite(displayedUnpaid?.checkedAt))headers['X-Coach-Payment-Balance']='payer';
   const options={credentials:'same-origin',headers};
+  if(path==='booking-payment')options.priority='high';
   if(body!==undefined){
    headers['Content-Type']='application/json';
    headers['X-CSRF-Token']=csrf;
@@ -1624,6 +1626,7 @@
  const chooseSessions='selected-sessions';
  const paymentSaves=new Map();
  const observedPayments=new Set();
+ const confirmedPayerBalances=new Map();
  let newestReceiptTime=0;
  const payerOf=family=>family.id||family.rows[0]?.playerId;
  const savingFor=payer=>Array.from(paymentSaves.values()).find(save=>save.payer===payer);
@@ -1646,7 +1649,7 @@
   }
   closeOpeningView();
   selectedDetail=null;
-  if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();newestReceiptTime=0;}
+  if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();confirmedPayerBalances.clear();newestReceiptTime=0;}
   $('home-unpaid-retry').hidden=true;
   paymentFamily=null;$('booking-payment-form').reset();$('payment-split').textContent='';$('payment-result').textContent='';$('payment-target').replaceChildren();$('payment-entry').hidden=true;
   $('payment-lines').replaceChildren();$('payment-allocations').hidden=true;$('payment-allocations').disabled=true;
@@ -2625,7 +2628,6 @@
    if(!openingView.target)showUnpaid(displayedUnpaid||{rows:[]});
    readOpeningBalances(openingView);
   }else if(tab==='home'){
-   if(displayedUnpaid)showUnpaid(displayedUnpaid);
    homeUnpaidState='idle';loadBooks(true);
   }else if(data){
    if(displayedUnpaid)data.unpaid={...displayedUnpaid,refresh:true};
@@ -2639,23 +2641,30 @@
   const save={command,payer,name,state:'saving'};
   paymentSaves.set(command.id,save);
   observedPayments.add(command.id);
-  if(!recover&&!inline){
-   const snapshot=displayedUnpaid||{rows:paymentFamily?.rows||[]};
-   $('home-unpaid').open=true;
-   if(openingView?.target)returnToOpeningOverview(true);
-   if(!openingView&&tab!=='home'){data.unpaid={...snapshot,refresh:!displayedUnpaid};go('home');}
-   else showUnpaid(snapshot);
-   $('home-unpaid-list').querySelector('[data-payment-id="'+command.id+'"]')?.focus({preventScroll:true});
-  }
   try{
-   const receipt=await api('booking-payment',command.items?{...command,payerName:name}:command);
+   const confirmation=api('booking-payment',command.items?{...command,payerName:name}:command);
+   if(!recover&&!inline){
+    const snapshot=displayedUnpaid||{rows:paymentFamily?.rows||[]};
+    $('home-unpaid').open=true;
+    if(openingView?.target)returnToOpeningOverview(true);
+    if(!openingView&&tab!=='home'){data.unpaid={...snapshot,refresh:!displayedUnpaid};go('home');}
+    else showUnpaid(snapshot);
+    $('home-unpaid-list').querySelector('[data-payment-id="'+command.id+'"]')?.focus({preventScroll:true});
+   }
+   const receipt=await confirmation;
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(receipt?.saved!==true)throw Error('Payment confirmation is unavailable.');
    if(receipt.allocationSaved){
     paymentSaves.delete(command.id);notice('Allocation saved.');refreshReceiptBalances();return;
    }
    const snapshot=Array.isArray(receipt.balanceSnapshot?.rows)?receipt.balanceSnapshot:null;
-   if(snapshot)paymentSaves.delete(command.id);
+   const payerBalance=receipt.payerBalance;
+   const scoped=displayedUnpaid&&Number.isFinite(payerBalance?.checkedAt)&&(payerBalance.familyId||payerBalance.playerId)===payer&&
+    Array.isArray(payerBalance.rows)&&payerBalance.rows.every(row=>matchesTarget(row,payerBalance.familyId?'family':'player',payer));
+   if(scoped&&!(confirmedPayerBalances.get(payer)?.checkedAt>payerBalance.checkedAt)){
+    confirmedPayerBalances.set(payer,{...payerBalance,paymentId:command.id});
+   }
+   if(snapshot||scoped)paymentSaves.delete(command.id);
    else save.state='checking';
    const openFamily=activeFamilyId;
    resetFamilyRecords();
@@ -2663,7 +2672,7 @@
    if(openingView)$('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
    notice('Payment recorded in Airtable.');
    refreshPaymentBalances(snapshot);
-   return {saved:true,snapshot};
+   return {saved:true,snapshot:snapshot||(scoped?payerBalance:null)};
   }catch(error){
    if(paymentSaves.get(command.id)!==save||!canRecordPayment())return;
    if(error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}
@@ -2749,7 +2758,7 @@
    if(state.read===read){
     finishBalanceCheck(checking);
     state.latest=result;
-    if(openingView===state&&!state.target)showUnpaid(result);
+    if(openingView===state&&!state.target)showUnpaid(result,true);
    }
    return {result};
   }).catch(error=>{
@@ -2927,7 +2936,25 @@
   }
   restoreUnpaidFocus(focus);
  }
- function showUnpaid(result){
+ function showUnpaid(result,fresh=false){
+  if(displayedUnpaid&&newestReceiptTime&&(result.checkedAt||0)<newestReceiptTime)result=displayedUnpaid;
+  if(confirmedPayerBalances.size){
+   // A receipt confirms one payer. Keep other rows and the time of their last whole-list check.
+   const replacements=new Map();
+   for(const [payer,balance] of confirmedPayerBalances){
+    if((result.checkedAt||0)<=balance.checkedAt)replacements.set(payer,balance);
+    else if(fresh){
+     confirmedPayerBalances.delete(payer);
+     newestReceiptTime=Math.max(newestReceiptTime,result.checkedAt);
+    }
+   }
+   if(replacements.size){
+    const rows=result.rows.filter(row=>!replacements.has(row.familyId||row.playerId));
+    for(const balance of replacements.values())rows.push(...balance.rows);
+    const pendingPayments=result.pendingPayments?.filter(p=>replacements.get(p.familyId||p.playerId)?.paymentId!==p.id);
+    result={...result,rows,pendingPayments};
+   }
+  }
   displayedUnpaid=result;unpaidFamilies=unpaidByFamily(result.rows);homeUnpaidState='ready';$('home-unpaid-retry').hidden=true;
   $('home-unpaid').classList.remove('awaiting-balances');
   if(canRecordPayment())for(const pending of result.pendingPayments||[]){
@@ -3028,7 +3055,7 @@
     showReadStatus($('books-sync-status'));showBookTotals(booksRows);renderBooks(true);return;
    }
    if(!openingRead)finishBalanceCheck(checking);
-   showUnpaid(result);
+   showUnpaid(result,true);
   }catch(error){
    if(ticket!==booksRequest)return;
    if(error.status===403||error.code==='ACCESS_DENIED'){hideRestrictedBooks();return;}

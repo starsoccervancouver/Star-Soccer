@@ -140,7 +140,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   displayReads.set(name,pending);
   return pending;
  }
- let recentRoster=null, rosterGeneration=0;
+ let recentRoster=null;
  function booksFields(name, fields) {
   if (baseId==='appnaG94HQpEaRios') return fields;
   if (name==='attendance') return fields.filter(f=>f!=='Pass visit assignment' && f!=='Coverage approved');
@@ -163,9 +163,10 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
  const sessionBooks=options=>booksReader(options);
  const paymentBooks=payment=>readPaymentBooks((name,fields)=>read(name,booksFields(name,fields)),clock(),timeZone,payment);
  sessionBooks.lastUnpaid=booksReader.lastUnpaid;
- sessionBooks.invalidate=options=>{rosterGeneration++;recentRoster=null;displayReads.clear();booksReader.invalidate(options);};
+ sessionBooks.revision=booksReader.revision;
+ sessionBooks.invalidate=options=>{recentRoster=null;displayReads.clear();booksReader.invalidate(options);};
  async function collect(forOverview=false){
-  const generation=rosterGeneration;
+  const generation=booksReader.revision();
   const observedAt=clock().toISOString(),tables={};
   const attendanceFields=forOverview?overviewAttendanceFields:readFields.attendance;
   const initialRead=forOverview?readDisplay:read;
@@ -184,7 +185,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   // A second read rejects changes during collection, rather than blessing an incomplete roster.
   const [second,sessions]=await Promise.all([read('attendance',attendanceFields),read('sessions')]);if(digest(second)!==digest(tables.attendance)||digest(sessions)!==digest(tables.sessions))throw new Error('ROSTER_CHANGED_DURING_READ');
   const allIds=new Set(tables.attendance.map(r=>r.id));for(const s of tables.sessions)if(links(s.fields.Attendance).some(id=>!allIds.has(id)))throw new Error('INCOMPLETE_AIRTABLE_READ');
-  if(forOverview&&generation===rosterGeneration)recentRoster={sessions,attendance:second,expires:clock().getTime()+10000};
+  if(forOverview&&generation===booksReader.revision())recentRoster={sessions,attendance:second,expires:clock().getTime()+10000};
   return {tables,observedAt};
  }
  return {familyLedger:createFamilyLedger(read),sessionBooks,paymentBooks,async overview(){const {tables,observedAt}=await collect(true);return buildOwnerOverview(tables,observedAt,verifiedContacts,{baseId,tables:tableMap});},async read(revision,sessionId){if(!/^rec[A-Za-z0-9]{14}$/.test(sessionId||''))throw new Error('EXACT_SESSION_REQUIRED');const {tables,observedAt}=await collect();

@@ -32,6 +32,10 @@ async function fixture(t,original=[32.5,28],future=new Map(),useLedgerRows=false
   calls.push({operation:'write',table,count:records.length});
   assert.ok(records.length<=10);
   return records.map(fields=>write(table,fields,options));
+ },async updateExisting(table,ids,fields){
+  calls.push({operation:'write',table,count:ids.length});
+  assert.ok(ids.length>0&&ids.length<=10);
+  return ids.map(id=>write(table,fields,{id}));
  }};
  function write(table,fields,options){
   let r=tables[table].find(r=>options.id?r.id===options.id:r.fields[options.key]===fields[options.key]);
@@ -345,6 +349,24 @@ test('one or two bookings share the same number of Airtable trips including fina
  }
 });
 
+test('receipt, allocation, and final booking verification start together and confirmation waits for all three',async t=>{
+ const {input,db,save,service}=await fixture(t);
+ const original=db.list,started=Promise.withResolvers(),check=Promise.withResolvers(),reads=[];
+ let verifying=false;
+ db.list=async (table,fields,formula)=>{
+  if(table==='payments'&&formula?.includes('{Source payment ID}')){verifying=true;started.resolve();}
+  if(verifying){reads.push(table);if(table==='payments')await check.promise;}
+  return original(table,fields,formula);
+ };
+ const result=save(input);
+ await started.promise;
+ try{
+  assert.deepEqual(reads,['payments','allocations','bookings']);
+  assert.equal(service.pending().length,1);
+ }finally{check.resolve();}
+ assert.equal((await result).saved,true);assert.equal(service.pending().length,0);
+});
+
 test('bulk payments stay within Airtable limits and verify every booking across chunks',async t=>{
  const {input,tables,save,calls}=await fixture(t,Array(101).fill(1));
  const items=tables.bookings.map(b=>({bookingId:b.id,dueCents:100,applyCents:100}));
@@ -353,6 +375,19 @@ test('bulk payments stay within Airtable limits and verify every booking across 
  assert.deepEqual(result.balanceSnapshot.rows,[]);
  assert.deepEqual(calls.filter(c=>c.table==='allocations'&&c.operation==='write').map(c=>c.count),[...Array(10).fill(10),1]);
  assert.equal(calls.filter(c=>c.table==='bookings'&&c.formula).length,4);
+});
+
+test('missing booking references are filled in batches and a lost allocation reply recovers the same receipt',async t=>{
+ const {input,tables,save,calls,fail}=await fixture(t,Array(12).fill(1));
+ for(const row of tables.bookings)delete row.fields['Family reference'];
+ const items=tables.bookings.map(b=>({bookingId:b.id,dueCents:100,applyCents:100}));
+ fail();
+ await assert.rejects(save({...input,items}),/response lost/);
+ assert.equal((await save({id:input.id})).saved,true);
+ assert.deepEqual(calls.filter(c=>c.table==='bookings'&&c.operation==='write').map(c=>c.count),[10,2]);
+ assert.equal(tables.payments.length,1);
+ assert.equal(tables.allocations.length,12);
+ assert(tables.bookings.every(row=>row.fields['Due now CAD']===0));
 });
 
 test('a booking that changes after the fresh Books read stops the entire payment before writing',async t=>{
@@ -419,8 +454,24 @@ test('receipts and allocations already bearing the new command’s keys are chec
  assert.equal(calls.filter(c=>c.operation==='write').length,0);
 });
 
+test('a freshly written allocation whose booking rollup settles on the next read confirms within the same save',async t=>{
+ const {input,db,tables,calls,service,save}=await fixture(t);
+ const list=db.list;
+ let checks=0;
+ db.list=async(table,fields,formula)=>{
+  const rows=await list(table,fields,formula);
+  if(table==='bookings'&&formula&&tables.allocations.length&&++checks===1)rows[0].fields['Due now CAD']=32.5;
+  return rows;
+ };
+ const result=await save(input);
+ assert.equal(checks,2);assert.equal(result.saved,true);
+ assert.deepEqual(result.balanceSnapshot.rows.map(row=>row.amountDue),[20.5]);
+ assert.deepEqual(calls.filter(c=>c.operation==='write').map(c=>c.table),['payments','allocations']);
+ assert.equal(service.pending().length,0);
+});
+
 test('a missing applied amount keeps the receipt pending until the same payment can be confirmed',async t=>{
- const {input,db,tables,service,save}=await fixture(t);
+ const {input,db,tables,calls,service,save}=await fixture(t);
  const list=db.list;
  db.list=async(table,fields,formula)=>{
   const rows=await list(table,fields,formula);
@@ -428,6 +479,8 @@ test('a missing applied amount keeps the receipt pending until the same payment 
   return rows;
  };
  await assert.rejects(save(input),/PAYMENT_PENDING/);
+ assert.equal(calls.filter(c=>c.table==='allocations'&&c.formula).length,2);
+ assert.deepEqual(calls.filter(c=>c.operation==='write').map(c=>c.table),['payments','allocations']);
  assert.equal(service.pending().length,1);
  db.list=list;
  assert.equal((await save({id:input.id})).saved,true);

@@ -811,6 +811,18 @@
   const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||profile?.role!=='owner'||workflowLoading)return;
   const seq=generation;workflowLoading=true;content.textContent='Checking the ledger, club mailbox and session roster…';
   try{const data=await api('owner-workflows');if(seq!==generation||profile?.role!=='owner')return;content.replaceChildren();
+   const links=document.createElement('details'),title=document.createElement('summary');
+   title.textContent='Calendar event links';links.append(title);
+   for(const row of data.calendarLinks||[]){
+    const p=document.createElement('p'),session=document.createElement('a');
+    session.href='https://airtable.com/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B/'+encodeURIComponent(row.sessionId);
+    session.textContent=[row.date,row.time,row.venue].filter(Boolean).join(' · ');session.target='_blank';session.rel='noopener noreferrer';
+    p.append(session,document.createTextNode(' — '+row.status));
+    if(row.eventId){const code=document.createElement('code');code.textContent=row.eventId;p.append(document.createElement('br'),code);}
+    links.append(p);
+   }
+   if(!data.calendarLinks?.length)links.append(document.createTextNode('No session links were returned.'));
+   content.append(links);
    for(const name of ['Registrations','Payments','Sessions','Coach pay','Winter camp','Attribution']){
     const detail=document.createElement('details'),head=document.createElement('summary'),items=data.items.filter(i=>i.group===name);head.textContent=name+' · '+items.length+' to review';detail.append(head);
     for(const l of data.lines.filter(i=>i.group===name)){const p=document.createElement('p');p.textContent=l.text;detail.append(p);}

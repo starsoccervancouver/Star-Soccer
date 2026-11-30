@@ -3,7 +3,7 @@ import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypt
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
-import {syncSessionCalendar} from './session-calendar.mjs';
+import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
 import {runDraftJob,observeDraftSend} from './draft-job.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
@@ -277,6 +277,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     if(op==='owner-workflows'){
       if(config.baseId!=='appnaG94HQpEaRios')throw Error('WRONG_LEDGER');
       const data={};for(const [name,columns] of Object.entries(reportFields))data[name]=await ledger.list(name,columns);
+      const from=clock()-86400000,until=from+9*86400000;
       let notices=null,calendar=null,calendarReason='Calendar permission is missing. Reconnect in Settings.';
       const encrypted=await storage.get('refresh');
       if(encrypted){
@@ -285,13 +286,14 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         const labels=await readLabels(access),label=labels[depositLabel];if(!label)throw Error('PAYMENT_LABELS_MISSING');
         let page,ids=[];do{const q=[['labelIds',label],['q','from:notify@payments.interac.ca'],['maxResults','500']];if(page)q.push(['pageToken',page]);const batch=await gmail(access,'messages',q);ids.push(...(batch.messages||[]).map(m=>m.id));page=batch.nextPageToken;}while(page);notices=ids;
         if(await storage.get('calendar:enabled')){
-          const events=[];let cursor;do{const url=new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');url.search=new URLSearchParams({timeMin:new Date(clock()-86400000).toISOString(),timeMax:new Date(clock()+8*86400000).toISOString(),singleEvents:'true',maxResults:'250',fields:'nextPageToken,items(id,recurringEventId,iCalUID,status,start,end,location,summary)',...(cursor?{pageToken:cursor}:{})});
+          const events=[];let cursor;do{const url=new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');url.search=new URLSearchParams({timeMin:new Date(from).toISOString(),timeMax:new Date(until).toISOString(),singleEvents:'true',maxResults:'250',fields:'nextPageToken,items(id,recurringEventId,iCalUID,status,start,end,location,summary)',...(cursor?{pageToken:cursor}:{})});
           const res=await fetchFn(url,{headers:{Authorization:'Bearer '+access},signal:AbortSignal.timeout(12000)});if(!res.ok){const info=await res.json().catch(()=>({}));calendarReason=info.error?.details?.some(x=>x.reason==='SERVICE_DISABLED')||info.error?.errors?.some(x=>x.reason==='accessNotConfigured')?'Enable the Google Calendar API in the Coach Desk cloud project.':'Check Calendar permissions (Google HTTP '+res.status+').';throw Error('CALENDAR_UNAVAILABLE');}const batch=await res.json();events.push(...(batch.items||[]));cursor=batch.nextPageToken;}while(cursor);calendar=events;
         }
        }catch{/* Surface unavailable reads in the report. */}
       }
       const drafts=await storage.list({prefix:'confirmation:booking:'});
       const result=ownerWorkflows(data,{published:await readPublished().catch(()=>null),now:clock(),notices,desk:payload.desk,calendar,calendarReason,draftStates:[...drafts.values()],draftError:await storage.get('confirmation:error')});
+      result.calendarLinks=await readSessionCalendarLinks({sessions:data.sessions,storage,calendar,from,until});
       if(await storage.get('calendar:write'))for(const issue of await storage.get('club-calendar:issues')||[])result.items.push({group:'Sessions',title:'Calendar sync needs review',action:issue.reason,link:issue.id?'https://airtable.com/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B/'+issue.id:'https://starsoccer.ca/coachdesk#view=settings'});
       for(const entry of (await storage.list({prefix:'finance:pending:'})).values()){
         if(clock()-Date.parse(entry.requestedAt)>=3600000)result.items.push({group:'Payments',title:'Financial write needs verification',

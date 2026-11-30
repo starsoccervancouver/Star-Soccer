@@ -15,6 +15,33 @@ function schedule(f){
  const type=/camp/i.test(f.Session)?'camp':/private/i.test(f.Session)?'private training':'training';
  return {start,end,venue:f.Venue.trim(),summary:'Star Soccer | '+weekday+' '+type,series:f['Calendar series ID']||'',cancelled:f['Session status']==='Cancelled'};
 }
+// The owner report only reads the mappings and the Calendar page already fetched for the report.
+export async function readSessionCalendarLinks({sessions,storage,calendar,from,until}){
+ const saved=await storage.list({prefix:'club-calendar:session:'});
+ const rows=[];
+ for(const {id,fields} of sessions){
+  const eventId=saved.get(key(id))?.eventId||null;
+  let expected;
+  try{expected=schedule(fields);}catch{/* A saved ID is still useful for an incomplete session. */}
+  const inWindow=expected&&Date.parse(expected.end)>from&&Date.parse(expected.start)<until;
+  if(!eventId&&!inWindow)continue;
+  let status;
+  if(!eventId)status='No event ID saved';
+  else if(!expected)status='Session details incomplete';
+  else if(!inWindow)status='Outside the live comparison period';
+  else if(!calendar)status='Calendar unavailable';
+  else{
+   const linked=calendar.find(e=>e.id===eventId);
+   if(!linked)status='Saved ID missing from the Calendar window';
+   else if(linked.status==='cancelled')status='Calendar event cancelled';
+   else if(!shape(linked,expected))status='Saved event has different session details';
+   else if(calendar.some(e=>e.id!==eventId&&e.status!=='cancelled'&&/star soccer/i.test(e.summary||'')&&shape(e,expected)))status='Another club event also matches';
+   else status='Exact event ID, time and venue match';
+  }
+  rows.push({sessionId:id,date:fields.Date||'',time:fields.Time||'',venue:fields.Venue||'',eventId,status});
+ }
+ return rows.sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
+}
 export async function syncSessionCalendar({ledger,storage,access,fetchFn,now}){
  const request=async(method,path,body,etag)=>{
   const res=await fetchFn(base+path,{method,headers:{Authorization:'Bearer '+access,...(body?{'Content-Type':'application/json'}:{}),...(etag?{'If-Match':etag}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(12000)});

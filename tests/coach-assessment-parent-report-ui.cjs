@@ -93,7 +93,7 @@ async function main() {
     try {
       await page.goto(origin+basePath+'#view=profiles&player='+player.id);
       const card=page.locator('#player-profile-detail');
-      await card.getByRole('heading',{name:player.name,exact:true}).waitFor();
+      await card.getByRole('heading',{name:player.name,level:2,exact:true}).waitFor();
       const panel=card.locator('#profile-parent-report');
       const action=name=>panel.getByRole('button',{name,exact:true});
       const openPanel=async()=>{
@@ -129,7 +129,7 @@ async function main() {
       assert.equal(reportRequests.length,1);
       assert.equal(reportRequests[0].assessmentId,assessment.id);
       await page.reload();
-      await card.getByRole('heading',{name:player.name,exact:true}).waitFor();
+      await card.getByRole('heading',{name:player.name,level:2,exact:true}).waitFor();
       await openPanel();
       await action('Download PDF').waitFor();
       assert.deepEqual(await readPreview(),expected,'Family preview changed after reopening the saved report');

@@ -3008,6 +3008,39 @@
   if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));
   api('registered-players').then(result=>resolve(result.players),reject);
  });
+ let familyUpdates;
+ try{if(typeof BroadcastChannel==='function')familyUpdates=new BroadcastChannel('coach-desk-families');}
+ catch{/* Some browsers restrict communication between tabs. */}
+ function refreshFamilyMembership(){
+  if(!profile?.familyAccess)return;
+  const openFamily=activeFamilyId;
+  resetFamilyRecords();
+  if(tab==='families')showFamilyView(openFamily);
+ }
+ familyUpdates?.addEventListener('message',event=>{
+  if(event.data==='membership-changed')refreshFamilyMembership();
+ });
+ const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
+ window.addEventListener('coach:family-link-options',async event=>{
+  const {playerId,resolve,reject}=event.detail;
+  try{
+   if(!onPlayerProfile(playerId))throw Error('Open the player profile to choose a family.');
+   const {families}=await api('families/link-options');
+   if(!onPlayerProfile(playerId)||!Array.isArray(families))throw Error('The family list could not be loaded.');
+   resolve(families);
+  }catch(error){reject(error);}
+ });
+ window.addEventListener('coach:link-player-family',async event=>{
+  const {playerId,familyId,resolve,reject}=event.detail;
+  try{
+   if(!onPlayerProfile(playerId)||saveBusy||loadingDesk)throw Error('Open the player profile to link a family.');
+   const result=await api('families/link-player',{playerId,familyId});
+   if(result.playerId!==playerId||result.familyId!==familyId)throw Error('The family link could not be confirmed. Try again.');
+   refreshFamilyMembership();
+   familyUpdates?.postMessage('membership-changed');
+   resolve(result);
+  }catch(error){reject(error);}
+ });
  window.addEventListener('coach:deleted-player-profiles',event=>{
   const {resolve,reject}=event.detail;
   if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));

@@ -1539,7 +1539,7 @@
    try{
     balance=await api('review-visit-balance',{attendanceId:key,sessionId:session.id,playerId:player.playerId});
     if(flow!==generation||!canViewBooks())return;
-    finishBalanceCheck(checking);
+    finishBalanceCheck(checking,balance);
     if(!active())return;
     showBalance();
    }catch(error){
@@ -2648,19 +2648,44 @@
    if(tab==='books')loadBooks();
   }
  }
- function showPaymentConfirmation(id,confirmation,accountName){
+ function confirmedReceiptBalance(confirmation,snapshot,payer){
+  if(Number.isSafeInteger(confirmation?.remainingDueCents)&&confirmation.remainingDueCents>=0)return confirmation;
+  if(!Number.isFinite(snapshot?.checkedAt)||!Array.isArray(snapshot.rows))return null;
+  // Older receipts carry a checked unpaid list. It can establish what is due now,
+  // but only the complete account can certify that a family is paid in full.
+  const rows=snapshot.rows.filter(row=>(row.familyId||row.playerId)===payer);
+  const [family]=unpaidByFamily(rows);
+  const remainingDueCents=family?.cents??0;
+  return Number.isSafeInteger(remainingDueCents)?{remainingDueCents}:null;
+ }
+ function receiptBalanceText(balance){
+  if(!balance)return 'Checking balance…';
+  if(balance.remainingDueCents>0)return familyMoney(balance.remainingDueCents/100)+' still owing.';
+  if(balance.balanceNeedsReview)return 'See balance in Books.';
+  if(Number.isSafeInteger(balance.dueLaterCents)&&balance.dueLaterCents>0)return 'Nothing due now. '+familyMoney(balance.dueLaterCents/100)+' due later.';
+  return balance.paidInFull===true?'Paid in full.':'Nothing due now.';
+ }
+ function showPaymentConfirmation(save,confirmation,balance){
   const host=$('overview-payment-confirmation');
-  if(Array.from(host.children).some(item=>item.dataset.receipt===id))return;
+  if(Array.from(host.children).some(item=>item.dataset.receipt===save.command.id))return;
   const message=node('p');
-  message.dataset.receipt=id;
+  message.dataset.receipt=save.command.id;
   message.append(node('strong','Payment confirmed.'));
   const receiptName=typeof confirmation?.payerName==='string'?confirmation.payerName.trim():'';
-  const payerName=!receiptName||receiptName==='Family'||receiptName==='Player'?accountName||receiptName:receiptName;
+  const payerName=!receiptName||receiptName==='Family'||receiptName==='Player'?save.name||receiptName:receiptName;
   if(payerName&&Number.isSafeInteger(confirmation?.amountCents)&&confirmation.amountCents>0){
    message.append(' '+payerName+' paid '+familyMoney(confirmation.amountCents/100)+'.');
   }
-  host.append(message);
-  setTimeout(()=>message.remove(),6000);
+  const line=node('span','','receipt-balance');
+  message.append(' ',line);
+  let expiry;
+  function display(checked){
+   line.textContent=receiptBalanceText(checked);
+   if(!message.isConnected)host.append(message);
+   clearTimeout(expiry);expiry=setTimeout(()=>message.remove(),6000);
+  }
+  display(balance);
+  if(!balance)save.updateConfirmation=display;
  }
  function expectedPaymentBalance(command){
   if(!command.items?.length||command.receiptId)return;
@@ -2709,10 +2734,11 @@
    if(receipt.allocationSaved){
     paymentSaves.delete(command.id);notice('Allocation saved.');refreshReceiptBalances();return;
    }
-   const snapshot=Array.isArray(receipt.balanceSnapshot?.rows)?receipt.balanceSnapshot:null;
+   const snapshot=Number.isFinite(receipt.balanceSnapshot?.checkedAt)&&Array.isArray(receipt.balanceSnapshot.rows)?receipt.balanceSnapshot:null;
    const payerBalance=receipt.payerBalance;
-   const scoped=displayedUnpaid&&Number.isFinite(payerBalance?.checkedAt)&&(payerBalance.familyId||payerBalance.playerId)===payer&&
+   const verifiedPayer=Number.isFinite(payerBalance?.checkedAt)&&(payerBalance.familyId||payerBalance.playerId)===payer&&
     Array.isArray(payerBalance.rows)&&payerBalance.rows.every(row=>matchesTarget(row,payerBalance.familyId?'family':'player',payer));
+   const scoped=displayedUnpaid&&verifiedPayer;
    if(scoped&&!(confirmedPayerBalances.get(payer)?.checkedAt>payerBalance.checkedAt)){
     confirmedPayerBalances.set(payer,{...payerBalance,paymentId:command.id});
    }
@@ -2722,7 +2748,8 @@
    resetFamilyRecords();
    if(tab==='families')showFamilyView(openFamily);
    if(openingView)$('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
-   showPaymentConfirmation(command.id,receipt.paymentConfirmation,name);
+   const balance=confirmedReceiptBalance(receipt.paymentConfirmation,verifiedPayer?payerBalance:snapshot,payer);
+   showPaymentConfirmation(save,receipt.paymentConfirmation,balance);
    if(openingView?!openingView.target:tab==='home'){
     $('global-error').hidden=true;$('global-error').textContent='';$('notice').hidden=true;
    }else notice('Payment recorded in Airtable.');
@@ -2811,7 +2838,7 @@
   const read=api('session-books',{view:'unpaid'},false,true,'','last-checked').then(result=>{
    if(!Array.isArray(result.rows))throw Error('Books unavailable.');
    if(state.read===read){
-    finishBalanceCheck(checking);
+    finishBalanceCheck(checking,result);
     state.latest=result;
     if(openingView===state&&!state.target)showUnpaid(result,true);
    }
@@ -3025,8 +3052,17 @@
  }
  // Only a live balance check started after the receipt was saved can clear its placeholder.
  const paymentsAwaitingBalance=()=>[...paymentSaves.values()].filter(save=>save.state==='checking');
- function finishBalanceCheck(saves){
-  for(const save of saves)if(paymentSaves.get(save.command.id)===save)paymentSaves.delete(save.command.id);
+ function finishBalanceCheck(saves,result){
+  for(const save of saves){
+   if(paymentSaves.get(save.command.id)!==save)continue;
+   if(save.updateConfirmation){
+    const verified=result.paymentBalances?.find(item=>item.id===save.command.id);
+    const balance=confirmedReceiptBalance(verified,result,save.payer);
+    if(!balance)continue;
+    save.updateConfirmation(balance);
+   }
+   paymentSaves.delete(save.command.id);
+  }
  }
  window.addEventListener('pageshow',event=>{
   if(!event.persisted||!canRecordPayment()||(!paymentSaves.size&&tab!=='home'))return;
@@ -3107,7 +3143,7 @@
    if(openingRead)delete data.openingBalanceRead;
    const response=openingRead?await openingRead:null;
    if(response?.error)throw response.error;
-   const result=response?response.result:await api('session-books',unpaid?{view:'unpaid'}:{},false,unpaid&&!!previous);
+   const result=response?response.result:await api('session-books',unpaid?{view:'unpaid'}:{},false,unpaid&&(!!previous||checking.length>0));
    if(ticket!==booksRequest||!canViewBooks())return;
    if(!Array.isArray(result.rows))throw Error('Books unavailable.');
    if(!unpaid){
@@ -3115,7 +3151,7 @@
     booksReceipts=indexBookAccounts(result.receipts||[]);
     showReadStatus($('books-sync-status'));showBookTotals(booksRows);renderBooks(true);return;
    }
-   if(!openingRead)finishBalanceCheck(checking);
+   if(!openingRead)finishBalanceCheck(checking,result);
    showUnpaid(result,true);
   }catch(error){
    if(ticket!==booksRequest)return;

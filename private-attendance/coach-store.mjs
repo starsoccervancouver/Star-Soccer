@@ -340,7 +340,10 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
   awaitPaymentBalance(actor,id){store.run('UPDATE coach_pending_payments SET awaiting_balance=1 WHERE actor=? AND id=?',actor.email,id);},
   paymentsAwaitingBalance(actor){
    api.owner(actor);
-   return store.all('SELECT id FROM coach_pending_payments WHERE actor=? AND awaiting_balance=1',actor.email);
+   return store.all('SELECT id,payload FROM coach_pending_payments WHERE actor=? AND awaiting_balance=1',actor.email).map(row=>{
+    const {familyId,playerId}=JSON.parse(row.payload);
+    return {id:row.id,...(familyId?{familyId}:{playerId})};
+   });
   },
   decideBookReview(actor,key,decision){
    api.owner(actor);

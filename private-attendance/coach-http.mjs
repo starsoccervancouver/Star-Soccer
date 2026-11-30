@@ -3,7 +3,7 @@ import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
-import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
+import {confirmedPayerBalance,isUnpaidSession,payerDueCents,samePayer,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
@@ -19,18 +19,6 @@ function bookReviewKey(row){
  if(row.status!=='review'||!(row.bookingId||row.attendanceId||row.paymentId||row.familyId))return null;
  return createHash('sha256').update(JSON.stringify([row.scope,row.bookingId,row.attendanceId,row.paymentId,row.familyId,
   row.playerId,row.reviewReason,row.reviewBalance,row.amountUnapplied,row.attendanceStatus,row.reviewEvidence])).digest('hex');
-}
-const samePayer=(row,payer)=>payer.familyId?row.familyId===payer.familyId:!row.familyId&&row.playerId===payer.playerId;
-function payerDueCents(rows,payer){
- if(!payer?.familyId&&!payer?.playerId)return undefined;
- let cents=0;
- const bookings=new Set();
- for(const row of rows){
-  if(!isUnpaidSession(row)||row.bookingId&&bookings.has(row.bookingId))continue;
-  if(row.bookingId)bookings.add(row.bookingId);
-  if(samePayer(row,payer))cents+=Math.round(row.amountDue*100);
- }
- return Number.isSafeInteger(cents)?cents:undefined;
 }
 function rosterProfileLabels(sessions,wanted){
  const labels=new Map();
@@ -135,6 +123,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   const pending=new Map(ledger.map(p=>[p.id,p]));
   for(const p of coaches.pendingPayments(actor))pending.set(p.id,p);
   return [...pending.values()];
+ }
+ function checkedPaymentBalances(actor,checking,report){
+  if(!checking.length)return {};
+  const paymentBalances=checking.map(payer=>({id:payer.id,...confirmedPayerBalance(report.rows,payer)}));
+  for(const {id} of checking)coaches.forgetPayment(actor,id);
+  return {paymentBalances};
  }
  async function openingDesk(request,raw,signed){
   const actor=signed.actor;
@@ -289,15 +283,22 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const name=typeof payerName==='string'&&payerName.trim()?payerName.trim().slice(0,160):input.familyId?'Family':'Player';
    const estimate=request.headers.get('X-Coach-Expected-Owing-Cents');
    const original=coaches.rememberPayment(current,input,name,/^\d{1,16}$/.test(estimate)?Number(estimate):null);
+   let payer=original;
    let saved;
    try{
     await writeAccepted?.();
     coaches.owner(currentSession(raw,signed).actor);
     saved=await bookingPayments('record-booking-payment',{actor:current.email,input:original});
     if(saved.alreadySaved&&!saved.allocationSaved){
+     payer=saved.payer||original;
      const last=sessionBooks?.lastUnpaid?.();
-     const balanceSnapshot=last&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
-     saved={saved:true,paymentConfirmation:saved.paymentConfirmation,balanceSnapshot};
+     const balanceSnapshot=Array.isArray(last?.rows)&&Number.isFinite(last.checkedAt)&&Number.isFinite(saved.confirmedAt)&&last.checkedAt>=saved.confirmedAt?last:null;
+     let confirmation=saved.paymentConfirmation;
+     if(confirmation&&(!balanceSnapshot||balanceSnapshot.checkedAt!==saved.confirmedAt||confirmation.remainingDueCents===undefined)){
+      const remainingDueCents=balanceSnapshot?payerDueCents(balanceSnapshot.rows,payer):undefined;
+      confirmation={payerName:confirmation.payerName,amountCents:confirmation.amountCents,remainingDueCents};
+     }
+     saved={saved:true,paymentConfirmation:confirmation,balanceSnapshot};
     }
    }catch(error){
     if(error.status>=400&&error.status<500&&['INVALID_PAYMENT','PAYMENT_CONFLICT','PAYMENT_ALREADY_EXISTS','PAYMENT_LEDGER_CHANGED','PAYMENT_PENDING'].includes(error.code))coaches.forgetPayment(current,input.id);
@@ -310,10 +311,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    }
    coaches.owner(currentSession(raw,signed).actor);
    const snapshot=saved?.balanceSnapshot;
-   if(request.headers.get('X-Coach-Payment-Balance')==='payer'&&saved?.saved===true&&Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt)&&(original.familyId||original.playerId)){
-    const payer=original.familyId?{familyId:original.familyId}:{playerId:original.playerId};
-    const rows=snapshot.rows.filter(row=>original.familyId?row.familyId===original.familyId:!row.familyId&&row.playerId===original.playerId);
-    return json(200,{saved:true,paymentConfirmation:saved.paymentConfirmation,payerBalance:{...payer,rows,checkedAt:snapshot.checkedAt}});
+   if(request.headers.get('X-Coach-Payment-Balance')==='payer'&&saved?.saved===true&&Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt)&&(payer.familyId||payer.playerId)){
+    const key=payer.familyId?{familyId:payer.familyId}:{playerId:payer.playerId};
+    const rows=snapshot.rows.filter(row=>samePayer(row,key));
+    return json(200,{saved:true,paymentConfirmation:saved.paymentConfirmation,payerBalance:{...key,rows,checkedAt:snapshot.checkedAt}});
    }
    return json(200,saved);
   }
@@ -372,14 +373,15 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const visits=report.rows.filter(r=>r.playerId===playerId&&(r.scope==='session'?
     r.attendanceId===attendanceId&&r.sessionId===sessionId&&r.attendanceStatus==='Present':
     r.attendanceOptions?.some(v=>v.id===attendanceId&&v.sessionId===sessionId&&v.status==='Present')));
-   for(const p of checking)coaches.forgetPayment(actor,p.id);
-   if(visits.length!==1)return json(200,{state:'review'});
+   const balances=checkedPaymentBalances(actor,checking,report);
+   const visitResult=result=>json(200,{...result,...balances});
+   if(visits.length!==1)return visitResult({state:'review'});
    const row=visits[0],payer=row.familyId||playerId;
-   if(pendingForOverview(actor,pending).some(p=>(p.familyId||p.playerId)===payer))return json(200,{state:'pending'});
-   if(row.status==='package')return json(200,{state:row.scope==='session'||row.sessionLabel==='Pass or package'?'package':'review'});
-   if(row.status==='paid'||row.status==='no-charge')return json(200,{state:row.status});
-   if(!isUnpaidSession(row)||!row.bookingId)return json(200,{state:'review'});
-   return json(200,{state:row.scope==='booking'?'shared':'due',dueCents:Math.round(row.amountDue*100),bookingId:row.bookingId,
+   if(pendingForOverview(actor,pending).some(p=>(p.familyId||p.playerId)===payer))return visitResult({state:'pending'});
+   if(row.status==='package')return visitResult({state:row.scope==='session'||row.sessionLabel==='Pass or package'?'package':'review'});
+   if(row.status==='paid'||row.status==='no-charge')return visitResult({state:row.status});
+   if(!isUnpaidSession(row)||!row.bookingId)return visitResult({state:'review'});
+   return visitResult({state:row.scope==='booking'?'shared':'due',dueCents:Math.round(row.amountDue*100),bookingId:row.bookingId,
     ...(row.familyId?{familyId:row.familyId}:{playerId}),payerName:row.familyName||row.playerName,
     payerDueCents:actor.role==='owner'?payerDueCents(report.rows,row):undefined});
   }
@@ -429,9 +431,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    }
    if(unpaid){
     const rows=unpaidSessionRows(report);
-    checkAccess();for(const {id} of checking)coaches.forgetPayment(actor,id);
+    checkAccess();const balances=checkedPaymentBalances(actor,checking,report);
     const pending=pendingForOverview(actor,pendingPayments);
-    return json(200,{rows:rows.map(passAction),checkedAt:report.checkedAt??clock(),...(pending.length?{pendingPayments:pending}:{})});
+    return json(200,{rows:rows.map(passAction),checkedAt:report.checkedAt??clock(),...balances,...(pending.length?{pendingPayments:pending}:{})});
    }
    const decisions=coaches.bookDecisions();
    const rows=report.rows.filter(matches).flatMap(row=>{

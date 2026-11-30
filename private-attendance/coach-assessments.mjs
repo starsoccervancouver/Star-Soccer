@@ -1,5 +1,6 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {assessmentForm, checkCollection, checkFixtureDates, fixtureCounts, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
+import {assessmentParentSources, reportRecipientAddresses} from './assessment-parent-report.mjs';
 
 export const assessmentMessages = {
   ASSESSMENT_OBSERVATION: 'Choose an available observation from this player and a matching source type.',
@@ -117,6 +118,15 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
     },
     requireAssessment(actor, id) { rowFor(coaches.actor(actor.email), id); },
     assessment(actor, id, roster) { return read(coaches.actor(actor.email), id, roster); },
+    playerAssessmentReportSources(actor, playerId) {
+      const rows=store.all("SELECT a.id,a.packet,a.version FROM coach_assessments a WHERE a.player_id=? AND json_type(a.approval)='object' AND "+visible+" ORDER BY a.updated_at DESC,a.id",playerId,...access(coaches.actor(actor.email)));
+      return rows.flatMap(assessmentParentSources);
+    },
+    canDraftAssessmentTo(actor, report, recipient) {
+      const row=rowFor(coaches.actor(actor.email),report.assessmentId);
+      return row.player_id===report.playerId && row.version===report.assessmentVersion && !!JSON.parse(row.approval)
+        && reportRecipientAddresses(JSON.parse(row.packet).permissions).includes(recipient);
+    },
     playerAssessmentMoments(actor, playerId) {
       const rows = store.all('SELECT a.id,a.packet FROM coach_assessments a WHERE a.player_id=? AND '+visible+' ORDER BY a.updated_at DESC',playerId,...access(actor));
       return rows.flatMap(row => {

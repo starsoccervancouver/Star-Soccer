@@ -529,25 +529,27 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId)||!Number.isSafeInteger(version)||version<1)deny('INVALID_PARENT_REPORT',400);
     const accessDraft=checkingDraft?findParentReportEmail:parentReportEmail;
     if(!accessDraft||!familyLedger?.reportRecipient)deny('REPORT_MAIL_UNAVAILABLE',503);
-    function savedReport(){
+    function savedReport(recipient){
      const fresh=sessionActor();coaches.requireFamilyAccess(fresh);
      const report=coaches.playerMatchLog(fresh,playerId,null).reports.find(item=>item.id===reportId);
      if(!report)deny('PARENT_REPORT_UNAVAILABLE',404);
-     if(report.version!==version)deny('PARENT_REPORT_CHANGED',409);
+     if(report.version!==version||report.staleAssessment)deny('PARENT_REPORT_CHANGED',409);
+     if(report.assessmentId && (!report.canDraftEmail || recipient && !coaches.canDraftAssessmentTo(fresh,report,recipient)))
+      deny('REPORT_SHARING_UNCONFIRMED',403);
      return report;
     }
     savedReport();
     const contact=await familyLedger.reportRecipient(playerId);
-    const {observationSummary,strengths,trainingFocus,progress,checkId}=savedReport();
     if(!contact)deny('REPORT_PARENT_UNVERIFIED',409);
+    const {observationSummary,strengths,trainingFocus,progress,checkId,assessmentId}=savedReport(contact.recipient);
     try{
      const result=await accessDraft({playerId,reportId,version,...contact,
-      report:{observationSummary,strengths,trainingFocus,progress,checkId:!!checkId}});
-     savedReport();
+      report:{observationSummary,strengths,trainingFocus,progress,checkId:!!(checkId||assessmentId)}});
+     savedReport(contact.recipient);
      if(checkingDraft&&!result)return json(200,{draft:null});
      if(checkingDraft){
       const latest=await familyLedger.reportRecipient(playerId);
-      savedReport();
+      savedReport(contact.recipient);
       if(!latest||latest.familyId!==contact.familyId||latest.playerName!==contact.playerName||latest.recipient!==contact.recipient)
        deny('REPORT_DRAFT_REVIEW',409);
      }

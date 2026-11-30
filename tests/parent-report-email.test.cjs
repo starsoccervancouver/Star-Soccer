@@ -3,11 +3,11 @@ const assert = require('node:assert/strict');
 const {createHash} = require('node:crypto');
 
 const playerId = 'rec00000000000001', familyId = 'rec00000000000002';
-const recipient = 'parent@example.test', playerName = 'Maya Rowan';
+const recipient = 'parent@example.test', playerName = 'Test Player';
 
 test('family report email requires one active named player and a reciprocal parent link with one address',async()=>{
   const {createFamilyLedger} = await import('../private-attendance/family-ledger.mjs');
-  const parent = {Players:[playerId],Email:recipient,'Guardian name':'Alex Rowan'};
+  const parent = {Players:[playerId],Email:recipient,'Guardian name':'Test Guardian'};
   const player = {Family:[familyId],Player:playerName};
   async function resolve(p,f){
     const ledger=createFamilyLedger(async (table,fields,ids)=>{
@@ -16,7 +16,7 @@ test('family report email requires one active named player and a reciprocal pare
     });
     return ledger.reportRecipient(playerId);
   }
-  assert.deepEqual(await resolve(player,parent),{playerName,familyId,recipient,guardianName:'Alex Rowan'});
+  assert.deepEqual(await resolve(player,parent),{playerName,familyId,recipient,guardianName:'Test Guardian'});
   for(const p of [{Family:[]},{Family:[familyId,'rec00000000000003']},{'Player status':'Inactive'},{Player:'Child (name pending)'}])
     assert.equal(await resolve({...player,...p},parent),null);
   for(const f of [{Players:[]},{Email:''},{Email:'second@example.test, '+recipient},{Email:recipient+'\r\nBcc: other@example.test'}])
@@ -25,9 +25,9 @@ test('family report email requires one active named player and a reciprocal pare
 
 test('retries recover a timed-out create and refuse a moved parent or edited draft without writing twice',async()=>{
   const {draftParentReportEmail} = await import('../private-attendance/parent-report-email.mjs');
-  const report = {observationSummary:'A first touch under pressure.',strengths:'Close control.',
-    trainingFocus:'Look over the shoulder.',checkId:false,progress:''};
-  const payload={report,recipient,guardianName:'Alex Rowan',familyId,playerId,playerName,
+  const report = {observationSummary:'A long corner.',strengths:'Steady approach.',
+    trainingFocus:'Aim for the goal area.',checkId:false,progress:''};
+  const payload={report,recipient,guardianName:'Test Guardian',familyId,playerId,playerName,
     reportId:'00000000-0000-4000-8000-000000000004',version:1};
   const items=new Map(),storage={get:k=>items.get(k),put:(k,v)=>items.set(k,v),delete:k=>items.delete(k),transaction:fn=>fn(storage)};
   let created=0,valid=true,captured;
@@ -92,7 +92,7 @@ test('reopening a saved report only reads its original claim and verified Gmail 
 
 test('Gmail draft recovery checks the actual recipient, draft labels, Message-ID and attachment bytes',async()=>{
   const {draftMailbox} = await import('../private-attendance/draft-mailbox.mjs');
-  const filename='Maya Rowan - Parent match report.pdf', reference='ss-parent-report-123';
+  const filename='Test Player - Parent match report.pdf', reference='ss-parent-report-123';
   const draftId='r-9000123', owner='coach+desk@example.test', messageId='a100000000000001';
   const compose='https://mail.google.com/mail/u/?authuser=coach%2Bdesk%40example.test#drafts?compose=';
   const bytes=Buffer.from('fixture bytes'),digest=createHash('sha256').update(bytes).digest('hex');

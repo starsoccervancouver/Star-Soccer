@@ -1,6 +1,20 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {assessmentForm, checkCollection, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
 
+export const assessmentMessages = {
+  ASSESSMENT_SIZE:'This assessment is too large to save. Shorten long notes or retain a source reference.',
+  INVALID_ASSESSMENT:'Check the fields and linked moments. Each scored moment needs a source, sample, time, action and priority.',
+  ASSESSMENT_PERMISSION:'Confirm permission for the selected source type and record who confirmed it in Intake before adding match observations or footage.',
+  ASSESSMENT_WAITING:'Enter the missing information and where to resume in Intake.',
+  ASSESSMENT_UNAVAILABLE:'This player or assessment is unavailable to your account.',
+  ASSESSMENT_SESSION:'Choose a booked session for this player.',
+  ASSESSMENT_CHANGED:'Another edit was saved. Reopen the latest version before editing again.',
+  ASSESSMENT_LEAD_ONLY:'The assigned coach approves the player report.',
+  ASSESSMENT_APPROVAL_NEEDED:'Have the assigned coach approve the report before advancing this case.',
+  ASSESSMENT_REPORT_INCOMPLETE:'Check the player goal, permissions, baseline source and referenced moments. Each priority needs an objective, cue, opportunity and success definition. Include a strength and a player-friendly summary.',
+  ASSESSMENT_REVIEW_INCOMPLETE:'Record delivered training, comparable match opportunities, context and the next coaching decision before marking this case reviewed.'
+};
+
 export function createCoachAssessments({store, coaches, deny, audit, clock}) {
   store.run(`CREATE TABLE IF NOT EXISTS coach_assessments (
     id TEXT PRIMARY KEY, player_id TEXT NOT NULL, player_name TEXT NOT NULL,

@@ -35,6 +35,7 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     const restoreCalls = () => requests.filter(request=>request.path.endsWith('/restore-player-profile'));
     const listCalls = () => requests.filter(request=>request.path.endsWith('/deleted-player-profiles'));
     let signedIn = true, failDeletion = false, failRestore = false, failRegistry = false, paidReads = 0, revision = 0;
+    let savedMoment;
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url()), payload = request.postData() ? request.postDataJSON() : null;
       if (url.origin !== origin) { errors.push('Unexpected external request'); return route.abort(); }
@@ -73,6 +74,18 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
           return route.fulfill({status:409,json:{error:'PROFILE_DELETION_CHANGED',message:'The deleted profile changed.'}});
         deletedProfiles.delete(playerId); value = {playerId};
       }
+      else if (url.pathname.endsWith('/match-analysis/player')) {
+        value={intakes:[],observations:savedMoment?.playerId===payload.playerId?[savedMoment]:[],priorities:[],checks:[]};
+      } else if (url.pathname.endsWith('/match-analysis/observation')) {
+        assert.equal(payload.playerId,rid(101));
+        assert.equal(payload.messageId,undefined);
+        if (!savedMoment) {
+          savedMoment={...payload,id:payload.requestId,createdAt:now};
+          return route.fulfill({status:503,json:{message:'Connection lost after saving. Try again.'}});
+        }
+        assert.equal(payload.requestId,savedMoment.id,'Retry the same operation after losing the first response');
+        value={observation:savedMoment};
+      }
       else if (url.pathname.endsWith('/parent-contact')) value={contact:{phone:'604-555-0123',...(profile.role==='owner'?{email:'parent@example.test'}:{})}};
       else if (url.pathname.endsWith('/session')) value = { plan: { version: 0, content: {} } };
       else if (url.pathname.endsWith('/logout')) { signedIn = false; value = { signedOut: true }; }
@@ -104,6 +117,25 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     assert(await page.locator('#player-profile-detail h2').evaluate(el=>el===document.activeElement));
     const deleteButton = page.getByRole('button',{name:'Delete player profile',exact:true});
     assert.equal(await deleteButton.count(),0,'An assigned coach cannot delete a player profile');
+    const log=page.locator('#profile-observation-log');
+    await log.locator('summary').click();
+    await log.getByRole('button',{name:'Add observation',exact:true}).click();
+    assert.equal(await log.getByLabel('Related inquiry (optional)').count(),0,'A roster coach can record a game without a personal inbox');
+    await log.getByLabel('Observation type').selectOption('observation');
+    await log.getByLabel('Match date').fill('2026-10-28');
+    await log.getByLabel('Opponent or fixture').fill('Preview friendly');
+    await log.getByLabel('Live-game moment').fill('12th minute');
+    const seen='Checked over the left shoulder before receiving.';
+    await log.getByLabel('What happened?').fill(seen);
+    page.once('dialog',dialog=>dialog.dismiss());
+    await page.locator('#profile-back').click();
+    assert.equal(await log.getByLabel('What happened?').inputValue(),seen);
+    await log.getByRole('button',{name:'Save observation'}).click();
+    await log.getByText('Connection lost after saving. Try again.').waitFor();
+    await log.getByRole('button',{name:'Save observation'}).click();
+    await log.getByText(seen,{exact:true}).waitFor();
+    assert.equal(await log.getByText(seen,{exact:true}).count(),1);
+    await log.locator('summary').click();
     const registrations = page.locator('#profile-registered-sessions');
     assert.equal(await registrations.evaluate(el=>el.open),false);
     await registrations.locator('summary').click();

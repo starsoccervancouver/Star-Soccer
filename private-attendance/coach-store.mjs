@@ -3,6 +3,7 @@ import {randomBytes} from 'node:crypto';
 import {createCoachAssessments} from './coach-assessments.mjs';
 import {createCoachResources} from './coach-resources.mjs';
 import {createMatchAnalysisStore} from './coach-match-analysis.mjs';
+import {createMatchLog} from './coach-match-log.mjs';
 import {validateDiagram} from './tactics-validation.mjs';
 export const OWNER_EMAIL='starsoccervancouver@gmail.com';
 export class CoachError extends Error{constructor(code,status=400){super(code);this.code=code;this.status=status;}}
@@ -349,6 +350,9 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    });
   },
   recordAudit:audit
- };const services={store,coaches:api,deny,audit,clock};
- Object.assign(api,createCoachResources(services),createMatchAnalysisStore(services),createCoachAssessments(services));return Object.freeze(api);
+ };
+ const components={store,coaches:api,deny,audit,clock};
+ Object.assign(api,createCoachResources(components),createMatchAnalysisStore(components),createMatchLog(components));
+ Object.assign(api,createCoachAssessments(components));
+ return Object.freeze(api);
 }

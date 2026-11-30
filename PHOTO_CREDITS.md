@@ -20,8 +20,8 @@ The gallery in `selectivo.html` uses historical ground photographs and 2025 aeri
 
 | Asset under `site-photos/estoril/` | Source | Licence |
 | --- | --- | --- |
-| stadium.webp | [Estorilsevilla.jpg by Usherkeith, 2013](https://commons.wikimedia.org/wiki/File:Estorilsevilla.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| amoreira-stadium.webp | [Estádio António Coimbra da Mota, Amoreira by Rúdisicyon, 2018](https://commons.wikimedia.org/wiki/File:Est%C3%A1dio_Ant%C3%B3nio_Coimbra_da_Mota,_Amoreira._04-18.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | training-pitches.webp | [Direção-Geral do Território, Ortofotos 2025](https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt), [RGB aerial extract](https://cartografia.dgterritorio.gov.pt/wms/ortos2025?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2025-RGB&STYLES=&SRS=EPSG:4326&BBOX=-9.40902,38.71692,-9.40528,38.71915&WIDTH=960&HEIGHT=735&FORMAT=image/jpeg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| west-stand.webp | [Bancada Estoril-Praia.jpg by Herr.fmg, 2014](https://commons.wikimedia.org/wiki/File:Bancada_Estoril-Praia.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| kieszek-in-goal.webp | [Dinamo-Estoril (3) by Екатерина Лаут / Soccer.ru, 2014](https://commons.wikimedia.org/wiki/File:Dinamo-Estoril_%283%29.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 
 Images are locally hosted WebP derivatives with responsive display crops. Club background comes from [Estoril’s history](https://www.estorilpraia.pt/historia) and its [academy announcement](https://estorilpraia.pt/blog/centro-de-treinos-e-formacao-desportiva-e-agora-academia-estoril-sol).

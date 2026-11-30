@@ -7,8 +7,8 @@ const playerFields = ['Player','Player status','Family'];
 const idFilter = id => "RECORD_ID()='" + id + "'";
 const nameKey = value => (value ?? '').trim().normalize('NFC').replace(/\s+/gu,' ').toLocaleLowerCase('en-CA');
 
-async function currentPlayer(db, id) {
-  const [row] = await db.list('players', playerFields, idFilter(id));
+async function currentPlayer(db, id, fields = playerFields) {
+  const [row] = await db.list('players', fields, idFilter(id));
   if (row?.id !== id || !row.fields.Player?.trim() || row.fields['Player status'] === 'Inactive') deny('PLAYER_NOT_FOUND',404);
   return row.fields;
 }
@@ -17,9 +17,10 @@ export function validatePlayerFamilyLink(input) {
   const valid = id => typeof id === 'string' && recordId.test(id);
   if (!input || !valid(input.playerId)) deny('INVALID_REQUEST',400);
   const {playerId,familyId,expectedFamilyId} = input;
+  if (Object.hasOwn(input,'transferFinances') && (input.transferFinances !== true || !valid(familyId) || !valid(expectedFamilyId))) deny('INVALID_REQUEST',400);
   if (Object.hasOwn(input,'expectedFamilyId')) {
     if (!valid(expectedFamilyId) || familyId === expectedFamilyId || (familyId !== null && !valid(familyId))) deny('INVALID_REQUEST',400);
-    return {playerId,familyId,expectedFamilyId};
+    return {playerId,familyId,expectedFamilyId,...(input.transferFinances && {transferFinances:true})};
   }
   if (!valid(familyId)) deny('INVALID_REQUEST',400);
   return {playerId,familyId};
@@ -27,8 +28,7 @@ export function validatePlayerFamilyLink(input) {
 
 const matchesFamily = (links,id) => Array.isArray(links) && (id === null ? links.length === 0 : links.length === 1 && links[0] === id);
 
-export async function linkPlayerToExistingFamily(db, input) {
-  const {playerId, familyId, expectedFamilyId = null} = validatePlayerFamilyLink(input);
+export async function readPlayerFamilyLink(db, {playerId,familyId,expectedFamilyId = null}) {
   const affectedIds = [expectedFamilyId,familyId].filter(Boolean);
   const families = await db.list('families',['Players']);
   if (affectedIds.some(id => !families.some(family => family.id === id))) deny('FAMILY_NOT_FOUND',404);
@@ -43,17 +43,28 @@ export async function linkPlayerToExistingFamily(db, input) {
   }
   // Read the player last, immediately before the serialized write.
   const player = await currentPlayer(db, playerId);
-  const agrees = id => matchesFamily(player.Family ?? [],id) && matchesFamily(claiming,id);
-  if (agrees(familyId)) return {playerId, familyId, changed:false};
-  if (!agrees(expectedFamilyId)) deny('INCONSISTENT_FAMILY_LINK',409);
+  const linked = claiming[0] ?? null;
+  if (!matchesFamily(player.Family ?? [],linked) || !matchesFamily(claiming,linked)) deny('INCONSISTENT_FAMILY_LINK',409);
+  return linked;
+}
+
+export async function linkPlayerToExistingFamily(db, input, familyReference) {
+  const {playerId, familyId, expectedFamilyId = null} = validatePlayerFamilyLink(input);
+  const linked = await readPlayerFamilyLink(db,input);
+  if (linked === familyId) return {playerId, familyId, changed:false};
+  if (linked !== expectedFamilyId) deny('INCONSISTENT_FAMILY_LINK',409);
 
   // A move is one PATCH on the player's link. Airtable maintains both reciprocal lists.
-  const saved = await db.save('players',{Family:familyId ? [familyId] : []},{id:playerId});
+  const changes = {Family:familyId ? [familyId] : []};
+  if (familyReference !== undefined) changes['Family reference'] = familyReference;
+  const saved = await db.save('players',changes,{id:playerId});
   if (saved?.id !== playerId || !saved.fields || !matchesFamily(saved.fields.Family ?? [],familyId)) deny('FAMILY_LINK_UNAVAILABLE',503);
+  const affectedIds = [expectedFamilyId,familyId].filter(Boolean);
   const predicates = affectedIds.map(idFilter);
   const filter = predicates.length === 1 ? predicates[0] : 'OR(' + predicates.join(',') + ')';
-  const [confirmed,updated] = await Promise.all([db.list('families',['Players'],filter),currentPlayer(db,playerId)]);
-  if (!matchesFamily(updated.Family ?? [],familyId) || affectedIds.some(id => {
+  const fields = familyReference === undefined ? playerFields : [...playerFields,'Family reference'];
+  const [confirmed,updated] = await Promise.all([db.list('families',['Players'],filter),currentPlayer(db,playerId,fields)]);
+  if ((familyReference !== undefined && updated['Family reference'] !== familyReference) || !matchesFamily(updated.Family ?? [],familyId) || affectedIds.some(id => {
     const family = confirmed.find(row => row.id === id);
     if (!family) return true;
     const members = family.fields.Players ?? [];

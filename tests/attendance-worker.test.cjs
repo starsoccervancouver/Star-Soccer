@@ -207,6 +207,8 @@ test('adding a parent from either Coach Desk entry updates only the missing Airt
  assert.equal(changes.length,1);
 });
 test('linking a player to an existing family updates both Coach Desk entries and survives an uncertain Airtable write',async t=>{
+ // Advance the fixture clock between Airtable calls so the production rate limiter never needs a real delay.
+ let clock=Date.now();t.mock.method(Date,'now',()=>clock+=300);
  const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth}]=await Promise.all([
   loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs')
  ]);
@@ -227,40 +229,69 @@ test('linking a player to an existing family updates both Coach Desk entries and
   {id:stale,fields:{Player:'Stale reverse link'}},
   {id:unlinkedRace,fields:{Player:'Race fixture'}}
  ];
+ config.tables.payments='tbl00000000000030';config.tables.allocations='tbl00000000000031';
+ const tables={families,players,bookings:[],payments:[],allocations:[],sessions:[],attendance:[],enrollments:[],registrations:[]};
+ const fieldOf=(table,id,key)=>tables[table].find(row=>row.id===id)?.fields[key];
+ function applied(allocation){
+  const paymentRef=fieldOf('payments',allocation.fields.Payment[0],'Family reference');
+  const bookingRef=fieldOf('bookings',allocation.fields.Booking[0],'Family reference');
+  return paymentRef&&paymentRef===bookingRef&&allocation.fields['Review status']==='Verified allocation'?allocation.fields['Amount CAD']:0;
+ }
+ function ledgerFields(table,{id,fields}){
+  if(table==='allocations')return {...fields,'Applied CAD':applied({fields})};
+  if(table==='bookings'){
+   const total=tables.allocations.filter(row=>row.fields.Booking.includes(id)).reduce((sum,row)=>sum+applied(row),0);
+   return {...fields,'Verified applied CAD':total,'Balance CAD':fields['Charge CAD']-total,'Due now CAD':fields['Charge CAD']-total};
+  }
+  if(table==='families')return {...fields,'Unverified payment claims CAD':0,
+   'Verified family receipts CAD':tables.payments.filter(row=>row.fields.Family?.includes(id)).reduce((sum,row)=>sum+row.fields['Amount CAD'],0),
+   'Verified applied CAD':tables.allocations.filter(row=>fieldOf('bookings',row.fields.Booking[0],'Family')?.includes(id)).reduce((sum,row)=>sum+applied(row),0)};
+  return fields;
+ }
  const writes=[],reads=[],originalFetch=globalThis.fetch;
- let loseWriteResponse=true,holdReciprocalLink=false,holdPreviousFamily=false;
+ let loseWriteResponse=true,holdReciprocalLink=false,holdPreviousFamily=false,loseFinancialWrite=false;
  globalThis.fetch=async(url,options)=>{
-  const target=new URL(url),table=target.pathname.split('/').at(-1);
+  const target=new URL(url),tableId=decodeURIComponent(target.pathname.split('/').at(-1));
+  const table=Object.keys(config.tables).find(key=>config.tables[key]===tableId);
   assert.equal(target.hostname,'api.airtable.com');
-  assert.ok(table===config.tables.families || table===config.tables.players,'Only existing player and family tables are used');
+  assert.ok(tables[table],'Unexpected table '+tableId);
   if(options.method==='PATCH'){
-   assert.equal(table,config.tables.players);
-   const patch=JSON.parse(options.body),changed=patch.records[0];
-   assert.deepEqual(patch,{records:[{id:changed.id,fields:{Family:changed.fields.Family}}]});
-   assert.ok(Array.isArray(changed.fields.Family) && changed.fields.Family.length<=1);
-   const row=players.find(r=>r.id===changed.id),family=families.find(r=>r.id===changed.fields.Family[0]);
-   assert.ok(!changed.fields.Family.length||family,'Destination is an existing family');
-   const previous=families.find(r=>r.id===row.fields.Family?.[0]);
-   if(previous&&!holdPreviousFamily)previous.fields.Players=previous.fields.Players.filter(id=>id!==row.id);
-   if(family)row.fields.Family=[family.id];else delete row.fields.Family;
-   writes.push(changed);
-   // Airtable maintains the reciprocal linked-record field. Hold it back once to exercise confirmation.
-   if(family&&!holdReciprocalLink)family.fields.Players.push(row.id);
-   if(loseWriteResponse){loseWriteResponse=false;throw Error('Response lost after Airtable committed');}
-   return Response.json({records:[row]});
+   const patch=JSON.parse(options.body);
+   assert.ok(['players','bookings','payments','enrollments'].includes(table),'Transfers only write the family on existing records');
+   assert.deepEqual(Object.keys(patch),['records']);assert.ok(patch.records.length>0&&patch.records.length<=10);
+   const saved=[];
+   for(const changed of patch.records){
+    assert.ok(changed.id);
+    assert.ok(Object.keys(changed.fields).every(key=>key==='Family'||key==='Family reference'),'All original financial evidence is preserved');
+    assert.ok(Array.isArray(changed.fields.Family) && changed.fields.Family.length<=1);
+    const row=tables[table].find(r=>r.id===changed.id),family=families.find(r=>r.id===changed.fields.Family[0]);
+    const reverse={players:'Players',bookings:'Bookings',payments:'Payments',enrollments:'Recurring Enrollments'}[table];
+    assert.ok(!changed.fields.Family.length||family,'Destination is an existing family');
+    const previous=families.find(r=>r.id===row.fields.Family?.[0]);
+    if(previous&&!holdPreviousFamily)previous.fields[reverse]=(previous.fields[reverse]||[]).filter(id=>id!==row.id);
+    Object.assign(row.fields,changed.fields);if(!family)delete row.fields.Family;
+    writes.push(changed);
+    // Airtable maintains the reciprocal linked-record field. Hold it back once to exercise confirmation.
+    if(family&&!holdReciprocalLink)(family.fields[reverse]??=[]).push(row.id);
+    if(loseWriteResponse){loseWriteResponse=false;throw Error('Response lost after Airtable committed');}
+    if(loseFinancialWrite&&table!=='players'){loseFinancialWrite=false;throw Error('Response lost after updating the family on a financial record');}
+    saved.push({id:row.id,fields:ledgerFields(table,row)});
+   }
+   return Response.json({records:saved});
   }
   assert.equal(options.method||'GET','GET');
   reads.push(table);
   const formula=target.searchParams.get('filterByFormula'),fields=target.searchParams.getAll('fields[]');
-  const records=(table===config.tables.families?families:players).filter(row=>
+  const records=tables[table].filter(row=>
    !formula || formula.includes(row.id) || formula.includes('NOT({Family})')&&!row.fields.Family?.length);
-  return Response.json({records:records.map(row=>({id:row.id,fields:Object.fromEntries(Object.entries(row.fields).filter(([key])=>!fields.length||fields.includes(key)))}))});
+  return Response.json({records:records.map(row=>({id:row.id,fields:Object.fromEntries(Object.entries(ledgerFields(table,row)).filter(([key])=>!fields.length||fields.includes(key)))}))});
  };
  t.after(()=>{globalThis.fetch=originalFetch;});
  const env={ATTENDANCE_MODE:'live',OWNER_APPROVED:'true',LIVE_EMAIL_SENDS:'false',LIVE_AIRTABLE_WRITES:'true',
   ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:JSON.stringify(config),
   COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true'};
- const ledger=new AttendanceCoordinator({storage:coordinatorFixture(t).storage},env);
+ const ledgerStorage=coordinatorFixture(t).storage;
+ let ledger=new AttendanceCoordinator({storage:ledgerStorage},env);
  env.ATTENDANCE_COORDINATOR={idFromName:n=>n,get(n){
   assert.equal(n,'private-gmail-ledger-v1');
   return {fetch:(url,options)=>ledger.fetch(new Request(url,options))};
@@ -336,7 +367,6 @@ test('linking a player to an existing family updates both Coach Desk entries and
   const count=writes.length;
   const source=families.find(row=>row.id===first),destination=families.find(row=>row.id===second);
   const sourceSiblings=source.fields.Players.filter(id=>id!==player),destinationSiblings=[...destination.fields.Players];
-  source.fields.Bookings=[rid(40)];source.fields.Payments=[rid(41)];players[0].fields.Bookings=[rid(40)];
   for(const ticket of restrictedSessions){
    for(const command of [move,unlink])assert.equal((await post(legacy,ticket,command)).status,403);
   }
@@ -381,9 +411,8 @@ test('linking a player to an existing family updates both Coach Desk entries and
   assert.equal(writes.length,count+2);
   await assertMembership(null);
   assert.deepEqual(source.fields.Players,sourceSiblings);assert.deepEqual(destination.fields.Players,destinationSiblings);
-  assert.deepEqual(source.fields.Bookings,[rid(40)]);assert.deepEqual(source.fields.Payments,[rid(41)]);
-  assert.deepEqual(players[0].fields,{Player:'Alex',Notes:'Keep existing notes',Bookings:[rid(40)]});
-  assert.deepEqual(writes.slice(count),[{id:player,fields:{Family:[second]}},{id:player,fields:{Family:[]}}]);
+  assert.equal(players[0].fields.Notes,'Keep existing notes');
+  assert.deepEqual(writes.slice(count).map(row=>[row.id,row.fields.Family]),[[player,[second]],[player,[]]]);
 
   assert.equal((await post(main,ownerSession,input)).status,200,'An unlinked profile can be linked again');
   const race=await Promise.all([post(legacy,superAdmin,move),post(main,ownerSession,staleRemoval)]);
@@ -398,6 +427,107 @@ test('linking a player to an existing family updates both Coach Desk entries and
   assert.ok(coaches.audit(owner).some(row=>row.target===player&&row.action==='player-unlinked-from-family'&&
    JSON.parse(row.detail).previousFamilyId===oldFamilyId&&JSON.parse(row.detail).familyId===null));
   await assertMembership(null);
+ });
+ await t.test('financial move transfers verified player records, resumes after restart, and refreshes Books and family history',async()=>{
+  const [child,brother,existingChild,oldFamily,newFamily,firstBooking,secondBooking,siblingBooking,receipt,siblingReceipt,split1,split2,siblingSplit,enrollment]=
+   [100,101,102,110,111,120,121,122,130,131,140,141,142,150].map(rid);
+  const sourceRef='Quinn household',destinationRef='Liu household';
+  families.push({id:oldFamily,fields:{Family:sourceRef,'Guardian name':'Dr. Quinn',Players:[child,brother],Bookings:[firstBooking,secondBooking,siblingBooking],
+   Payments:[receipt,siblingReceipt],'Recurring Enrollments':[enrollment]}},{id:newFamily,fields:{Family:destinationRef,'Guardian name':'Sam Liu',Players:[existingChild]}});
+  players.push({id:child,fields:{Player:'Avery',Family:[oldFamily],'Family reference':sourceRef,Bookings:[firstBooking,secondBooking],'Recurring Enrollments':[enrollment]}},
+   {id:brother,fields:{Player:'Blair',Family:[oldFamily],Bookings:[siblingBooking]}},{id:existingChild,fields:{Player:'Sam',Family:[newFamily],'Family reference':destinationRef}});
+  const newBooking=(id,person,charge,paid,allocation,reference)=>({id,fields:{Family:[oldFamily],'Family reference':sourceRef,Player:[person],
+   'Booking reference':reference,'Booking status':'Completed','Booking type':'Drop-in','Billing basis':'Historical',
+   'Covered dates':'2025-10-10','Start date':'2025-10-10','Charge review':'Agreed','Charge CAD':charge,'Attendance-adjusted charge CAD':charge,
+   'Verified applied CAD':paid,'Due now CAD':charge-paid,'Balance CAD':charge-paid,'Unresolved price count':0,'Payment Allocations':[allocation]}});
+  tables.bookings.push(newBooking(firstBooking,child,40,15,split1,'XFER-1'),newBooking(secondBooking,child,30,10,split2,'XFER-2'),
+   newBooking(siblingBooking,brother,10,10,siblingSplit,'SIB-1'));
+  const newReceipt=(id,total,allocs,reference)=>({id,fields:{Family:[oldFamily],'Family reference':sourceRef,'Payment reference':reference,'Payment date':'2025-10-12',
+   Verification:'Verified',Direction:'Incoming',Method:'E-transfer','Amount CAD':total,'Training portion CAD':total,'Thank-you gift CAD':0,
+   'Payer name':'Actual paying guardian','Evidence reference':'Fictional receipt evidence','Payment Allocations':allocs}});
+  tables.payments.push(newReceipt(receipt,25,[split1,split2],'RCPT-XFER'),newReceipt(siblingReceipt,10,[siblingSplit],'RCPT-SIB'));
+  const newAllocation=(id,payment,booking,amount)=>({id,fields:{Payment:[payment],Booking:[booking],'Amount CAD':amount,'Applied CAD':amount,'Review status':'Verified allocation'}});
+  tables.allocations.push(newAllocation(split1,receipt,firstBooking,15),newAllocation(split2,receipt,secondBooking,10),newAllocation(siblingSplit,siblingReceipt,siblingBooking,10));
+  tables.enrollments.push({id:enrollment,fields:{Enrollment:'Avery weekly',Family:[oldFamily],Player:[child],'Enrollment status':'Active','Agreed per-session CAD':25}});
+  const transfer={playerId:child,expectedFamilyId:oldFamily,familyId:newFamily,transferFinances:true};
+  const baseline=structuredClone(tables),priorWrites=writes.length;
+  const readAccount=async(path,familyId)=>{
+   const statement=path==='session-books';
+   const res=await workspace.fetch(new Request(main+'/api/'+path,{method:'POST',headers:{origin:new URL(main).origin,'content-type':'application/json',
+    cookie:'__Host-ss_staff='+ownerSession.token,'x-csrf-token':ownerSession.csrf,...(statement?{'X-Coach-Balance':'family-'+familyId}:{})},
+    body:JSON.stringify(statement?{view:'statement'}:{familyId})}));
+   assert.equal(res.status,200);return res.json();
+  };
+  for(const ticket of restrictedSessions)assert.equal((await post(main,ticket,transfer)).status,403);
+  const before=await readAccount('session-books',oldFamily);
+  assert.deepEqual(before.rows.filter(row=>row.playerId===child).map(row=>row.amountDue).sort((a,b)=>a-b),[20,25]);
+  assert.deepEqual(before.receipts.find(row=>row.id===receipt).allocations.map(row=>[row.bookingId,row.amount]),[[firstBooking,15],[secondBooking,10]]);
+
+  const sibling=tables.bookings.find(row=>row.id===siblingBooking),cross=tables.allocations.find(row=>row.id===split2);
+  cross.fields.Booking=[siblingBooking];sibling.fields['Payment Allocations'].push(split2);
+  tables.bookings.find(row=>row.id===secondBooking).fields['Payment Allocations']=[];
+  const review=await post(main,ownerSession,transfer),problem=await review.json();
+  assert.equal(review.status,409);assert.equal(problem.error,'FAMILY_TRANSFER_REVIEW');
+  assert.ok(problem.issues.some(issue=>issue.id===receipt&&issue.reference==='RCPT-XFER'&&issue.amount===25&&issue.reason));
+  assert.equal(writes.length,priorWrites,'A shared receipt stops the whole change before any PATCH');
+  cross.fields.Booking=[secondBooking];sibling.fields['Payment Allocations']=[siblingSplit];
+  tables.bookings.find(row=>row.id===secondBooking).fields['Payment Allocations']=[split2];
+
+  loseFinancialWrite=true;
+  const interrupted=await post(main,ownerSession,transfer);
+  assert.equal(interrupted.status,503);assert.equal((await interrupted.json()).error,'FAMILY_TRANSFER_PENDING');
+  assert.equal(writes.length,priorWrites+1,'An acknowledgement was lost after one Airtable record changed');
+  assert.deepEqual(players.find(row=>row.id===child).fields.Family,[oldFamily],'Membership changes only after the financial move is confirmed');
+  ledger=new AttendanceCoordinator({storage:ledgerStorage},env);
+  const differentChange=await post(legacy,superAdmin,{playerId:child,expectedFamilyId:oldFamily,familyId:null});
+  assert.equal(differentChange.status,409,'Another edit cannot detach the player while a transfer is unfinished');
+  assert.equal((await differentChange.json()).error,'FAMILY_TRANSFER_IN_PROGRESS');
+  assert.equal(writes.length,priorWrites+1);
+  const resumed=await post(legacy,superAdmin,transfer),completed=await resumed.json();
+  assert.equal(resumed.status,200);assert.equal(completed.playerId,child);assert.equal(completed.familyId,newFamily);
+  assert.equal(completed.transferred.bookings,2);assert.equal(completed.transferred.payments,1);
+  assert.deepEqual(writes.slice(priorWrites).map(change=>change.id).sort(),[child,firstBooking,secondBooking,receipt,enrollment].sort(),
+   'An interrupted transfer resumes without reassigning another player or writing any financial record twice');
+  for(const [table,ids] of [['bookings',[firstBooking,secondBooking]],['payments',[receipt]],['enrollments',[enrollment]],['players',[child]]]){
+   for(const id of ids){
+    const old=baseline[table].find(row=>row.id===id),fresh=tables[table].find(row=>row.id===id);
+    const changes={Family:[newFamily],...(table==='enrollments'?{}:{'Family reference':destinationRef})};
+    assert.deepEqual(fresh.fields,{...old.fields,...changes});
+   }
+  }
+  for(const [table,id] of [['bookings',siblingBooking],['payments',siblingReceipt],['players',brother]]){
+   assert.deepEqual(tables[table].find(row=>row.id===id),baseline[table].find(row=>row.id===id));
+  }
+  assert.deepEqual(tables.allocations,baseline.allocations);
+  const [oldBooks,newBooks,oldRecord,newRecord]=await Promise.all([readAccount('session-books',oldFamily),readAccount('session-books',newFamily),
+   readAccount('family',oldFamily),readAccount('family',newFamily)]);
+  assert.deepEqual(oldBooks.rows.filter(row=>row.bookingId).map(row=>row.bookingId),[siblingBooking]);
+  assert.deepEqual(oldBooks.receipts.map(row=>row.id),[siblingReceipt]);
+  assert.deepEqual(newBooks.rows.filter(row=>row.playerId===child).map(row=>[row.bookingId,row.amountPaid,row.amountDue]).sort(),[[firstBooking,15,25],[secondBooking,10,20]]);
+  assert.deepEqual(newBooks.receipts.map(row=>[row.id,row.amount,row.date,row.method]),[[receipt,25,'2025-10-12','E-transfer']]);
+  assert.deepEqual(newBooks.receipts[0].allocations.map(row=>[row.bookingId,row.amount]),[[firstBooking,15],[secondBooking,10]]);
+  assert.deepEqual(oldRecord.family.bookings.map(row=>row.reference),['SIB-1']);assert.deepEqual(oldRecord.family.payments.map(row=>row.reference),['RCPT-SIB']);
+  assert.deepEqual(newRecord.family.bookings.map(row=>row.reference).sort(),['XFER-1','XFER-2']);assert.deepEqual(newRecord.family.payments.map(row=>row.reference),['RCPT-XFER']);
+  const currentWrites=writes.length;
+  const replay=await post(main,ownerSession,transfer);assert.equal(replay.status,200);
+  assert.deepEqual((await replay.json()).transferred,completed.transferred);
+  assert.equal(writes.length,currentWrites,'A completed transfer can be checked without duplicate work');
+  const reversed=await post(legacy,superAdmin,{playerId:child,expectedFamilyId:newFamily,familyId:oldFamily});
+  assert.equal(reversed.status,200);
+  assert.deepEqual(await reversed.json(),{playerId:child,familyId:oldFamily},'Older clients receive the original response shape');
+  assert.ok([firstBooking,secondBooking].every(id=>fieldOf('bookings',id,'Family')[0]===oldFamily));
+  assert.deepEqual(fieldOf('payments',receipt,'Family'),[oldFamily]);
+  const beforeUnlink=writes.length;
+  assert.equal((await post(main,ownerSession,{playerId:child,expectedFamilyId:oldFamily,familyId:null})).status,200);
+  assert.deepEqual(writes.slice(beforeUnlink).map(row=>row.id),[child],'Unlinking preserves the last known ownership of bookings and payments');
+
+  const historicalBooking=rid(151);
+  tables.bookings.push({id:historicalBooking,fields:{Family:[oldFamily],Player:[existingChild],'Booking reference':'Historical family assignment'}});
+  families.find(row=>row.id===oldFamily).fields.Bookings.push(historicalBooking);
+  players.find(row=>row.id===existingChild).fields.Bookings=[historicalBooking];
+  const noOp=await post(main,ownerSession,{playerId:existingChild,expectedFamilyId:oldFamily,familyId:newFamily});
+  assert.equal(noOp.status,200);assert.deepEqual(fieldOf('bookings',historicalBooking,'Family'),[oldFamily]);
+  assert.equal(writes.length,beforeUnlink+1,'Replaying a family move that predates financial transfers does not migrate historical records');
  });
 });
 test('both Coach Desk entries retain Saving until the Airtable row is read back',async t=>{

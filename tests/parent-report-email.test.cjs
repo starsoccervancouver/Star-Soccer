@@ -49,6 +49,47 @@ test('retries recover a timed-out create and refuse a moved parent or edited dra
   assert.equal(created,1);
 });
 
+test('reopening a saved report only reads its original claim and verified Gmail draft',async()=>{
+  const {draftParentReportEmail,findParentReportEmail}=await import('../private-attendance/parent-report-email.mjs');
+  const owner='desk@example.test';
+  const payload={playerId,familyId,recipient,playerName,version:1,reportId:'00000000-0000-4000-8000-000000000004',
+    report:{observationSummary:'Saw the pass.',strengths:'Control.',trainingFocus:'Scan.',progress:'',checkId:false}};
+  const claims=new Map();
+  const writable={get:k=>claims.get(k),put:(k,v)=>claims.set(k,v),transaction:fn=>fn(writable)};
+  const readOnly={get:writable.get};
+  let opens=0,valid=true,expected;
+  const draft={id:'r-1001',draftUrl:'https://mail.google.com/mail/u/?authuser=desk%40example.test#drafts?compose=abc'};
+  const reader={async findReportDraft(input){
+    assert.equal(input.recipient,recipient);
+    assert.equal(input.digest,expected);
+    return valid?draft:null;
+  }};
+  const lookup=(input=payload,account=owner)=>findParentReportEmail({storage:readOnly,payload:input,owner:account,
+    getMail:()=>{opens++;return reader;}});
+  assert.equal(await lookup(),null);
+  assert.equal(opens,0,'Never-drafted reports do not contact Gmail');
+  const ready=await draftParentReportEmail({payload,owner,storage:writable,mail:{...reader,async createReportDraft(input){
+    expected=createHash('sha256').update(input.bytes).digest('hex');
+    return draft;
+  }}});
+  const [key,state]=[...claims][0];
+  assert.deepEqual(await lookup(),ready);
+  assert.equal(await lookup({...payload,version:2}),null);
+  assert.equal(await lookup({...payload,playerId:'rec00000000000003'}),null);
+  assert.equal(opens,1,'Another player or revision cannot reuse this claim');
+  for(const changed of [{recipient:'other@example.test'},{familyId:'rec00000000000004'},{playerName:'Other Child'},
+    {report:{...payload.report,strengths:'Different report content'}}])
+    await assert.rejects(lookup({...payload,...changed}),/REPORT_DRAFT_REVIEW/);
+  await assert.rejects(lookup(payload,'another@example.test'),/REPORT_DRAFT_REVIEW/);
+  assert.equal(opens,1,'A changed owner or family identity never reaches the mailbox');
+  const {draftId,...unconfirmed}=state;
+  claims.set(key,unconfirmed);
+  assert.deepEqual(await lookup(),ready,'A verified claim without a saved Gmail ID is still discoverable');
+  assert.equal(claims.get(key),unconfirmed,'Read-only recovery never updates the claim');
+  valid=false;
+  await assert.rejects(lookup(),/REPORT_DRAFT_REVIEW/);
+});
+
 test('Gmail draft recovery checks the actual recipient, draft labels, Message-ID and attachment bytes',async()=>{
   const {draftMailbox} = await import('../private-attendance/draft-mailbox.mjs');
   const filename='Maya Rowan - Parent match report.pdf', reference='ss-parent-report-123';
@@ -57,9 +98,10 @@ test('Gmail draft recovery checks the actual recipient, draft labels, Message-ID
   const bytes=Buffer.from('fixture bytes'),digest=createHash('sha256').update(bytes).digest('hex');
   const headers=[{name:'To',value:recipient},{name:'Message-ID',value:'<'+reference+'@starsoccer.ca>'}];
   const text={mimeType:'text/plain'},pdf={mimeType:'application/pdf',filename,body:{attachmentId:'attachment'}};
-  let response;
+  let response,currentLabels=['DRAFT'];
   const mail=draftMailbox({owner,read:async path=>{
     if(path==='drafts/'+draftId)return {id:draftId,message:{id:messageId,threadId:'1000000000000001',labelIds:['DRAFT'],...response}};
+    if(path==='messages/'+messageId)return {id:messageId,labelIds:currentLabels};
     assert.equal(path,'messages/'+messageId+'/attachments/attachment');return {data:bytes.toString('base64url')};
   }});
   const check=()=>mail.findReportDraft({draftId,reference,recipient,filename,digest});
@@ -74,4 +116,10 @@ test('Gmail draft recovery checks the actual recipient, draft labels, Message-ID
     response={payload:{...payload,...change}};assert.equal(await check(),null);
   }
   response={payload,labelIds:['SENT']};assert.equal(await check(),null);
+  response={payload,id:undefined};assert.equal(await check(),null);
+  response={payload,labelIds:['DRAFT']};
+  for (const labels of [['DRAFT','TRASH'],['SENT'],[]]){
+    currentLabels=labels;
+    assert.equal(await check(),null,'Current Gmail message labels override an outdated draft wrapper');
+  }
 });

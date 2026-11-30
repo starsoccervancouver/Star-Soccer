@@ -15,6 +15,15 @@
   const deletedProfiles = new Set();
   let visibilitySource = null, deletedView = null;
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
+  let reportViewScope = Promise.resolve('');
+  function changeReportViewScope(actor) {
+    reportViewScope.then(key => {try {if (key) sessionStorage.removeItem(key);} catch {}});
+    reportViewScope = actor && window.crypto?.subtle
+      ? crypto.subtle.digest('SHA-256',new TextEncoder().encode(actor)).then(hash =>
+          'coach:parent-report-views:' + Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')
+        ).catch(()=>'')
+      : Promise.resolve('');
+  }
   let composer = null, saving = false, removal = null, logDraft = null, fromFamilies = false;
   const dirty = () => !!logDraft?.dirty || !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
   function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; logDraft?.close(); }
@@ -584,6 +593,28 @@
     const pdfModule = '/workspace/assets/parent-report-pdf.js';
     let moduleUrl = pdfModule;
     let records, active = null, selectedReport = '';
+    const account = identity;
+    let viewKey = '', toggled = false;
+    function openReports() {
+      try {return JSON.parse(sessionStorage.getItem(viewKey)) || {};} catch {return {};}
+    }
+    function rememberView() {
+      if (!viewKey || !section.isConnected || identity !== account || currentPlayer() !== entry.id) return;
+      const views = openReports();
+      if (section.open) views[entry.id] = selectedReport;
+      else delete views[entry.id];
+      try {
+        if (Object.keys(views).length) sessionStorage.setItem(viewKey,JSON.stringify(views));
+        else sessionStorage.removeItem(viewKey);
+      } catch {}
+    }
+    reportViewScope.then(key => {
+      if (!key || !section.isConnected || identity !== account || currentPlayer() !== entry.id) return;
+      viewKey = key;
+      if (toggled) {rememberView(); return;}
+      const saved = openReports()[entry.id];
+      if (typeof saved === 'string') {selectedReport = saved; section.open = true;}
+    });
     function labeled(parent, title, control) {
       const label = node('label'); label.append(node('span',title),control); parent.append(label); return control;
     }
@@ -647,22 +678,30 @@
 
       const emailStatus = node('span','','small report-action-status');
       emailStatus.setAttribute('role','status');
-      const email = button('Draft parent email', async () => {
-        if (email.disabled || active?.saving || !context?.profile.familyAccess || currentPlayer() !== entry.id) return;
+      const email = button('Draft parent email', () => {
+        if (email.disabled || active?.saving || !context?.profile?.familyAccess || currentPlayer() !== entry.id) return;
         if (!savedReport) {
           emailStatus.textContent = 'Save this report in Coach Desk before drafting the parent email.';
           return;
         }
-        const account = identity;
-        const sameReport = () => identity === account && currentPlayer() === entry.id &&
-          selectedReport === savedReport.id && email.isConnected && !email.closest('[hidden], details:not([open])');
+        requestDraft(false);
+      });
+      const sameReport = () => identity === account && context?.profile?.familyAccess && currentPlayer() === entry.id &&
+        selectedReport === savedReport?.id && email.isConnected && !email.closest('[hidden], details:not([open])');
+      async function requestDraft(lookup) {
+        if (!sameReport() || email.hasAttribute('aria-busy')) return;
         email.disabled = true; email.setAttribute('aria-busy','true');
-        emailStatus.textContent = 'Preparing Gmail draft…';
+        emailStatus.textContent = lookup ? 'Checking for a saved Gmail draft…' : 'Preparing Gmail draft…';
         try {
-          const {recipient,draftUrl} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
+          const eventName = lookup ? 'coach:lookup-parent-report-email' : 'coach:draft-parent-report-email';
+          const result = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent(eventName,{
             detail:{playerId:entry.id,reportId:savedReport.id,version:savedReport.version,resolve,reject}
           })));
           if (!sameReport()) return;
+          if (lookup && result.draft === null) {
+            emailStatus.textContent = ''; email.disabled = false; return;
+          }
+          const {recipient,draftUrl} = lookup ? result.draft : result;
           emailStatus.replaceChildren(node('span','Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.'));
           if (typeof draftUrl === 'string' && draftUrl.startsWith('https://mail.google.com/mail/')) {
             const link = node('a','Open draft in Gmail','parent-report-draft-link');
@@ -670,18 +709,21 @@
             emailStatus.append(link);
           } else {
             emailStatus.append(' Open Gmail Drafts to review it.');
-            email.disabled = false;
           }
         } catch (error) {
           if (sameReport()) {
-            emailStatus.textContent = error.message || 'Could not prepare the email draft.';
+            emailStatus.textContent = error.message || 'Could not check the Gmail draft.';
             if (error.code === 'PARENT_REPORT_CHANGED') emailStatus.append(' ',button('Reload saved report',()=>load(true)));
-            email.disabled = false;
+            else emailStatus.append(' ',button('Check again',()=>requestDraft(true)));
           }
         } finally {
           email.removeAttribute('aria-busy');
         }
-      });
+      }
+      if (savedReport && section.open) {
+        email.disabled = true;
+        queueMicrotask(()=>requestDraft(true));
+      }
       group.append(email); actions.append(emailStatus);
       return actions;
     }
@@ -694,6 +736,7 @@
       const actions = node('div','','match-log-actions');
       if (current) {
         selectedReport = current.id;
+        if (section.open) rememberView();
         if (reports.length > 1) {
           const select = labeled(content,'Saved reports',node('select'));
           for (const [index,r] of reports.entries()) {
@@ -844,7 +887,13 @@
       content.replaceChildren(node('p','Private draft in Coach Desk','small'),form,preview);
       status.textContent=''; source.focus();
     }
-    section.addEventListener('toggle',()=>{if(section.open){if(records&&!active)landing();else load();}});
+    // The native toggle event can run after an immediate navigation or reload.
+    new MutationObserver(()=>{
+      toggled = true; rememberView();
+    }).observe(section,{attributes:true,attributeFilter:['open']});
+    section.addEventListener('toggle',()=>{
+      if(section.open){if(records&&!active)landing();else load();}
+    });
     return {section,status,reset(){records=null;content.replaceChildren();},show(data){
       records={observations:data.observations||[],priorities:data.priorities||[],checks:data.checks||[],reports:data.reports||[]};
       if (!active) landing();
@@ -1176,6 +1225,7 @@
     const next = event.detail, key = next?.profile ? [next.profile.email, next.profile.role, next.profile.sessionVersion].join(':') : '';
     const identityChanged = key !== identity || context?.profile?.familyAccess !== next?.profile?.familyAccess;
     if (identityChanged) {
+      changeReportViewScope(next?.profile?.familyAccess ? key : '');
       deletedProfiles.clear(); visibilitySource = null; epoch++; discard(); saving = false; identity = key;
       selected = group = ''; directory = []; scopeBySession.clear(); rosterSource = null; search.value = '';
       filter.replaceChildren(); cards.replaceChildren(); detail.replaceChildren(); count.textContent = ''; pending = false;

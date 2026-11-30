@@ -115,10 +115,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       await inbox.click();
       await f.page.locator('#report-item-back').waitFor();
       await f.page.getByRole('button',{name:'Mark complete: Session question'}).click();
-      await f.page.getByText('Moved to completed.').waitFor();
-      await f.page.getByRole('button',{name:'Reopen: Session question'}).waitFor();
-      await openDestination(f.page,'home');
-      await f.page.waitForLoadState('networkidle');
+      await f.page.locator('#panel-home').waitFor();
       assert(await f.page.locator('#home-attention').isHidden());
       assert(await f.page.locator('.home-command-row').isHidden());
       await openDestination(f.page,'attention');
@@ -128,7 +125,52 @@ require('./coach-fixture-fonts.cjs')(assets);
       await openDestination(f.page,'home');
       await inbox.waitFor();
       assert(await f.page.locator('#home-registration-review').isHidden());
+      const direct=await f.context.newPage();
+      await direct.goto(new URL(await inbox.getAttribute('href'),f.page.url()).href);
+      await direct.getByRole('button',{name:'Mark complete: Session question'}).click();
+      await direct.getByRole('button',{name:'Reopen: Session question'}).waitFor();
+      assert(await direct.locator('#panel-attention').isVisible(),'A directly opened report stays in Reports');
       assert.deepEqual(f.errors,[]); await f.context.close(); checks++;
+    }
+    {
+      const registration=(letter,title,date)=>({key:letter,title,date,completed:false,status:'To review',completionToken:reportToken(letter),receipt:'receipt-'+letter});
+      const next=registration('n','Morning camp registration','2026-10-27'),latest=registration('l','Evening camp registration','2026-10-29');
+      const f=await fixture({homeQueues:true,openInquiry:false,roster:[],reportItems:{registrations:[next,latest]}});
+      const {page}=f,requests=[],hold=Promise.withResolvers(),leave=Promise.withResolvers();
+      const card=page.locator('#home-report-shortcuts .home-report-card'),count=card.locator('.report-count'),subject=card.locator('.home-report-subject');
+      try{
+        await page.route('**/needs-attention/registrations',async route=>{
+          const input=route.request().postDataJSON();
+          if(!input.completionToken)return route.fallback();
+          requests.push(input);
+          if(requests.length===1)return route.fulfill({status:503,json:{error:'UNAVAILABLE'}});
+          const row=input.completionToken===latest.completionToken?latest:next;
+          await (row===latest?hold:leave).promise;
+          row.completed=true;
+          return route.fulfill({json:{completed:true,completedAt:now}});
+        });
+        await subject.getByText(latest.title,{exact:true}).click();
+        await page.reload();
+        const complete=page.getByRole('button',{name:'Mark complete: '+latest.title});
+        await complete.click();await page.getByText(/Could not save that report change/).waitFor();
+        assert(await page.locator('#panel-attention').isVisible());
+        assert.equal(await count.textContent(),'2','A failed save leaves the same two items open');
+        await complete.click();await page.waitForFunction(()=>document.querySelector('#attention-groups .report-action')?.disabled);
+        assert(await page.locator('#panel-attention').isVisible(),'Stay on the item while confirmation is pending');
+        assert.equal(await count.textContent(),'2');
+        hold.resolve();await page.locator('#panel-home').waitFor();
+        assert.equal(new URL(page.url()).hash,'#view=home');
+        assert(await page.locator('#global-error').isHidden(),'A confirmed retry clears the earlier save error');
+        await subject.getByText(next.title,{exact:true}).waitFor();assert.equal(await count.textContent(),'1');
+        await subject.click();
+        await page.getByRole('button',{name:'Mark complete: '+next.title}).click();
+        await page.waitForFunction(()=>document.querySelector('#attention-groups .report-action')?.disabled);
+        await openDestination(page,'settings');leave.resolve();
+        await page.waitForLoadState('networkidle');assert.equal(await card.count(),0);
+        assert(await page.locator('#panel-settings').isVisible(),'A late confirmation leaves the newer destination open');
+        assert.deepEqual(requests.map(r=>[r.completionToken,r.receipt,r.completed]),[latest,latest,next].map(r=>[r.completionToken,r.receipt,true]));
+        assert.deepEqual(f.errors,[]);checks++;
+      }finally{hold.resolve();leave.resolve();await f.context.close();}
     }
     {
       const item=(title,letter,date)=>({title,key:'fixture-'+letter,completed:false,status:'To review',date,

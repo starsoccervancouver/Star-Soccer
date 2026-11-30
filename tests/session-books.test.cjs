@@ -414,7 +414,33 @@ test('Overview shares a pending read and refreshes on expiry, mutation or a dire
   assert.equal(await overview(),5);
 });
 
-test('opening summaries persist only unpaid fields and an old read cannot undo invalidation',async()=>{
+test('Overview keeps three verified receipt links across reopening, including settled accounts and a backdated entry',async()=>{
+ const {buildSessionBooks,createBooksReader}=await books;
+ const id=n=>'rec'+String(n).padStart(14,'0');
+ const family=id(1),player=id(2),booking=id(3),date='2026-11-21';
+ const payment=(n,createdTime,fields={})=>({id:id(n),createdTime,fields:{Family:[family],Direction:'Incoming',Verification:'Verified',
+  Method:'Cash','Amount CAD':25,'Payment date':date,...fields}});
+ const tables={sessions:[],attendance:[],families:[{id:family,fields:{'Guardian name':'Fixture parent',Payments:[10,11,13,14,15].map(id)}}],
+  players:[{id:player,fields:{Player:'Fixture player',Bookings:[booking]}}],bookings:[{id:booking,fields:{Player:[player],'Booking status':'Cancelled'}}],
+  payments:[payment(10,'2026-11-21T10:00:00Z'),payment(11,'2026-11-21T11:00:00Z'),payment(12,'2026-11-22T14:00:00Z',{
+   Family:[],'Family reference':'player:'+player,'Players associated (not allocation)':[player],'Payment date':'2026-10-20','Payment Allocations':[id(4)]}),
+   payment(13,'2026-11-21T11:00:00Z'),payment(14,'2026-11-24T10:00:00Z',{Verification:'Unverified'}),
+   payment(15,'2026-11-25T10:00:00Z',{Direction:'Outgoing'})],
+  allocations:[{id:id(4),fields:{Booking:[booking],Payment:[id(12)],'Review status':'Verified allocation','Applied CAD':25,'Amount CAD':25}}]};
+ let snapshot,calls=0;
+ const store={save:s=>{snapshot=s;},read:()=>snapshot};
+ const read=createBooksReader(async()=>{calls++;return buildSessionBooks(tables,date);},()=>100,store);
+ const ledger=await read({unpaid:true});
+ const reopened=createBooksReader(()=>{throw Error('No new ledger read');},()=>200,store).lastUnpaid();
+ assert.equal(calls,1);assert.deepEqual(reopened.rows,[]);
+ assert.deepEqual(reopened.recentPayments.map(row=>row.receiptId),[12,13,11].map(id));
+ assert.deepEqual(reopened.recentPayments[0],{receiptId:id(12),playerId:player,payerName:'Fixture player',amountCents:2500,method:'Cash',
+  date:'2026-10-20',recordedAt:Date.parse('2026-11-22T14:00:00Z')});
+ assert.equal(reopened.recentPayments[1].payerName,'Fixture parent');
+ assert.equal(ledger.receipts.find(row=>row.id===id(12)).unapplied,0);
+});
+
+test('opening summaries persist only display fields and an old read cannot undo invalidation',async()=>{
  const {createBooksReader}=await books;
  let value=null,finish;
  const store={save:entry=>{value=entry;},read:()=>value,clear:()=>{value=null;}};
@@ -486,7 +512,7 @@ test('a player-linked receipt fully allocated to that player clears the receipt 
  t.allocations=[{id:'allocation',fields:{Payment:['receipt'],Booking:['b'],'Applied CAD':20,'Review status':'Verified allocation'}}];
  const reviews=()=>buildSessionBooks(t,today).rows.filter(r=>r.scope==='family');
  assert.equal(reviews().length,0);
- assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:null,playerId:'child',date:null,method:'Cash',amount:20,unapplied:0,allocations:[{bookingId:'b',amount:20}]}]);
+ assert.deepEqual(buildSessionBooks(t,today).receipts,[{id:'receipt',familyId:null,playerId:'child',accountName:'Test player',date:null,method:'Cash',amount:20,unapplied:0,allocations:[{bookingId:'b',amount:20}]}]);
  t.allocations[0].fields['Applied CAD']=10;assert.equal(reviews().length,1);
  assert.deepEqual(buildSessionBooks(t,today).receipts,[]);
  assert.equal(buildSessionBooks(t,today).rows.find(r=>r.scope==='session').status,'review');

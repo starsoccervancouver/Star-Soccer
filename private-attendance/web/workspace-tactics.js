@@ -76,7 +76,7 @@ window.addEventListener('coach:context', function initializeTactics(firstContext
     setLibraryTitle: value => { if (libraryBinding) { record.title = String(value || 'Drill diagram').slice(0, 80); renderStatus(); } },
     getDraft: () => !libraryBinding && active() && loaded && !pending && !running ? { sessionId: context.session.id, title: record.title, diagram: clone(record.content) } : null,
     preview: content => content?.frames?.[0] && Array.isArray(content.items) ? previewFrame(content.frames[0], content.items, content.pitch) : null,
-    previewAt, showDiagram, showDrill, showSession, canPresent, createViewerSpeedControl,
+    previewAt, showDiagram, showDrill, showSession, canPresent, createViewerSpeedControl, viewerPlaybackRate,
     useDraft });
   function useDraft(value) {
     if (libraryBinding || !editable() || recoveryNeeded || value.sessionId !== context.session.id || value.diagram?.schemaVersion !== 1 || !Array.isArray(value.diagram.items) || !value.diagram.frames?.length) return false;
@@ -923,10 +923,14 @@ window.addEventListener('coach:context', function initializeTactics(firstContext
       return starts;
     } catch { return null; }
   }
-  const defaultViewerSpeed = 1.25;
+  const defaultViewerSpeed = 1;
   let viewerSpeed = defaultViewerSpeed;
+  function viewerPlaybackRate() {
+    // Normal (1×) playback advances 1.25 seconds along the saved drill timeline per real second.
+    return viewerSpeed * 1.25;
+  }
   function createViewerSpeedControl(id, onChange) {
-    const rates = [0.5, 0.75, 1, defaultViewerSpeed, 1.5, 2];
+    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
     const control = select(id, rates.map(rate => [rate, rate + '×' + (rate === defaultViewerSpeed ? ' (default)' : '')]));
     control.value = String(viewerSpeed);
     control.dataset.viewerSpeed = '';
@@ -1157,14 +1161,14 @@ window.addEventListener('coach:context', function initializeTactics(firstContext
     function anchorPlaybackClock(now) {
       // The loop's end pose can be partway through its short hold when the speed changes.
       const position = loopIndex === null ? time : time + loopHold;
-      started = now - position * 1000 / Number(speed.value);
+      started = now - position * 1000 / viewerPlaybackRate();
     }
     function tick(now) {
       // Keep the selected option steady while the coach reads the open step list.
       if (document.activeElement === stepPicker && supportsOpenPicker && stepPicker.matches(':open')) {
         anchorPlaybackClock(now); raf = requestAnimationFrame(tick); return;
       }
-      const elapsed = Math.max(0, (now - started) * Number(speed.value) / 1000);
+      const elapsed = Math.max(0, (now - started) * viewerPlaybackRate() / 1000);
       if (loopIndex === null && elapsed >= total) { time = total; pauseShow(); paint(); return; }
       // Reduced motion shows discrete poses. Continuous playback draws at most 30 frames per second.
       const reducedMotion = reduced();

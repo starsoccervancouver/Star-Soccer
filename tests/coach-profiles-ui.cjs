@@ -35,7 +35,7 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     const restoreCalls = () => requests.filter(request=>request.path.endsWith('/restore-player-profile'));
     const listCalls = () => requests.filter(request=>request.path.endsWith('/deleted-player-profiles'));
     let signedIn = true, failDeletion = false, failRestore = false, failRegistry = false, paidReads = 0, revision = 0;
-    let savedMoment;
+    let savedMoment, registryGate;
     await context.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url()), payload = request.postData() ? request.postDataJSON() : null;
       if (url.origin !== origin) { errors.push('Unexpected external request'); return route.abort(); }
@@ -49,6 +49,7 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
         value = {profile,sessions:roster,notes,tasks:[],observedAt:now};
       }
       else if (url.pathname.endsWith('/registered-players') && profile.familyAccess) {
+        await registryGate?.promise;
         if (failRegistry) return route.fulfill({status:503,json:{message:'Directory unavailable.'}});
         value = {players:deletedProfiles.has(registryPlayer.id)?[]:[registryPlayer]};
       } else if (url.pathname.endsWith('/player-paid-bookings') && profile.familyAccess) {
@@ -213,9 +214,17 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     await mayaCard.click();
     assert.equal(await deleteButton.count(),0,'A regular admin cannot delete player profiles');
     profile.role = 'owner'; profile.familyAccess = true;
+    registryGate = Promise.withResolvers();
     await page.reload(); await openDestination(page,'profiles');
     const noRosterCard = page.locator('#profiles-list [data-profile-id="' + rid(104) + '"]');
+    await page.locator('#profiles-count[data-loading="true"]').waitFor();
+    await page.locator('#profiles-search').fill(registryPlayer.name);
+    assert.equal(await page.locator('.profile-directory-empty').count(),0,'A registration-only player may still be loading');
+    assert.equal(await page.locator('#profiles-count').innerText(),'Loading registered players…');
+    await page.locator('#profiles-search').fill('');
+    await mayaCard.focus(); registryGate.resolve();
     await noRosterCard.waitFor();
+    assert(await mayaCard.evaluate(el=>document.activeElement===el),'A directory refresh keeps focus on the same player');
     assert.equal(listCalls().length,0,'Opening the active directory does not fetch the deleted list');
     await deletedView.click();
     await page.getByText(/no deleted (player )?profiles/i).waitFor();
@@ -314,10 +323,18 @@ assets['/workspace/assets/passkeys.js'] = { body: '', type: 'text/javascript' };
     registryPlayer.familyId=null;failRegistry=true;
     await page.reload();await openDestination(page,'profiles');
     const retryDirectory=page.getByRole('button',{name:'Retry loading players'});
-    await retryDirectory.waitFor();failRegistry=false;await retryDirectory.click();
+    await retryDirectory.waitFor();
+    await page.locator('#profiles-search').fill(registryPlayer.name);
+    assert.equal(await page.locator('.profile-directory-empty').count(),0,'An unavailable registry cannot confirm there are no matches');
+    assert.equal(await page.locator('#profiles-count').innerText(),'Registered players could not load.');
+    failRegistry=false;await retryDirectory.click();
     await noRosterCard.click();
     assert.equal(await page.getByRole('link',{name:'Open family profile'}).count(),0);
     assert.equal(await page.getByRole('link',{name:'Open Families',exact:true}).getAttribute('href'),'#view=families');
+    await context.route('**/workspace/api/registered-players',route=>route.fulfill({status:403,json:{message:'Access revoked.'}}),{times:1});
+    await page.evaluate(()=>window.dispatchEvent(new CustomEvent('coach:family-membership-changed')));
+    await page.getByRole('button',{name:'Retry loading profile'}).waitFor();
+    assert(!(await page.locator('#player-profile-detail').innerText()).includes(registryPlayer.name),'Revoked registry access removes an open registration-only profile');
     await openSession(page,sessions,rid(1));
     assert.match(await page.locator('#roster').innerText(),/Preview Maya/,'The original roster retains the restored player’s attendance');
     await leaveGroup(page);

@@ -26,10 +26,10 @@ require('./coach-fixture-fonts.cjs')(assets);
   const [{ validatePlanContent }, { validateDiagram }] = await Promise.all([import('../private-attendance/plan-blocks.mjs'), import('../private-attendance/tactics-validation.mjs')]);
   const browser = await chromium.launch(); let checks = 0;
   try {
-    async function fixture({ role = 'owner', width = 1365, standalone = false, noSessions = false, hasTouch = false } = {}) {
+    async function fixture({ role = 'owner', width = 1365, standalone = false, noSessions = false, hasTouch = false, listDelay = false } = {}) {
       const context = await browser.newContext({ viewport: { width, height: 950 }, hasTouch });
       const profile = { ...owner, role };
-      const state = { profile, drills: Array.from({ length: 10 }, (_, i) => drill(i + 1)), mode: 'success', listDelay: false }, requests = [], errors = [], pending = [], pendingLists = [];
+      const state = { profile, drills: Array.from({ length: 10 }, (_, i) => drill(i + 1)), mode: 'success', listDelay }, requests = [], errors = [], pending = [], pendingLists = [];
       await context.addInitScript(({ now }) => {
         const Base = Date; window.Date = class extends Base { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return Base.parse(now); } };
         window.fixtureAnswers = []; window.fixturePrompts = []; window.confirm = text => { fixturePrompts.push(text); return fixtureAnswers.shift() === true; };
@@ -75,8 +75,16 @@ require('./coach-fixture-fonts.cjs')(assets);
     const clean = async f => { assert.deepEqual(f.errors, []); await f.context.close(); };
     const fill = async (f, title) => { await f.page.locator('#library-title').fill(title); if (!(await f.page.locator('#library-drill-details').evaluate(el => el.open))) await f.page.locator('#library-drill-details > summary').click(); await f.page.locator('#library-setup').fill('Pairs pass through wide gates.'); };
 
-    const standalone = await fixture({standalone:true,noSessions:true,width:390});
-    await standalone.page.waitForFunction(()=>document.getElementById('library-reload').textContent==='Refresh library');
+    const standalone = await fixture({standalone:true,noSessions:true,width:390,listDelay:true});
+    await standalone.page.locator('#library-results[data-loading="true"]').waitFor();
+    assert.match(await standalone.page.locator('#library-results').innerText(), /Loading saved drills/);
+    assert.doesNotMatch(await standalone.page.locator('#library-list').innerText(), /Load the library/);
+    const localPreview = standalone.page.locator('#library-list [data-view-drill]').first();
+    await localPreview.click();
+    await standalone.page.locator('#library-view-close').click();
+    standalone.state.listDelay = false;
+    standalone.pendingLists.shift()();
+    await standalone.page.locator('#library-list[aria-busy="false"]').waitFor();
     assert.equal(await standalone.page.locator('#panel-library').isVisible(),true);
     assert.equal(await standalone.page.locator('#library-form').isVisible(),false);
     assert(await standalone.page.locator('#library-source-filter').isHidden(),'On phones, filters stay out of the way until requested');
@@ -581,7 +589,13 @@ require('./coach-fixture-fonts.cjs')(assets);
     await g.page.evaluate(() => window.dispatchEvent(new CustomEvent('coach:library-prefill', { detail: { sessionId: 'wrong-session', drill: { title: 'Wrong target', setup: 'Not allowed', target: 'technical', minutes: 10 } } })));
     assert.equal(await g.page.locator('#library-title').inputValue(), ''); assert.equal(count(g, '/drills/save'), invalidWrites); checks++;
 
-    g.state.listDelay = true; await g.page.locator('#library-reload').click(); await g.page.waitForFunction(() => document.getElementById('library-reload').textContent === 'Loading…');
+    g.state.listDelay = true; await g.page.locator('#library-reload').click(); await g.page.getByText(/Updating saved drills…/).waitFor();
+    await g.page.locator('#library-search').fill('Reusable drill 2');
+    const duringRefresh = g.page.locator('#library-list .library-card').first();
+    await duringRefresh.locator('[data-view-drill]').click();
+    assert.equal(await g.page.locator('#library-view-title').innerText(), 'Reusable drill 2');
+    assert.equal(await g.page.locator('#library-view-add').isDisabled(), true);
+    await g.page.locator('#library-view-close').click();
     assert.equal(g.pendingLists.length, 1); await g.page.locator('#planner-close-drawer').click(); await g.page.locator('#planner-home').click(); await g.page.locator('#logout').click(); await g.page.locator('#login').waitFor({ state: 'visible' });
     const response = g.page.waitForResponse(r => r.url().endsWith('/drills/list')); g.pendingLists.shift()(); await response;
     await g.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

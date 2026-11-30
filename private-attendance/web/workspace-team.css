@@ -59,3 +59,16 @@
 #coaching-team .coaching-group > summary .coaching-muted { font-weight: 400; }
 #coaching-team :is(.coaching-group-list,.coaching-notes) > :is(h3,p) { margin: 0; }
 #coaching-team .coaching-notes > h3 { margin-bottom: 12px; }
+
+.desk-read-status { color: var(--desk-muted); font-size: .875rem; line-height: 1.5; }
+.desk-read-status:empty { display: none; }
+.desk-read-status[data-loading="true"]::before {
+  content: "";
+  display: inline-block;
+  width: .5em;
+  height: .5em;
+  margin-inline-end: .65em;
+  vertical-align: .1em;
+  border-radius: 50%;
+  background: var(--desk-accent);
+}

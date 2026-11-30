@@ -25,7 +25,7 @@
   const toolbar = node('div', '', 'profiles-toolbar'), searchLabel = node('label', 'Find a player'), search = node('input');
   search.id = 'profiles-search'; search.type = 'search'; search.placeholder = 'Search player names'; search.autocomplete = 'off'; searchLabel.htmlFor = search.id; searchLabel.append(search);
   const groupLabel = node('label', 'Training group'), filter = node('select'); filter.id = 'profiles-filter'; groupLabel.htmlFor = filter.id; groupLabel.append(filter);
-  const count = node('p', '', 'small'); count.id = 'profiles-count'; count.setAttribute('role', 'status');
+  const count = node('p', '', 'small desk-read-status'); count.id = 'profiles-count'; count.setAttribute('role', 'status');
   const retryRegistry = button('Retry loading players', loadRegisteredPlayers); retryRegistry.hidden = true;
   const cards = node('div', '', 'profiles-grid'); cards.id = 'profiles-list';
   const detail = node('section', '', 'profile-detail'); detail.id = 'player-profile-detail'; detail.hidden = true;
@@ -70,8 +70,13 @@
     filter.value = scopes.has(old) ? old : '';
     const query = search.value.trim().toLocaleLowerCase();
     const visible = directory.filter(entry => entry.name.toLocaleLowerCase().includes(query) && (!filter.value || entry.rows.some(row => scopeKey(row.session) === filter.value)));
-    count.textContent = visible.length + ' of ' + directory.length + ' players' +
-      (directoryError ? ' · Registered players could not load.' : context.profile.familyAccess ? '' : ' · From your accessible rosters');
+    const filtered = !!query || !!filter.value;
+    const countLabel = filtered ? visible.length + ' of ' + directory.length + ' players' : directory.length + (directory.length === 1 ? ' player' : ' players');
+    count.dataset.loading = String(registryLoading);
+    if (registryLoading) count.textContent = visible.length ? countLabel + ' · Checking registered players…' : 'Loading registered players…';
+    else if (directoryError) count.textContent = (visible.length ? countLabel + ' · ' : '') + 'Registered players could not load.';
+    else count.textContent = countLabel + (context.profile.familyAccess ? '' : ' · From your accessible rosters');
+    const focusedPlayerId = cards.contains(document.activeElement) ? document.activeElement.dataset.profileId : null;
     cards.replaceChildren();
     for (const entry of visible) {
       const card = button('', () => { if (openPlayer(entry.id, false, filter.value)) notifySelection(); }, 'player-directory-card');
@@ -81,19 +86,21 @@
       text.append(node('strong', entry.name));
       if (entry.age) text.append(node('span', 'Age ' + entry.age, 'small'));
       card.append(avatar, text); cards.append(card);
+      if (entry.id === focusedPlayerId) card.focus({preventScroll:true});
     }
-    if (!visible.length) {
+    if (!visible.length && !registryLoading && !directoryError) {
       const empty = node('div', '', 'empty-state profile-directory-empty');
-      empty.append(node('p', directory.length ? 'No players match these filters.' : 'Player profiles will appear when named players are on your accessible rosters.'));
+      empty.append(node('p', directory.length ? 'No players match these filters.' : context.profile.familyAccess ? 'No active player profiles yet.' : 'No named players on your accessible rosters yet.'));
       if (directory.length) empty.append(button('Clear filters', () => {
         search.value = ''; filter.value = ''; renderList(); search.focus();
       }));
       cards.append(empty);
     }
   }
-  function loadRegisteredPlayers() {
+  function loadRegisteredPlayers(renderPending = true) {
     const version = ++loadVersion;
     registryLoading = true; retryRegistry.disabled = true;
+    if (renderPending && !selected && !deletedView) renderList();
     new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:registered-players', {detail:{resolve,reject}})))
       .then(players => {
         if (version !== loadVersion) return;
@@ -1202,7 +1209,7 @@
     if (refreshProfiles) {
       buildDirectory(); rosterSource = next.sessions;
     }
-    if (next.profile.familyAccess && (enteringProfiles || refreshProfiles)) loadRegisteredPlayers();
+    if (next.profile.familyAccess && (enteringProfiles || refreshProfiles)) loadRegisteredPlayers(false);
     if (deletedView && refreshProfiles && !saving) loadDeletedProfiles(deletedView);
     render();
   });

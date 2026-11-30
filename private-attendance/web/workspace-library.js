@@ -23,7 +23,8 @@
   const standalone = () => context?.tab === 'library';
   const ready = () => !!context?.profile && ['plan', 'library'].includes(context.tab);
   const sessionHome = mount.parentNode, sessionAnchor = document.createComment('session drill library'); sessionHome.insertBefore(sessionAnchor, mount);
-  const locked = () => !ready() || !!context.busy || writing || loading;
+  const browseLocked = () => !ready() || !!context.busy || writing;
+  const locked = () => browseLocked() || loading;
   const canInsert = () => !locked() && !standalone() && context.planReady && context.session?.status !== 'Cancelled';
   const values = () => ({ ...Object.fromEntries(fields.map(key => [key, key === 'minutes' ? Number($('library-' + key).value) : $('library-' + key).value.trim()])), diagram: record.diagram || null });
   const fingerprint = value => encode({ ...Object.fromEntries(fields.map(key => [key, value[key]])), diagram: value.diagram || null });
@@ -94,7 +95,8 @@
     updateFilterSummary();
   }
   compactLibrary.addEventListener('change', layoutFilters); layoutFilters();
-  const results = node('p', '', 'small'); results.id = 'library-results'; results.setAttribute('role', 'status');
+  const results = node('p', '', 'small collection-read-status'); results.id = 'library-results'; results.setAttribute('role', 'status');
+  let resultSummary = '';
   const clearFilters = action('Clear filters', () => {
     sourceFilter.value = focus.value = 'all';
     search.value = ageFilter.value = skillFilter.value = durationFilter.value = typeFilter.value = '';
@@ -241,7 +243,14 @@
   }
   function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; setViewPlaying(false); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
-  function closeView(restoreFocus = true) { const origin = viewOrigin; viewOrigin = null; clearView(); if (viewer.open) viewer.close(); if (restoreFocus && origin?.isConnected) origin.focus(); }
+  function closeView(restoreFocus = true) {
+    const origin = viewOrigin, drillId = viewedDrill?.id;
+    viewOrigin = null; clearView(); if (viewer.open) viewer.close();
+    if (restoreFocus && origin) {
+      const current = origin.isConnected ? origin : Array.from(list.children).find(card => card.dataset.drillId === drillId)?.querySelector('[data-view-drill]');
+      (current || search).focus();
+    }
+  }
   viewer.addEventListener('cancel', event => { event.preventDefault(); closeView(); });
   viewer.addEventListener('keydown', event => { if (event.key === 'Escape') event.stopPropagation(); });
   viewer.addEventListener('close', clearView);
@@ -292,7 +301,7 @@
     viewAnimation = requestAnimationFrame(tick);
   }
   function viewDrill(drill, origin) {
-    if (locked() || recovery || drill.source === 'saved' && !permitted(drill)) return;
+    if (browseLocked() || recovery || drill.source === 'saved' && !permitted(drill)) return;
     clearView(); viewedDrill = clone(drill); viewOrigin = origin; viewTitle.textContent = drill.title;
     viewVisual.hidden = !hasDrawing(drill.diagram);
     viewLayout.classList.toggle('library-view-written', viewVisual.hidden);
@@ -359,10 +368,20 @@
     newDrill.hidden = !standalone(); newDrill.disabled = locked() || !!recovery;
     suggestions.hidden = reuse.hidden = standalone();
     capture.disabled = !canInsert() || !!recovery; reload.disabled = locked() || loading;
-    clearFilters.disabled = search.disabled = sourceFilter.disabled = ageFilter.disabled = focus.disabled = skillFilter.disabled = durationFilter.disabled = typeFilter.disabled = scope.disabled = locked();
-    reload.textContent = loading ? 'Loading…' : loaded ? 'Refresh library' : 'Load library';
+    clearFilters.disabled = search.disabled = sourceFilter.disabled = ageFilter.disabled = focus.disabled = skillFilter.disabled = durationFilter.disabled = typeFilter.disabled = scope.disabled = browseLocked();
+    reload.textContent = loaded ? 'Refresh library' : 'Load library';
+    list.setAttribute('aria-busy', String(loading));
+    results.dataset.loading = String(loading);
+    const pendingLabel = loaded ? 'Updating saved drills…' : 'Loading saved drills…';
+    const summary = [loading && pendingLabel, resultSummary].filter(Boolean).join(' · ');
+    if (results.textContent !== summary) results.textContent = summary;
+    if (viewer.open) viewAdd.disabled = locked() || !!recovery || (!standalone() && !canInsert());
     save.textContent = writing ? 'Saving…' : record.id ? 'Save changes' : record.variation ? 'Save private variation' : 'Save ' + currentType.toLowerCase();
-    for (const el of list.querySelectorAll('button')) { el.disabled = locked() || !!recovery || (el.dataset.insert === 'true' && !canInsert()); if (el.dataset.insert === 'true') el.hidden = standalone(); }
+    for (const el of list.querySelectorAll('button')) {
+      const readOnly = el.matches('[data-view-drill], .library-pitch-preview');
+      el.disabled = (readOnly ? browseLocked() : locked()) || !!recovery || (el.dataset.insert === 'true' && !canInsert());
+      if (el.dataset.insert === 'true') el.hidden = standalone();
+    }
     for (const el of list.querySelectorAll('[data-use-session]')) el.hidden = !standalone();
     if (sessionPicker.open && (!standalone() || !sessionChoice)) closeSessionPicker(false);
     for (const el of sessionGrid.querySelectorAll('button')) el.disabled = locked() || !!recovery || !!pendingUse;
@@ -445,7 +464,9 @@
     clearFilters.hidden = !query && !hasFilters;
     clearFilters.textContent = query && hasFilters ? 'Clear search and filters' : query ? 'Clear search' : 'Clear filters';
     const matching = available.filter(drill => (!typeFilter.value || purpose(drill) === typeFilter.value) && (sourceFilter.value === 'all' || sourceFilter.value === drill.source) && (!ageFilter.value || ageBand(drill) === ageFilter.value) && (focus.value === 'all' || drill.target === focus.value) && (!skillFilter.value || drill.skill.trim().toLowerCase() === skillFilter.value) && (!durationFilter.value || (durationFilter.value === 'short' ? drill.minutes <= 10 : durationFilter.value === 'medium' ? drill.minutes > 10 && drill.minutes <= 20 : drill.minutes > 20)) && (!query || [drill.title, drill.skill, drill.setup, drill.coaching, drill.progression, drill.equipment, typeName(drill), sourceNames[drill.source]].join(' ').toLowerCase().includes(query)));
-    results.textContent = Math.min(matching.length, historyLimit) + ' of ' + matching.length + ' matching drills and team patterns' + (loaded ? '' : ' · Load saved drills to include your private library.');
+    const visibleCount = Math.min(matching.length, historyLimit);
+    const countLabel = visibleCount < matching.length ? visibleCount + ' of ' + matching.length : String(matching.length);
+    resultSummary = matching.length || loaded ? countLabel + (matching.length === 1 ? ' activity' : ' activities') : '';
     list.replaceChildren();
     for (const drill of matching.slice(0, historyLimit)) {
       const card = node('article', '', 'library-card' + (drill.source === 'saved' ? '' : ' library-' + drill.source)); card.dataset.drillId = drill.id; card.dataset.source = drill.source; card.dataset.purpose = purpose(drill);
@@ -461,7 +482,7 @@
         const preview = node('figure', '', 'library-diagram-preview');
         if (window.CoachTactics?.canPresent?.(drill.diagram)) {
           const present = action('', () => {
-            if (!locked() && !recovery && !window.CoachTactics.showDrill({diagram:drill.diagram,title:drill.title,instructions:drill.setup}, present)) viewDrill(drill, present);
+            if (!browseLocked() && !recovery && !window.CoachTactics.showDrill({diagram:drill.diagram,title:drill.title,instructions:drill.setup}, present)) viewDrill(drill, present);
           }, 'library-pitch-preview');
           present.setAttribute('aria-label', 'Show players: ' + drill.title);
           present.append(thumbnail, node('span', 'Show players')); preview.append(present);
@@ -493,10 +514,10 @@
       }
       card.append(actions); list.append(card);
     }
-    if (!matching.length) {
+    if (!matching.length && loaded) {
       let message = 'No drills or team patterns match these filters.';
       if (query) message = 'No drills or team patterns match “' + search.value.trim() + '”.';
-      else if (!hasFilters) message = loaded ? 'Your drill library is empty.' : 'Load the library to see your saved activities.';
+      else if (!hasFilters) message = 'Your drill library is empty.';
       list.append(node('p', message, 'empty-state'));
     }
     more.hidden = matching.length <= historyLimit; renderState();
@@ -564,6 +585,7 @@
         else notify('This drill is no longer available. Keep your draft as a new drill to preserve it.', true);
       } else if (force || conflict) notify(conflict ? 'Saved drills refreshed. Open the latest saved drill or keep your draft as a new drill.' : 'Saved drills refreshed.');
       renderList(); renderSuggestions();
+      if (viewedDrill?.source === 'saved' && !records.some(drill => drill.id === viewedDrill.id)) closeView();
     } catch (error) { if (ticket === epoch && identity === started) notify(error.message || 'Your library could not load. Try again.', true); }
     finally { if (ticket === epoch && identity === started) { loading = false; renderState(); } }
   }
@@ -619,7 +641,7 @@
     if (nextIdentity !== identity || next?.tab !== 'library') closeSessionPicker(false);
     if (nextIdentity !== identity || next?.tab !== 'library') closeDiagram();
     if (nextIdentity !== identity) {
-      epoch++; writing = loading = false; records = []; loaded = false; recovery = lastAttempt = null; identity = nextIdentity; context = next;
+      epoch++; writing = loading = false; records = []; loaded = false; resultSummary = ''; recovery = lastAttempt = null; identity = nextIdentity; context = next;
       disclosure.open = advancedFilters.open = false; search.value = ''; focus.value = sourceFilter.value = 'all'; ageFilter.value = skillFilter.value = durationFilter.value = typeFilter.value = ''; scope.value = ''; historyLimit = 8; suggestionInputs = null; writeEditor(); notify(''); list.replaceChildren(); recommendationList.replaceChildren(); results.textContent = ''; scope.replaceChildren(); skillFilter.replaceChildren(...select('', [['', 'Every skill focus']]).options);
     } else context = next;
     if (!next?.profile) { mount.hidden = true; sessionAnchor.after(mount); return; }

@@ -1,7 +1,10 @@
 /* Original starter ideas for the unified library. No persistence or network operations. */
-(() => {
+(function registerStarters() {
   'use strict';
-  if (!window.CoachLibrary) return;
+  if (!window.CoachLibrary) {
+    window.addEventListener('coach:library-ready', registerStarters, { once: true });
+    return;
+  }
   const rows=[
     ['Island parking','Ball control',5,8,'4–12',8,'warmup','One ball each; flat cones.','Scatter large cone islands inside a roomy square. Players dribble between islands and stop their ball beside a free island on a signal. Restart with a different route.','Keep the ball near your feet and look for free space. Leave room around each island.','Use fewer islands with space for two players; ask each pair to choose different exits.'],
     ['Mirror the leader','Coordination',5,8,'4–12',8,'warmup','One ball per pair; cones.','Give each pair a wide lane. A leader moves slowly with a ball while a partner mirrors the route from a safe distance. Swap after 30 seconds.','Change direction gradually. The follower watches the leader without crowding.','Give both partners a ball, or try the movement without balls first.'],

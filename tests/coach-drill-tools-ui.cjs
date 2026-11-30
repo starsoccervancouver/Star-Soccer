@@ -55,6 +55,10 @@ const { chromium } = require('playwright');
     const arrow = async (phase = 0) => (await draft()).frames[phase].arrows?.[0];
 
     await page.goto(origin + '/workspace');
+    const inactiveControls = page.locator('#library-new,#library-viewer,#tactics-pitch-board');
+    assert.equal(await inactiveControls.count(), 0, 'Signed-out startup leaves the drill tools unbuilt');
+    await page.evaluate(detail => window.dispatchEvent(new CustomEvent('coach:context', { detail })), { ...fixture, tab: 'home' });
+    assert.equal(await inactiveControls.count(), 0, 'Overview leaves the drill tools unbuilt');
     await page.evaluate(detail => window.dispatchEvent(new CustomEvent('coach:context', { detail })), fixture);
     await page.waitForFunction(() => !document.getElementById('library-new').disabled);
     await page.locator('#library-new').click();

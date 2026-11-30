@@ -31,7 +31,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [] } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -60,7 +60,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         }
         else if (path.endsWith('/bootstrap')) value = { profile: state.profile, csrfToken: 'fictional-settings-csrf', googleEnabled: true, ...(includeDesk ? {desk} : {}) };
         else if (path.endsWith('/desk')) { await deskGate; value = desk; }
-        else if (path.endsWith('/registered-players') && familyAccess) value={players:[]};
+        else if (path.endsWith('/registered-players') && familyAccess) value={players:registeredPlayers};
         else if (path.endsWith('/session-books') && state.profile?.familyAccess && ['owner','admin'].includes(state.profile.role)) {
           const gate=payload.view==='unpaid'?booksGate:detailGate;
           if(payload.view==='unpaid')booksGate=undefined;
@@ -243,26 +243,76 @@ require('./coach-fixture-fonts.cjs')(assets);
     {
       const linked={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
       const unlinked={id:rid(102),name:'Alex Example',needsParentName:true,unlinkedPlayer:true,playerIds:[rid(102)]};
-      const f=await fixture({role:'admin',familyAccess:true,families:[linked,unlinked],viewport:{width:320,height:750}});
+      const registryOnly={...unlinked,id:rid(111),playerIds:[rid(111)]};
+      const roster=sessions.map(session=>({...session,players:session.players.map(player=>
+        player.playerId===unlinked.id?{...player,name:unlinked.name}:player)}));
+      const f=await fixture({role:'admin',familyAccess:true,families:[linked,unlinked,registryOnly],roster,
+        registeredPlayers:[{id:registryOnly.id,name:registryOnly.name}],viewport:{width:320,height:750}});
       const {page}=f, directory=page.locator('#family-directory');
+      const profileHash=player=>'#view=profiles&player='+player.id;
+      async function checkProfile(tab,player){
+        const detail=tab.locator('#player-profile-detail');
+        await detail.getByRole('heading',{name:player.name,exact:true}).waitFor();
+        if(player===registryOnly)await detail.getByText('No sessions on the current roster.',{exact:true}).waitFor();
+        else assert.equal(await detail.locator('#profile-registered-sessions').getAttribute('data-player-id'),player.id);
+        assert.equal(new URL(tab.url()).hash,profileHash(player));
+      }
       await openDestination(page,'families');
       for(const mode of ['Grid','List','By session']){
         await page.getByRole('button',{name:mode,exact:true}).click();
         if(mode==='By session'){
           await directory.locator('.family-session summary').first().waitFor();
-          for(const summary of await directory.locator('.family-session summary').all())await summary.click();
+          const closed=directory.locator('.family-session:not([open]) summary');
+          while(await closed.count())await closed.first().click();
         }
         await directory.getByRole('link',{name:linked.name,exact:true}).first().waitFor();
-        assert(await directory.getByText(unlinked.name,{exact:true}).first().isVisible());
-        assert.equal(await directory.getByRole('link',{name:unlinked.name,exact:true}).count(),0);
+        for(const player of [unlinked,registryOnly]){
+          const link=directory.locator('a[href="'+profileHash(player)+'"]').first();
+          await link.waitFor();
+          assert.equal((await link.innerText()).trim(),player.name);
+        }
         assert.equal(await directory.getByRole('button',{name:/add parent name/i}).count(),0);
         assert.equal(await directory.getByLabel('Parent or guardian name').count(),0);
+        const target=mode==='List'?unlinked:registryOnly;
+        const link=directory.locator('a[href="'+profileHash(target)+'"]').first();
+        if(mode==='Grid'){
+          const nextTab=f.context.waitForEvent('page');
+          await link.click({button:'middle'});
+          const tab=await nextTab;
+          await checkProfile(tab,target);
+          await tab.close();
+        }
+        if(mode==='List')await link.press('Enter');
+        else await link.click();
+        await checkProfile(page,target);
+        if(mode==='Grid'){
+          await f.context.route('**/registered-players',route=>route.fulfill({status:503,json:{error:'Temporarily unavailable'}}),{times:1});
+          await page.reload();
+          await page.getByRole('button',{name:'Retry loading profile'}).click();
+          await checkProfile(page,target);
+        }
+        if(mode==='List')await page.locator('#profile-back').click();
+        else await page.goBack();
+        await page.locator('#panel-families').waitFor();
+        await directory.locator('a[href="#view=families&family='+linked.id+'"]').first().waitFor({state:'attached'});
+        assert.equal(new URL(page.url()).hash,'#view=families');
+        assert.equal(count(f,'/family'),0);
       }
+      await page.getByRole('button',{name:'Grid',exact:true}).click();
       await directory.getByRole('link',{name:linked.name,exact:true}).first().click();
       await page.getByText('Family history',{exact:true}).waitFor();
       assert.equal(f.requests.findLast(request=>request.path.endsWith('/family')).payload.familyId,linked.id);
       assert.equal(count(f,'/family-parent-name'),0);
       assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+
+      const limited=await fixture({role:'coach',roster,hash:profileHash(registryOnly)});
+      await limited.page.getByRole('heading',{name:'This player profile is unavailable.'}).waitFor();
+      assert.equal(await limited.page.locator('#player-profile-detail').getByRole('heading',{name:registryOnly.name,exact:true}).count(),0);
+      await limited.page.goto(origin+'/workspace'+profileHash(unlinked));
+      await checkProfile(limited.page,unlinked);
+      assert.equal(count(limited,'/registered-players'),0);
+      assert.equal(count(limited,'/families'),0);
+      assert.deepEqual(limited.errors,[]);await limited.context.close();checks++;
     }
     for (const [role, familyAccess] of [['coach',false],['admin',false],['admin',true],['owner',true]]) {
       const f = await fixture({ role, familyAccess });

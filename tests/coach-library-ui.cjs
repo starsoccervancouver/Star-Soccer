@@ -26,8 +26,8 @@ require('./coach-fixture-fonts.cjs')(assets);
   const [{ validatePlanContent }, { validateDiagram }] = await Promise.all([import('../private-attendance/plan-blocks.mjs'), import('../private-attendance/tactics-validation.mjs')]);
   const browser = await chromium.launch(); let checks = 0;
   try {
-    async function fixture({ role = 'owner', width = 1365, standalone = false, noSessions = false } = {}) {
-      const context = await browser.newContext({ viewport: { width, height: 950 } });
+    async function fixture({ role = 'owner', width = 1365, standalone = false, noSessions = false, hasTouch = false } = {}) {
+      const context = await browser.newContext({ viewport: { width, height: 950 }, hasTouch });
       const profile = { ...owner, role };
       const state = { profile, drills: Array.from({ length: 10 }, (_, i) => drill(i + 1)), mode: 'success', listDelay: false }, requests = [], errors = [], pending = [], pendingLists = [];
       await context.addInitScript(({ now }) => {
@@ -138,7 +138,7 @@ require('./coach-fixture-fonts.cjs')(assets);
     await standalone.page.locator('#logout').click(); await standalone.page.locator('#login').waitFor({state:'visible'});
     assert.equal(await standalone.page.locator('#library-list').textContent(),''); await clean(standalone); checks++;
 
-    const viewing = await fixture({ standalone: true, width: 390 });
+    const viewing = await fixture({ standalone: true, width: 390, hasTouch: true });
     await viewing.page.waitForFunction(() => document.getElementById('library-reload').textContent === 'Refresh library');
     const viewed = viewing.state.drills[0];
     viewed.title = 'Fictional preview drill'; viewed.coaching = 'Scan before receiving.';
@@ -173,15 +173,51 @@ require('./coach-fixture-fonts.cjs')(assets);
     assert.match(animated, /translate\(400 227.5\)/, 'Preview follows the smoothed non-linear route');
     assert.match(await viewing.page.locator('#library-view-board [data-preview-piece="ball"]').getAttribute('transform'), /translate\(420 240.5\)/, 'Attached ball follows the runner at the current two-unit offset');
     assert.match(await viewing.page.locator('#library-view-board [data-preview-piece="goal"] [data-symbol=goal]').getAttribute('transform'), /rotate\(90\)/);
-    await viewing.page.locator('#library-view-play').click();
-    await viewing.page.waitForFunction(() => document.getElementById('library-view-phase-title').textContent === 'Step 3 · Shoot' && document.getElementById('library-view-play').getAttribute('aria-pressed') === 'false');
+    const play = viewing.page.locator('#library-view-play'), pause = viewing.page.locator('#library-view-pause');
+    assert(await play.isVisible() && await pause.isVisible() && await play.isEnabled() && await pause.isDisabled());
+    await play.click();
+    await viewing.page.waitForFunction(() => document.getElementById('library-view-phase-title').textContent === 'Step 3 · Shoot' && document.getElementById('library-view-pause').disabled);
+    assert(await play.isEnabled(), 'Play becomes available after the last phase');
     assert.equal(await viewing.page.locator('#library-view-phase-notes').textContent(), 'Choose the open corner.');
     await viewing.page.locator('#library-view-restart').click(); await viewing.page.locator('#library-view-play').click();
     await viewing.page.getByRole('button', { name: '2. Transition', exact: true }).click();
-    assert.equal(await viewing.page.locator('#library-view-play').getAttribute('aria-pressed'), 'false', 'Phase selection pauses playback');
+    assert(await play.isEnabled() && await pause.isDisabled(), 'Phase selection pauses playback');
     assert.equal(await viewing.page.locator('#library-view-progress').inputValue(), '0.5');
+    const previewBoard = viewing.page.locator('#library-view-board');
+    await previewBoard.scrollIntoViewIfNeeded();
+    const field = await previewBoard.boundingBox();
+    const touchPoint = { x: field.x + field.width / 2, y: field.y + field.height / 2 };
+    const playbackPose = () => viewing.page.evaluate(() => ({
+      time: Number(document.getElementById('library-view-progress').value),
+      runner: document.querySelector('#library-view-board [data-preview-piece="runner"]').getAttribute('transform'),
+    }));
     await viewing.page.clock.install({time:new Date(now)});
     await viewing.page.clock.pauseAt(new Date(Date.parse(now)+1000));
+    await viewing.page.locator('#library-view-restart').evaluate(button => button.click());
+    await play.evaluate(button => button.click());
+    await viewing.page.clock.runFor(160);
+    assert(await play.isDisabled() && await pause.isEnabled(), 'Only Pause is available while moving');
+    await pause.evaluate(button => button.click());
+    const stopped = await playbackPose();
+    assert(stopped.time > 0 && stopped.time < .5, 'Pause preserves a position between two saved phases');
+    await viewing.page.clock.runFor(500);
+    assert.deepEqual(await playbackPose(), stopped, 'The clock and drawn player hold still after Pause');
+    await viewing.page.touchscreen.tap(touchPoint.x, touchPoint.y);
+    await viewing.page.clock.runFor(100);
+    assert.deepEqual(await playbackPose(), stopped, 'Touching the paused pitch keeps the current position');
+    await play.evaluate(button => button.click());
+    await viewing.page.clock.runFor(100);
+    const resumed = await playbackPose();
+    assert(resumed.time > stopped.time && resumed.time < .5 && resumed.runner !== stopped.runner, 'Play continues the same movement at the paused point');
+    const touchSession = await viewing.context.newCDPSession(viewing.page);
+    await touchSession.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchPoint] });
+    await viewing.page.clock.runFor(80); // The SVG can be replaced between touch-down and release.
+    await touchSession.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await touchSession.detach();
+    assert(await play.isEnabled() && await pause.isDisabled(), 'A tap on the moving pitch pauses playback');
+    const tapped = await playbackPose();
+    await viewing.page.clock.runFor(500);
+    assert.deepEqual(await playbackPose(), tapped, 'Touch pause also freezes the player and clock');
     const previewPlayback = async () => {
       await viewing.page.evaluate(()=>{
         document.getElementById('library-view-restart').click();
@@ -210,6 +246,7 @@ require('./coach-fixture-fonts.cjs')(assets);
     await viewing.page.getByRole('button', { name: 'View drill', exact: true }).nth(1).click();
     assert(await viewing.page.locator('#library-view-board').isHidden());
     assert.equal(await viewing.page.locator('#library-view-play').isVisible(), false);
+    assert.equal(await viewing.page.locator('#library-view-pause').isVisible(), false);
     await viewing.page.locator('#library-view-present').click();
     assert.equal(await viewing.page.locator('.presentation-written-copy p').innerText(),drill(2).setup);
     assert(await viewing.page.locator('#presentation-next').isHidden());

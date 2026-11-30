@@ -11,15 +11,17 @@
   const scopeKey = session => { const group = scopeBySession.get(session.id); return group?.verified ? group.key : session.id; };
   const scopeLabel = session => window.CoachGroups.label(session) + (scopeBySession.get(session.id)?.verified ? '' : ' · ' + dateLabel(session.date));
   let scopeBySession = new Map(), rosterSource = null;
-  let registered = [], loadVersion = 0, directoryError = false;
+  let registered = [], loadVersion = 0, directoryError = false, registryLoading = false;
   const deletedProfiles = new Set();
   let visibilitySource = null, deletedView = null;
   let context = null, identity = '', selected = '', group = '', directory = [], pending = false, epoch = 0;
-  let composer = null, saving = false, removal = null, logDraft = null;
+  let composer = null, saving = false, removal = null, logDraft = null, fromFamilies = false;
   const dirty = () => !!logDraft?.dirty || !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
   function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; logDraft?.close(); }
   function leaveDraft() { if (saving || logDraft?.saving || context?.busy) return false; if (dirty() && !confirm('Discard your unsaved player card changes?')) return false; discard(); return true; }
-  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving || !!logDraft?.saving,discard,openIntakePlayer});
+  const currentPlayer = () => context?.tab === 'profiles' ? selected : '';
+  const notifySelection = () => window.dispatchEvent(new CustomEvent('coach:profile-selection', {detail:{playerId:currentPlayer()}}));
+  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving || !!logDraft?.saving,discard,openIntakePlayer,openPlayer,currentPlayer});
   const toolbar = node('div', '', 'profiles-toolbar'), searchLabel = node('label', 'Find a player'), search = node('input');
   search.id = 'profiles-search'; search.type = 'search'; search.placeholder = 'Search player names'; search.autocomplete = 'off'; searchLabel.htmlFor = search.id; searchLabel.append(search);
   const groupLabel = node('label', 'Training group'), filter = node('select'); filter.id = 'profiles-filter'; groupLabel.htmlFor = filter.id; groupLabel.append(filter);
@@ -51,11 +53,15 @@
       if (!players.has(player.id)) players.set(player.id,{...player,rows:[]});
       else players.get(player.id).familyId = player.familyId;
     }
+    const wasAvailable = selected && directory.some(entry => entry.id === selected);
     directory = [...players.values()].filter(entry => !deletedProfiles.has(entry.id)).map(entry => {
       entry.rows.sort((a, b) => a.session.date.localeCompare(b.session.date) || a.session.time.localeCompare(b.session.time));
       const latest = entry.rows.at(-1)?.player; entry.name = latest?.name || entry.name; entry.age = latest?.age;
       return entry;
     }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    if (wasAvailable && !directory.some(entry => entry.id === selected)) {
+      epoch++; discard(); pending = saving = false; removal = null;
+    }
   }
   function renderList() {
     const scopes = new Map(); for (const entry of directory) for (const row of entry.rows) scopes.set(scopeKey(row.session), scopeLabel(row.session));
@@ -68,7 +74,7 @@
       (directoryError ? ' · Registered players could not load.' : context.profile.familyAccess ? '' : ' · From your accessible rosters');
     cards.replaceChildren();
     for (const entry of visible) {
-      const card = button('', () => { selected = entry.id; group = filter.value; render(); detail.querySelector('h2')?.focus(); }, 'player-directory-card');
+      const card = button('', () => { if (openPlayer(entry.id, false, filter.value)) notifySelection(); }, 'player-directory-card');
       card.dataset.profileId = entry.id;
       const avatar = node('span', entry.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase(), 'profile-avatar'); avatar.setAttribute('aria-hidden', 'true');
       const text = node('span', '', 'player-directory-card-text');
@@ -87,21 +93,36 @@
   }
   function loadRegisteredPlayers() {
     const version = ++loadVersion;
-    retryRegistry.disabled = true;
+    registryLoading = true; retryRegistry.disabled = true;
     new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:registered-players', {detail:{resolve,reject}})))
       .then(players => {
         if (version !== loadVersion) return;
         const returnFocus = document.activeElement === retryRegistry;
+        registryLoading = false;
         registered = players; directoryError = false; buildDirectory(); render();
         if (returnFocus && !search.closest('[hidden]')) search.focus();
-      }, () => { if (version === loadVersion) { retryRegistry.disabled = false; directoryError = true; render(); } });
+      }, error => {
+        if (version !== loadVersion) return;
+        if (error?.status === 401 || error?.status === 403) { registered = []; buildDirectory(); }
+        registryLoading = false; retryRegistry.disabled = false; directoryError = true; render();
+      });
+  }
+  function openPlayer(playerId, fromFamilyDirectory = false, initialGroup = '') {
+    if (context?.tab !== 'profiles' || !context.profile || typeof playerId !== 'string' || (playerId && !/^rec[A-Za-z0-9]{14}$/.test(playerId))) return false;
+    const samePlayer = playerId === selected && !deletedView;
+    if (samePlayer && fromFamilies === !!fromFamilyDirectory) return true;
+    if (!samePlayer && !leaveDraft()) return false;
+    if (!samePlayer) { epoch++; pending = false; removal = null; group = initialGroup; }
+    fromFamilies = !!fromFamilyDirectory; selected = playerId; deletedView = null;
+    render(); detail.querySelector('h2')?.focus();
+    return true;
   }
   function openIntakePlayer(player) {
-    if (context?.tab !== 'profiles' || !(context.profile.familyAccess || context.personalInquiryInbox) || !leaveDraft()) return;
+    if (context?.tab !== 'profiles' || !(context.profile.familyAccess || context.personalInquiryInbox)) return;
     if (context.profile.familyAccess && !registered.some(item => item.id === player.id)) registered.push({id:player.id,name:player.name,familyId:player.familyId});
     buildDirectory();
-    if (!directory.some(item => item.id === player.id)) return;
-    deletedView = null; selected = player.id; group = ''; render();
+    if (!directory.some(item => item.id === player.id) || !openPlayer(player.id)) return;
+    notifySelection();
     const section = detail.querySelector('#profile-match-analysis');
     if (section) { section.open = true; section.querySelector('summary').focus(); }
   }
@@ -297,8 +318,8 @@
       await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:delete-player-profile', {detail:{playerId:entry.id, resolve, reject}})));
       if (ticket !== epoch) return;
       deletedProfiles.add(entry.id);
-      discard(); removal = null; selected = group = '';
-      buildDirectory();
+      discard(); removal = null; selected = group = ''; fromFamilies = false;
+      buildDirectory(); notifySelection();
     } catch (error) {
       if (ticket === epoch && removal?.id === entry.id) {
         removal.pending = false; removal.error = error.message || 'Could not delete the profile. Try again.';
@@ -785,17 +806,33 @@
     section.addEventListener('toggle', load);
     return panels;
   }
+  function profileBack(playerId) {
+    const back = button(fromFamilies ? '←\u00a0Back to families' : '←\u00a0All players', () => {
+      if (fromFamilies) {
+        if (leaveDraft()) window.history.back();
+        return;
+      }
+      if (!openPlayer('')) return;
+      notifySelection();
+      (cards.querySelector('[data-profile-id="' + CSS.escape(playerId) + '"]') || search).focus();
+    });
+    back.id = 'profile-back'; back.disabled = saving || context.busy;
+    return back;
+  }
+  function renderMissingPlayer() {
+    const message = registryLoading ? 'Loading player profile…' : directoryError ? 'Could not load this player profile.' : 'This player profile is unavailable.';
+    const heading = node('h2', message); heading.tabIndex = -1;
+    detail.replaceChildren(profileBack(selected), heading);
+    if (directoryError && !registryLoading) detail.append(button('Retry loading profile', () => {
+      loadRegisteredPlayers(); render(); detail.querySelector('h2')?.focus();
+    }));
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
     const previousAnalysis = detail.querySelector('.player-match-panels');
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
-    const back = button('←\u00a0All players', () => {
-      if (!leaveDraft()) return;
-      selected = ''; group = ''; removal = null; render();
-      (cards.querySelector('[data-profile-id="' + CSS.escape(entry.id) + '"]') || search).focus();
-    });
-    back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
+    detail.append(profileBack(entry.id));
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
     detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
@@ -869,17 +906,21 @@
   }
   function render() {
     if (!context?.profile) return;
-    const entry = directory.find(row => row.id === selected); if (!entry) selected = '';
-    views.hidden = !!entry || !context.profile.familyAccess;
+    const entry = directory.find(row => row.id === selected);
+    const focusHeading = detail.querySelector('h2') === document.activeElement;
+    views.hidden = !!selected || !context.profile.familyAccess;
     activeTab.setAttribute('aria-pressed', String(!deletedView)); deletedTab.setAttribute('aria-pressed', String(!!deletedView));
     activeTab.disabled = deletedTab.disabled = saving;
     deletedPanel.hidden = !deletedView;
-    toolbar.hidden = count.hidden = cards.hidden = !!entry || !!deletedView; detail.hidden = !entry;
-    retryRegistry.hidden = !!entry || !!deletedView || !directoryError;
+    toolbar.hidden = count.hidden = cards.hidden = !!selected || !!deletedView; detail.hidden = !selected;
+    retryRegistry.hidden = !!selected || !!deletedView || !directoryError;
     if (deletedView) { cards.replaceChildren(); detail.replaceChildren(); renderDeleted(deletedView); return; }
     deletedList.replaceChildren(); deletedStatus.textContent = '';
+    if (selected) cards.replaceChildren();
     if (entry) { renderDetail(entry); renderDeleteAction(entry); }
+    else if (selected) renderMissingPlayer();
     else { detail.replaceChildren(); renderList(); }
+    if (focusHeading && selected) detail.querySelector('h2')?.focus({preventScroll:true});
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
   window.addEventListener('coach:context', event => {
@@ -895,8 +936,9 @@
     if (leavingProfiles || identityChanged) {
       if (deletedView?.restoring) saving = false;
       deletedView = null; deletedList.replaceChildren(); deletedStatus.textContent = ''; views.hidden = deletedPanel.hidden = true;
+      if (identityChanged || fromFamilies || !directory.some(entry => entry.id === selected && entry.rows.length)) { selected = group = ''; fromFamilies = false; }
       removal = null;
-      registered=[]; loadVersion++; directoryError=false; rosterSource=null;
+      registered=[]; loadVersion++; directoryError=false; registryLoading=false; rosterSource=null;
     }
     context = next;
     if (!next?.profile) { detail.hidden = true; return; }
@@ -910,7 +952,6 @@
     const refreshProfiles=rosterSource !== next.sessions;
     if (refreshProfiles) {
       buildDirectory(); rosterSource = next.sessions;
-      if (selected && !directory.some(entry=>entry.id===selected)) { epoch++; discard(); detail.replaceChildren(); pending=false; }
     }
     if (next.profile.familyAccess && (enteringProfiles || refreshProfiles)) loadRegisteredPlayers();
     if (deletedView && refreshProfiles && !saving) loadDeletedProfiles(deletedView);

@@ -215,6 +215,7 @@
   }
   document.querySelectorAll('form[data-inquiry]').forEach(inquiry=>{
     let busy=false,reference='';
+    const isSelectivo=inquiry.dataset.inquiry==='selectivo';
     const submit=inquiry.querySelector('[type="submit"]'),feedback=inquiry.querySelector('[data-feedback]');submit.disabled=false;
     const recovery=document.createElement('section');recovery.className='form-recovery';recovery.hidden=true;feedback.after(recovery);
     inquiry.addEventListener('submit',async event=>{
@@ -225,7 +226,9 @@
         if(Number(inquiry.elements.namedItem('Players').value)>1 && Number(youngest.value)>Number(oldest.value)) {oldest.setCustomValidity('The oldest age must be the same as or above the youngest age.');oldest.reportValidity();return;}
       }
       if(inquiry.elements.namedItem('_honey').value) {status(feedback,'Unable to send this request. Please email the coaching team.',true);return;}
-      const data=configuredData(inquiry,isPrivate?'Star Soccer private coaching inquiry':'Star Soccer inquiry');
+      const subject=isPrivate?'Star Soccer private coaching inquiry':isSelectivo?'Star Soccer Selectivo U13 tryout inquiry':'Star Soccer inquiry';
+      const data=configuredData(inquiry,subject);
+      if(isSelectivo && data.has('Requested tryout'))data.set('Requested option','Selectivo U13 tryout • '+data.get('Requested tryout'));
       if(!reference)reference='SS-INQUIRY-'+(window.crypto?.randomUUID?window.crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
       data.set('Client reference',reference);
       if(isPrivate) {
@@ -248,13 +251,18 @@
       // Keep the attempted values visible while a response is pending or uncertain.
       const controls=[...inquiry.querySelectorAll('input,select,textarea,button')].map(control=>[control,control.disabled]);
       busy=true;controls.forEach(([control])=>control.disabled=true);recovery.hidden=true;recovery.replaceChildren();inquiry.setAttribute('aria-busy','true');status(feedback,'Sending inquiry…');
-      try {await send(data,inquiry);window.StarFunnel?.track('submission_accepted',{program:isPrivate?'private':'contact',kind:'inquiry'});status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange a coach, time and location. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
+      try {await send(data,inquiry);
+        if(isSelectivo){
+          status(feedback,inquiry.dataset.acknowledgement || 'Your Selectivo interest was submitted. The coaching team will follow up.');
+          submit.textContent='Submitted';feedback.tabIndex=-1;feedback.focus();return;
+        }
+        window.StarFunnel?.track('submission_accepted',{program:isPrivate?'private':'contact',kind:'inquiry'});status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange a coach, time and location. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
       catch(error) {
         const rejected=error.deliveryOutcome==='rejected';
         if(rejected){busy=false;controls.forEach(([control,disabled])=>control.disabled=disabled);}
         status(feedback,error.message+(rejected?' Your entries have been kept. You can edit and try again, or email the team below.':' Your entries have been kept. To avoid sending it twice, email the team below to check before trying again.')+' Reference: '+reference+'.',true);
         recovery.hidden=false;
-        window.StarFormRecovery?.show(recovery,{email:T.catalog.email,subject:isPrivate?'Check my private coaching inquiry':'Check my Star Soccer inquiry',requests:[data],states:[{name:isPrivate?'Coaching inquiry':'Contact inquiry',state:rejected?'rejected':'uncertain',reference}],reference});
+        window.StarFormRecovery?.show(recovery,{email:T.catalog.email,subject:'Check my '+(isSelectivo?'Selectivo U13 tryout inquiry':isPrivate?'private coaching inquiry':'Star Soccer inquiry'),requests:[data],states:[{name:isPrivate?'Coaching inquiry':'Contact inquiry',state:rejected?'rejected':'uncertain',reference}],reference});
         feedback.tabIndex=-1;feedback.focus();
       }
       finally {inquiry.removeAttribute('aria-busy');}

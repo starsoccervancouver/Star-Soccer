@@ -1,4 +1,56 @@
 /* Private inquiries follow the compact autumn registration template. */
+.private-registration .service-picker,
+.private-registration .analysis-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+  margin: 14px 0 16px;
+  padding: 3px;
+  border: 1px solid #536b80;
+  border-radius: 10px;
+  background: #0c2035;
+}
+.private-registration :is(.service-picker, .analysis-picker) label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  color: #d4e2ed;
+  font: 700 .85rem/1.3 Manrope, system-ui, sans-serif;
+  text-align: center;
+  cursor: pointer;
+}
+.private-registration :is(.service-picker, .analysis-picker) input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.private-registration .service-picker label:has(:checked) { background: #f3d0a7; color: #142739; }
+.private-registration .service-picker { margin: 0 0 10px; }
+@media (max-width: 360px) {
+  .private-registration .analysis-picker { grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr); }
+}
+.private-registration .analysis-picker label:has(:checked) { background: #29465c; color: white; box-shadow: inset 0 0 0 1px #9fc0d7; }
+.private-registration :is(.service-picker, .analysis-picker) label:has(:focus-visible) { outline: 2px solid white; outline-offset: -3px; }
+@media (hover: hover) {
+  .private-registration :is(.service-picker, .analysis-picker) label:not(:has(:checked)):hover { background: #193249; }
+}
+.private-registration .registration-layout:not(:has(#choose-analysis:checked)) .analysis-content,
+.private-registration .registration-layout:has(#choose-analysis:checked) .lesson-content,
+.private-registration .analysis-content:not(:has(#choose-observation:checked)) .observation-detail,
+.private-registration .analysis-content:has(#choose-observation:checked) .video-detail { display: none; }
+.private-registration .analysis-content h2 { margin: 0 0 8px; font: 700 1.25rem/1.3 Manrope, system-ui, sans-serif; }
+.private-registration .analysis-detail h3 { margin: 0 0 6px; font-size: 1rem; }
+.private-registration .analysis-detail p { margin: 0 0 8px; color: #d4e2ed; line-height: 1.5; }
+.private-registration .analysis-detail a { display: inline-flex; gap: .4em; align-items: center; min-height: 44px; }
+.private-registration .analysis-pricing { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid #45617a; color: #f3d0a7; font-size: .85rem; line-height: 1.5; }
 body.private-registration {
   --seasonal-art:var(--seasonal-photo,url('autumn-field-1600.webp'));
   --registration-art: var(--seasonal-art);

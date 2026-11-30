@@ -759,7 +759,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    return json(200,coaches.assessment(fresh(),id,roster));
   }
   if(path==='/workspace/api/assessments/practice'){
-   const v=await body(request,['sessionId','caseId','trainingId','expectedVersion','practiceSuccess','practiceTotal','delivered']);
+   const v=await body(request,['sessionId','caseId','trainingId','expectedVersion','practiceRevision','practiceSuccess','practiceTotal','delivered']);
    coaches.requireSession(actor,v.sessionId);
    const roster=await overview({});
    return json(200,coaches.saveAssessmentPractice(currentSession(raw,signed).actor,v,roster));

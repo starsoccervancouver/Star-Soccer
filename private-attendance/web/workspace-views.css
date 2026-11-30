@@ -248,6 +248,13 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 }
 @media screen and (max-width:600px) {
   .opening-main { padding:18px 14px 36px; }
+  #opening-overview:not(.opening-books) .opening-heading,
+  #app #desk-main:has(#panel-home:not([hidden])) > .page-heading {
+    display:grid; grid-template-columns:minmax(0,1fr) 7rem; align-items:center; gap:10px;
+  }
+  #opening-overview:not(.opening-books) #opening-roster-retry[hidden] {
+    display:block; visibility:hidden;
+  }
   .opening-stats { font-size:12px; }
   .opening-stats > span { align-items:flex-start; justify-content:flex-start; flex-direction:column; gap:4px; }
   .opening-stats i { margin:3px 0 2px; height:19px; }

@@ -52,7 +52,7 @@
     if (!route || applying || (!initial && !context?.profile)) return false;
     let opened = false;
     applying = true;
-    const fromFamilyDirectory = push || history.state?.fromFamilyDirectory === true;
+    const fromFamilyDirectory = push ? context?.tab === 'families' : history.state?.fromFamilyDirectory === true;
     window.dispatchEvent(new CustomEvent('coach:navigate-route', {detail:{...route, fromFamilyDirectory, resolve:accepted => {
       applying = false;
       opened = accepted;
@@ -65,6 +65,9 @@
   window.CoachNavigation = {
     openFamilyPlayer(playerId) {
       return context?.tab === 'families' && context.profile?.familyAccess && apply({view:'profiles', playerId}, false, true);
+    },
+    openAssessmentPlayer(playerId) {
+      return context?.tab === 'assessments' && apply({view:'profiles', playerId}, false, true);
     },
     signInFragment() {
       return pending ? hashFor(pending) : '';

@@ -1,5 +1,5 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {assessmentForm, checkCollection, fixtureCounts, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
+import {assessmentForm, checkCollection, checkFixtureDates, fixtureCounts, matchCounts, readyForApproval, reportBasis, validatePacket} from './assessment-packet.mjs';
 
 export const assessmentMessages = {
   ASSESSMENT_OBSERVATION: 'Choose an available observation from this player and a matching source type.',
@@ -9,12 +9,13 @@ export const assessmentMessages = {
   ASSESSMENT_PERMISSION:'Confirm permission for the selected source type and record who confirmed it in Intake before adding match observations or footage.',
   ASSESSMENT_WAITING:'Enter the missing information and where to resume in Intake.',
   ASSESSMENT_UNAVAILABLE:'This player or assessment is unavailable to your account.',
-  ASSESSMENT_SESSION:'Choose a booked session for this player.',
+  ASSESSMENT_SESSION:'Choose a scheduled session that includes this player.',
+  ASSESSMENT_FIXTURE_DATE:'These views have different match dates. Correct the dates or keep the fixtures separate.',
   ASSESSMENT_CHANGED:'Another edit was saved. Reopen the latest version before editing again.',
   ASSESSMENT_LEAD_ONLY:'The assigned coach approves the player report.',
   ASSESSMENT_APPROVAL_NEEDED:'Have the assigned coach approve the report before advancing this case.',
   ASSESSMENT_REPORT_INCOMPLETE:'Check the player goal, permissions, baseline source and referenced moments. Each priority needs an objective, cue, opportunity and success definition. Include a strength and a player-friendly summary.',
-  ASSESSMENT_REVIEW_INCOMPLETE:'Record delivered training, comparable match opportunities, context and the next coaching decision before marking this case reviewed.'
+  ASSESSMENT_REVIEW_INCOMPLETE:'Review both fixtures and finish coding. Record delivered training, context and your decision. With no eligible chances, choose Continue and record the next match check.'
 };
 
 export function changedAssessmentBookings(training, previous = []) {
@@ -83,7 +84,10 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
       const packet = JSON.parse(row.packet);
       for (const training of packet.training.filter(t => t.sessionId === sessionId)) {
         const priority = packet.priorities.find(p => p.id === training.priorityId);
-        if (priority) output.push({caseId:row.id, trainingId:training.id, version:row.version, player:row.player_name,
+        if (!priority) continue;
+        const practiceRevision = createHash('sha256').update(JSON.stringify([row.id,sessionId,training.id,priority.id,priority.title,
+          priority.cue,priority.objective,priority.opportunity,priority.success,training.practiceSuccess,training.practiceTotal,training.delivered])).digest('hex');
+        output.push({practiceRevision,caseId:row.id, trainingId:training.id, version:row.version, player:row.player_name,
           title:priority.title, cue:priority.cue, objective:priority.objective, opportunity:priority.opportunity, success:priority.success,
           practiceSuccess:training.practiceSuccess, practiceTotal:training.practiceTotal, delivered:training.delivered});
       }
@@ -94,8 +98,9 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
     const row = rowFor(actor, id), packet = JSON.parse(row.packet);
     const history = store.all("SELECT actor_email AS coach,occurred_at AS at,detail FROM coach_audit WHERE target=? AND action='assessment-saved' ORDER BY CAST(json_extract(detail,'$.version') AS INTEGER) DESC", id)
       .map(({detail,...event}) => ({...event, ...JSON.parse(detail)}));
+    const fixtures = fixtureCounts(packet);
     return {id, playerId:row.player_id, playerName:row.player_name, lead:row.lead, version:row.version,
-      packet, approval:JSON.parse(row.approval), counts:matchCounts(packet), fixtures:fixtureCounts(packet),
+      packet, approval:JSON.parse(row.approval), counts:matchCounts(packet,fixtures), fixtures,
       linkedObservations:linkedObservations(actor,row.player_id,packet,roster), history,
       ...(roster ? {bookedSessions:playerBookings(row.player_id,roster)} : {})};
   }
@@ -135,7 +140,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
         const cue=cues.find(c => c.caseId===caseId && c.trainingId===trainingId);
         if (!cue) deny('ASSESSMENT_SESSION',404);
         if (cue.practiceSuccess===practiceSuccess && cue.practiceTotal===practiceTotal && cue.delivered===delivered.trim()) return {cues};
-        if (cue.version!==expectedVersion) deny('ASSESSMENT_CHANGED',409);
+        if (cue.version!==expectedVersion && input.practiceRevision!==cue.practiceRevision) deny('ASSESSMENT_CHANGED',409);
         const packet=JSON.parse(store.get('SELECT packet FROM coach_assessments WHERE id=?',caseId).packet);
         const training=packet.training.find(t => t.id===trainingId);
         Object.assign(training,{practiceSuccess,practiceTotal,delivered:delivered.trim()});
@@ -166,6 +171,11 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
         if (!coaches.full(fresh) && lead !== fresh.email) deny();
         if (!old || lead !== old.lead) coaches.actor(lead);
         const previous = old && validatePacket(JSON.parse(old.packet), deny);
+        if (previous) for (const source of packet.sources) {
+          const oldSource = previous.sources.find(s => s.id === source.id);
+          const legacyKey = source.sample === 'Baseline' ? 'baselineReviewed' : 'followupReviewed';
+          if (!source.reviewState && oldSource?.sample !== source.sample && previous.review[legacyKey] === 'Reviewed') source.reviewState = 'Pending';
+        }
         const links = linkedObservations(fresh,playerId,packet,roster);
         for (const e of packet.evidence.filter(e => e.logId)) {
           const before=previous?.evidence.find(item => item.id===e.id && item.logId===e.logId);
@@ -176,6 +186,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
             !before || JSON.stringify(before)!==JSON.stringify(e) || JSON.stringify(source)!==JSON.stringify(oldSource)) deny('ASSESSMENT_OBSERVATION',403);
         }
         checkCollection(packet, previous, deny);
+        checkFixtureDates(packet, previous, deny);
         const newSessions = changedAssessmentBookings(packet.training,previous?.training);
         let playerName = old?.player_name;
         if (!old) {
@@ -207,8 +218,16 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
           approval = {coach:fresh.name, email:fresh.email, at, version};
         }
         if (['Training active','Reassessment due','Reviewed'].includes(packet.intake.stage) && !approval) deny('ASSESSMENT_APPROVAL_NEEDED', 400);
-        if (packet.intake.stage === 'Reviewed' && !(packet.training.some(t => t.delivered) && packet.review.decision && packet.review.reason &&
-          packet.review.context && matchCounts(packet).every(p => p.baseline?.total && p.followup?.total))) deny('ASSESSMENT_REVIEW_INCOMPLETE', 400);
+        if (packet.intake.stage === 'Reviewed') {
+          const fixtures = fixtureCounts(packet);
+          const results = matchCounts(packet,fixtures);
+          const coded = fixtures.every(f => f.reviewed && !f.unassigned && f.priorities.every(p => !p.uncoded));
+          const checkedBoth = results.length && results.every(p => p.baseline && p.followup);
+          const comparable = results.every(p => p.baseline?.total && p.followup?.total);
+          const anotherMatch = packet.review.decision === 'Continue' && packet.review.nextMatch;
+          if (!coded || !checkedBoth || !(comparable || anotherMatch) || !packet.training.some(t => t.delivered) ||
+              !packet.review.decision || !packet.review.reason || !packet.review.context) deny('ASSESSMENT_REVIEW_INCOMPLETE',400);
+        }
         const caseId = old?.id || randomUUID();
         if (old) {
           store.run('UPDATE coach_assessments SET lead=?,last_hash=?,packet=?,approval=?,updated_by=?,updated_at=?,version=? WHERE id=?',

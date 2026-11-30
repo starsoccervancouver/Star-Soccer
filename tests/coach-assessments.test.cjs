@@ -104,7 +104,7 @@ test('permission, evidence, sample and training checks support incomplete cases'
   assert.equal((await post(one,'save',create({packet:p,approve:true}))).data.error,'ASSESSMENT_REPORT_INCOMPLETE');
   p.report.evidenceIds = ['E1']; p.review = {baselineReviewed:'Reviewed',followupReviewed:'Reviewed'};
   const r = (await post(one,'save',create({packet:p,approve:true}))).data;
-  assert.deepEqual(r.counts[0].followup,{success:0,total:0});
+  assert.equal(r.counts[0].followup,null,'no follow-up fixture has taken place');
   const finish = update(r); finish.packet.intake.stage='Reviewed';
   assert.equal((await post(one,'save',finish)).data.error,'ASSESSMENT_REVIEW_INCOMPLETE');
   const wait = update(r); wait.packet.intake.stage='Waiting for information';
@@ -178,10 +178,17 @@ test('case coach can hand off to a separately staffed booking without opening it
   const record=(await post(one,'get',{id:approved.id})).data;
   assert.equal(record.packet.training[0].delivered,input.delivered);
   assert.equal(record.approval.version,approved.version);assert.equal(record.packet.evidence.length,3);
+  const lastCue=reply.data.cues[0];
+  const edit=update(record);edit.packet.intake.next='Prepare the next training session';
+  assert.equal((await post(one,'save',edit)).status,200);
+  const practice={...input,expectedVersion:lastCue.version,practiceRevision:lastCue.practiceRevision,practiceSuccess:6};
+  const independent=await post(two,'practice',practice);assert.equal(independent.status,200);
+  assert.equal(independent.data.cues[0].practiceSuccess,6);
+  assert.equal((await post(two,'practice',{...practice,practiceSuccess:7})).data.error,'ASSESSMENT_CHANGED');
   roster.sessions.find(s=>s.id===sessionId).players=[];
   assert.deepEqual((await request(two,'session',{sessionId})).data.assessmentCues,[]);
   assert.equal((await post(two,'practice',input)).status,404);
-  const staleBooking=update(record);
+  const staleBooking=update((await post(one,'get',{id:approved.id})).data);
   staleBooking.packet.training.push({id:'T2',priorityId:'P1',sessionId});
   assert.equal((await post(one,'save',staleBooking)).data.error,'ASSESSMENT_SESSION');
   for (const unavailable of [rid(11),rid(13),rid(14)]) {
@@ -206,4 +213,49 @@ test('fixture results separate two follow-ups, combined sources, uncoded moments
   const gameDay={sources:repeat,evidence,priorities:[],review:{}};
   assert.equal(fixtureCounts(gameDay).length,3,'two matches on the same date against the same opponent remain distinct');
   repeat[3].sameFixture='S2';assert.equal(fixtureCounts(gameDay).length,2,'a coach can explicitly link another view of the same fixture');
+});
+
+
+test('each fixture owns its review and older sample reviews survive another match being added', async t => {
+  const {one,post,create} = await setup(t);
+  const p=baseline();p.review={baselineReviewed:'Reviewed',followupReviewed:'Reviewed'};
+  p.sources.push({id:'S3',sample:'Follow-up',mode:'Live',date:'2026-12-06'});
+  const first=(await post(one,'save',create({packet:p,approve:true}))).data;
+  assert.deepEqual(first.counts[0].followup,{success:0,total:0});
+  const next=update(first);
+  next.packet.sources.push({id:'S4',sample:'Follow-up',mode:'Live',date:'2026-12-13'});
+  const second=(await post(one,'save',next)).data;
+  assert.equal(second.counts[0].followup,null);
+  assert.deepEqual(second.fixtures.map(f=>[f.sourceIds,f.reviewed]),[[['S1','S2'],true],[['S3'],true],[['S4'],false]]);
+  const review=update(second);review.packet.sources.at(-1).reviewState='Reviewed';
+  review.packet.priorities[0].metLabel='Outlet open';review.packet.intake.stage='Reviewed';
+  review.packet.training=[{id:'T1',priorityId:'P1',delivered:'Opposed receiving'}];
+  Object.assign(review.packet.review,{context:'No eligible receptions in the later matches',reason:'Observe the same role next week',decision:'Progress'});
+  assert.equal((await post(one,'save',review)).data.error,'ASSESSMENT_REVIEW_INCOMPLETE');
+  review.packet.review.decision='Continue';
+  assert.equal((await post(one,'save',review)).data.error,'ASSESSMENT_REVIEW_INCOMPLETE');
+  review.packet.review.nextMatch='Sunday match, assigned coach';
+  const done=await post(one,'save',review);assert.equal(done.status,200);
+  assert.equal(done.data.approval.version,first.approval.version);
+  assert.deepEqual(done.data.counts[0].followup,{success:0,total:0});
+});
+
+test('alternate views respect fixture dates and collection permissions, and cancelled bookings keep their history',async t=>{
+  const {one,post,create,roster}=await setup(t);
+  const p=baseline();p.sources[0].date='2026-12-01'; p.sources[1].date='2026-12-02';
+  assert.equal((await post(one,'save',create({packet:p}))).data.error,'ASSESSMENT_FIXTURE_DATE');
+  p.sources[1].date='2026-12-01';
+  p.training=[{id:'T1',sessionId:rid(10),priorityId:'P1'}];
+  const first=(await post(one,'save',create({packet:p}))).data;
+  roster.sessions[0].status='Cancelled';
+  const oldBooking=update(first);oldBooking.packet.intake.next='Book the next available session';
+  const saved=await post(one,'save',oldBooking);assert.equal(saved.status,200);
+  const newBooking=update(saved.data);newBooking.packet.training.push({id:'T2',sessionId:rid(10)});
+  assert.equal((await post(one,'save',newBooking)).data.error,'ASSESSMENT_SESSION');
+  const changeType=update(saved.data);changeType.packet.permissions.live='Declined';
+  changeType.packet.sources[0].mode='Live';changeType.packet.sources[0].url='';
+  assert.equal((await post(one,'save',changeType)).data.error,'ASSESSMENT_PERMISSION');
+  const duplicate=update(saved.data),captureId=randomUUID();
+  duplicate.packet.evidence[0].captureId=captureId;duplicate.packet.evidence[1].captureId=captureId;
+  assert.equal((await post(one,'save',duplicate)).data.error,'INVALID_ASSESSMENT');
 });

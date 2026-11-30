@@ -1,4 +1,5 @@
-import {addressedToCoach} from './coach-mailboxes.mjs';
+import {addressedToCoach,inquiryMailboxes} from './coach-mailboxes.mjs';
+import {matchAnalysisType} from './match-analysis-type.mjs';
 // Reads the connected mailbox and ledger only when an authorized staff member opens the queue.
 import {transferNotice,messageText} from './gmail-message.mjs';
 
@@ -118,6 +119,39 @@ function slicePage(items, cursor) {
 export async function isOpenCoachInquiry(ledger,labels,message){
   if(!live(message)||sent(message)||inboxPolicy(labels).administrative(message))return false;
   return (await ledger.list('intake',intakeFields)).some(({fields:f})=>sourceId(f)===message.id&&f.Kind==='Question'&&!ignored(f)&&!noReply(f));
+}
+// A thread may contain unrelated messages with the same subject. Follow reply headers
+// to a verified inbound original instead of linking whichever message came first.
+export async function matchAnalysisSource({ledger,read,labels},id,mailbox){
+  if(!mailId(id))return null;
+  const params=[...metadata,...['To','Message-ID','References','In-Reply-To'].map(name=>['metadataHeaders',name])];
+  const policy=inboxPolicy(labels);
+  const eligible=m=>m && live(m) && !sent(m) && !policy.administrative(m)
+    && (!mailbox||addressedToCoach(header(m,'To'),mailbox));
+  let selected;
+  try{selected=await read('messages/'+id,params);}
+  catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+  if(selected?.id!==id||!eligible(selected))return null;
+  const kind=matchAnalysisType(header(selected,'Subject'));
+  if(!kind)return null;
+  let original=selected;
+  if(/^\s*re\s*:/i.test(header(selected,'Subject'))){
+    const refs=new Set((header(selected,'References')+' '+header(selected,'In-Reply-To')).match(/<[^<>\s]+>/g)||[]);
+    if(!refs.size||!mailId(selected.threadId))return null;
+    let thread;
+    try{thread=await read('threads/'+selected.threadId,params);}
+    catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+    const originals=(thread.messages||[]).filter(m=>eligible(m)&&mailId(m.id)
+      &&matchAnalysisType(header(m,'Subject'))===kind&&!/^\s*re\s*:/i.test(header(m,'Subject'))
+      &&refs.has(header(m,'Message-ID').trim()));
+    if(originals.length!==1)return null;
+    original=originals[0];
+  }
+  const rows=await ledger.list('intake',intakeFields,`{Message ID}='${original.id}'`);
+  const inquiries=rows.filter(({fields:f})=>sourceId(f)===original.id&&f.Kind==='Question'&&!ignored(f));
+  if(!inquiries.length)return null;
+  return {messageId:original.id,kind,subject:header(original,'Subject').trim(),
+    mailboxes:inquiryMailboxes(header(original,'To')),open:inquiries.some(({fields})=>!noReply(fields))};
 }
 // Search only this recipient and independently verify the To header before returning any text.
 export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {

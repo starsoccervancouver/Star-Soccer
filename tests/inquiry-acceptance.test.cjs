@@ -42,6 +42,7 @@ test('replies, identity and offer must uniquely and currently support acceptance
    assert.equal((await scenario({reply})).offerReplyReview,true);
  }
  for(const bad of [{reply:'No\n> Yes, please book us'},{extra:{Cc:'other@example.org'}},
+  {extra:{Subject:'Re: Match observation pilot inquiry'}},{extra:{Subject:'Re: Video analysis pilot inquiry'}},
   {extra:{'In-Reply-To':'<different@example.org>'}},{extra:{'Authentication-Results':'mx.google.com; dmarc=fail header.from=example.org'}},{from:'other@example.org'},
   {after:2},{later:true},{offer:'Is Sunday at Kits convenient?'},{history:[mail('ab12ab12',owner,address,'Confirmed',{Subject:'Star Soccer registration confirmed | SS-WEEK-01'},true)]}]){
     assert.equal(await scenario(bad),undefined,JSON.stringify(bad));

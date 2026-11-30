@@ -4,6 +4,8 @@ const coachMailboxes = new Map([
  ['vdinglis@gmail.com', 'valentinos@starsoccer.ca']
 ]);
 export const coachMailbox = actor => actor.role === 'owner' ? undefined : coachMailboxes.get(actor.email.toLowerCase());
+// Persist only the staff alias scope, never an inquiry's complete recipient list.
+export const inquiryMailboxes = to => [...coachMailboxes.values()].filter(mailbox=>addressedToCoach(to,mailbox));
 
 export function addressedToCoach(to, mailbox) {
   const addresses = to.replace(/"(?:[^"\\]|\\.)*"/g,'').split(',').map(value=>{

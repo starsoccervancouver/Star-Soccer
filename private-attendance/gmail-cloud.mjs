@@ -9,7 +9,7 @@ import {runDraftJob,observeDraftSend} from './draft-job.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
 import {outcomeFiling} from './gmail-outcome-labels.mjs';
 import {reportCompletions} from './report-completions.mjs';
-import {coachInquiryPage,attentionPage,filterReportItems} from './attention-inbox.mjs';
+import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource} from './attention-inbox.mjs';
 import {classifyMessage,depositLabel} from './gmail-message.mjs';
 import {acceptedInquiry} from './inquiry-acceptance.mjs';
 import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
@@ -326,6 +326,14 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       if(!report||(report.state==='ready'&&report.lastScheduledAt==null))return {enabled:true,state:'checking'};
       if(report.state!=='ready'||clock()-report.checkedAt>3900000)return {enabled:true,state:'unavailable'};
       return {enabled:true,...report};
+    }
+    if(op==='attention'&&payload.action==='match-analysis-source'){
+      const context=await reportContext();
+      const source=await matchAnalysisSource({ledger,labels:await readLabels(context.access),
+        read:(path,params)=>gmail(context.access,path,params)},payload.id,payload.mailbox);
+      if(!source||payload.mailbox)return source;
+      const account=await storage.get('ownerAddress')||STAR_SOCCER_OWNER;
+      return {...source,href:'https://mail.google.com/mail/u/?authuser='+encodeURIComponent(account)+'#all/'+source.messageId};
     }
     if(op==='attention'&&payload.action==='coach-message'){
       const context=await reportContext();

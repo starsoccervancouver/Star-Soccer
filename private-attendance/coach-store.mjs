@@ -47,6 +47,9 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer));
  CREATE TABLE IF NOT EXISTS coach_tasks(id TEXT PRIMARY KEY,author_email TEXT NOT NULL,session_id TEXT,title TEXT NOT NULL,due_date TEXT,status TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_audit(id TEXT PRIMARY KEY,actor_email TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,occurred_at TEXT NOT NULL,detail TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS coach_attendance_saves(id TEXT PRIMARY KEY, actor TEXT NOT NULL, actor_version INTEGER NOT NULL, session_id TEXT NOT NULL, attendance_id TEXT NOT NULL, player_id TEXT NOT NULL, payload TEXT NOT NULL, outcome TEXT);
+ CREATE INDEX IF NOT EXISTS coach_attendance_saves_actor ON coach_attendance_saves(actor,actor_version) WHERE outcome IS NULL;
+ CREATE INDEX IF NOT EXISTS coach_attendance_saves_seat ON coach_attendance_saves(session_id,attendance_id,player_id) WHERE outcome IS NULL;
  CREATE TABLE IF NOT EXISTS coach_attendance_commands(id TEXT PRIMARY KEY,actor_email TEXT NOT NULL,session_id TEXT NOT NULL,attendance_id TEXT NOT NULL,payload TEXT NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL);`);
  // Additive and repeatable for existing local SQLite and Durable Object databases.
  if(!store.all('PRAGMA table_info(coach_notes)').some(column=>column.name==='goal_json'))store.run('ALTER TABLE coach_notes ADD COLUMN goal_json TEXT');
@@ -55,6 +58,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='family_access'))store.run('ALTER TABLE coach_users ADD COLUMN family_access INTEGER NOT NULL DEFAULT 0 CHECK(family_access IN (0,1))');
  if(!store.all('PRAGMA table_info(removed_player_profiles)').some(column=>column.name==='recovery'))store.run('ALTER TABLE removed_player_profiles ADD COLUMN recovery TEXT');
  const stamp=()=>clock().toISOString(),audit=(actor,action,target,detail)=>store.run('INSERT INTO coach_audit VALUES(?,?,?,?,?,?)',token('audit_'),actor.email,action,target,stamp(),JSON.stringify(detail));
+ const activeAttendanceSaves=new Map();
  const removedProfileIds=()=>new Set(store.all('SELECT player_id FROM removed_player_profiles').map(row=>row.player_id));
  function userProfile(row){
   if(!row||!row.active)deny('ACCOUNT_NOT_ACTIVE');
@@ -266,6 +270,46 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
   saveTask(actor,{id=null,title,sessionId=null,dueDate=null,status='open',expectedVersion=0}){if(sessionId)api.requireSession(actor,sessionId);title=txt(title,250);if(!['open','done'].includes(status)||dueDate!==null&&(!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)||new Date(dueDate+'T00:00:00Z').toISOString().slice(0,10)!==dueDate))deny('INVALID_TASK',400);return store.transaction(()=>{const old=id?store.get('SELECT * FROM coach_tasks WHERE id=?',id):null;if(id&&(!old||!api.full(actor)&&old.author_email!==actor.email))deny();if((old?.version||0)!==expectedVersion)deny('TASK_CHANGED',409);id=old?.id||token('task_');if(old)store.run('UPDATE coach_tasks SET title=?,due_date=?,status=?,version=version+1 WHERE id=?',title,dueDate,status,id);else store.run('INSERT INTO coach_tasks VALUES(?,?,?,?,?,?,1,?)',id,actor.email,sessionId,title,dueDate,status,stamp());audit(actor,'task-saved',id,{status});return api.tasks(actor);});},
   audit(actor){if(!api.full(actor))deny();return store.all('SELECT id,actor_email,action,target,occurred_at,detail FROM coach_audit ORDER BY occurred_at DESC LIMIT 100');},
   bookDecisions(){return new Map(store.all('SELECT * FROM books_review_decisions').map(r=>[r.review_key,r.decision]));},
+  trackAttendanceSave(actor,input){
+   api.requireSession(actor,input.sessionId);
+   const id=input.commandId,payload=JSON.stringify(input),old=store.get('SELECT actor,actor_version,payload FROM coach_attendance_saves WHERE id=?',id);
+   if(old&&(old.actor!==actor.email||old.actor_version!==actor.sessionVersion||old.payload!==payload))deny('COMMAND_CONFLICT',409);
+   if(!old)store.run('INSERT INTO coach_attendance_saves(id,actor,actor_version,session_id,attendance_id,player_id,payload) VALUES(?,?,?,?,?,?,?)',
+    id,actor.email,actor.sessionVersion,input.sessionId,input.attendanceId,input.playerId,payload);
+   activeAttendanceSaves.set(id,(activeAttendanceSaves.get(id)||0)+1);
+   return ()=>{
+    const remaining=activeAttendanceSaves.get(id)-1;
+    if(remaining)activeAttendanceSaves.set(id,remaining);else activeAttendanceSaves.delete(id);
+   };
+  },
+  pendingAttendance(actor,sessions){
+   const pending=store.all('SELECT session_id,attendance_id,player_id,payload FROM coach_attendance_saves WHERE actor=? AND actor_version=? AND outcome IS NULL ORDER BY rowid',actor.email,actor.sessionVersion);
+   if(!pending.length)return [];
+   const bySession=new Map(sessions.map(row=>[row.id,row]));
+   return pending.filter(row=>bySession.get(row.session_id)?.players.some(p=>p.attendanceId===row.attendance_id&&p.playerId===row.player_id)).map(row=>JSON.parse(row.payload));
+  },
+  attendanceSaveStatus(actor,id){
+   const saved=store.get('SELECT session_id,outcome,payload FROM coach_attendance_saves WHERE id=? AND actor=? AND actor_version=?',id,actor.email,actor.sessionVersion);
+   if(!saved||!api.canSession(actor,saved.session_id))deny('ATTENDANCE_COMMAND_NOT_FOUND',404);
+   const outcome=saved.outcome?JSON.parse(saved.outcome):{state:'pending',...(!activeAttendanceSaves.has(id)?{retry:true}:{})};
+   return {...outcome,command:JSON.parse(saved.payload)};
+  },
+  finishAttendanceSave(input,outcome){
+   store.transaction(()=>{
+    store.run('UPDATE coach_attendance_saves SET outcome=? WHERE id=? AND outcome IS NULL',JSON.stringify(outcome),input.commandId);
+    if(outcome.state==='failed'&&['ATTENDANCE_CHANGED','ATTENDANCE_IDENTITY_CHANGED'].includes(outcome.error)){
+     store.run("UPDATE coach_attendance_commands SET state='superseded' WHERE id=? AND state='pending'",input.commandId);
+    }
+    // Once a later command confirms this seat, an abandoned older command can never write over it.
+    if(outcome.state==='confirmed'){
+     const superseded={state:'failed',error:'ATTENDANCE_CHANGED',currentStatus:outcome.status,message:'A later attendance change was saved. Review the current mark.'};
+     const olderOnSeat='session_id=? AND attendance_id=? AND player_id=? AND outcome IS NULL AND rowid<(SELECT rowid FROM coach_attendance_saves WHERE id=?)';
+     const seat=[input.sessionId,input.attendanceId,input.playerId,input.commandId];
+     store.run("UPDATE coach_attendance_commands SET state='superseded' WHERE state='pending' AND id IN (SELECT id FROM coach_attendance_saves WHERE "+olderOnSeat+')',...seat);
+     store.run('UPDATE coach_attendance_saves SET outcome=? WHERE '+olderOnSeat,JSON.stringify(superseded),...seat);
+    }
+   });
+  },
   rememberPayment(actor,input,name){
    api.owner(actor);
    const old=store.get('SELECT actor,payload FROM coach_pending_payments WHERE id=?',input.id);

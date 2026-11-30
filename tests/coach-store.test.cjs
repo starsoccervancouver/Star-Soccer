@@ -1,6 +1,73 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const mods=Promise.all([import('../private-attendance/coach-store.mjs'),import('../private-attendance/sqlite-store.mjs'),import('../private-attendance/coach-auth.mjs'),import('../private-attendance/coach-attendance.mjs')]);
 const rid=n=>'rec'+String(n).padStart(14,'0');
+test('attendance receipts survive a reload, check current grants and restore the latest exact seat',async t=>{
+ const {store,coaches,auth,one,two,owner}=await setup(t);
+ const [{createCoachStore},,,{createCoachAttendance}]=await mods;
+ const {createCoachHandler}=await import('../private-attendance/coach-http.mjs');
+ const sessionId=rid(1),playerId=rid(2),attendanceId=rid(3),date='2026-11-27',origin='https://attendance.starsoccer.ca';
+ const command={commandId:'fixture_mark_present_0001',sessionId,attendanceId,playerId,status:'Present',expectedStatus:'Not marked'};
+ const fields={'Attendance status':'Not marked',Player:[playerId],Session:[sessionId],'Coverage state':'Active','Session date':date,'Web session date':[date],'Web session status':['Planned']};
+ const player={playerId,attendanceId,name:'Fixture player',actualAttendance:'Not marked'};
+ const session={id:sessionId,date,status:'Planned',players:[player]};
+ let patches=0,lostResponse=false,roster=[session],reads=0;
+ const writer=createCoachAttendance({store,coaches,writesEnabled:true,baseId:'app00000000000000',tableId:'tbl00000000000000',
+  clock:()=>new Date('2026-11-29T18:00:00Z'),fetchFn:async(_,options)=>{
+   if(options.method==='PATCH'){
+    patches++;Object.assign(fields,JSON.parse(options.body).fields);
+    if(lostResponse){lostResponse=false;throw Error('Fixture failed after commit');}
+   }
+   return Response.json({id:attendanceId,fields});
+  }});
+ function handler(coachStore){return createCoachHandler({coaches:coachStore,auth,attendance:writer,origin,cookieKey:'key',assets:{},
+  overview:async()=>{reads++;return {sessions:roster};},updateAttendance:({status})=>{player.actualAttendance=status;}});}
+ let serve=handler(coaches);
+ const tickets=new Map([one,two,owner].map(actor=>[actor.email,auth.createVerifiedSession(actor.email)]));
+ function call(actor,path,input,accepted){
+  const ticket=tickets.get(actor.email);
+  return serve(new Request(origin+'/workspace/api/'+path,{method:input?'POST':'GET',headers:{origin,'content-type':'application/json',
+   cookie:'__Host-ss_staff='+ticket.token,'x-csrf-token':ticket.csrf},...(input?{body:JSON.stringify(input)}:{})}),accepted);
+ }
+ async function status(actor,id=command.commandId){return (await call(actor,'attendance/status',{commandId:id})).json();}
+ const gate=Promise.withResolvers(),accepted=Promise.withResolvers();
+ const saving=call(one,'attendance',command,()=>{accepted.resolve();return gate.promise;});
+ await accepted.promise;
+ assert.deepEqual(await status(one),{state:'pending',command});assert.equal(reads,0);
+ assert.deepEqual((await (await call(one,'desk')).json()).pendingAttendance,[command]);
+ assert.equal((await (await call(two,'desk')).json()).pendingAttendance,undefined);
+ assert.equal((await call(two,'attendance/status',{commandId:command.commandId})).status,404);
+ assert.equal((await call(owner,'attendance/status',{commandId:command.commandId})).status,404);
+ roster=[{...session,players:[{...player,playerId:rid(9)}]}];assert.equal((await (await call(one,'desk')).json()).pendingAttendance,undefined);
+ roster=[session];gate.resolve();assert.equal((await saving).status,200);
+ assert.deepEqual(await status(one),{state:'confirmed',status:'Present',command});
+ const absent={...command,commandId:'fixture_mark_absent_0002',status:'Absent',expectedStatus:'Present'};
+ assert.equal((await call(two,'attendance',absent)).status,200);assert.equal(patches,2);
+ assert.equal((await status(one)).status,'Absent','an old receipt restores a later confirmed mark');
+ const conflict={...command,commandId:'fixture_conflict_0003'};
+ assert.equal((await call(one,'attendance',conflict)).status,409);
+ const refused=await status(one,conflict.commandId);assert.equal(refused.state,'failed');assert.equal(refused.currentStatus,'Absent');assert.match(refused.message,/Review/);
+ // The physical PATCH commits but confirmation is lost. A re-opened worker must recover the original command.
+ lostResponse=true;
+ const interrupted={...command,expectedStatus:'Absent',commandId:'fixture_interrupted_0004'};
+ assert.equal((await call(one,'attendance',interrupted)).status,503);assert.equal(patches,3);
+ serve=handler(createCoachStore({store}));
+ assert.deepEqual(await status(one,interrupted.commandId),{state:'pending',retry:true,command:interrupted});
+ assert.deepEqual((await (await call(one,'desk')).json()).pendingAttendance,[interrupted]);
+ assert.equal((await call(one,'attendance',interrupted)).status,200);
+ assert.equal(patches,3);assert.equal((await status(one,interrupted.commandId)).status,'Present');
+ assert.equal((await (await call(one,'desk')).json()).pendingAttendance,undefined);
+ lostResponse=true;
+ const abandoned={...absent,commandId:'fixture_abandoned_0005'};
+ assert.equal((await call(one,'attendance',abandoned)).status,503);
+ const replacement={...interrupted,commandId:'fixture_replacement_0006'};
+ assert.equal((await call(two,'attendance',replacement)).status,200);
+ const old=await status(one,abandoned.commandId);assert.equal(old.state,'failed');assert.equal(old.currentStatus,'Present');
+ assert.equal(store.get("SELECT count(*) AS total FROM coach_attendance_commands WHERE state='pending'").total,0);
+ assert.equal((await call(one,'attendance',abandoned)).status,409);assert.equal(patches,5);
+ roster=[];assert.equal((await call(one,'attendance/status',{commandId:command.commandId})).status,404);
+ roster=[session];coaches.assign(owner,{email:one.email,sessionId,assigned:false});
+ assert.equal((await call(one,'attendance/status',{commandId:command.commandId})).status,404);
+});
 test('attendance uses the actual session program and a corrected absence only writes the physical mark', async t => {
   const {store, coaches, owner} = await setup(t);
   const [,,, {createCoachAttendance}] = await mods;

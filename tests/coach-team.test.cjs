@@ -321,6 +321,10 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
   'X-CSRF-Token':ownerSession.csrf,'X-Coach-Refresh':'unpaid','Content-Type':'application/json'},body:JSON.stringify({view:'unpaid'})}));
  assert.equal(refresh.status,200);
  assert.deepEqual(options,{unpaid:true,refresh:true});
+ const openingRefresh=await handler(new Request(route,{method:'POST',headers:{origin,cookie:'__Host-ss_staff='+ownerSession.token,
+  'X-CSRF-Token':ownerSession.csrf,'X-Coach-Refresh':'unpaid','X-Coach-Roster':'last-checked','Content-Type':'application/json'},body:JSON.stringify({view:'unpaid'})}));
+ assert.equal(openingRefresh.status,200);
+ assert.deepEqual(options,{unpaid:true,refresh:true,openingRoster:true});
 });
 
 test('a selected balance refresh returns only the current unpaid bookings for that selection',async t=>{
@@ -330,13 +334,15 @@ test('a selected balance refresh returns only the current unpaid bookings for th
  const checkedAt=1760000000000;
  const rows=[row,sibling,unlinked,{...row,status:'paid'}, {...row,amountDue:'25'}, {...row,scope:'family'}];
  const receipts=[{familyId:row.familyId,amount:40},{familyId:null,playerId:row.playerId,amount:15},{familyId:rid(99),amount:50}];
+ let expectedOptions={unpaid:true,refresh:true};
  const {auth,handler,owner,one}=await setup(t,{sessionBooks:async options=>{
-  assert.deepEqual(options,{unpaid:true,refresh:true});return {rows,receipts,checkedAt};
+  assert.deepEqual(options,expectedOptions);return {rows,receipts,checkedAt};
  }});
- async function select(target,actor=owner,payload={}){
+ async function select(target,actor=owner,payload={},hint=null){
   const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';
   return handler(new Request(origin+'/workspace/api/session-books',{method:'POST',headers:{
-   origin,cookie:'__Host-ss_staff='+session.token,'X-CSRF-Token':session.csrf,'Content-Type':'application/json','X-Coach-Balance':target
+   origin,cookie:'__Host-ss_staff='+session.token,'X-CSRF-Token':session.csrf,'Content-Type':'application/json','X-Coach-Balance':target,
+   ...(hint===null?{}:{'X-Coach-Balance-Checked':String(hint)})
   },body:JSON.stringify(payload)}));
  }
  for(const [target,expected] of [['family-'+row.familyId,[row,sibling]],['booking-'+row.bookingId,[row]],['player-'+row.playerId,[unlinked]],['booking-'+rid(88),[]]]){
@@ -353,6 +359,10 @@ test('a selected balance refresh returns only the current unpaid bookings for th
  }
  assert.equal((await select('family-'+row.familyId,one,{view:'statement'})).status,403);
  assert.equal((await select('family-'+row.familyId,one)).status,403);
+ assert.equal((await select('family-'+row.familyId,owner,{view:'statement'},'invalid')).status,200);
+ expectedOptions={unpaid:true,refresh:true,fromCheckedAt:checkedAt};
+ assert.equal((await select('family-'+row.familyId,owner,{view:'statement'},checkedAt)).status,200);
+ assert.equal((await select('family-'+row.familyId,one,{view:'statement'},checkedAt)).status,403);
 });
 
 test('Books discard financial data when sign-in or grant changes during a read',async t=>{

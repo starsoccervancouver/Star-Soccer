@@ -377,11 +377,16 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
    const unpaid=input.view==='unpaid';
    const freshUnpaid=unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid';
+   const hint=statement&&request.headers.get('X-Coach-Balance-Checked');
+   const fromCheckedAt=typeof hint==='string'&&/^\d{1,15}$/.test(hint)?Number(hint):null;
+   const readOptions=selection||freshUnpaid?{unpaid:true,refresh:true}:{unpaid};
+   if(fromCheckedAt!==null)readOptions.fromCheckedAt=fromCheckedAt;
+   if(freshUnpaid&&request.headers.get('X-Coach-Roster')==='last-checked')readOptions.openingRoster=true;
    const checking=freshUnpaid&&bookingPayments&&actor.role==='owner'?coaches.paymentsAwaitingBalance(actor):[];
    let report,pendingPayments;
    try{
     [report,pendingPayments]=await Promise.all([
-     sessionBooks(selection||freshUnpaid?{unpaid:true,refresh:true}:{unpaid}),
+     sessionBooks(readOptions),
      unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
     ]);
    }finally{

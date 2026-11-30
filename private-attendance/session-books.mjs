@@ -599,12 +599,18 @@ export function unpaidSessionRows(report) {
 
 export function createBooksReader(load, clock = Date.now, summaryStore) {
   let recent = null;
-  function read({unpaid = false,refresh = false} = {}) {
-    if (unpaid && recent && (recent.expires===Infinity || !refresh && clock()<recent.expires)) return recent.result;
-    const entry = {expires: Infinity};
+  function read({unpaid = false,refresh = false,fromCheckedAt,openingRoster = false} = {}) {
+    if (unpaid && recent) {
+      // A tap from Overview can use the same complete ledger check already shown to that coach.
+      // Full Books, an explicit refresh, and the payment writer still verify independently.
+      const sameCheck = recent.fresh && Number.isSafeInteger(fromCheckedAt) && fromCheckedAt === recent.checkedAt;
+      if (recent.expires===Infinity || (!refresh || sameCheck) && clock()<recent.expires) return recent.result;
+    }
+    const entry = {expires: Infinity, fresh: refresh || !unpaid};
     recent = entry;
-    entry.result = Promise.resolve().then(() => load({unpaid,refresh})).then(report => {
+    entry.result = Promise.resolve().then(() => load({unpaid,refresh,openingRoster})).then(report => {
       const checkedAt=clock();
+      entry.checkedAt = checkedAt;
       entry.expires = checkedAt + 30_000;
       if (summaryStore && recent===entry) summaryStore.save({checkedAt,rows:unpaidSessionRows(report)});
       return {...report,checkedAt};

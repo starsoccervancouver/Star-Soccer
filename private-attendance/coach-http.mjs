@@ -3,7 +3,7 @@ import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
-import {confirmedPayerBalance,isUnpaidSession,payerDueCents,samePayer,unpaidSessionRows} from './session-books.mjs';
+import {confirmedPayerBalance,isUnpaidSession,payerDueCents,recentPaymentRows,samePayer,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
@@ -140,7 +140,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   async function balances(){
    const summary=sessionBooks.lastUnpaid?.();
    const [result,pendingPayments]=await Promise.all([
-    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),checkedAt:report.checkedAt??clock()})),
+    summary||sessionBooks({unpaid:true}).then(report=>({rows:unpaidSessionRows(report),recentPayments:recentPaymentRows(report.receipts),checkedAt:report.checkedAt??clock()})),
     actor.role==='owner'&&bookingPayments?bookingPayments('pending-booking-payments'):[]
    ]);
    return {...result,pendingPayments:pendingForOverview(actor,pendingPayments),refresh:!!summary};
@@ -296,8 +296,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      let confirmation=saved.paymentConfirmation;
      if(confirmation&&(!balanceSnapshot||balanceSnapshot.checkedAt!==saved.confirmedAt||confirmation.remainingDueCents===undefined)){
       const remainingDueCents=balanceSnapshot?payerDueCents(balanceSnapshot.rows,payer):undefined;
-      const {payerName,amountCents,receiptId,familyId,playerId}=confirmation;
-      confirmation={payerName,amountCents,receiptId,familyId,playerId,remainingDueCents};
+      const {payerName,amountCents,receiptId,familyId,playerId,date,method,recordedAt}=confirmation;
+      confirmation={payerName,amountCents,receiptId,familyId,playerId,date,method,recordedAt,remainingDueCents};
      }
      saved={saved:true,paymentConfirmation:confirmation,balanceSnapshot};
     }
@@ -434,7 +434,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     const rows=unpaidSessionRows(report);
     checkAccess();const balances=checkedPaymentBalances(actor,checking,report);
     const pending=pendingForOverview(actor,pendingPayments);
-    return json(200,{rows:rows.map(passAction),checkedAt:report.checkedAt??clock(),...balances,...(pending.length?{pendingPayments:pending}:{})});
+    return json(200,{rows:rows.map(passAction),recentPayments:recentPaymentRows(report.receipts),checkedAt:report.checkedAt??clock(),...balances,...(pending.length?{pendingPayments:pending}:{})});
    }
    const decisions=coaches.bookDecisions();
    const rows=report.rows.filter(matches).flatMap(row=>{

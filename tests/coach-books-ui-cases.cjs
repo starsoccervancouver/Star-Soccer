@@ -43,6 +43,9 @@ const overviewReceipt=(page,name,amount)=>page.locator('#overview-payment-confir
   .filter({hasText:name+' paid $'+amount.toFixed(2)});
 const receiptHash=receipt=>'#view=books&balance='+(receipt.familyId?'family-'+receipt.familyId:'player-'+receipt.playerId)+'&receipt='+receipt.id;
 const expandedReceipt=(page,id)=>page.locator('#unpaid-booking-list .statement-receipt[open][data-record="receipt:'+id+'"]');
+const recentLink=(page,receipt)=>page.locator('#home-recent-payments-list a[href="'+receiptHash(receipt)+'"]');
+const recentPayment=(receipt,payerName,recordedAt)=>({receiptId:receipt.id,...(receipt.familyId?{familyId:receipt.familyId}:{playerId:receipt.playerId}),
+  payerName,amountCents:Math.round(receipt.amount*100),date:receipt.date,method:receipt.method,recordedAt});
 async function tapConfirmation(page,receipt){
   const hash=receiptHash(receipt);
   await page.locator('#overview-payment-confirmation a[href="'+hash+'"]').click();
@@ -360,6 +363,49 @@ module.exports = async function checkBooks(fixture) {
     assert.deepEqual(history.errors,[]);
   }finally{await history.context.close();}
   const emptyHome = {homeQueues:true,roster:[],openInquiry:false};
+  {
+    const timestamp=Date.parse('2026-10-29T17:57:00Z');
+    const familyReceipt={id:recordId(970),familyId:due.familyId,date:'2026-10-29',method:'Cash',amount:25,unapplied:0,
+      allocations:[{bookingId:due.bookingId,amount:10,booking:due},{bookingId:siblingPackage.bookingId,amount:15,booking:siblingPackage}]};
+    const similar={...familyReceipt,id:recordId(971),allocations:[{bookingId:paid.bookingId,amount:25,booking:paid}]};
+    const solo={...familyReceipt,id:recordId(972),familyId:null,playerId:noParent.playerId,amount:15,
+      allocations:[{bookingId:noParent.bookingId,amount:15,booking:noParent}]};
+    const receipts=[similar,familyReceipt,solo],recentPayments=[recentPayment(familyReceipt,due.familyName,timestamp),
+      recentPayment(solo,noParent.playerName,timestamp-1000),recentPayment(similar,due.familyName,timestamp-2000)];
+    const roster=Promise.withResolvers(),ledger=Promise.withResolvers();
+    const f=await fixture({...emptyHome,role:'admin',familyAccess:true,priorityStart:true,openingUnpaid:[],
+      receipts,recentPayments,deskGate:roster.promise,booksGate:ledger.promise,viewport:{width:320,height:700}});
+    try{
+      const {page}=f,links=page.locator('#home-recent-payments-list a'),section=page.locator('#home-recent-payments');
+      await recentLink(page,familyReceipt).waitFor();
+      assert(await page.locator('#app').isHidden(),'Recent payments are available before the roster or live ledger returns');
+      assert.equal(await page.locator('#home-unpaid-list a, #overview-payment-confirmation a').count(),0);
+      assert.deepEqual(await links.evaluateAll(items=>items.map(item=>item.hash)),[familyReceipt,solo,similar].map(receiptHash));
+      for(const receipt of [familyReceipt,solo,similar]){
+        const link=recentLink(page,receipt);
+        assert((await link.innerText()).includes(receipt.familyId?due.familyName:noParent.playerName));
+        assert((await link.innerText()).includes('$'+receipt.amount.toFixed(2)));
+        const bounds=await link.boundingBox();
+        assert(bounds.height>=44&&bounds.x>=0&&bounds.x+bounds.width<=321,'Each receipt is a full-width phone tap target that fits');
+      }
+      await recentLink(page,familyReceipt).click();
+      const covered=expandedReceipt(page,familyReceipt.id).locator('.receipt-allocations li');
+      await covered.filter({hasText:due.sessionLabel}).getByText('$10.00',{exact:true}).waitFor();
+      await covered.filter({hasText:siblingPackage.sessionLabel}).getByText('$15.00',{exact:true}).waitFor();
+      assert.equal(await expandedReceipt(page,similar.id).count(),0,'Two same-day cash payments for the same family and amount stay distinct');
+      ledger.resolve();roster.resolve();await page.locator('#app').waitFor();
+      await covered.first().waitFor();
+      await page.goBack();await section.waitFor();
+      await page.reload();await recentLink(page,solo).waitFor();
+      await recentLink(page,solo).click();
+      await expandedReceipt(page,solo.id).locator('.receipt-allocations li').filter({hasText:noParent.playerName}).getByText('$15.00',{exact:true}).waitFor();
+      await page.goBack();await section.waitFor();
+      await page.locator('#logout').click();await page.locator('#login').waitFor();
+      assert.equal(await links.count(),0,'Signing out removes all recent payment links');
+      assert.equal(f.requests.filter(r=>r.path.endsWith('/booking-payment')).length,0);
+      assert.deepEqual(f.errors,[]);
+    }finally{ledger.resolve();roster.resolve();await f.context.close();}
+  }
   const item={...review,reviewKey:'a'.repeat(64)};
   const absent={...item,bookingId:recordId(998),playerName:'Past absence',historyOnly:true,attendanceStatus:'Absent'};
   const actions=await fixture({...emptyHome,hash:'#view=books',books:[item,absent,paid]});
@@ -560,7 +606,9 @@ module.exports = async function checkBooks(fixture) {
       allocations:[{bookingId:due.bookingId,amount:20},{bookingId:siblingPackage.bookingId,amount:30}]};
     const sameDay={...received,id:recordId(962),allocations:[{bookingId:third.bookingId,amount:50}]};
     const ledgerReceipts=[sameDay];
-    const f=await fixture({...emptyHome,books:[due,siblingPackage,third,otherParent,paid],receipts:ledgerReceipts,paymentRecording:true,viewport:{width:390,height:844}});
+    const earlier={...sameDay,id:recordId(967)},oldest={...sameDay,id:recordId(968)};
+    const recent=[sameDay,earlier,oldest].map((payment,i)=>recentPayment(payment,due.familyName,Date.parse('2026-10-29T17:50:00Z')-i*1000));
+    const f=await fixture({...emptyHome,books:[due,siblingPackage,third,otherParent,paid],receipts:ledgerReceipts,recentPayments:recent,paymentRecording:true,viewport:{width:390,height:844}});
     const receipt=Promise.withResolvers(),rosterRefresh=Promise.withResolvers();
     try{
       const {page}=f;let submitted;
@@ -570,7 +618,7 @@ module.exports = async function checkBooks(fixture) {
         assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'4300');
         await receipt.promise;
         ledgerReceipts.push(received);
-        return route.fulfill({json:{saved:true,paymentConfirmation:{payerName:due.familyName,amountCents:5000,receiptId:received.id,familyId:due.familyId},
+        return route.fulfill({json:{saved:true,paymentConfirmation:recentPayment(received,due.familyName,Date.parse('2026-10-29T18:00:00Z')),
           balanceSnapshot:{rows:[{...due,amountDue:11.5},third,{...third},otherParent],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a[href$="'+due.familyId+'"]').click();
@@ -612,10 +660,14 @@ module.exports = async function checkBooks(fixture) {
       const saving=page.locator('#home-unpaid-list .payment-saving-row');
       await saving.getByText('Saving…',{exact:true}).waitFor();
       await saving.getByText('$43.00 expected owing',{exact:true}).waitFor();
+      assert.equal(await recentLink(page,received).count(),0,'Pending payments have no recent receipt');
       assert(await saving.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=document.documentElement.clientWidth+1),'The family name, saving state and estimate fit the phone');
       receipt.resolve();await page.waitForLoadState('networkidle');
       // Older servers send the reconciled whole list. Count the sibling's booking once, and exclude the other payer.
       await overviewReceipt(page,due.familyName,50).filter({hasText:'$43.00 still owing.'}).waitFor();
+      await recentLink(page,received).waitFor();
+      assert.deepEqual(await page.locator('#home-recent-payments-list a').evaluateAll(links=>links.map(link=>link.hash)),
+        [received,sameDay,earlier].map(receiptHash),'A confirmed receipt moves to the top and displaces the oldest of the three');
       assert.equal(submitted.familyId,due.familyId);assert.equal(submitted.reference,'FAMILY123');
       assert.deepEqual(submitted.items,[{bookingId:due.bookingId,dueCents:3150,applyCents:2000},{bookingId:siblingPackage.bookingId,dueCents:9525,applyCents:3000,timing:'advance'}]);
       assert.equal(new URL(page.url()).hash,'#view=home');
@@ -752,7 +804,9 @@ module.exports = async function checkBooks(fixture) {
     const deskGate=new Promise(resolve=>{releaseRoster=resolve;});
     const booksGate=new Promise(resolve=>{releaseBalances=resolve;});
     const phone=order==='balances-first'?{width:390,height:844}:undefined;
-    const f=await fixture({...emptyHome,role:order==='roster-first'?'admin':'owner',familyAccess:true,booksAvailable:order!=='access-revoked',books:[changed],openingUnpaid:lastChecked,priorityStart:true,deskGate,booksGate,viewport:phone});
+    const previousReceipt={id:recordId(979),familyId:due.familyId,amount:12,method:'Cash',date:'2026-10-28'};
+    const recent=order==='access-revoked'?[recentPayment(previousReceipt,due.familyName,Date.parse('2026-10-28T18:00:00Z'))]:[];
+    const f=await fixture({...emptyHome,role:order==='roster-first'?'admin':'owner',familyAccess:true,booksAvailable:order!=='access-revoked',books:[changed],openingUnpaid:lastChecked,recentPayments:recent,priorityStart:true,deskGate,booksGate,viewport:phone});
     try{
       const {page}=f,list=page.locator('#home-unpaid-list'),status=page.locator('#home-unpaid-status');
       const stale=list.getByRole('link',{name:/Avery Fictional.*31.50/});
@@ -772,10 +826,12 @@ module.exports = async function checkBooks(fixture) {
         assert(await stale.isVisible()&&await settled.isVisible(),'The roster handoff preserves the pending balances');
       }
       if(order==='access-revoked'){
+        await recentLink(page,previousReceipt).waitFor();
         releaseBalances({status:403,json:{error:'ACCESS_DENIED'}});
         await stale.waitFor({state:'detached'});
         releaseRoster();await page.locator('#panel-home').waitFor();
         assert.equal(await list.textContent(),'','Revoked access clears the saved families and amounts');
+        assert.equal(await page.locator('#home-recent-payments-list a').count(),0,'Revoking Books access clears the previously authorized receipts');
         assert(await page.locator('#nav-books').isHidden());
       }else if(order==='refresh-fails'){
         releaseBalances({status:503,json:{error:'BOOKS_UNAVAILABLE'}});
@@ -1486,6 +1542,7 @@ module.exports = async function checkBooks(fixture) {
       } else {
         await f.page.locator('#panel-home').waitFor();
         assert(await f.page.locator('#nav-books').isHidden());
+        assert(await f.page.locator('#home-recent-payments').isHidden());
         assert(await f.page.locator('#home-unpaid').isHidden());
         assert(await f.page.locator('#panel-books').isHidden());
         assert.equal(await f.page.locator('#home-unpaid-list, #books-list').evaluateAll(els=>els.map(el=>el.textContent).join('').trim()),'');

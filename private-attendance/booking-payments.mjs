@@ -1,4 +1,4 @@
-import {collectibleBooking,confirmedPayerBalance,playerPaymentReference,unpaidSessionRows} from './session-books.mjs';
+import {collectibleBooking,confirmedPayerBalance,playerPaymentReference,recentPaymentRows,unpaidSessionRows} from './session-books.mjs';
 import {deny} from './coach-store.mjs';
 import {retireAllocation,wasReturnedToReceipt} from './receipt-returns.mjs';
 
@@ -146,9 +146,13 @@ function matchesReceipt(record,plan){
   f['Family reference']===plan.familyRef&&familyMatches(f.Family,plan.familyId)&&(!plan.playerId||one(f['Players associated (not allocation)'],plan.playerId))&&
   f.Method===plan.method&&f.Direction==='Incoming'&&f.Verification==='Verified'&&f['Payment date']===plan.date&&cents(f['Amount CAD'])===plan.total;
 }
+function receiptSummary(plan){
+ if(!recordId.test(plan.confirmedReceiptId))return undefined;
+ return {receiptId:plan.confirmedReceiptId,...(plan.familyId?{familyId:plan.familyId}:{playerId:plan.playerId}),
+  payerName:plan.name,amountCents:plan.total,date:plan.date,method:plan.method,recordedAt:plan.receiptRecordedAt??plan.confirmedAt};
+}
 function paymentConfirmation(plan){
- const target=recordId.test(plan.confirmedReceiptId)?{receiptId:plan.confirmedReceiptId,...(plan.familyId?{familyId:plan.familyId}:{playerId:plan.playerId})}:{};
- return {payerName:plan.name,amountCents:plan.total,...target,...plan.confirmedBalance};
+ return {...(receiptSummary(plan)||{payerName:plan.name,amountCents:plan.total}),...plan.confirmedBalance};
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
@@ -170,7 +174,7 @@ function overviewAfterPayment(report,plan){
   seen.add(row.bookingId);
  }
  if(plan.items.some(item=>(item.timing==='advance'?item.dueBefore:item.dueCents)>item.applyCents&&!seen.has(item.bookingId)))return null;
- return {rows:rows.filter(row=>row.amountDue>0),checkedAt:plan.confirmedAt};
+ return {rows:rows.filter(row=>row.amountDue>0),checkedAt:plan.confirmedAt,recentPayments:recentPaymentRows(report.receipts,receiptSummary(plan))};
 }
 
 export function createBookingPayments({store,db,books,today}){
@@ -341,7 +345,11 @@ export function createBookingPayments({store,db,books,today}){
    // A new receipt gets one additional readback here without replaying any of its writes.
    if(plan.receiptId||!toAllocate.length||!await verifiedBalances())deny('PAYMENT_PENDING',503);
   }
-  if(!plan.receiptId)plan.confirmedReceiptId=receipt.id;
+  if(!plan.receiptId){
+   plan.confirmedReceiptId=receipt.id;
+   const recordedAt=Date.parse(receipt.createdTime);
+   if(Number.isFinite(recordedAt))plan.receiptRecordedAt=recordedAt;
+  }
   return report;
  }
  async function save(actor,input){
@@ -358,6 +366,8 @@ export function createBookingPayments({store,db,books,today}){
     const receipts=await find('payments',receiptFields,'Source payment ID',saved.source).catch(()=>[]);
     if(receipts.length===1&&matchesReceipt(receipts[0],saved)){
      saved.confirmedReceiptId=receipts[0].id;
+     const recordedAt=Date.parse(receipts[0].createdTime);
+     if(Number.isFinite(recordedAt))saved.receiptRecordedAt=recordedAt;
      store.run('UPDATE booking_payment_commands SET plan=? WHERE id=? AND done=1',JSON.stringify(saved),input.id);
     }
    }

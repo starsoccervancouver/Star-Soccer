@@ -30,7 +30,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   const browser = await chromium.launch(); let checks = 0;
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
-      paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
+      paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], recentPayments, openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
       families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [] } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
@@ -52,7 +52,8 @@ require('./coach-fixture-fonts.cjs')(assets);
         if (path.endsWith('/refresh') && refreshRoster !== undefined) roster = refreshRoster;
         const desk = { profile: state.profile, sessions:roster, notes: [], tasks: [], observedAt: now, ...(booksAvailable?{booksAvailable:true}:{}), ...(paymentRecording?{paymentRecordingAvailable:true}:{}),
           attentionAvailable: homeQueues && familyAccess, familyFollowupsAvailable: (followups || homeQueues) && role==='owner' };
-        const snapshot=openingUnpaid?{rows:Array.isArray(openingUnpaid)?openingUnpaid:books,checkedAt:Date.parse(now)-10000}:null;
+        const recent=recentPayments?{recentPayments}:{};
+        const snapshot=openingUnpaid?{rows:Array.isArray(openingUnpaid)?openingUnpaid:books,checkedAt:Date.parse(now)-10000,...recent}:null;
         if(snapshot&&booksAvailable&&request.headers()['x-coach-overview']==='unpaid')desk.unpaid={...snapshot,refresh:false};
         const includeDesk = bundleDesk && state.profile && request.headers()['x-coach-desk'] === 'full';
         if(priorityStart && includeDesk && path.endsWith('/bootstrap') && request.headers()['x-coach-start']==='balances-first'){
@@ -68,7 +69,7 @@ require('./coach-fixture-fonts.cjs')(assets);
           if(override)return route.fulfill(override);
           assert.equal(request.method(),'POST');
           assert.deepEqual(payload,request.headers()['x-coach-balance']?{view:'statement'}:payload.view === 'unpaid' ? {view:'unpaid'} : {});
-          value = payload.view === 'unpaid'?{rows:books.filter(row=>(row.scope === 'session'||row.pastBookingBalance===true||row.attendanceBilled===true) && row.status === 'due' && row.amountDue > 0),checkedAt:Date.parse(now)}:{rows:books,asOf:now.slice(0,10),receipts};
+          value = payload.view === 'unpaid'?{rows:books.filter(row=>(row.scope === 'session'||row.pastBookingBalance===true||row.attendanceBilled===true) && row.status === 'due' && row.amountDue > 0),checkedAt:Date.parse(now),...recent}:{rows:books,asOf:now.slice(0,10),receipts};
         }
         else if (path.endsWith('/family-followups') && role==='owner' && followups) value = {state:'ready',enabled:true,eligibleBookings:1,checkedAt:now,items:[{label:'Sample booking',confirmationAt:'2026-10-28',bookingUrl:'https://airtable.com/app00000000000001/tbl00000000000002/'+rid(40)}]};
         else if (path.endsWith('/family-followups') && homeQueues && role==='owner') value={state:'ready',checkedAt:now,enabled:true,items:[],eligibleBookings:0};

@@ -89,7 +89,7 @@ function receiptReviews(tables, families, bookings, players) {
     if (fid) familyIssues.add(fid);
     return reviews.get(key);
   }
-  for (const {id,fields:p} of tables.payments) {
+  for (const {id,fields:p,createdTime} of tables.payments) {
     if (p.Verification !== 'Verified' || p.Direction !== 'Incoming') continue;
     const fid = single(p.Family), linked = links(families.get(fid)?.Payments).includes(id) ? fid : null;
     const gross = cents(p['Amount CAD']), gift = cents(p['Thank-you gift CAD'] ?? 0);
@@ -122,11 +122,12 @@ function receiptReviews(tables, families, bookings, players) {
       }
       // The receipt can outlive the booking and its review row in the Books register.
       const family=families.get(linked);
-      const accountName=remainder>0&&(linked?(family.Family?.trim()||family['Guardian name']?.trim()||
+      const accountName=linked?(family.Family?.trim()||family['Guardian name']?.trim()||
         links(family.Players).filter(pid=>single(players.get(pid)?.Family)===linked).map(pid=>players.get(pid)?.Player).filter(Boolean).join(' & ')):
-        owner?.Player?.trim());
+        owner?.Player?.trim();
+      const recordedAt=Date.parse(createdTime);
       history.push({id,familyId:linked, playerId:linked?null:player,...(accountName?{accountName}:{}),date:validDate(p['Payment date'])?p['Payment date']:null,
-        method:p.Method, amount:training/100, unapplied:remainder/100,
+        ...(Number.isFinite(recordedAt)?{recordedAt}:{}),method:p.Method, amount:training/100, unapplied:remainder/100,
         allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100}))});
     }
     if(remainder>=0 && gross!==null && (linked||playerReceipt)){
@@ -640,6 +641,19 @@ export function unpaidSessionRows(report) {
     });
 }
 
+export function recentPaymentRows(receipts = [], confirmed) {
+  const recordId = /^rec[A-Za-z0-9]{14}$/;
+  const payments = [];
+  for (const receipt of receipts) {
+    const {id, familyId, playerId, accountName, amount, date, method} = receipt;
+    if (id === confirmed?.receiptId || !recordId.test(id) || !recordId.test(familyId || playerId) || !(cents(amount) > 0)) continue;
+    payments.push({receiptId:id, ...(familyId ? {familyId} : {playerId}), payerName:accountName || (familyId ? 'Family' : 'Player'),
+      amountCents:cents(amount), date, method, recordedAt:receipt.recordedAt ?? (validDate(date) ? Date.parse(date) : 0)});
+  }
+  if (confirmed) payments.push(confirmed);
+  return payments.sort((a,b) => b.recordedAt-a.recordedAt || b.receiptId.localeCompare(a.receiptId)).slice(0,3);
+}
+
 export function createBooksReader(load, clock = Date.now, summaryStore) {
   let recent = null;
   let revision = 0;
@@ -656,7 +670,7 @@ export function createBooksReader(load, clock = Date.now, summaryStore) {
       const checkedAt=clock();
       entry.checkedAt = checkedAt;
       entry.expires = checkedAt + 30_000;
-      if (summaryStore && recent===entry) summaryStore.save({checkedAt,rows:unpaidSessionRows(report)});
+      if (summaryStore && recent===entry) summaryStore.save({checkedAt,rows:unpaidSessionRows(report),recentPayments:recentPaymentRows(report.receipts)});
       return {...report,checkedAt};
     }).catch(error => {
       if (recent === entry) recent = null;
@@ -667,7 +681,10 @@ export function createBooksReader(load, clock = Date.now, summaryStore) {
   read.invalidate = ({keepLastChecked=false,balanceSnapshot} = {}) => {
     revision++;
     recent = null;
-    if (balanceSnapshot) summaryStore?.save({checkedAt:balanceSnapshot.checkedAt,rows:balanceSnapshot.rows});
+    if (balanceSnapshot) {
+      const {checkedAt,rows,recentPayments}=balanceSnapshot;
+      summaryStore?.save({checkedAt,rows,...(recentPayments?{recentPayments}:{})});
+    }
     else if (!keepLastChecked) summaryStore?.clear();
   };
   read.lastUnpaid = () => summaryStore?.read();

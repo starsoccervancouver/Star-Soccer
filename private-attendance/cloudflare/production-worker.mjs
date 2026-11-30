@@ -58,8 +58,10 @@ export default {async fetch(request,env){
 }};
 export class AttendanceCoordinator{
  constructor(ctx,env){this.ctx=ctx;this.env=env;this.tail=Promise.resolve();this.store=durableSqliteStore(ctx.storage);}
- schedule(action,displayRead=false){
-  // Consecutive Overview reads may overlap. The next write or alarm waits for all of them.
+ schedule(action,displayRead=false,bookRead=false){
+  // Payment preflight checks Airtable independently of read-only Books displays.
+  if(bookRead)this.paymentStart??=this.tail;
+  else this.paymentStart=null;
   const ready=displayRead?(this.displayStart??=this.tail):this.tail;
   if(!displayRead)this.displayStart=null;
   const run=ready.then(action),done=run.then(()=>{},()=>{});
@@ -92,7 +94,9 @@ export class AttendanceCoordinator{
   }else if(post&&(route==='booking-payment'||route==='attendance')){
    // Persist intent before waiting on earlier Airtable writes. Reopened rosters
    // can display it immediately, while the actual ledger writes stay in order.
-   const gate=Promise.withResolvers(),beforeWrite=this.tail;
+   const gate=Promise.withResolvers(),previous=this.tail;
+   const paymentBarrier=route==='booking-payment'&&this.paymentStart;
+   const beforeWrite=paymentBarrier||previous;
    const beforeAcceptance=this.nextAcceptance?.promise||beforeWrite;
    this.displayStart=null;
    this.nextAcceptance=this.openingAfterAcceptance=gate;
@@ -103,13 +107,15 @@ export class AttendanceCoordinator{
     if(this.openingAfterAcceptance===gate)this.openingAfterAcceptance=null;
     if(this.nextAcceptance===gate)this.nextAcceptance=null;
    });
-   this.tail=Promise.all([beforeWrite,run.catch(()=>{})]).then(()=>{});
+   const done=run.then(()=>{},()=>{});
+   this.paymentStart=paymentBarrier?Promise.all([beforeWrite,done]).then(()=>{}):null;
+   this.tail=Promise.all([previous,done]).then(()=>{});
    this.ctx.waitUntil?.(run.catch(()=>{}));
   }else{
    if(!displayRead)this.nextAcceptance=null;
    // Never take an early snapshot across a queued sign-out or permission change.
    if(!route||route==='logout'||route==='assign'||route==='users/save'||route.startsWith('auth/'))this.openingAfterAcceptance=null;
-   run=this.schedule(()=>this.handle(request),displayRead);
+   run=this.schedule(()=>this.handle(request),displayRead,displayRead&&post&&route==='session-books');
   }
   return run.catch(error=>{
    const id=requestId(),failure=logFailure(error,id,'coordinator');
@@ -209,7 +215,7 @@ export class AttendanceCoordinator{
    if(['record-booking-payment','pending-booking-payments','receipt-allocation-options'].includes(operation)){
     try{
      if(!this.bookingPayments){
-      const config=JSON.parse(this.env.AIRTABLE_CONFIG),fetchFn=createAirtableTransport(),timeZone=clubConfig.timeZone;
+      const config=JSON.parse(this.env.AIRTABLE_CONFIG),fetchFn=createAirtableTransport({overlapReads:true}),timeZone=clubConfig.timeZone;
       const db=airtableClient(config,this.env.AIRTABLE_TOKEN,fetchFn);
       const reader=createRosterReader({baseId:config.baseId,token:this.env.AIRTABLE_TOKEN,tableMap:config.tables,fetchFn,timeZone});
       this.bookingPayments=createBookingPayments({store:this.store,db,books:reader.paymentBooks,today:()=>new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())});

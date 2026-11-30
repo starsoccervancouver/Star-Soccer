@@ -300,28 +300,39 @@ export function createBookingPayments({store,db,books,today}){
   }else if(!receipt)receipt=await db.save('payments',{'Source payment ID':source,'Payment reference':source,'Amount CAD':total/100,Direction:'Incoming',Method:plan.method,Verification:'Verified',
    ...(familyId?{Family:[familyId]}:{'Players associated (not allocation)':[plan.playerId]}),'Family reference':familyRef,'Payment date':plan.date,'Verified by':plan.actor,'Evidence reference':plan.reference||memo,'Payment context':memo},{key:'Source payment ID'});
   if(!plan.receiptId)assertReceipt(receipt);
-  const toAllocate=[];
-  for(const {item,id,existing,reference} of targets){
-   if(existing)continue;
-   if(!reference)await db.save('bookings',{'Family reference':familyRef},{id:item.bookingId});
-   toAllocate.push({'Allocation ID':id,Payment:[receipt.id],Booking:[item.bookingId],'Amount CAD':item.applyCents/100,'Review status':'Verified allocation'});
+  const newTargets=targets.filter(target=>!target.existing);
+  const missingReferences=newTargets.filter(target=>!target.reference).map(target=>target.item.bookingId);
+  for(let start=0;start<missingReferences.length;start+=10){
+   await db.updateExisting('bookings',missingReferences.slice(start,start+10),{'Family reference':familyRef});
   }
+  const toAllocate=newTargets.map(({id,item})=>({'Allocation ID':id,Payment:[receipt.id],Booking:[item.bookingId],
+   'Amount CAD':item.applyCents/100,'Review status':'Verified allocation'}));
   for(let start=0;start<toAllocate.length;start+=10){
    await db.saveMany('allocations',toAllocate.slice(start,start+10),{key:'Allocation ID'});
   }
-  const saved=plan.receiptId?[await originalReceipt(plan.receiptId)]:await find('payments',receiptFields,'Source payment ID',source);
-  if(saved.length!==1||saved[0].id!==receipt.id)conflict();
-  if(!plan.receiptId)assertReceipt(saved[0]);
-  const posted=await readAllocations(source),byId=new Map(posted.map(row=>[row.fields['Allocation ID'],row]));
-  const linked=new Set(saved[0].fields['Payment Allocations']||[]);
-  if(posted.length!==items.length||!plan.receiptId&&linked.size!==items.length||posted.some(row=>!linked.has(row.id)))deny('PAYMENT_PENDING',503);
-  if(plan.receiptId)await checkCredit(plan,saved[0],posted,true);
-  const remaining=await readBookings(items);
-  for(const {item,id} of targets){
-   const a=byId.get(id)?.fields;
-   if(!a||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||a['Review status']!=='Verified allocation'||
-    cents(a['Amount CAD'])!==item.applyCents||cents(a['Applied CAD'])!==item.applyCents||
-    !matchesBalance(remaining.get(item.bookingId),item,true))deny('PAYMENT_PENDING',503);
+  async function verifiedBalances(){
+   const [saved,posted,remaining]=await Promise.all([
+    plan.receiptId?originalReceipt(plan.receiptId).then(row=>[row]):find('payments',receiptFields,'Source payment ID',source),
+    readAllocations(source),readBookings(items)
+   ]);
+   if(saved.length!==1||saved[0].id!==receipt.id)conflict();
+   if(!plan.receiptId)assertReceipt(saved[0]);
+   const byId=new Map(posted.map(row=>[row.fields['Allocation ID'],row]));
+   const linked=new Set(saved[0].fields['Payment Allocations']||[]);
+   if(posted.length!==items.length||!plan.receiptId&&linked.size!==items.length||posted.some(row=>!linked.has(row.id)))return false;
+   if(plan.receiptId)await checkCredit(plan,saved[0],posted,true);
+   for(const {item,id} of targets){
+    const a=byId.get(id)?.fields;
+    if(!a||!one(a.Payment,receipt.id)||!one(a.Booking,item.bookingId)||a['Review status']!=='Verified allocation'||
+     cents(a['Amount CAD'])!==item.applyCents)deny('PAYMENT_PENDING',503);
+    if(cents(a['Applied CAD'])!==item.applyCents||!matchesBalance(remaining.get(item.bookingId),item,true))return false;
+   }
+   return true;
+  }
+  if(!await verifiedBalances()){
+   // Airtable can acknowledge the allocations before their linked balances and formulas settle.
+   // A new receipt gets one additional readback here without replaying any of its writes.
+   if(plan.receiptId||!toAllocate.length||!await verifiedBalances())deny('PAYMENT_PENDING',503);
   }
   return report;
  }

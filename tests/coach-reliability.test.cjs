@@ -46,6 +46,30 @@ test('GET transport retries 429 and temporary failures inside its queue with bou
  let attempts=0;const capped=createAirtableTransport({intervalMs:0,fetchFn:async()=>{attempts++;return new Response('',{status:503});},sleep:async()=>{}});assert.equal((await capped('fictional')).status,503);assert.equal(attempts,3);
 });
 
+test('payment reads share a start interval and cannot cross a write in either direction',async()=>{
+ const {createAirtableTransport}=await import('../private-attendance/airtable-transport.mjs');
+ const gates=new Map(),starts=[];
+ let now=1000;
+ const transport=createAirtableTransport({overlapReads:true,intervalMs:250,clock:()=>now,
+  sleep:async delay=>{now+=delay;},fetchFn:async key=>{
+   starts.push([key,now]);
+   const gate=Promise.withResolvers();gates.set(key,gate);
+   await gate.promise;return new Response('{}');
+  }});
+ const turn=()=>new Promise(resolve=>setImmediate(resolve));
+ const work=Promise.all([transport('one'),transport('two'),transport('three'),transport('four'),
+  transport('write',{method:'PATCH'}),transport('verify')]);
+ await turn();assert.deepEqual(starts,[['one',1000],['two',1250],['three',1500]]);
+ gates.get('one').resolve();await turn();
+ assert.deepEqual(starts[3],['four',1750]);
+ for(const key of ['three','four'])gates.get(key).resolve();
+ await turn();assert(!gates.has('write'));
+ gates.get('two').resolve();await turn();
+ assert.deepEqual(starts[4],['write',2000]);assert(!gates.has('verify'));
+ gates.get('write').resolve();await turn();
+ assert.deepEqual(starts[5],['verify',2250]);gates.get('verify').resolve();await work;
+});
+
 test('transport retries network failures only for GET and never repeats uncertain PATCH',async()=>{
  const {createAirtableTransport}=await import('../private-attendance/airtable-transport.mjs');let attempts=0;
  const transport=createAirtableTransport({intervalMs:0,sleep:async()=>{},fetchFn:async()=>{attempts++;if(attempts===1)throw Error('Connection lost');return new Response('{}');}});

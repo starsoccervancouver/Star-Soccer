@@ -599,6 +599,7 @@ export function unpaidSessionRows(report) {
 
 export function createBooksReader(load, clock = Date.now, summaryStore) {
   let recent = null;
+  let revision = 0;
   function read({unpaid = false,refresh = false,fromCheckedAt,openingRoster = false} = {}) {
     if (unpaid && recent) {
       // A tap from Overview can use the same complete ledger check already shown to that coach.
@@ -621,10 +622,12 @@ export function createBooksReader(load, clock = Date.now, summaryStore) {
     return entry.result;
   }
   read.invalidate = ({keepLastChecked=false,balanceSnapshot} = {}) => {
+    revision++;
     recent = null;
     if (balanceSnapshot) summaryStore?.save({checkedAt:balanceSnapshot.checkedAt,rows:balanceSnapshot.rows});
     else if (!keepLastChecked) summaryStore?.clear();
   };
   read.lastUnpaid = () => summaryStore?.read();
+  read.revision = () => revision;
   return read;
 }

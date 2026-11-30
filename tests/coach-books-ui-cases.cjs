@@ -762,9 +762,10 @@ module.exports = async function checkBooks(fixture) {
       const paymentGate=new Promise(resolve=>{finishPayment=resolve;});
       await f.context.route('**/workspace/api/booking-payment',async route=>{
         const payment=route.request().postDataJSON();writes++;
+        assert.equal(route.request().headers()['x-coach-payment-balance'],'payer');
         assert.equal(payment.familyId,due.familyId);assert.equal(payment.items[0].bookingId,due.bookingId);
         assert.equal(payment.items[0].applyCents,3150);if(handoff==='during-payment')await paymentGate;rows.splice(0);
-        await route.fulfill({json:{saved:true,balanceSnapshot:{rows:[],checkedAt:Date.now()}}});
+        await route.fulfill({json:{saved:true,payerBalance:{familyId:due.familyId,rows:[],checkedAt:Date.now()}}});
       });
       await page.locator('#home-unpaid-list a').first().click();
       await page.locator('#unpaid-booking-list').getByText(due.playerName).first().waitFor();
@@ -1466,6 +1467,7 @@ module.exports = async function checkBooks(fixture) {
     const {page}=payment;let submissions=0;
     await payment.context.route('**/workspace/api/booking-payment',async route=>{
       const data=route.request().postDataJSON();submissions++;
+      assert.equal(route.request().headers()['x-coach-payment-balance'],'payer');
       assert.equal(data.familyId,due.familyId);
       await receipts[submissions-1].promise;
       if(submissions===1){
@@ -1477,7 +1479,8 @@ module.exports = async function checkBooks(fixture) {
         assert.deepEqual(data.items,[{bookingId:due.bookingId,applyCents:2150,dueCents:2150}]);
         Object.assign(accountingRows[0],{amountDue:0,amountOutstanding:0,amountPaid:42,status:'paid'});
       }
-      await route.fulfill({json:{saved:true,balanceSnapshot:{rows:accountingRows.filter(row=>row.amountDue>0),checkedAt:Date.now()}}});
+      await route.fulfill({json:{saved:true,payerBalance:{familyId:data.familyId,
+        rows:accountingRows.filter(row=>row.familyId===data.familyId&&row.amountDue>0),checkedAt:Date.now()}}});
     });
     await page.getByText('Unpaid sessions (2 families)',{exact:true}).waitFor();
     let readIndex=0;
@@ -1492,9 +1495,18 @@ module.exports = async function checkBooks(fixture) {
     assert(await page.locator('#payment-amount').isVisible());
     await page.locator('#payment-amount').fill('10');
     await page.getByRole('radio',{name:'Cash'}).check();
+    await page.evaluate(()=>{
+      const fetch=window.fetch;
+      window.fetch=function(url,options){
+        if(url.endsWith('/booking-payment'))window.receiptRequestedFrom={hash:location.hash,priority:options.priority};
+        return fetch.call(this,url,options);
+      };
+    });
     await page.locator('#payment-submit').click();
     const saving=page.locator('#home-unpaid-list .payment-saving-row');
     await saving.getByText('Saving…').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.receiptRequestedFrom),{hash:'#view=books&balance=family-'+due.familyId,priority:'high'},
+      'The payment request starts before Overview renders or starts its background requests');
     assert.equal(new URL(page.url()).hash,'#view=home');
     assert.equal(await family.count(),0);
     assert(await page.locator('#home-unpaid-list a').getByText('$24.50',{exact:true}).isVisible());
@@ -1524,35 +1536,42 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(submissions,2);assert.deepEqual(payment.errors,[]);
   }finally{for(const check of [...checks,...receipts])check.resolve([]);await payment.context.close();}
 
-  const pair=[{...due},{...otherParent}],overlap=await fixture({...emptyHome,books:pair,paymentRecording:true});
-  const earlier=Promise.withResolvers(),later=Promise.withResolvers();
-  try{
-    const {page}=overlap,writes=[];
-    await overlap.context.route('**/workspace/api/booking-payment',async route=>{
-      const {familyId}=route.request().postDataJSON();writes.push(familyId);
-      const first=familyId===due.familyId;
-      await (first?earlier:later).promise;
-      await route.fulfill({json:{saved:true,balanceSnapshot:{rows:first?[otherParent]:[],checkedAt:first?100:200}}});
-    });
-    for(const row of [due,otherParent]){
-      await page.locator('#home-unpaid-list a[href$="'+row.familyId+'"]').click();
-      assert(await page.locator('#payment-amount').isVisible());
-      await page.getByRole('radio',{name:'Cash'}).check();
-      await page.locator('#payment-submit').click();
-    }
-    const saving=page.locator('#home-unpaid-list .payment-saving-row');
-    assert.equal(await saving.count(),2);
-    pair.splice(0);later.resolve();
-    await page.waitForFunction(()=>document.querySelectorAll('#home-unpaid-list .payment-saving-row').length===1);
-    assert.equal(await saving.count(),1,'The other family stays visible while its receipt is unconfirmed');
-    await openDestination(page,'settings');await page.locator('#panel-settings').waitFor();
-    earlier.resolve();await page.waitForLoadState('networkidle');
-    assert(await page.locator('#panel-settings').isVisible(),'Late confirmation preserves the current screen');
-    await openDestination(page,'home');await page.waitForLoadState('networkidle');
-    assert(await page.locator('#home-unpaid').isHidden(),'The older receipt cannot restore a settled family');
-    assert.deepEqual(writes,[due.familyId,otherParent.familyId]);
-    assert.deepEqual(overlap.errors,[]);
-  }finally{earlier.resolve();later.resolve();await overlap.context.close();}
+  for(const compact of [false,true]){
+    const pair=[{...due},{...otherParent}],overlap=await fixture({...emptyHome,books:pair,paymentRecording:true});
+    const earlier=Promise.withResolvers(),later=Promise.withResolvers();
+    const receiptAt=Date.now();
+    try{
+      const {page}=overlap,writes=[];
+      await overlap.context.route('**/workspace/api/booking-payment',async route=>{
+        const {familyId}=route.request().postDataJSON();writes.push(familyId);
+        const first=familyId===due.familyId;
+        await (first?earlier:later).promise;
+        const checkedAt=receiptAt+(first?0:1);
+        await route.fulfill({json:compact?{saved:true,payerBalance:{familyId,rows:[],checkedAt}}:
+          {saved:true,balanceSnapshot:{rows:first?[otherParent]:[],checkedAt}}});
+      });
+      for(const row of [due,otherParent]){
+        await page.locator('#home-unpaid-list a[href$="'+row.familyId+'"]').click();
+        assert(await page.locator('#payment-amount').isVisible());
+        await page.getByRole('radio',{name:'Cash'}).check();
+        await page.locator('#payment-submit').click();
+      }
+      const saving=page.locator('#home-unpaid-list .payment-saving-row');
+      assert.equal(await saving.count(),2);
+      // A pre-confirmation whole-list response can still contain both original balances.
+      if(!compact)pair.splice(0);
+      later.resolve();
+      await page.waitForFunction(()=>document.querySelectorAll('#home-unpaid-list .payment-saving-row').length===1);
+      assert.equal(await saving.count(),1,'The other family stays visible while its receipt is unconfirmed');
+      await openDestination(page,'settings');await page.locator('#panel-settings').waitFor();
+      earlier.resolve();await page.waitForLoadState('networkidle');
+      assert(await page.locator('#panel-settings').isVisible(),'Late confirmation preserves the current screen');
+      await openDestination(page,'home');await page.waitForLoadState('networkidle');
+      assert(await page.locator('#home-unpaid').isHidden(),'The older receipt cannot restore a settled family');
+      assert.deepEqual(writes,[due.familyId,otherParent.familyId]);
+      assert.deepEqual(overlap.errors,[]);
+    }finally{earlier.resolve();later.resolve();await overlap.context.close();}
+  }
 
   for(const reopen of [false,true]){
     const row=reopen?{...walkIn}:{...due},remaining=reopen?0:10;
@@ -1572,7 +1591,8 @@ module.exports = async function checkBooks(fixture) {
           assert.deepEqual(input,{id:command.id});resumes++;resumed.resolve();
         }
         await confirm.promise;saved=true;
-        await route.fulfill({json:{saved:true,balanceSnapshot:balances()}}).catch(()=>{}); // The originating document may have closed.
+        await route.fulfill({json:{saved:true,payerBalance:{...(row.familyId?{familyId:row.familyId}:{playerId:row.playerId}),
+          ...balances()}}}).catch(()=>{}); // The originating document may have closed.
       });
       await page.locator('#home-unpaid-list a').first().click();
       assert(await page.locator('#payment-amount').isVisible());

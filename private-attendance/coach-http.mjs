@@ -289,6 +289,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     if(saved.allocationSaved)familyLedger?.invalidateDirectory?.();
    }
    coaches.owner(currentSession(raw,signed).actor);
+   const snapshot=saved?.balanceSnapshot;
+   if(request.headers.get('X-Coach-Payment-Balance')==='payer'&&saved?.saved===true&&Array.isArray(snapshot?.rows)&&Number.isFinite(snapshot.checkedAt)&&(original.familyId||original.playerId)){
+    const payer=original.familyId?{familyId:original.familyId}:{playerId:original.playerId};
+    const rows=snapshot.rows.filter(row=>original.familyId?row.familyId===original.familyId:!row.familyId&&row.playerId===original.playerId);
+    return json(200,{saved:true,payerBalance:{...payer,rows,checkedAt:snapshot.checkedAt}});
+   }
    return json(200,saved);
   }
   if(path==='/workspace/api/pass-visits/preview'||path==='/workspace/api/pass-visits/apply'){
@@ -376,15 +382,20 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(fromCheckedAt!==null)readOptions.fromCheckedAt=fromCheckedAt;
    if(freshUnpaid&&request.headers.get('X-Coach-Roster')==='last-checked')readOptions.openingRoster=true;
    const checking=freshUnpaid&&bookingPayments&&actor.role==='owner'?coaches.paymentsAwaitingBalance(actor):[];
-   let report,pendingPayments;
-   try{
-    [report,pendingPayments]=await Promise.all([
-     sessionBooks(readOptions),
-     unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
-    ]);
-   }finally{
-    checkAccess();
-   }
+   let report,pendingPayments,revision;
+   // A payment can finish while an earlier phone refresh is still reading Airtable.
+   // Both origins share the reader and invalidate it when the write finishes.
+   do{
+    revision=sessionBooks.revision?.();
+    try{
+     [report,pendingPayments]=await Promise.all([
+      sessionBooks(readOptions),
+      unpaid&&bookingPayments&&actor.role==='owner'?bookingPayments('pending-booking-payments'):[]
+     ]);
+    }finally{
+     checkAccess();
+    }
+   }while(revision!==sessionBooks.revision?.());
    if(!Array.isArray(report?.rows))deny('SESSION_BOOKS_UNAVAILABLE',503);
    const matches=row=>!selection||(selection[1]==='booking'?row.bookingId===selection[2]:
     selection[1]==='family'?row.familyId===selection[2]:!row.familyId&&row.playerId===selection[2]);

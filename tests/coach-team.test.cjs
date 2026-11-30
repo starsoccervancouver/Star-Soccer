@@ -11,7 +11,7 @@ async function setup(t,contactFixture){
  coaches.assign(owner,{email:one.email,sessionId:rid(1),assigned:true});
  const ledgerCalls=[],familyLedger={async directory(){ledgerCalls.push('directory');return [];},async detail(id){ledgerCalls.push(id);return {balance:50};}};
  const auth=createCoachAuth({store,coaches}),handler=createCoachHandler({coaches,auth,familyLedger:contactFixture?.ledger||familyLedger,sessionBooks:contactFixture?.sessionBooks,bookingPayments:contactFixture?.bookingPayments,sessionRoster:contactFixture?.sessionRoster,bookOutcome:contactFixture?.bookOutcome,passVisits:contactFixture?.passVisits,attention:contactFixture?.attention||(async({kind})=>({kind})),familyFollowups:async preview=>({preview}),cookieKey:'k'.repeat(43),assets:{},overview:contactFixture?.overview|| (async()=>{throw Error('Team reads must not fetch roster');})});
- const request=(actor,path,payload)=>{const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';return handler(new Request(origin+'/workspace/api/'+path,{method:payload===undefined?'GET':'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+session.token,'x-csrf-token':session.csrf},...(payload===undefined?{}:{body:JSON.stringify(payload)})}));};
+ const request=(actor,path,payload,headers={})=>{const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';return handler(new Request(origin+'/workspace/api/'+path,{method:payload===undefined?'GET':'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+session.token,'x-csrf-token':session.csrf,...headers},...(payload===undefined?{}:{body:JSON.stringify(payload)})}));};
  return {store,coaches,owner,one,two,admin,request,auth,handler,ledgerCalls};
 }
 test('the fast roster uses current staff assignments, ignores unsigned requests and keeps legacy reads compatible',async t=>{
@@ -752,6 +752,53 @@ test('retrying a saved receipt returns only an Overview checked after the paymen
  assert.equal(last,null);
  last={checkedAt:30,rows:[]};
  assert.deepEqual(await replay(),{checkedAt:30,rows:[]});
+});
+
+test('phone receipts return just the confirmed payer and retain the full Overview for reloads',async t=>{
+ const familyId=rid(3),playerId=rid(4),other=rid(5);
+ const familyRow={familyId,playerId,bookingId:rid(6),amountDue:15};
+ const playerRow={playerId,bookingId:rid(7),amountDue:10};
+ const snapshot={rows:[familyRow,playerRow,{familyId:other,playerId,bookingId:rid(8),amountDue:35}],checkedAt:42};
+ let written;
+ const sessionBooks=Object.assign(async()=>{throw Error('unnecessary ledger refresh');},{
+  invalidate:({balanceSnapshot})=>{written=balanceSnapshot;},lastUnpaid:()=>written
+ });
+ const {owner,one,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,balanceSnapshot:snapshot})});
+ const submit=(actor,payer,headers)=>request(actor,'booking-payment',{id:require('node:crypto').randomUUID(),...payer,
+  method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(6),applyCents:1000,dueCents:2500}]},headers);
+ const compact={'X-Coach-Payment-Balance':'payer'};
+ for(const [payer,rows] of [[{familyId},[familyRow]],[{playerId},[playerRow]],[{familyId:rid(9)},[]]]){
+  const r=await submit(owner,payer,compact);assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{saved:true,payerBalance:{...payer,rows,checkedAt:42}});
+  assert.deepEqual(written,snapshot);
+ }
+ assert.equal((await submit(one,{familyId},compact)).status,403);
+ assert.deepEqual((await (await submit(owner,{familyId})).json()).balanceSnapshot,snapshot);
+});
+
+test('a Books read finishing after a payment rechecks the ledger before returning its balance',async t=>{
+ const {createBooksReader}=await import('../private-attendance/session-books.mjs');
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const row={scope:'session',status:'due',amountDue:25,familyId:rid(3),bookingId:rid(6)};
+ let amountDue=25,reads=0,stored;
+ const sessionBooks=createBooksReader(async()=>{
+  const result={rows:[{...row,amountDue}]};
+  if(++reads===1){entered.resolve();await release.promise;}
+  return result;
+ },Date.now,{save:value=>{stored=value;},clear:()=>{stored=null;},read:()=>stored});
+ const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async op=>{
+  if(op==='pending-booking-payments')return [];
+  amountDue=15;
+  return {saved:true,balanceSnapshot:{checkedAt:Date.now(),rows:[{...row,amountDue}]}};
+ }});
+ const previous=request(owner,'session-books',{view:'statement'},{'X-Coach-Balance':'family-'+row.familyId});
+ await entered.promise;
+ const save=await request(owner,'booking-payment',{id:require('node:crypto').randomUUID(),familyId:row.familyId,
+  method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:row.bookingId,applyCents:1000,dueCents:2500}]});
+ assert.equal(save.status,200);
+ release.resolve();
+ const statement=await (await previous).json();
+ assert.equal(statement.rows[0].amountDue,15);assert.equal(stored.rows[0].amountDue,15);assert.equal(reads,2);
 });
 
 test('Overview opens with verified balances for finance users and reuses the saved summary',async t=>{

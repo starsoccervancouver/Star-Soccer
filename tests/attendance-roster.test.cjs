@@ -79,7 +79,9 @@ test('overview scopes supporting tables to linked rows and preserves complete va
  assert.deepEqual(await reader.sessionBooks(),warmBooks);
  assert(calls.some(c=>c.table==='attendance'),'Opening the full Books still reads fresh attendance');
  calls.length=0;
+ const beforePayment=reader.sessionBooks.revision();
  reader.sessionBooks.invalidate();
+ assert.equal(reader.sessionBooks.revision(),beforePayment+1,'both Coach Desk entries can detect a read crossing a write');
  await reader.sessionBooks({unpaid:true});
  assert(calls.some(c=>c.table==='sessions'),'Invalidation reloads session data too');
  assert(calls.some(c=>c.table==='attendance'),'Invalidation reloads attendance too');

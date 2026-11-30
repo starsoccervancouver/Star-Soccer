@@ -827,22 +827,120 @@
       loadRegisteredPlayers(); render(); detail.querySelector('h2')?.focus();
     }));
   }
+  function familyControls(entry) {
+    const section = node('section', '', 'profile-family-link');
+    section.dataset.playerId = entry.id; section.dataset.familyId = entry.familyId || '';
+    section.setAttribute('aria-label', 'Family');
+    const link = node('a', entry.familyId ? 'Open family profile' : 'Open Families');
+    link.href = entry.familyId ? '#view=families&family=' + encodeURIComponent(entry.familyId) : '#view=families';
+    if (entry.familyId) { section.append(link); return section; }
+
+    const status = node('p', 'No family linked yet.', 'small');
+    status.setAttribute('role', 'status');
+    const edit = button('Link to family', choose);
+    const actions = node('div', '', 'profile-family-actions');
+    actions.append(edit, link); section.append(status, actions);
+    let form;
+    function close() {
+      form?.remove(); form = null; edit.hidden = false;
+      status.textContent = 'No family linked yet.'; edit.focus();
+    }
+    async function choose() {
+      if (form || saving || context?.busy) return;
+      edit.hidden = true;
+      form = node('form'); const currentForm = form;
+      const searchLabel = node('label', 'Search families'), query = node('input');
+      query.type = 'search'; query.autocomplete = 'off'; searchLabel.append(query);
+      const choiceLabel = node('label', 'Existing family'), choice = node('select');
+      choice.required = true; choiceLabel.append(choice);
+      const buttons = node('div', '', 'profile-family-actions');
+      const save = node('button', 'Save family link', 'button'); save.type = 'submit'; save.disabled = true;
+      const cancel = button('Cancel', close);
+      buttons.append(save, cancel); form.append(searchLabel, choiceLabel, buttons); section.append(form);
+      choice.disabled = true; query.focus();
+      status.textContent = 'Loading families…';
+      let options;
+      function filterOptions() {
+        if (!options) return;
+        const term = query.value.trim().toLocaleLowerCase(), previous = choice.value;
+        const matches = options.filter(option => option.label.toLocaleLowerCase().includes(term));
+        choice.replaceChildren(new Option(matches.length ? 'Choose a family' : 'No families found', ''));
+        for (const option of matches) choice.append(new Option(option.label, option.id));
+        choice.value = matches.some(option => option.id === previous) ? previous : '';
+        choice.disabled = !matches.length; save.disabled = !choice.value;
+        status.textContent = matches.length ? '' : term ? 'No matching families. Try another name.' : 'No existing families to choose from.';
+      }
+      query.addEventListener('input', filterOptions);
+      choice.addEventListener('change', () => { save.disabled = !choice.value; });
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const family = options?.find(option => option.id === choice.value);
+        if (!family || saving || pending || context?.busy || logDraft?.saving || !section.isConnected || selected !== entry.id) return;
+        const ticket = epoch;
+        saving = true; query.disabled = choice.disabled = save.disabled = cancel.disabled = true;
+        status.textContent = 'Saving family link…';
+        try {
+          const saved = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:link-player-family', {
+            detail:{playerId:entry.id,familyId:family.id,resolve,reject}
+          })));
+          if (ticket !== epoch) return;
+          if (saved?.playerId !== entry.id || saved.familyId !== family.id) throw Error('The family link could not be confirmed. Try again.');
+          saving = false;
+          registered = registered.map(player => player.id === entry.id ? {...player,familyId:family.id} : player);
+          if (registryLoading) loadRegisteredPlayers();
+          buildDirectory(); render();
+          const confirmed = detail.querySelector('.profile-family-link');
+          if (confirmed?.dataset.familyId === family.id) {
+            const notice = node('p', 'Linked to ' + family.name + '.', 'small'); notice.setAttribute('role', 'status');
+            confirmed.prepend(notice); confirmed.querySelector('a').focus();
+          }
+        } catch (error) {
+          if (ticket !== epoch) return;
+          saving = false;
+          status.textContent = error.message || 'Could not confirm the family link. Try again.';
+          query.disabled = choice.disabled = save.disabled = cancel.disabled = false;
+          render();
+          save.focus();
+          if (error.status === 409) loadRegisteredPlayers();
+        }
+      });
+      try {
+        const families = await new Promise((resolve, reject) => window.dispatchEvent(new CustomEvent('coach:family-link-options', {
+          detail:{playerId:entry.id,resolve,reject}
+        })));
+        if (form !== currentForm || !section.isConnected) return;
+        options = families.map(family => ({...family,label:[family.name,family.hint].filter(Boolean).join(' · ')}));
+        filterOptions();
+      } catch (error) {
+        if (form !== currentForm || !section.isConnected) return;
+        close(); status.textContent = error.message || 'Could not load families. Try again.';
+      }
+    }
+    return section;
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
     const previousAnalysis = detail.querySelector('.player-match-panels');
+    const previousFamily = detail.querySelector('.profile-family-link');
+    const familyFocus = previousFamily?.contains(document.activeElement) && document.activeElement;
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     detail.append(profileBack(entry.id));
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
+    const registryPlayer = context.profile.familyAccess && registered.find(player => player.id === entry.id);
+    const knownUnlinked = registryPlayer && !registryPlayer.familyLinkUnavailable && !directoryError && (!registryLoading || previousFamily?.dataset.playerId === entry.id);
+    if (context.profile.familyAccess && (entry.familyId || knownUnlinked)) {
+      const same = previousFamily?.dataset.playerId === entry.id && previousFamily.dataset.familyId === (entry.familyId || '');
+      detail.append(same ? previousFamily : familyControls(entry));
+      if (same && familyFocus) familyFocus.focus({preventScroll:true});
+    } else if (registryPlayer?.familyLinkUnavailable) {
+      const families = node('a', 'Open Families'); families.href = '#view=families'; detail.append(families);
+    }
     detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
     if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       detail.append(node('p','No sessions on the current roster.'));
-      const family = node('a',entry.familyId ? 'Open family profile' : 'Open Families');
-      family.href = entry.familyId ? '#view=families&family=' + encodeURIComponent(entry.familyId) : '#view=families';
-      if (!entry.familyId) detail.append(node('p','No family linked yet.'));
-      detail.append(family);
       return;
     }
     const groups = new Map(); for (const row of entry.rows) groups.set(scopeKey(row.session), scopeLabel(row.session));

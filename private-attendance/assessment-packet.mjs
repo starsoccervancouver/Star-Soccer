@@ -1,0 +1,187 @@
+// The editor and the private store use the same field definitions.
+const field = (key, label, type = 'text', options) => ({key, label, type, ...(options ? {options} : {})});
+const choice = (key, label, options) => field(key, label, 'choice', options);
+export const stages = ['Enquiry', 'Intake complete', 'Assessment arranged', 'Evidence collected', 'Coach review', 'Training active', 'Reassessment due', 'Reviewed', 'Waiting for information'];
+const permission = ['Pending', 'Confirmed', 'Declined'];
+const group = (key, title, fields, rows) => ({key, title, fields, ...(rows || {})});
+
+export const assessmentForm = [
+  group('intake', 'Intake', [
+    choice('stage', 'Case status', stages), choice('mode', 'Assessment mode', ['Video', 'Live', 'Combined']),
+    field('goal', 'What does the player want to improve?', 'long'), field('perspective', 'Parent or team coach observations', 'long'),
+    field('enquiry', 'Original enquiry reference'), field('playerContext', 'Age group, team and usual position'),
+    field('identity', 'Shirt number and team colours'), field('fixture', 'Fixture, kickoff and venue'),
+    field('schedule', 'Training and match commitments'), field('next', 'Next action and owner'),
+    field('waiting', 'Missing information and where to resume')
+  ]),
+  group('permissions', 'Permissions and access', [
+    choice('live', 'Live observation permission', permission), choice('video', 'Footage analysis permission', permission),
+    choice('sharing', 'Report sharing permission', permission), field('recipients', 'Approved report recipients'),
+    choice('marketing', 'Public marketing permission', permission), field('reference', 'Who confirmed, when and for what use?', 'long'),
+    field('access', 'Who can access the original footage?'), field('removalOwner', 'Person responsible for removal'),
+    field('retention', 'Review or removal date', 'date')
+  ]),
+  group('sources', 'Match sources', [
+    choice('sample', 'Match sample', ['Baseline', 'Follow-up']), choice('mode', 'Source type', ['Live', 'Video']),
+    field('fixture', 'Match and date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
+    field('context', 'Team instructions and match context'), field('limits', 'Gaps, angle and player identification'),
+    field('reference', 'Source or notes reference'), field('url', 'Restricted footage link', 'url')
+  ], {prefix:'S', max:24, singular:'source'}),
+  group('evidence', 'Match evidence', [
+    field('sourceId', 'Match source', 'source'), field('time', 'Original timestamp or match minute'),
+    field('secondSource', 'Second view of the same moment', 'source'), field('secondTime', 'Second-view timestamp'),
+    field('situation', 'Position, pressure and options'), field('action', 'What did the player do?'),
+    field('outcome', 'What happened next?'), field('limit', 'Uncertainty or exclusion reason'),
+    field('priorityId', 'Priority measured', 'priority'), choice('code', 'Opportunity outcome', ['Uncoded', 'Success', 'Other outcome', 'Excluded'])
+  ], {prefix:'E', max:150, singular:'moment'}),
+  group('priorities', 'Development priorities', [
+    field('title', 'Behaviour to work on'), field('evidenceIds', 'Supporting baseline moments', 'evidence'),
+    field('hypothesis', 'Coach’s working explanation', 'long'), field('playerView', 'What was the player trying to do?'),
+    field('objective', 'Training objective'), field('cue', 'Player’s coaching cue'),
+    field('opportunity', 'What counts as an opportunity?', 'long'), field('success', 'What counts as success?', 'long')
+  ], {prefix:'P', max:2, singular:'priority'}),
+  group('report', 'Player report', [
+    field('strength', 'Strength to build on', 'long'), field('evidenceIds', 'Moments showing the strength', 'evidence'),
+    field('summary', 'What we will practise and why, in the player’s words', 'long'),
+    field('limits', 'What the evidence leaves open', 'long')
+  ]),
+  group('training', 'Targeted training', [
+    field('priorityId', 'Training priority', 'priority'), field('sessionId', 'Booked Coach Desk session', 'session'),
+    field('date', 'Training date', 'date'), field('minutes', 'Session minutes', 'number'), field('groupSize', 'Number of players', 'number'),
+    field('equipment', 'Equipment'), field('drillId', 'Saved drill', 'drill'),
+    field('rehearsal', 'Rehearsal', 'long'), field('opposed', 'Add pressure or a choice', 'long'), field('game', 'Match-like game', 'long'),
+    field('adjustments', 'Easier or harder variation and player feedback', 'long'),
+    field('practiceSuccess', 'Practice successes', 'number'), field('practiceTotal', 'Practice opportunities', 'number'),
+    field('delivered', 'Activities completed and coach observations', 'long')
+  ], {prefix:'T', max:30, singular:'training session'}),
+  group('review', 'Match reassessment', [
+    choice('baselineReviewed', 'Baseline sample', ['Pending', 'Reviewed']), choice('followupReviewed', 'Follow-up sample', ['Pending', 'Reviewed']),
+    field('context', 'Comparison of role, pressure, minutes and coverage', 'long'),
+    choice('decision', 'Next coaching decision', ['Continue', 'Progress', 'Revise', 'Close']),
+    field('reason', 'Why this decision fits the match evidence', 'long'), field('nextMatch', 'Next match check and coach')
+  ]),
+  group('pilot', 'Pilot tracking', [
+    ...[['intake','Intake'],['observation','Match observation'],['travel','Travel'],['review','Coach review and report'],['preparation','Training preparation'],['delivery','Training delivery'],['followup','Reassessment']].map(([key,label]) => field(key, label + ' minutes', 'number')),
+    field('understanding', 'How did the player explain the priority?'), field('friction', 'What slowed delivery or limited the evidence?', 'long'),
+    field('change', 'Change to make, owner and next action')
+  ])
+];
+
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+export function validatePacket(input, deny) {
+  const invalid = () => deny('INVALID_ASSESSMENT', 400);
+  if (!object(input) || Object.keys(input).some(k => !assessmentForm.some(s => s.key === k))) invalid();
+  const normalize = (value, spec) => {
+    if (spec.type === 'evidence') {
+      if (value === undefined) return [];
+      if (!Array.isArray(value) || value.length > 150 || !value.every(id => typeof id === 'string' && /^E[1-9]\d{0,5}$/.test(id)) || new Set(value).size !== value.length) invalid();
+      return value;
+    }
+    if (value === undefined || value === '' || value === null) return '';
+    if (spec.type === 'number') {
+      if (!Number.isSafeInteger(value) || value < 0 || value > 100000) invalid();
+      return value;
+    }
+    if (typeof value !== 'string' || value.length > (spec.type === 'long' ? 2500 : spec.type === 'url' ? 2048 : 600) || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(value)) invalid();
+    const text = value.trim();
+    if (spec.options && !spec.options.includes(text)) invalid();
+    if (spec.type === 'date' && (!/^\d{4}-\d\d-\d\d$/.test(text) || !Number.isFinite(Date.parse(text)) || new Date(text).toISOString().slice(0,10) !== text)) invalid();
+    if (spec.type === 'url') {
+      let url;
+      try { url = new URL(text); } catch { invalid(); }
+      if (url.protocol !== 'https:' || url.username || url.password) invalid();
+    }
+    if (spec.type === 'session' && !/^rec[A-Za-z0-9]{14}$/.test(text)) invalid();
+    if (spec.type === 'drill' && !/^drill_[A-Za-z0-9_-]{27}$/.test(text)) invalid();
+    return text;
+  };
+  const packet = {};
+  for (const section of assessmentForm) {
+    const record = item => {
+      if (!object(item) || Object.keys(item).some(k => !(k === 'id' && section.prefix) && !section.fields.some(f => f.key === k))) invalid();
+      return Object.fromEntries(section.fields.map(spec => [spec.key, normalize(item[spec.key], spec)]));
+    };
+    if (section.prefix) {
+      const rows = input[section.key] ?? [];
+      if (!Array.isArray(rows) || rows.length > section.max) invalid();
+      const ids = new Set();
+      packet[section.key] = rows.map(item => {
+        const data = record(item);
+        if (typeof item.id !== 'string' || !new RegExp('^' + section.prefix + '[1-9]\\d{0,5}$').test(item.id) || ids.has(item.id)) invalid();
+        ids.add(item.id);
+        return {id:item.id, ...data};
+      });
+    } else packet[section.key] = record(input[section.key] ?? {});
+  }
+  packet.intake.stage ||= stages[0];
+  const sources = new Map(packet.sources.map(row => [row.id, row]));
+  const priorities = new Set(packet.priorities.map(row => row.id));
+  const evidence = new Set(packet.evidence.map(row => row.id));
+  for (const row of packet.evidence) {
+    if (row.sourceId && !sources.has(row.sourceId) || row.priorityId && !priorities.has(row.priorityId)) invalid();
+    if (row.secondSource && (!sources.has(row.secondSource) || !row.sourceId || row.sourceId === row.secondSource || sources.get(row.sourceId).sample !== sources.get(row.secondSource).sample)) invalid();
+    if (['Success','Other outcome'].includes(row.code) && !(row.priorityId && sources.get(row.sourceId)?.sample && row.time && row.action)) invalid();
+  }
+  for (const row of [packet.report, ...packet.priorities]) if (row.evidenceIds.some(id => !evidence.has(id))) invalid();
+  for (const row of packet.training) {
+    if (row.priorityId && !priorities.has(row.priorityId)) invalid();
+    if (row.practiceSuccess !== '' && row.practiceTotal !== '' && row.practiceSuccess > row.practiceTotal) invalid();
+  }
+  if (packet.intake.stage === 'Waiting for information' && !packet.intake.waiting) deny('ASSESSMENT_WAITING', 400);
+  if (new TextEncoder().encode(JSON.stringify(packet)).byteLength > 59000) deny('ASSESSMENT_SIZE', 400);
+  return packet;
+}
+
+export function matchCounts(packet) {
+  const sources = new Map(packet.sources.map(s => [s.id, s.sample]));
+  return packet.priorities.map(p => {
+    const sample = (name, reviewed) => {
+      if (reviewed !== 'Reviewed') return null;
+      const rows = packet.evidence.filter(e => e.priorityId === p.id && sources.get(e.sourceId) === name && ['Success', 'Other outcome'].includes(e.code));
+      return {success:rows.filter(e => e.code === 'Success').length, total:rows.length};
+    };
+    return {id:p.id, title:p.title, baseline:sample('Baseline', packet.review.baselineReviewed), followup:sample('Follow-up', packet.review.followupReviewed)};
+  });
+}
+
+// Existing evidence is retained if permission is withdrawn. New observations and footage
+// references require the relevant recorded permission before they enter the case.
+export function checkCollection(packet, previous, deny) {
+  const allowed = source => {
+    if (!source || !packet.permissions.reference) return false;
+    const mode = packet.intake.mode;
+    return (mode === 'Combined' || mode === source.mode) &&
+      (source.mode === 'Video' && packet.permissions.video === 'Confirmed' ||
+       source.mode === 'Live' && packet.permissions.live === 'Confirmed');
+  };
+  const permittedMoment = row => allowed(packet.sources.find(s => s.id === row.sourceId)) &&
+    (!row.secondSource || allowed(packet.sources.find(s => s.id === row.secondSource)));
+  for (const source of packet.sources) {
+    if (source.url && !previous?.sources.some(s => s.id === source.id && s.url === source.url && s.mode === source.mode) &&
+        (source.mode !== 'Video' || !allowed(source))) deny('ASSESSMENT_PERMISSION', 400);
+  }
+  for (const row of packet.evidence) {
+    const before = previous?.evidence.find(e => e.id === row.id);
+    if ((row.time || row.action || row.outcome || row.situation || row.secondTime) && !permittedMoment(row) &&
+        (!before || JSON.stringify(before) !== JSON.stringify(row))) deny('ASSESSMENT_PERMISSION', 400);
+  }
+}
+
+export function reportBasis(packet) {
+  const {intake, permissions, sources, evidence, priorities, report} = packet;
+  const baseline = sources.filter(s => s.sample === 'Baseline');
+  const ids = new Set(baseline.map(s => s.id));
+  return JSON.stringify([intake.goal, intake.mode, intake.playerContext, intake.identity, intake.perspective, permissions.live, permissions.video,
+    permissions.reference, baseline, evidence.filter(e => ids.has(e.sourceId)), priorities, report]);
+}
+
+export function readyForApproval(packet) {
+  const {intake, permissions, sources, evidence, priorities, report} = packet;
+  const permitted = mode => mode === 'Live' ? permissions.live === 'Confirmed' : mode === 'Video' && permissions.video === 'Confirmed';
+  const modes = intake.mode === 'Combined' ? ['Live', 'Video'] : [intake.mode];
+  const baseline = sources.filter(s => s.sample === 'Baseline' && modes.includes(s.mode) && permitted(s.mode));
+  const usable = new Set(evidence.filter(e => e.code !== 'Excluded' && e.time && e.action && e.outcome && baseline.some(s => s.id === e.sourceId)).map(e => e.id));
+  const supported = row => row.evidenceIds.length && row.evidenceIds.every(id => usable.has(id));
+  return intake.goal && permissions.reference && modes.every(mode => permitted(mode) && baseline.some(s => s.mode === mode)) &&
+    report.strength && report.summary && supported(report) && priorities.length && priorities.every(p => p.title && p.objective && p.cue && p.opportunity && p.success && supported(p));
+}

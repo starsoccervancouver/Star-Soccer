@@ -373,7 +373,9 @@
     const add = button('Add private note', () => openComposer(entry, rows, 'General'), 'button'); add.id = 'profile-add-note'; add.disabled = open.disabled;
     const goalAction = button('Add development goal', () => openComposer(entry, rows, 'Goal')); goalAction.id = 'profile-add-goal'; goalAction.disabled = open.disabled;
     const actions = node('div', '', 'profile-actions'); actions.setAttribute('role', 'group'); actions.setAttribute('aria-label', 'Player notes and goals');
-    actions.append(add, goalAction, open, status); detail.append(actions); renderComposer();
+    const assessments = button('Player Assessments', () => window.dispatchEvent(new CustomEvent('coach:open-player-assessments', {detail:{player:{id:entry.id,name:entry.name}}})));
+    assessments.disabled = pending || saving || context.busy;
+    actions.append(add, goalAction, open, assessments, status); detail.append(actions); renderComposer();
     detail.append(parentContact(entry.id,rows[0].session.id));
     const currentDate = today();
     const upcoming = entry.rows.filter(({session}) => session.date >= currentDate && !['Cancelled', 'Completed'].includes(session.status));

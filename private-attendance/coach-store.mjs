@@ -1,5 +1,6 @@
 import {validatePlanContent} from './plan-blocks.mjs';
 import {randomBytes} from 'node:crypto';
+import {createCoachAssessments} from './coach-assessments.mjs';
 import {createCoachResources} from './coach-resources.mjs';
 import {validateDiagram} from './tactics-validation.mjs';
 export const OWNER_EMAIL='starsoccervancouver@gmail.com';
@@ -303,5 +304,6 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    });
   },
   recordAudit:audit
- };Object.assign(api,createCoachResources({store,coaches:api,deny,audit,clock}));return Object.freeze(api);
+ };const services={store,coaches:api,deny,audit,clock};
+ Object.assign(api,createCoachResources(services),createCoachAssessments(services));return Object.freeze(api);
 }

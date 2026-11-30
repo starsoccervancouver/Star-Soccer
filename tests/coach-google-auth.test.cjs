@@ -14,6 +14,14 @@ test('sign-in restores the requested Coach Desk page and expires its private rou
  assert.equal(home.returnFragment,undefined);
  assert.equal(x.store.get('SELECT COUNT(*) AS n FROM staff_google_flow_routes').n,0);
 });
+test('a player profile link survives sign-in only with an exact player route',async t=>{
+ const x=await setup(t),fragment='#view=profiles&player=rec00000000000002';
+ const first=await x.prepare({},{returnFragment:fragment});
+ assert(!first.url.href.includes('rec00000000000002'));
+ assert.equal((await x.google.finish({state:first.state,code:first.code,browser:x.browser})).returnFragment,fragment);
+ const {coachReturnFragment}=await import('../private-attendance/coach-path.mjs');
+ for(const invalid of [fragment+'&section=notes',fragment.replace('profiles','books'),fragment.slice(0,-1)])assert.equal(coachReturnFragment(invalid),'');
+});
 test('operations preview requires a linked owner and never creates a staff session',async t=>{
  const x=await setup(t);
  const finish=flow=>x.google.finish({state:flow.state,code:flow.code,browser:x.browser});

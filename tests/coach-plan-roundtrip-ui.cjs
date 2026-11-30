@@ -8,6 +8,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  const picker = screen.getByRole('combobox', {name:'Choose a drill', exact:true});
  const stepPicker = screen.getByRole('combobox', {name:'Choose a step', exact:true});
  const loopStep = screen.locator('#presentation-loop-step');
+ const pause = screen.getByRole('button', {name:'Pause', exact:true});
  const showInPlan = index => page.locator('.plan-block[data-block-index="' + index + '"] .plan-block-show');
  const focused = locator => locator.evaluate(el => el === document.activeElement);
  await openSession(page, sessions, sessionId, 'plan');
@@ -50,6 +51,11 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  await loopStep.tap();
  assert.equal(await loopStep.getAttribute('aria-pressed'),'true');
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'),'true');
+ await screen.locator('.presentation-stage').tap();
+ assert(await pause.isDisabled(), 'Tapping the pitch pauses the animation on a phone');
+ assert.equal(await loopStep.getAttribute('aria-pressed'),'false');
+ assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'),'true');
+ await loopStep.tap();
  await nextStep.tap();
  assert.equal(await loopStep.getAttribute('aria-pressed'),'false');
  assert.equal(await title.innerText(), 'Receive and turn');
@@ -122,6 +128,7 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await stepPicker.isHidden(), 'Written activities have no step picker');
  assert(await loopStep.isHidden(), 'Changing to a written drill removes the loop control');
  assert(await screen.locator('#presentation-play').isHidden());
+ assert(await pause.isHidden());
  assert.equal(await page.locator('#field-stage-select').inputValue(), '1');
  assert.equal(await page.locator('#field-timer-output').textContent(), '03:00');
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'), 'false');

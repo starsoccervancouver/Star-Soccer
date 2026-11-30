@@ -18,6 +18,7 @@
       return view === 'profiles' && p.size === 2 && /^rec[A-Za-z0-9]{14}$/.test(playerId) ? {view, playerId} : null;
     }
     const sessionId = p.get('session'), section = p.get('section') || 'plan';
+    if (view === 'books' && section === 'payments') return p.size === 2 ? {view,bookTarget:'payments'} : null;
     if (p.has('balance') || p.has('receipt')) {
       const bookTarget=p.get('balance');
       if(p.has('receipt')){
@@ -29,9 +30,9 @@
     }
     if (view==='attention') {
       const pane=p.get('section')||'open', filter=p.get('filter')||'all';
-      if(sessionId || p.has('family') || !['open','roster','completed'].includes(pane) ||
-        !['all','attendance','observations','details','registrations'].includes(filter) || (pane!=='roster' && p.has('filter'))) return null;
-      return {view,reportView:pane,reviewFilter:filter};
+      if(sessionId || p.has('family') || !['open','roster','completed'].includes(pane)) return null;
+      if(pane==='roster')return ['all','attendance','observations','details','registrations'].includes(filter)?{view,reportView:pane,reviewFilter:filter}:null;
+      return ['all','inquiries','registrations','payments','other','advertising'].includes(filter)?{view,reportView:pane,reportKind:filter}:null;
     }
     if (sessionId && (view !== 'plan' || !/^rec[a-zA-Z0-9]{14}$/.test(sessionId)) || !['plan','attendance','notes'].includes(section)) return null;
     const familyId = p.get('family');
@@ -40,11 +41,15 @@
   };
   const hashFor = route => { const p = new URLSearchParams({view:route.view==='attention'?'reports':route.view}); if (route.sessionId) { p.set('session', route.sessionId); p.set('section', route.section); } if (route.view==='attention' && route.reportView!=='open') {
     p.set('section',route.reportView); if(route.reportView==='roster' && route.reviewFilter!=='all') p.set('filter',route.reviewFilter);
-  } if(route.view==='books'&&route.bookTarget){p.set('balance',route.bookTarget);if(route.receiptId)p.set('receipt',route.receiptId);} if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
+  }
+  if(route.view==='attention'&&route.reportView!=='roster'&&route.reportKind&&route.reportKind!=='all'){
+    p.set('filter',route.reportKind);
+  } if(route.view==='books'&&route.bookTarget==='payments')p.set('section','payments');
+  else if(route.view==='books'&&route.bookTarget){p.set('balance',route.bookTarget);if(route.receiptId)p.set('receipt',route.receiptId);} if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
   let context = null, saved = '', applying = false, pending = parse(window.CoachInitialRoute || '');
   function current() {
     if (!context?.profile) return null;
-    return {view:context.tab,bookTarget:context.bookTarget,receiptId:context.receiptId,reportView:context.reportView,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
+    return {view:context.tab,bookTarget:context.bookTarget,receiptId:context.receiptId,reportView:context.reportView,reportKind:context.reportKind,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
   }
   function remember(replace = false) {
     const route = current(); if (!route || !views.has(route.view) || applying || pending) return;

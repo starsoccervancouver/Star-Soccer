@@ -3,7 +3,7 @@ import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
 import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
-import {confirmedPayerBalance,isUnpaidSession,payerDueCents,recentPaymentRows,samePayer,unpaidSessionRows} from './session-books.mjs';
+import {confirmedPayerBalance,isUnpaidSession,payerDueCents,paymentHistoryRows,recentPaymentRows,samePayer,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
@@ -390,19 +390,18 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    coaches.requireFamilyAccess(actor);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    const input=await body(request,['view']);
-   const statement=input.view==='statement';
-   if('view' in input && !statement && input.view!=='unpaid')deny('INVALID_REQUEST',400);
+   const statement=input.view==='statement',unpaid=input.view==='unpaid',payments=input.view==='payments';
+   if('view' in input && !statement && !unpaid && !payments)deny('INVALID_REQUEST',400);
    const target=request.headers.get('X-Coach-Balance');
    const selection=/^(booking|family|player)-(rec[A-Za-z0-9]{14})$/.exec(target);
-   if(statement&&!selection||target!==null&&(!selection||input.view==='unpaid'))deny('INVALID_REQUEST',400);
+   if(statement&&!selection||target!==null&&(!selection||unpaid||payments))deny('INVALID_REQUEST',400);
    const checkAccess=()=>coaches.requireFamilyAccess(currentSession(raw,signed).actor);
    checkAccess();
    if(!sessionBooks)deny('SESSION_BOOKS_UNAVAILABLE',503);
-   const unpaid=input.view==='unpaid';
    const freshUnpaid=unpaid&&request.headers.get('X-Coach-Refresh')==='unpaid';
    const hint=statement&&request.headers.get('X-Coach-Balance-Checked');
    const fromCheckedAt=typeof hint==='string'&&/^\d{1,15}$/.test(hint)?Number(hint):null;
-   const readOptions=selection||freshUnpaid?{unpaid:true,refresh:true}:{unpaid};
+   const readOptions=selection||freshUnpaid?{unpaid:true,refresh:true}:{unpaid:unpaid||payments};
    if(fromCheckedAt!==null)readOptions.fromCheckedAt=fromCheckedAt;
    if(freshUnpaid&&request.headers.get('X-Coach-Roster')==='last-checked')readOptions.openingRoster=true;
    const checking=freshUnpaid&&bookingPayments&&actor.role==='owner'?coaches.paymentsAwaitingBalance(actor):[];
@@ -421,6 +420,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     }
    }while(revision!==sessionBooks.revision?.());
    if(!Array.isArray(report?.rows))deny('SESSION_BOOKS_UNAVAILABLE',503);
+   if(payments)return json(200,{receipts:paymentHistoryRows(report),checkedAt:report.checkedAt??clock()});
    const matches=row=>!selection||(selection[1]==='booking'?row.bookingId===selection[2]:
     selection[1]==='family'?row.familyId===selection[2]:!row.familyId&&row.playerId===selection[2]);
    const passAction=row=>passVisits&&actor.role==='owner'&&row.weeklySession&&row.scope==='session'&&row.attendanceId&&

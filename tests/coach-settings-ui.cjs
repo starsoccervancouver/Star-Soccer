@@ -31,7 +31,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], recentPayments, openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [] } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [], reportItems = {} } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -68,8 +68,8 @@ require('./coach-fixture-fonts.cjs')(assets);
           const override=await gate;
           if(override)return route.fulfill(override);
           assert.equal(request.method(),'POST');
-          assert.deepEqual(payload,request.headers()['x-coach-balance']?{view:'statement'}:payload.view === 'unpaid' ? {view:'unpaid'} : {});
-          value = payload.view === 'unpaid'?{rows:books.filter(row=>(row.scope === 'session'||row.pastBookingBalance===true||row.attendanceBilled===true) && row.status === 'due' && row.amountDue > 0),checkedAt:Date.parse(now),...recent}:{rows:books,asOf:now.slice(0,10),receipts};
+          assert.deepEqual(payload,request.headers()['x-coach-balance']?{view:'statement'}:['unpaid','payments'].includes(payload.view)?{view:payload.view}:{});
+          value = payload.view === 'payments'?{receipts,checkedAt:Date.parse(now)}:payload.view === 'unpaid'?{rows:books.filter(row=>(row.scope === 'session'||row.pastBookingBalance===true||row.attendanceBilled===true) && row.status === 'due' && row.amountDue > 0),checkedAt:Date.parse(now),...recent}:{rows:books,asOf:now.slice(0,10),receipts};
         }
         else if (path.endsWith('/family-followups') && role==='owner' && followups) value = {state:'ready',enabled:true,eligibleBookings:1,checkedAt:now,items:[{label:'Sample booking',confirmationAt:'2026-10-28',bookingUrl:'https://airtable.com/app00000000000001/tbl00000000000002/'+rid(40)}]};
         else if (path.endsWith('/family-followups') && homeQueues && role==='owner') value={state:'ready',checkedAt:now,enabled:true,items:[],eligibleBookings:0};
@@ -82,7 +82,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         else if (path.includes('/needs-attention/') && familyAccess) {
           const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:'fixture-row',receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
           const show=openInquiry&&path.endsWith('/inquiries')&&(payload.history?reportCompleted!==null:reportCompleted===null);
-          value={items:show?[item]:[],resolved:[],next:null,inbox:'https://mail.google.com/'};
+          value={items:show?[item]:!payload.history?(reportItems[path.split('/').at(-1)]||[]):[],resolved:[],next:null,inbox:'https://mail.google.com/'};
           if(!payload.history&&request.headers()['x-coach-report-history']==='first-page'){
             value.firstHistory={items:openInquiry&&path.endsWith('/inquiries')&&reportCompleted!==null?[item]:[],next:null};
           }
@@ -109,9 +109,10 @@ require('./coach-fixture-fonts.cjs')(assets);
     }
     {
       const f=await fixture({homeQueues:true,roster:[]});
-      const inbox=f.page.locator('#home-mail-summary');
-      await inbox.getByText('Review inbox · 1 inquiry',{exact:true}).waitFor();
+      const inbox=f.page.getByRole('link',{name:'Inquiries in Reports, 1 open. Session question'});
+      await inbox.waitFor();
       await inbox.click();
+      await f.page.locator('#report-filters [aria-pressed=true]').getByText('Inquiries').waitFor();
       await f.page.getByRole('button',{name:'Mark complete: Session question'}).click();
       await f.page.getByText('Moved to completed.').waitFor();
       await openDestination(f.page,'home');
@@ -123,9 +124,40 @@ require('./coach-fixture-fonts.cjs')(assets);
       await f.page.getByRole('button',{name:'Reopen: Session question'}).click();
       await f.page.getByText('Moved to inbox.').waitFor();
       await openDestination(f.page,'home');
-      await inbox.getByText('Review inbox · 1 inquiry',{exact:true}).waitFor();
+      await inbox.waitFor();
       assert(await f.page.locator('#home-registration-review').isHidden());
       assert.deepEqual(f.errors,[]); await f.context.close(); checks++;
+    }
+    {
+      const item=(title,key)=>({title,key,completed:false,status:'To review',date:'2026-10-29'});
+      const reportItems={registrations:[item('Sample clinic registration','r1'),item('Sample camp registration','r2')],payments:[item('Sample transfer','p1')]};
+      const f=await fixture({homeQueues:true,roster:[],reportItems});
+      const {page}=f,links=page.locator('#home-report-shortcuts a');
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(await links.locator('strong').allTextContents(),['Inquiries','Registrations']);
+      const extra=page.getByRole('button',{name:'Open report · Payments (1)'});
+      await extra.click();await page.locator('#attention-groups').getByText('Sample transfer').waitFor();
+      assert.equal(new URL(page.url()).hash,'#view=reports&filter=payments');
+      await openDestination(page,'home');
+      const registration=links.filter({hasText:'Registrations'});
+      assert.equal(await registration.getAttribute('href'),'#view=reports&filter=registrations');
+      assert(await page.locator('#home-unpaid').evaluate(el=>!!(el.compareDocumentPosition(document.getElementById('home-report-shortcuts'))&Node.DOCUMENT_POSITION_FOLLOWING)));
+      for(const width of [1365,320]){
+        await page.setViewportSize({width,height:844});
+        const rect=await registration.boundingBox();
+        assert(rect.height>=44&&rect.x>=0&&rect.x+rect.width<=width+1);
+        if(width===1365)assert.equal(rect.y,(await links.first().boundingBox()).y,'The two report shortcuts share a desktop row');
+      }
+      await links.first().click();await page.locator('#report-search').fill('does not match');
+      await openDestination(page,'home');await registration.click();
+      assert.equal(await page.locator('#report-search').inputValue(),'');
+      assert.equal(new URL(page.url()).hash,'#view=reports&filter=registrations');
+      await page.locator('#attention-groups').getByText('Sample clinic registration').waitFor();
+      assert.deepEqual(await page.locator('#attention-groups .report-subject').allTextContents(),['Sample camp registration','Sample clinic registration']);
+      await page.reload();await page.locator('#attention-groups').getByText('Sample clinic registration').waitFor();
+      assert.equal(await page.locator('#report-filters [aria-pressed=true]').textContent(),'Registrations2');
+      await page.goBack();await registration.waitFor();assert.deepEqual(f.errors,[]);
+      await f.context.close();checks++;
     }
     const clickSettings = async f => { if (await f.page.locator('body').evaluate(body => body.classList.contains('planner-focus-mode'))) { await f.page.locator('#planner-home').click(); if (await f.page.locator('body').evaluate(body => body.classList.contains('planner-focus-mode'))) return; } await openDestination(f.page, 'settings'); };
     const section = (f, name) => f.page.locator('#settings-navigation [data-settings-tab="' + name + '"]');
@@ -206,7 +238,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         const saved={title:'Returned inquiry',completionToken:'restored',completed:false,reopened:true};
         return route.fulfill({json:input.history?{items:[saved],next:null}:{items:[],resolved:[],next:null,firstHistory:{items:[],next:'more-history'}}});
       });
-      await refresh.click();await page.getByText('Returned inquiry',{exact:true}).waitFor();
+      await refresh.click();await page.locator('#attention-groups').getByText('Returned inquiry',{exact:true}).waitFor();
       assert.deepEqual(pages,[{cursor:''},{cursor:'more-history',history:true}]);
       assert.deepEqual(f.errors,[]);await f.context.close();checks++;
     }
@@ -556,7 +588,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         await reopen.click();await f.page.getByText('Moved to inbox.').waitFor();
         await f.page.locator('#report-open').click();await done.waitFor();
         await f.page.locator('#attention-refresh').click();await done.waitFor();
-        assert.equal(await f.page.locator('#home-mail-summary').textContent(),'Review inbox · 1 inquiry');
+        assert.equal(await f.page.locator('#home-report-shortcuts a').getAttribute('aria-label'),'Inquiries in Reports, 1 open. Session question');
         await f.page.locator('#logout').click();
         await f.page.locator('#login').waitFor();
         assert.equal(await f.page.locator('#family-results').textContent(),'');

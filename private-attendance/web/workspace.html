@@ -243,8 +243,6 @@
 </section>
 <section id="home-attention" class="card priorities-card" hidden>
 <h2>Needs your attention</h2>
-<button type="button" class="secondary" id="home-mail-summary" hidden>Review inbox</button>
-<button type="button" class="secondary" id="home-registration-review" hidden>Review registration follow-ups</button>
 <details id="home-unpaid" open hidden>
 <summary id="home-unpaid-label">Unpaid sessions</summary>
 <div class="balance-placeholder" aria-hidden="true"><i></i><i></i></div>
@@ -252,6 +250,9 @@
 <p id="home-unpaid-status" role="status"></p>
 <button id="home-unpaid-retry" type="button" class="secondary" hidden>Retry balances</button>
 </details>
+<nav id="home-report-shortcuts" aria-label="Open reports" hidden></nav>
+<button type="button" class="secondary" id="home-mail-summary" hidden>Review inbox</button>
+<button type="button" class="secondary" id="home-registration-review" hidden>Review registration follow-ups</button>
 <div id="home-priorities"></div>
 <div id="home-followups" hidden>
 </div>
@@ -259,6 +260,7 @@
 <section id="home-recent-payments" class="card" aria-labelledby="home-recent-payments-title" hidden>
 <h2 id="home-recent-payments-title">Recent payments</h2>
 <ul id="home-recent-payments-list"></ul>
+<a id="home-all-payments" href="#view=books&section=payments">View all payments <span aria-hidden="true">→</span></a>
 </section>
 </div>
 
@@ -280,6 +282,13 @@
 <a href="#view=books" class="books-return">← All Books</a>
 <div id="booking-visit-payments" class="visit-payments"></div>
 <header><h2 id="unpaid-bookings-title" tabindex="-1">Outstanding sessions</h2><strong id="selected-balance"></strong></header>
+<div id="payment-history" hidden>
+<label for="payment-history-search">Search by family or player</label>
+<input type="search" id="payment-history-search" placeholder="Family or player name" autocomplete="off">
+<p id="payment-history-count" class="small" role="status"></p>
+<ul id="payment-history-list" aria-label="Payment receipts"></ul>
+<button type="button" id="payment-history-more" class="secondary" hidden>Show more payments</button>
+</div>
 <details id="payment-entry" hidden><summary>Record a payment</summary>
 <form id="booking-payment-form">
 <div class="payment-fields">
@@ -328,6 +337,7 @@
 <button type="button" data-books-mode="list" aria-pressed="false">List</button>
 <button type="button" data-books-mode="grid" aria-pressed="false">Grid</button>
 <button type="button" data-books-mode="unapplied" aria-pressed="false">Awaiting allocation</button>
+<button type="button" data-books-mode="payments" aria-pressed="false">All payments</button>
 </div>
 <button id="books-refresh" class="secondary" type="button" aria-label="Refresh books">Refresh</button>
 </div>

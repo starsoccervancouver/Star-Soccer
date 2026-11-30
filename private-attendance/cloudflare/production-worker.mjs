@@ -79,7 +79,7 @@ export class AttendanceCoordinator{
   const displayRead=!!this.handler&&(
    get&&(route==='desk'||route==='bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
    post&&route==='session-books'&&
-    (request.headers.get('X-Coach-Refresh')==='unpaid'||request.headers.has('X-Coach-Balance')));
+    (request.headers.get('X-Coach-Refresh')==='unpaid'||request.headers.has('X-Coach-Balance')||request.headers.get('X-Coach-Books-View')==='payments'));
   const rosterMode=request.headers.get('X-Coach-Roster');
   const cachedRoster=get&&(route==='desk'||route==='bootstrap')&&rosterMode==='last-checked';
   const checkingRoster=get&&route==='desk'&&rosterMode==='refresh';

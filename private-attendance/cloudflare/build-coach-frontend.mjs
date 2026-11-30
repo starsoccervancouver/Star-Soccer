@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {gzipSync} from 'node:zlib';
+import {brotliCompressSync,gzipSync} from 'node:zlib';
 import {transform as cssTransform} from 'lightningcss';
 import {transform as jsTransform} from 'esbuild';
 export const digest=value=>createHash('sha256').update(value).digest('hex').slice(0,20);
@@ -18,7 +18,8 @@ export async function buildCoachFrontend({html,assets}){
   let page=html.replace(/<script\b[^>]*src="([^"]+)"[^>]*>\s*<\/script>/g,()=>scriptSeen?'':(scriptSeen=true,'<script src="'+jsPath+'" defer></script>'))
    .replace(/<link\b[^>]*rel="stylesheet"[^>]*href="([^"]+)"[^>]*>/g,()=>styleSeen?'':(styleSeen=true,'<link rel="stylesheet" href="'+cssPath+'">'));
   page=rewrite(page);
-  builds[basePath]={html:page,js,css,jsPath,cssPath,jsHash:digest(js),cssHash:digest(css)};
+  const encodedHTML={br:brotliCompressSync(page).toString('base64'),gzip:gzipSync(page,{level:9}).toString('base64')};
+  builds[basePath]={html:page,encodedHTML,js,css,jsPath,cssPath,jsHash:digest(js),cssHash:digest(css)};
  }
  return {builds,hashes:Object.fromEntries(Object.entries(assets).map(([path,file])=>[path,digest(file.body)])),metrics:{sourceRequests:scripts.length+styles.length,bundleRequests:2,sourceBytes:Buffer.byteLength(originalJS)+Buffer.byteLength(originalCSS),bundleBytes:Buffer.byteLength(builds['/coachdesk'].js)+Buffer.byteLength(builds['/coachdesk'].css),sourceGzipBytes:[...scripts,...styles].reduce((sum,path)=>sum+gzipSync(assets[path].body).length,0),bundleGzipBytes:gzipSync(builds['/coachdesk'].js).length+gzipSync(builds['/coachdesk'].css).length}};
 }

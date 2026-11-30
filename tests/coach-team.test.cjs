@@ -378,11 +378,45 @@ test('directory shares recent verified links, expires and refreshes without cach
    [{id:player,fields:{Player:'Child',Family:linked?[family]:[]}}];
  },{clock:()=>now});
  const [first,second]=await Promise.all([ledger.directory(recent),ledger.directory(recent)]);
- assert.deepEqual(first,second);assert.equal(first[0].name,'Guardian / Child');assert.equal(reads,2);
+ assert.deepEqual(first,second);assert.equal(first[0].name,'Guardian');assert.equal(reads,2);
  linked=false;now=29999;await ledger.directory(recent);assert.equal(reads,2);
  now=30000;assert.deepEqual((await ledger.directory(recent))[0].playerIds,[]);assert.equal(reads,4);
  ledger.invalidateDirectory();fail=true;await assert.rejects(()=>ledger.directory(recent),/read failed/);
  fail=false;linked=true;assert.deepEqual((await ledger.directory(recent))[0].playerIds,[player]);assert.equal(reads,8);
+});
+test('family cards load without the player table, then reuse the same families to verify session links',async()=>{
+ const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
+ const reads=[],family=rid(1),player=rid(2),conflict=rid(3);
+ let releasePlayers;
+ const ledger=createFamilyLedger(async table=>{
+  reads.push(table);
+  if(table==='families')return [{id:family,fields:{'Guardian name':'Guardian',Players:[player,conflict]}}];
+  await new Promise(resolve=>{releasePlayers=resolve;});
+  return [{id:player,fields:{Family:[family]}},{id:conflict,fields:{Family:[rid(4),family]}}];
+ });
+ const names={reuseRecent:true,includePlayerLinks:false},full={reuseRecent:true};
+ assert.deepEqual(await ledger.directory(names),[{id:family,name:'Guardian'}]);
+ assert.deepEqual(reads,['families']);
+ const linked=ledger.directory(full);
+ assert.deepEqual(await ledger.directory(names),[{id:family,name:'Guardian'}]);
+ releasePlayers();
+ assert.deepEqual(await linked,[{id:family,name:'Guardian',playerIds:[player]}]);
+ assert.deepEqual(reads,['families','players']);
+});
+test('directory names recheck the sign-in after reading the ledger',async t=>{
+ let started,finish,options;
+ const waiting=new Promise(resolve=>{started=resolve;});
+ const {auth,owner,handler}=await setup(t,{ledger:{async directory(input){
+  options=input;started();await new Promise(resolve=>{finish=resolve;});return [{id:rid(1),name:'Guardian'}];
+ }}});
+ const session=auth.createVerifiedSession(owner.email);
+ const pending=handler(new Request('https://attendance.starsoccer.ca/workspace/api/families',{headers:{
+  cookie:'__Host-ss_staff='+session.token,'X-Coach-Family-View':'names'
+ }}));
+ await waiting;auth.logout(session.token);finish();
+ const response=await pending;
+ assert.equal(response.status,401);assert(!JSON.stringify(await response.json()).includes('Guardian'));
+ assert.deepEqual(options,{reuseRecent:true,includePlayerLinks:false});
 });
 test('family detail batches linked history at the Airtable page limit and rechecks payments on each visit',async()=>{
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
@@ -411,10 +445,11 @@ test('family ledger keeps sibling bookings and a shared transfer separate and pr
  assert.deepEqual(family.players,['Child A','Child B']);assert.equal(family.payments.length,1);
  assert.deepEqual(family.bookings.map(b=>b.applied),[60,30]);assert.equal(family.balance,0);assert.equal(family.dueNow,null);
  assert.equal(family.name,'Example Guardian / Child A');assert.deepEqual(family.playerProfiles,[{id:rid(2),name:'Child A',applied:60,dueNow:0,paymentStatus:'Paid to date'},{id:rid(3),name:'Child B',applied:null,dueNow:null,paymentStatus:undefined}]);
- assert.equal(await ledger.detail(rid(9)),null);assert.deepEqual(await ledger.directory(),[{id,name:family.name,playerIds:[rid(2),rid(3)]}]);
+ assert.equal(await ledger.detail(rid(9)),null);assert.deepEqual(await ledger.directory(),[{id,name:'Example Guardian',playerIds:[rid(2),rid(3)]}]);
  tables.families[0].fields.Players.unshift(rid(10));
  tables.players.push(row(10,{Player:'Different family child',Family:[rid(8)]}));
- assert.deepEqual(await ledger.directory(),[{id,name:family.name,playerIds:[rid(2),rid(3)]}]);
+ tables.families[0].fields['Guardian name']=' ';
+ assert.deepEqual(await ledger.directory(),[{id,name:'Parent name unavailable',playerIds:[rid(2),rid(3)]}]);
  await assert.rejects(()=>ledger.detail(id),/INCONSISTENT_FAMILY_LINK/);
  tables.families[0].fields.Players.shift();
  tables.payments[0].fields.Family=[rid(9)];

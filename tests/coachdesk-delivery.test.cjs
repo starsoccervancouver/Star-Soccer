@@ -4,6 +4,11 @@ test('the public entry document is compressed without transforming or caching pr
  const {brotliDecompressSync,gunzipSync}=require('node:zlib');
  for(const url of ['https://starsoccer.ca/coachdesk','https://attendance.starsoccer.ca/workspace']){
   const identity=await serveCoachAssets(new Request(url)).text();
+  const opening=identity.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(opening&&identity.indexOf(opening[0])<identity.indexOf('rel="stylesheet"'));
+  const openingHash=require('node:crypto').createHash('sha256').update(opening[1]).digest('base64');
+  const policy=serveCoachAssets(new Request(url)).headers.get('Content-Security-Policy');
+  assert.equal(policy.split('; ').find(item=>item.startsWith('script-src')),"script-src 'self' 'sha256-"+openingHash+"'");
   for(const [accept,coding] of [['gzip, deflate, br','br'],['gzip;q=1, br;q=0.5','gzip'],['*;q=1, br;q=0','gzip'],['br;q=0, gzip;q=0','identity']]){
    const response=serveCoachAssets(new Request(url,{headers:{'Accept-Encoding':accept}}));
    assert.equal(response.headers.get('Vary'),'Accept-Encoding');

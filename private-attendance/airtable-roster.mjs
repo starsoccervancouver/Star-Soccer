@@ -147,12 +147,14 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   if (name==='bookings') return fields.filter(f=>f!=='Payments');
   return fields;
  }
- const booksReader=createBooksReader(({unpaid,refresh})=>{
+ const booksReader=createBooksReader(({unpaid,refresh,openingRoster})=>{
   const snapshot=unpaid&&!refresh&&recentRoster&&clock().getTime()<recentRoster.expires?recentRoster:null;
   const readForBooks=(name,fields)=>{
    fields=booksFields(name,fields);
    if(unpaid&&displayFields[name]&&fields.every(field=>displayFields[name].includes(field))){
-    return snapshot?snapshot[name]:displayReads.get(name)||read(name,fields);
+    if(snapshot)return snapshot[name];
+    if(openingRoster)return readDisplay(name);
+    return displayReads.get(name)||read(name,fields);
    }
    return read(name,fields);
   };

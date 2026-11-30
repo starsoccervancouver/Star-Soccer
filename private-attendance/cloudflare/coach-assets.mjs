@@ -23,7 +23,8 @@ export function createCoachAssetServer(assets,builds,hashes){
   const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method)||url.search)return null;
   const base=url.pathname==='/coachdesk'||url.pathname.startsWith('/coachdesk/')?'/coachdesk':'/workspace',build=builds[base];
   let file,hash,compressed,immutable=false;
-  if(url.pathname===base||url.pathname===base+'/'){
+  const entry=url.pathname===base||url.pathname===base+'/';
+  if(entry){
    // This document contains only public UI. Preserve no-transform to keep analytics injection off.
    file={body:build.html,type:'text/html; charset=utf-8'};compressed=build.encodedHTML;
   }
@@ -41,6 +42,9 @@ export function createCoachAssetServer(assets,builds,hashes){
   if(!file)return null;
   const cache=hash?(immutable?'public, max-age=31536000, immutable':'public, max-age=0, must-revalidate'):'no-store';
   const headers={...security,'Content-Type':file.type,'Cache-Control':compressed||!hash?cache+', no-transform':cache};
+  if(entry){
+   headers['Content-Security-Policy']=security['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'sha256-"+build.openingHash+"'");
+  }
   const encoding=compressed?preferredEncoding(request):'identity';
   if(compressed)headers.Vary='Accept-Encoding';
   if(!encoding)return new Response(null,{status:406,headers:{...headers,'Cache-Control':'no-store'}});

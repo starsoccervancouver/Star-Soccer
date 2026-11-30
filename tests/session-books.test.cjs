@@ -428,6 +428,30 @@ test('opening summaries persist only unpaid fields and an old read cannot undo i
  assert.deepEqual(reopened.lastUnpaid(),{checkedAt:110,rows:[]},'A late read cannot restore a paid balance or publish owner-only pending commands');
 });
 
+test('a family tap can reuse the exact fresh Overview check; expired, changed or invalidated results must be rechecked',async()=>{
+ const {createBooksReader,readSessionBooks}=await books;
+ const tables=fixture();
+ let now=1000,tableReads=0;
+ const reader=createBooksReader(()=>readSessionBooks(async table=>{
+  tableReads++;return tables[table];
+ },new Date(today+'T12:00:00Z'),'America/Vancouver'),()=>now);
+ const overview=await reader({unpaid:true,refresh:true});
+ assert.equal(tableReads,7);
+ const detail=checkedAt=>reader({unpaid:true,refresh:true,fromCheckedAt:checkedAt});
+ now+=1;
+ assert.deepEqual(await detail(overview.checkedAt),overview);
+ assert.equal(tableReads,7,'Opening the just-checked family costs no additional Airtable reads');
+ await detail(overview.checkedAt-1);assert.equal(tableReads,14,'An unrelated check cannot be reused');
+ const confirmed=await detail();assert.equal(tableReads,21,'An explicit retry is always fresh');
+ now+=30_000;
+ const current=await detail(confirmed.checkedAt);assert.equal(tableReads,28);
+ reader.invalidate({keepLastChecked:true});
+ await detail(current.checkedAt);assert.equal(tableReads,35,'Mutation invalidation applies even within the same millisecond');
+ reader.invalidate();
+ const ordinary=await reader({unpaid:true});
+ await detail(ordinary.checkedAt);assert.equal(tableReads,49,'A read allowed to reuse roster inputs cannot satisfy the fresh statement');
+});
+
 test('agreed historical carryovers stay attached to the same player without a fabricated session date',async()=>{
  const t=fixture(),origin='rec00000000000001',past='rec00000000000002';
  t.bookings[0].id=origin;

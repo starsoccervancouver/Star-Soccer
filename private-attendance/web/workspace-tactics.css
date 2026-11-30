@@ -2,7 +2,7 @@
 body:has(#tactics-presentation[open]) { overflow:hidden; }
 #tactics-presentation[open] {
   position:fixed; inset:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
-  box-sizing:border-box; width:100%; height:100%; height:100dvh; max-width:none; max-height:none;
+  box-sizing:border-box; width:100vw; width:100dvw; height:100%; height:100dvh; max-width:none; max-height:none;
   margin:0; padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
   border:0; border-radius:0; background:var(--desk-navy,#111619); color:var(--desk-ink,#eeeae1);
   gap:8px; overflow:auto; overscroll-behavior:contain;

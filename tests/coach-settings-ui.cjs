@@ -321,9 +321,12 @@ require('./coach-fixture-fonts.cjs')(assets);
       const families=[{id:rid(50),name:'Casey Example',playerIds:[]},{id:rid(51),name:'Casey Example',playerIds:[rid(103)]},orphan];
       const options=families.slice(0,2).map(({id,name},i)=>({id,name,hint:i?'casey.second@example.test':'casey.first@example.test'}));
       const disputed={id:rid(112),name:'Taylor Example',familyId:null,familyLinkUnavailable:true};
-      const f=await fixture({families,registeredPlayers:[player,disputed],viewport:{width:390,height:800}});
+      const books=[{playerId:player.id,playerName:player.name,familyId:rid(51),familyName:'Previous household',
+        bookingId:rid(77),sessionId:rid(1),sessionLabel:'Friday training',date:'2026-10-23',scope:'session',
+        status:'due',amountCharged:50,amountPaid:20,amountOutstanding:30,amountDue:30,amountUpcoming:0}];
+      const f=await fixture({families,books,registeredPlayers:[player,disputed],viewport:{width:390,height:800}});
       const {page,context}=f, writes=[];
-      let listReads=0, finishSave;
+      let listReads=0, finishSave, sharedReceipt=true;
       const holdSave=new Promise(resolve=>{finishSave=resolve;});
       await context.route('**/families/link-options',route=>{
         listReads++;
@@ -336,6 +339,11 @@ require('./coach-fixture-fonts.cjs')(assets);
         assert.equal(target.playerId,player.id);
         if(writes.length<2)assert.deepEqual(target,{playerId:player.id,familyId:rid(51)});
         else assert.equal(target.expectedFamilyId,player.familyId);
+        if(target.transferFinances && sharedReceipt){
+          sharedReceipt=false;
+          return route.fulfill({status:409,json:{error:'FAMILY_TRANSFER_REVIEW',message:'Review this receipt before moving the player.',
+            issues:[{kind:'payment',reference:'Friday receipt',amount:45,reason:'This receipt also covers a sibling.'}]}});
+        }
         writes.push(target);
         if(writes.length===1)return route.fulfill({status:503,json:{message:'The family link could not be confirmed. Try again.'}});
         await holdSave;
@@ -345,7 +353,8 @@ require('./coach-fixture-fonts.cjs')(assets);
           families.find(family=>family.id===target.familyId).playerIds.push(player.id);
           if(families.includes(orphan))families.splice(families.indexOf(orphan),1);
         }else families.push(orphan);
-        return route.fulfill({json:{playerId:player.id,familyId:target.familyId}});
+        if(target.transferFinances)Object.assign(books[0],{familyId:target.familyId,familyName:'Correct household'});
+        return route.fulfill({json:{playerId:player.id,familyId:target.familyId,...(target.transferFinances&&{transferred:{bookings:1,payments:1}})}});
       });
       await context.route('**/api/family',async route=>{
         assert.equal(route.request().postDataJSON().familyId,rid(51));
@@ -386,6 +395,9 @@ require('./coach-fixture-fonts.cjs')(assets);
       await editorTab.getByRole('button',{name:'Unlink from family',exact:true}).click();
       const staleConfirm=editorTab.getByRole('button',{name:'Confirm unlink',exact:true});
       await staleConfirm.waitFor();
+      const booksTab=await context.newPage(),overviewTab=await context.newPage();
+      await booksTab.goto(origin+'/workspace#view=books');await booksTab.locator('#books-list').getByText('Previous household',{exact:true}).first().waitFor();
+      await overviewTab.goto(origin+'/workspace#view=home');await overviewTab.locator('#home-unpaid-list a[href="#view=books&balance=family-'+rid(51)+'"]').waitFor();
       await move.click();
       const movePlayer=detail.getByRole('button',{name:'Move player',exact:true});
       await select.locator('option[value="'+rid(50)+'"]').waitFor({state:'attached'});
@@ -393,8 +405,16 @@ require('./coach-fixture-fonts.cjs')(assets);
       assert.equal(await select.inputValue(),'');assert(await movePlayer.isDisabled());
       await select.selectOption(rid(50));await detail.getByRole('button',{name:'Cancel',exact:true}).click();
       assert.equal(writes.length,2);await move.click();await select.selectOption(rid(50));await movePlayer.click();
+      await detail.getByText('This receipt also covers a sibling.',{exact:true}).waitFor();
+      assert.match(await detail.locator('.family-transfer-review li').innerText(),/Friday receipt.*45\.00/);
+      assert.equal(await detail.getByRole('link',{name:'Review this family in Books'}).getAttribute('href'),'#view=books&balance=family-'+rid(51));
+      assert.equal(player.familyId,rid(51));assert.equal(writes.length,2);
+      await movePlayer.click();
       await detail.locator('a[href="#view=families&family='+rid(50)+'"]').waitFor();
-      assert.deepEqual(writes[2],{playerId:player.id,expectedFamilyId:rid(51),familyId:rid(50)});
+      await detail.getByText(/1 booking and 1 payment moved/).waitFor();
+      assert.deepEqual(writes[2],{playerId:player.id,expectedFamilyId:rid(51),familyId:rid(50),transferFinances:true});
+      await booksTab.locator('#books-list').getByText('Correct household',{exact:true}).first().waitFor();
+      await overviewTab.locator('#home-unpaid-list a[href="#view=books&balance=family-'+rid(50)+'"]').waitFor();
       await familyTab.locator('#family-results').getByRole('heading',{name:'Rowan'}).waitFor();
       await familyTab.locator('#family-results').getByRole('heading',{name:player.name}).waitFor({state:'hidden'});
       await familyTab.locator('#family-results').getByRole('heading',{name:'Rowan'}).waitFor();

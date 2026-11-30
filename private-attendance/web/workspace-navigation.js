@@ -18,8 +18,12 @@
       return view === 'profiles' && p.size === 2 && /^rec[A-Za-z0-9]{14}$/.test(playerId) ? {view, playerId} : null;
     }
     const sessionId = p.get('session'), section = p.get('section') || 'plan';
-    if (p.has('balance')) {
+    if (p.has('balance') || p.has('receipt')) {
       const bookTarget=p.get('balance');
+      if(p.has('receipt')){
+        const receiptId=p.get('receipt');
+        return view==='books'&&p.size===3&&/^(family|player)-rec[A-Za-z0-9]{14}$/.test(bookTarget)&&/^rec[A-Za-z0-9]{14}$/.test(receiptId)?{view,bookTarget,receiptId}:null;
+      }
       if(view!=='books'||p.size!==2||!/^(family|booking|player)-rec[A-Za-z0-9]{14}$/.test(bookTarget))return null;
       return {view,bookTarget};
     }
@@ -36,11 +40,11 @@
   };
   const hashFor = route => { const p = new URLSearchParams({view:route.view==='attention'?'reports':route.view}); if (route.sessionId) { p.set('session', route.sessionId); p.set('section', route.section); } if (route.view==='attention' && route.reportView!=='open') {
     p.set('section',route.reportView); if(route.reportView==='roster' && route.reviewFilter!=='all') p.set('filter',route.reviewFilter);
-  } if(route.view==='books'&&route.bookTarget)p.set('balance',route.bookTarget); if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
+  } if(route.view==='books'&&route.bookTarget){p.set('balance',route.bookTarget);if(route.receiptId)p.set('receipt',route.receiptId);} if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
   let context = null, saved = '', applying = false, pending = parse(window.CoachInitialRoute || '');
   function current() {
     if (!context?.profile) return null;
-    return {view:context.tab,bookTarget:context.bookTarget,reportView:context.reportView,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
+    return {view:context.tab,bookTarget:context.bookTarget,receiptId:context.receiptId,reportView:context.reportView,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
   }
   function remember(replace = false) {
     const route = current(); if (!route || !views.has(route.view) || applying || pending) return;
@@ -63,6 +67,7 @@
     return opened;
   }
   window.CoachNavigation = {
+    parse,
     openFamilyPlayer(playerId) {
       return context?.tab === 'families' && context.profile?.familyAccess && apply({view:'profiles', playerId}, false, true);
     },

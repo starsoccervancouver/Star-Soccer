@@ -22,6 +22,16 @@ test('a player profile link survives sign-in only with an exact player route',as
  const {coachReturnFragment}=await import('../private-attendance/coach-path.mjs');
  for(const invalid of [fragment+'&section=notes',fragment.replace('profiles','books'),fragment.slice(0,-1)])assert.equal(coachReturnFragment(invalid),'');
 });
+test('an exact Books receipt link survives Google sign-in without exposing its IDs to Google',async t=>{
+ const x=await setup(t),{coachReturnFragment}=await import('../private-attendance/coach-path.mjs');
+ for(const kind of ['family','player']){
+  const fragment='#view=books&balance='+kind+'-rec00000000000002&receipt=rec00000000000003';
+  const flow=await x.prepare({},{returnFragment:fragment});
+  assert(!flow.url.href.includes('rec0000000000000'));
+  assert.equal((await x.google.finish({state:flow.state,code:flow.code,browser:x.browser})).returnFragment,fragment);
+  for(const invalid of [fragment+'&section=notes',fragment.replace(kind+'-','booking-'),fragment.slice(0,-1)])assert.equal(coachReturnFragment(invalid),'');
+ }
+});
 test('operations preview requires a linked owner and never creates a staff session',async t=>{
  const x=await setup(t);
  const finish=flow=>x.google.finish({state:flow.state,code:flow.code,browser:x.browser});

@@ -99,6 +99,7 @@ async function checkBookContrast(container,width,selector='a,strong,small,.book-
 async function checkLayout(page, row, width) {
   await page.setViewportSize({width,height:900});
   await row.waitFor({state:'visible'});
+  await row.scrollIntoViewIfNeeded();
   const layout = await row.evaluate(el=>{
     const blocks = Array.from(el.children, child=>{
       const rect = child.getBoundingClientRect();
@@ -108,7 +109,7 @@ async function checkLayout(page, row, width) {
   });
   assert(layout.contentWidth <= width + 1,'No horizontal page overflow at ' + width);
   assert.equal(layout.blocks.length,3,'Session, balance and contact are all displayed');
-  assert(layout.blocks.every(b=>b.left>=0 && b.right<=layout.screenWidth+1 && b.bottom>b.top),'Every field fits at ' + width);
+  assert(layout.blocks.every(b=>b.left>=0 && b.right<=layout.screenWidth+1 && b.bottom>b.top),'Every field fits at ' + width + ': ' + JSON.stringify(layout));
   const [session,balance,contact] = layout.blocks;
   await checkBookContrast(row,width);
   if(layout.listWidth < 576) {
@@ -706,6 +707,7 @@ module.exports = async function checkBooks(fixture) {
       assert(await page.locator('#app').isHidden(),'Last checked amounts render before either live request finishes');
       assert.match(await status.innerText(),/last checked/i);
       if(order==='balances-first'||order==='roster-first')await stale.focus();
+      await page.evaluate(()=>document.fonts.ready);
       const openingPosition=await stale.boundingBox();
       if(order==='roster-first'){
         releaseRoster();await page.locator('#panel-home').waitFor();
@@ -735,7 +737,8 @@ module.exports = async function checkBooks(fixture) {
         }
         assert(await current.isVisible()&&await settled.count()===0,'A late roster cannot replace the new amounts with an older snapshot');
         const readyPosition=await current.boundingBox();
-        assert(Math.abs(readyPosition.y-openingPosition.y)<8&&Math.abs(readyPosition.x-openingPosition.x)<8,'The first family stays in place as the roster loads');
+        assert(Math.abs(readyPosition.y-openingPosition.y)<8&&Math.abs(readyPosition.x-openingPosition.x)<8,
+          'The first family stays in place as the roster loads: '+JSON.stringify({order,openingPosition,readyPosition}));
         assert(await current.evaluate(el=>el===document.activeElement),'The focused family stays selected through the balance update and roster handoff');
       }
       await page.waitForLoadState('networkidle');

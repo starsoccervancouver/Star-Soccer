@@ -604,15 +604,19 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.requireFamilyAccess(actor);
    if(!familyPlayerLink)deny('FAMILY_LINK_UNAVAILABLE',503);
-   const input=validatePlayerFamilyLink(await body(request,['playerId','familyId']));
+   const input=validatePlayerFamilyLink(await body(request,['playerId','familyId','expectedFamilyId']));
    const current=currentSession(raw,signed).actor;
    if(coaches.playerProfileRemoved(current,input.playerId))deny('PROFILE_REMOVED',404);
    let result;
    try{result=await familyPlayerLink(current.email,input);}
    finally{coaches.requireFamilyAccess(currentSession(raw,signed).actor);}
    if(result?.playerId!==input.playerId||result.familyId!==input.familyId)deny('FAMILY_LINK_UNAVAILABLE',503);
-   if(result.changed)coaches.recordAudit(current,'player-linked-to-family',input.playerId,{familyId:input.familyId});
-   return json(200,input);
+   if(result.changed){
+    const {playerId,familyId,expectedFamilyId}=input;
+    if(expectedFamilyId)coaches.recordAudit(current,familyId?'player-moved-to-family':'player-unlinked-from-family',playerId,{previousFamilyId:expectedFamilyId,familyId});
+    else coaches.recordAudit(current,'player-linked-to-family',playerId,{familyId});
+   }
+   return json(200,{playerId:input.playerId,familyId:input.familyId});
   }
   if(path==='/workspace/api/family-parent-name'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);

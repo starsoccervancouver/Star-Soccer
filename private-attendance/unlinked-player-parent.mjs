@@ -14,30 +14,51 @@ async function currentPlayer(db, id) {
 }
 
 export function validatePlayerFamilyLink(input) {
-  if (!input || ![input.playerId,input.familyId].every(id => typeof id === 'string' && recordId.test(id))) deny('INVALID_REQUEST',400);
-  return {playerId:input.playerId, familyId:input.familyId};
+  const valid = id => typeof id === 'string' && recordId.test(id);
+  if (!input || !valid(input.playerId)) deny('INVALID_REQUEST',400);
+  const {playerId,familyId,expectedFamilyId} = input;
+  if (Object.hasOwn(input,'expectedFamilyId')) {
+    if (!valid(expectedFamilyId) || familyId === expectedFamilyId || (familyId !== null && !valid(familyId))) deny('INVALID_REQUEST',400);
+    return {playerId,familyId,expectedFamilyId};
+  }
+  if (!valid(familyId)) deny('INVALID_REQUEST',400);
+  return {playerId,familyId};
 }
 
+const matchesFamily = (links,id) => Array.isArray(links) && (id === null ? links.length === 0 : links.length === 1 && links[0] === id);
+
 export async function linkPlayerToExistingFamily(db, input) {
-  const {playerId, familyId} = validatePlayerFamilyLink(input);
+  const {playerId, familyId, expectedFamilyId = null} = validatePlayerFamilyLink(input);
+  const affectedIds = [expectedFamilyId,familyId].filter(Boolean);
   const families = await db.list('families',['Players']);
-  if (!families.some(family => family.id === familyId)) deny('FAMILY_NOT_FOUND',404);
-  const claiming = families.filter(family => family.fields.Players?.includes(playerId));
+  if (affectedIds.some(id => !families.some(family => family.id === id))) deny('FAMILY_NOT_FOUND',404);
+  const claiming = [];
+  for (const family of families) {
+    const members = family.fields.Players ?? [];
+    if (Array.isArray(members)) {
+      if (members.includes(playerId)) claiming.push(family.id);
+    } else if (affectedIds.includes(family.id) || members === playerId || members.id === playerId) {
+      deny('INCONSISTENT_FAMILY_LINK',409);
+    }
+  }
   // Read the player last, immediately before the serialized write.
   const player = await currentPlayer(db, playerId);
-  const links = player.Family ?? [];
-  if (!Array.isArray(links)) deny('INCONSISTENT_FAMILY_LINK',409);
-  if (links.length || claiming.length) {
-    if (links.length === 1 && links[0] === familyId && claiming.length === 1 && claiming[0].id === familyId) {
-      return {playerId, familyId, changed:false};
-    }
-    deny('INCONSISTENT_FAMILY_LINK',409);
-  }
-  // Updating only the player's link leaves siblings and the contact record intact.
-  const saved = await db.save('players',{Family:[familyId]},{id:playerId});
-  if (saved?.id !== playerId || saved.fields?.Family?.length !== 1 || saved.fields.Family[0] !== familyId) deny('FAMILY_LINK_UNAVAILABLE',503);
-  const [confirmed] = await db.list('families',['Players'],idFilter(familyId));
-  if (confirmed?.id !== familyId || !confirmed.fields.Players?.includes(playerId)) deny('FAMILY_LINK_UNAVAILABLE',503);
+  const agrees = id => matchesFamily(player.Family ?? [],id) && matchesFamily(claiming,id);
+  if (agrees(familyId)) return {playerId, familyId, changed:false};
+  if (!agrees(expectedFamilyId)) deny('INCONSISTENT_FAMILY_LINK',409);
+
+  // A move is one PATCH on the player's link. Airtable maintains both reciprocal lists.
+  const saved = await db.save('players',{Family:familyId ? [familyId] : []},{id:playerId});
+  if (saved?.id !== playerId || !saved.fields || !matchesFamily(saved.fields.Family ?? [],familyId)) deny('FAMILY_LINK_UNAVAILABLE',503);
+  const predicates = affectedIds.map(idFilter);
+  const filter = predicates.length === 1 ? predicates[0] : 'OR(' + predicates.join(',') + ')';
+  const [confirmed,updated] = await Promise.all([db.list('families',['Players'],filter),currentPlayer(db,playerId)]);
+  if (!matchesFamily(updated.Family ?? [],familyId) || affectedIds.some(id => {
+    const family = confirmed.find(row => row.id === id);
+    if (!family) return true;
+    const members = family.fields.Players ?? [];
+    return !Array.isArray(members) || members.includes(playerId) !== (id === familyId);
+  })) deny('FAMILY_LINK_UNAVAILABLE',503);
   return {playerId, familyId, changed:true};
 }
 

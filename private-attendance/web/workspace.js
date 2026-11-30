@@ -3024,7 +3024,9 @@
   if(tab==='families')showFamilyView(openFamily);
  }
  familyUpdates?.addEventListener('message',event=>{
-  if(event.data==='membership-changed')refreshFamilyMembership();
+  if(event.data!=='membership-changed'||!profile?.familyAccess)return;
+  refreshFamilyMembership();
+  if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
  });
  const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
  window.addEventListener('coach:family-link-options',async event=>{
@@ -3037,10 +3039,10 @@
   }catch(error){reject(error);}
  });
  window.addEventListener('coach:link-player-family',async event=>{
-  const {playerId,familyId,resolve,reject}=event.detail;
+  const {playerId,familyId,expectedFamilyId,resolve,reject}=event.detail;
   try{
-   if(!onPlayerProfile(playerId)||saveBusy||loadingDesk)throw Error('Open the player profile to link a family.');
-   const result=await api('families/link-player',{playerId,familyId});
+   if(!onPlayerProfile(playerId)||saveBusy||loadingDesk)throw Error('Open the player profile to change their family.');
+   const result=await api('families/link-player',{playerId,familyId,expectedFamilyId});
    if(result.playerId!==playerId||result.familyId!==familyId)throw Error('The family link could not be confirmed. Try again.');
    refreshFamilyMembership();
    familyUpdates?.postMessage('membership-changed');

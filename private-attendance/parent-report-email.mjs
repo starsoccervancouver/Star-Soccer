@@ -6,24 +6,41 @@ const digest = value => createHash('sha256').update(value).digest('hex');
 const review = () => { throw Error('REPORT_DRAFT_REVIEW'); };
 const asLine = value => value.replace(/[\r\n\t]+/g, ' ').trim();
 
-export async function draftParentReportEmail({storage,mail,payload,owner=''}) {
-  const {reportId,version,playerId,report,playerName,recipient,guardianName,familyId} = payload;
+function reportDraftRecord(payload,owner) {
+  const {playerId,reportId,version,familyId,recipient,playerName,report} = payload;
   // The key stays the same when a family changes email. A stale draft then requires
   // review instead of silently producing a second copy for a different person.
   const reference = 'ss-parent-report-' + digest(JSON.stringify([playerId,reportId,version])).slice(0,32);
   const key = 'parent-report-email:' + reference;
   const signature = digest(JSON.stringify([owner,familyId,recipient,playerName,report.observationSummary,
     report.strengths,report.trainingFocus,report.progress,report.checkId]));
+  return {key,signature,reference,recipient};
+}
 
+async function verifyRecordedDraft(state,record,getMail) {
+  if (state.signature !== record.signature) review();
+  const mail = await getMail();
+  const current = await mail.findReportDraft({draftId:state.draftId,reference:record.reference,
+    recipient:record.recipient,filename:state.filename,digest:state.attachmentDigest});
+  if (!current) review();
+  return {draftId:current.id,...(current.draftUrl?{draftUrl:current.draftUrl}:{})};
+}
+
+export async function findParentReportEmail({storage,getMail,payload,owner}) {
+  const record = reportDraftRecord(payload,owner);
+  const prior = await storage.get(record.key);
+  return prior ? verifyRecordedDraft(prior,record,getMail) : null;
+}
+
+export async function draftParentReportEmail({storage,mail,payload,owner=''}) {
+  const {report,playerName,recipient,guardianName} = payload;
+  const record = reportDraftRecord(payload,owner);
+  const {key,reference,signature} = record;
   async function recover(state) {
-    if (state.signature !== signature) review();
-    const current = await mail.findReportDraft({draftId:state.draftId,reference,recipient,
-      filename:state.filename,digest:state.attachmentDigest});
-    if (!current) review();
-    if (!state.draftId) await storage.put(key,{...state,draftId:current.id});
-    return {draftId:current.id,...(current.draftUrl?{draftUrl:current.draftUrl}:{})};
+    const current = await verifyRecordedDraft(state,record,()=>mail);
+    if (!state.draftId) await storage.put(key,{...state,draftId:current.draftId});
+    return current;
   }
-
   const prior = await storage.get(key);
   if (prior) return recover(prior);
   const {bytes,filename} = await createParentReportAttachment({playerName,report});

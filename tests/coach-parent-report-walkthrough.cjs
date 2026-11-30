@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { openDestination } = require('./coach-fixture-navigation.cjs');
 
 const familyCopy = {
   'Match observations': 'Against Harbour Juniors, Maya’s first touch took her toward a defender who had come up on her right. We saw a similar moment near the touchline against Cedar Rovers when she turned into pressure.',
@@ -12,7 +11,7 @@ const familyCopy = {
   'Next-game progress': 'Against Cedar Rovers, Maya checked her shoulder before receiving 2 of the first 5 passes we counted. We counted only passes where a defender was within one stride of her. Against Northside United on Dec 13, she checked on 4 of 5 using the same rule. We’ll practise looking over either shoulder and repeat the count next match.'
 };
 
-async function runParentReport({page, card, maya, milo, openOtherCard, output, pdfOutput, emailOutput, fixtureNetwork, email}) {
+async function runParentReport({page, card, maya, milo, openOtherCard, output, pdfOutput, emailOutput, fixtureNetwork, email, seedNewerReport}) {
   await Promise.all([output, pdfOutput, emailOutput].map(folder => fs.mkdir(folder, { recursive: true })));
   const panel = card.locator('#profile-parent-report');
   const preview = panel.locator('#parent-report-preview');
@@ -34,13 +33,18 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
   const draftButton = button('Draft parent email');
   const draftLink = panel.getByRole('link',{name:'Open draft in Gmail',exact:true});
   const draftRequests = () => requests.filter(r => r.path.endsWith('/match-analysis/report-email-draft'));
+  const statusPath = '/match-analysis/report-email-draft-status';
+  const lookupResponse = () => page.waitForResponse(res => res.url().endsWith(statusPath));
   const input = name => panel.getByRole('textbox',{name,exact:true});
-  async function reopenMayaReport() {
+  async function reloadMayaCard() {
+    assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('player'),maya.id);
     await page.reload();
-    await openDestination(page,'profiles');
-    if (!await card.getByRole('heading',{name:maya.name,exact:true}).isVisible())
-      await page.locator('[data-profile-id="'+maya.id+'"]').click();
-    await openPanel();
+    await card.getByRole('heading',{name:maya.name,exact:true}).waitFor();
+  }
+  async function reopenMayaReport() {
+    await reloadMayaCard();
+    await panel.locator('summary').waitFor();
+    await page.waitForFunction(el=>el.open,await panel.elementHandle());
   }
   async function followDraftLink() {
     const href = await draftLink.getAttribute('href');
@@ -54,6 +58,33 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     } finally {
       await tab.close();
     }
+  }
+  async function verifyMayaDestination(draftId, expectedUrl, downloadedPDF) {
+    const opened = await followDraftLink();
+    assert.equal(opened.href,expectedUrl);
+    assert.equal(opened.origin,'https://mail.google.com');
+    assert.equal(opened.pathname,'/mail/u/');
+    assert.deepEqual([...opened.searchParams],[['authuser',email.mailbox]]);
+    assert.ok(opened.hash.startsWith('#drafts?'));
+    const compose = new URLSearchParams(opened.hash.slice('#drafts?'.length)).get('compose');
+    const target = /^#thread-f:(\d+)\+msg-a:(r-\d+)$/.exec(compose);
+    assert.ok(target,'Gmail should receive both the thread and the individual draft selector');
+    const threadDrafts = email.drafts.filter(d=>d.message.threadId===BigInt(target[1]).toString(16));
+    assert.equal(threadDrafts.length,2,'The thread alone cannot identify the intended draft');
+    const selected = threadDrafts.filter(d=>d.id===target[2]);
+    assert.equal(selected.length,1,'The clicked destination selects exactly one stored draft');
+    const [captured] = selected;
+    assert.equal(captured.id,draftId);
+    assert.notEqual(captured.id,email.otherDraftId);
+    assert.deepEqual(captured.message.payload.headers.filter(h=>/^(?:to|cc|bcc)$/i.test(h.name)),
+      [{name:'To',value:'alex@example.test'}]);
+    assert.deepEqual(captured.message.labelIds,['DRAFT']);
+    const attachments = captured.message.payload.parts.filter(part=>part.filename);
+    assert.equal(attachments.length,1);
+    assert.equal(attachments[0].filename,'Maya Rowan - Parent match report.pdf');
+    assert.equal(attachments[0].mimeType,'application/pdf');
+    assert.ok(Buffer.from(attachments[0].body.data,'base64url').equals(downloadedPDF),'The opened attachment matches Download PDF byte for byte');
+    return captured;
   }
   const containsPrivateData = /First-half sideline video|pilot inquiry|https?:\/\/|mailto:|[\w.+-]+@[\w.-]+|rec\d{14}|a10000000000000[12]|Source training priority|Supporting observations|Save draft|Milo Rowan/i;
   async function checkSize(label) {
@@ -159,16 +190,18 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     assert.equal(await panel.locator('a[href^="mailto:"],a[href*="mail.google.com"]').count(),0);
     const saves = requests.filter(r=>r.path.endsWith('/match-analysis/report'));
     assert.equal(saves.length,0,'Opening, prefilling and previewing do not save a draft');
-    const [saved] = await Promise.all([
-      page.waitForResponse(res=>res.url().endsWith('/match-analysis/report')),button('Save draft').click()
+    const [saved,onSave] = await Promise.all([
+      page.waitForResponse(res=>res.url().endsWith('/match-analysis/report')),lookupResponse(),button('Save draft').click()
     ]);
     assert.equal(saved.status(),200);
+    assert.deepEqual(await onSave.json(),{draft:null});
     const {report} = await saved.json();
     assert.equal(report.playerId,maya.id);
     assert.equal(report.observationIds.length,2);
     assert.equal(report.checkId,later);
 
-    await reopenMayaReport();
+    const [firstLookup] = await Promise.all([lookupResponse(),reopenMayaReport()]);
+    assert.deepEqual(await firstLookup.json(),{draft:null},'Opening a saved report that has no email does not draft one');
     const title = await preview.getByRole('heading',{name:maya.name,exact:true}).innerText();
     const sections = [];
     for (const heading of headings) {
@@ -221,72 +254,51 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
       const bounds = await draftLink.boundingBox();
       assert.ok(bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= width);
     }
-    const opened = await followDraftLink();
-    assert.equal(opened.href,draftUrl);
-    assert.equal(opened.origin,'https://mail.google.com');
-    assert.equal(opened.pathname,'/mail/u/');
-    assert.deepEqual([...opened.searchParams],[['authuser',email.mailbox]]);
-    assert.ok(opened.hash.startsWith('#drafts?'));
-    const compose = new URLSearchParams(opened.hash.slice('#drafts?'.length)).get('compose');
-    const target = /^#thread-f:(\d+)\+msg-a:(r-\d+)$/.exec(compose);
-    assert.ok(target,'Gmail should receive both the thread and the individual draft selector');
-    const thread = BigInt(target[1]).toString(16);
-    const threadDrafts = email.drafts.filter(d=>d.message.threadId===thread);
-    assert.equal(threadDrafts.length,2,'The thread alone cannot identify the intended draft');
-    const selected = threadDrafts.filter(d=>d.id===target[2]);
-    assert.equal(selected.length,1,'The clicked destination selects exactly one stored draft');
     assert.equal(recipient,'alex@example.test');
     assert.equal(email.drafts.length,initialCount+1);
-    const [captured] = selected;
-    assert.equal(captured.id,draftId);
-    assert.notEqual(captured.id,email.otherDraftId);
-    assert.deepEqual(captured.message.payload.headers.filter(h=>/^(?:to|cc|bcc)$/i.test(h.name)),
-      [{name:'To',value:'alex@example.test'}]);
-    assert.deepEqual(captured.message.labelIds,['DRAFT']);
     assert.deepEqual(draftRequests().map(r=>JSON.parse(r.body)),[
       {playerId:maya.id,reportId:report.id,version:report.version}
     ],'Double-click makes a single versioned request with no client-provided recipient, note or attachment');
-    const attachments = captured.message.payload.parts.filter(part=>part.filename);
-    assert.equal(attachments.length,1);
-    assert.equal(attachments[0].filename,'Maya Rowan - Parent match report.pdf');
-    assert.equal(attachments[0].mimeType,'application/pdf');
-    const attachedPDF = Buffer.from(attachments[0].body.data,'base64url');
     const downloadedPDF = await fs.readFile(path.join(pdfOutput,'Maya Rowan - Parent match report.pdf'));
-    assert.ok(attachedPDF.equals(downloadedPDF),'Maya’s attached PDF is the same file as Download PDF');
+    const captured = await verifyMayaDestination(draftId,draftUrl,downloadedPDF);
     const other = email.drafts.find(d=>d.id===email.otherDraftId);
     assert.equal(other.message.payload.headers.find(h=>h.name==='To').value,'jordan@example.test');
     assert.equal(other.message.payload.parts.find(p=>p.filename).filename,'Quinn Reed - Parent match report.pdf');
     await fs.writeFile(path.join(emailOutput,'Maya Rowan - fictional unsent draft.eml'),captured.raw);
     await fs.copyFile(path.join(pdfOutput,'maya-parent-report.expected.json'),path.join(emailOutput,'family-preview.json'));
-    await reopenMayaReport();
-    assert.equal(await draftLink.count(),0,'A freshly opened card must verify the current Gmail draft again');
-    const [reopened] = await Promise.all([draftResponse(),draftButton.click()]);
+    // A later report saved by another session must not take over Maya's original selection.
+    await seedNewerReport({...saved.request().postDataJSON(),id:'00000000-0000-4000-8000-000000000701',
+      observationSummary:'A later observation with a different focus.'});
+    const beforeRestore = email.gmailCalls.length;
+    const [reopened] = await Promise.all([lookupResponse(),reopenMayaReport()]);
     assert.equal(reopened.status(),200);
-    assert.equal((await reopened.json()).draftId,draftId);
+    assert.deepEqual((await reopened.json()).draft,{draftId,recipient,draftUrl});
     await draftLink.waitFor();
-    assert.equal(await draftLink.getAttribute('href'),opened.href,'The reopened card links to the same verified draft');
-    assert.equal(email.drafts.length,initialCount+1,'Reopening the saved report reuses the same unsent draft');
-    assert.deepEqual(email.gmailCalls.slice(existingCalls).filter(call=>call.method!=='GET'),[{method:'POST',resource:'drafts'}]);
-    assert.ok(!email.gmailCalls.some(call=>/send/i.test(call.resource)));
-    // A coach may switch siblings while a slow connection is loading the exporter.
-    await reopenMayaReport();
+    const selector = panel.getByRole('combobox',{name:'Saved reports',exact:true});
+    assert.equal(await selector.locator('option').count(),2);
+    assert.equal(await selector.inputValue(),report.id,'The selected report survives a reload even with a newer report available');
+    await verifyMayaDestination(draftId,draftUrl,downloadedPDF);
+    assert.ok(email.gmailCalls.slice(beforeRestore).some(call=>call.method==='GET' && call.resource==='drafts/'+draftId),
+      'Reload checks the actual saved draft in Gmail');
+    // A coach may switch siblings while the existing-draft read or PDF download is pending.
     const modulePath = '**' + assetDirectory + 'parent-report-pdf.js';
     const release = Promise.withResolvers();
+    fixtureNetwork.emailStatusDelay = release.promise;
     fixtureNetwork.pdfModuleDelay = release.promise;
-    fixtureNetwork.emailDraftDelay = release.promise;
+    const delayed = lookupResponse();
+    await Promise.all([page.waitForRequest(req=>req.url().endsWith(statusPath)),reopenMayaReport()]);
+    assert.equal(await draftLink.count(),0,'No stale link while Gmail verification is pending');
     const previousControl = await button('Download PDF').elementHandle();
-    const previousEmail = await draftButton.elementHandle();
     try {
       await Promise.all([page.waitForRequest(modulePath), button('Download PDF').click()]);
-      await Promise.all([page.waitForRequest(req=>req.url().endsWith('/match-analysis/report-email-draft')),draftButton.click()]);
       await openOtherCard(milo);
     } finally {
       release.resolve();
       fixtureNetwork.pdfModuleDelay = null;
-      fixtureNetwork.emailDraftDelay = null;
+      fixtureNetwork.emailStatusDelay = null;
     }
+    assert.equal((await delayed).status(),200);
     await page.waitForFunction(el => !el.hasAttribute('aria-busy'), previousControl);
-    await page.waitForFunction(el => !el.hasAttribute('aria-busy'), previousEmail);
     await openPanel();
     await panel.getByText(/no .*priorit|record .*priorit|add .*priority|create .*priority|needs .*priority|save .*priority/i).first().waitFor();
     assert.equal(await panel.getByRole('button',{name:'Edit report'}).count(),0);
@@ -294,11 +306,28 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     assert.equal(await draftButton.count(),0,'A sibling with no report cannot draft an email about Maya');
     assert.equal(await draftLink.count(),0,'A delayed response must not expose Maya’s draft on her sibling’s card');
     assert.ok(!(await panel.innerText()).includes('Maya'));
+    const returning = lookupResponse();
+    await openOtherCard(maya);
+    await page.waitForFunction(el=>el.open,await panel.elementHandle());
+    assert.equal((await returning).status(),200);
+    await draftLink.waitFor();
+    assert.equal(await selector.inputValue(),report.id);
+    await verifyMayaDestination(draftId,draftUrl,downloadedPDF);
+    const lookupsBeforeClose = requests.filter(r=>r.path.endsWith(statusPath)).length;
+    await panel.locator('summary').first().click();
+    await reloadMayaCard();
+    assert.equal(await panel.evaluate(el=>el.open),false,'Explicitly closing the report is respected after reload');
+    assert.equal(requests.filter(r=>r.path.endsWith(statusPath)).length,lookupsBeforeClose,'A closed report does not check Gmail');
+    assert.equal(draftRequests().length,1,'Reloading the page and returning from another player only look up the draft');
+    assert.equal(email.drafts.length,initialCount+1);
+    assert.ok(email.gmailCalls.slice(beforeRestore).every(call=>call.method==='GET'),'Restoration must not write to Gmail');
+    assert.deepEqual(email.gmailCalls.slice(existingCalls).filter(call=>call.method!=='GET'),[{method:'POST',resource:'drafts'}]);
+    assert.ok(!email.gmailCalls.some(call=>/send/i.test(call.resource)));
     assert.equal(requests.filter(r=>r.path.endsWith('/match-analysis/report')).length,1);
     assert.deepEqual(downloads, Array(2).fill('Maya Rowan - Parent match report.pdf'));
     assert.ok(!requests.some(r=>/\/(?:send|mail|reply|confirm|outbox)(?:\/|$)/i.test(r.path)),'No delivery operation was called');
     console.log('Downloaded PDFs from Maya’s pending preview and reopened measured report. No save, message or external request from either download; Milo has no download. See '+pdfOutput);
-    console.log('The Gmail link selected Maya’s unsent draft to Alex Rowan from two drafts sharing a thread. Its PDF matched Download PDF and reopening reused the same draft. Mailbox and navigation were isolated. See '+emailOutput);
+    console.log('After reloading and returning from Milo’s card, the restored Gmail link reopened Maya’s original draft to Alex Rowan. Its PDF matched Download PDF. Gmail received only reads during restoration. See '+emailOutput);
   } finally {
     page.off('request',logRequest);
     page.off('download',logDownload);

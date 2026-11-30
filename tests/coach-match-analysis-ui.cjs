@@ -99,7 +99,7 @@ async function walkthrough() {
   const handler = createCoachHandler({
     coaches, auth, origin, basePath, assets: {}, cookieKey: 'x'.repeat(43),
     overview: async () => ({ sessions: [], observedAt: new Date(mailbox.now).toISOString() }),
-    familyLedger: email.familyLedger, parentReportEmail:email.parentReportEmail,
+    familyLedger: email.familyLedger, parentReportEmail:email.parentReportEmail, findParentReportEmail:email.findParentReportEmail,
     attention: async input => {
       if (input.action === 'match-analysis-source') {
         const original = await inbox.matchAnalysisSource(mailbox, input.id, input.mailbox);
@@ -119,7 +119,7 @@ async function walkthrough() {
     const context = await browser.newContext({ viewport: { width: 1120, height: 850 }, serviceWorkers: 'block' });
     await context.addCookies([{ name: '__Host-ss_staff', value: signed.token, url: origin, secure: true, httpOnly: true, sameSite: 'Strict' }]);
     const errors = [], saved = [], moves = [];
-    const fixtureNetwork = { pdfModuleDelay: null, emailDraftDelay: null };
+    const fixtureNetwork = { pdfModuleDelay: null, emailDraftDelay: null, emailStatusDelay: null };
     await context.route('**/*', async route => {
       try {
         const req = route.request(), url = new URL(req.url());
@@ -134,6 +134,8 @@ async function walkthrough() {
         assert.equal(url.origin, origin, 'Every browser request must stay inside the fixture');
         if (url.pathname.endsWith('/match-analysis/report-email-draft') && fixtureNetwork.emailDraftDelay)
           await fixtureNetwork.emailDraftDelay;
+        if (url.pathname.endsWith('/match-analysis/report-email-draft-status') && fixtureNetwork.emailStatusDelay)
+          await fixtureNetwork.emailStatusDelay;
         if (url.pathname === basePath + '/assets/parent-report-pdf.js' && fixtureNetwork.pdfModuleDelay)
           await fixtureNetwork.pdfModuleDelay;
         let response = serveCoachAssets(new Request(req.url(), { method: req.method() }));
@@ -278,6 +280,13 @@ async function walkthrough() {
       });
       await runParentReport({
         page, card, maya, milo, openOtherCard, fixtureNetwork, email,
+        async seedNewerReport(input) {
+          const response = await handler(new Request(origin + basePath + '/api/match-analysis/report',{
+            method:'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+signed.token,'x-csrf-token':signed.csrf},
+            body:JSON.stringify(input)
+          }));
+          assert.equal(response.status,200,'A second saved report is available on the same fictional player card');
+        },
         output: process.argv[4] || path.resolve('outputs/maya-parent-report'),
         pdfOutput: process.argv[5] || path.resolve('outputs/maya-parent-pdf'),
         emailOutput: process.argv[6] || path.resolve('outputs/maya-parent-email')

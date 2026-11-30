@@ -39,7 +39,8 @@ entries.push(['/workspace/assets/parent-report-pdf.js','parentReportPDF','text/j
 for(const [key,file]of Object.entries(files))if(file.startsWith('workspace')&&/\.(js|css)$/.test(file))entries.push(['/workspace/assets/'+file.replace('workspace-',''),key,file.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8']);
 const assets=Object.fromEntries(entries.map(([path,key,type])=>[path,{body:type==='image/webp'||type.startsWith('font/')?Buffer.from(values[key],'base64'):values[key],type}]));
 const workspaceHTML = values.workspace.replaceAll('src="/assets/logo.svg"', 'src="' + coachLogoPath + '"');
-const {builds,hashes,metrics}=await buildCoachFrontend({html:workspaceHTML,assets});
+const openingScript=await readFile(new URL('../web/overview-bootstrap.js',import.meta.url),'utf8');
+const {builds,hashes,metrics}=await buildCoachFrontend({html:workspaceHTML,assets,openingScript});
 values.coachAssetEntries=entries;values.publicCoachBuilds=builds;values.coachAssetHashes=hashes;values.coachBuildMetrics=metrics;
 await writeFile(new URL('assets.generated.mjs',import.meta.url),'// Generated public UI assets; no private records or credentials.\n'+Object.entries(values).map(([name,value])=>'export const '+name+'='+JSON.stringify(value)+';').join('\n')+'\n');
 console.log('Coach frontend: '+metrics.sourceRequests+' asset requests → '+metrics.bundleRequests+' bundles; '+metrics.sourceBytes+' → '+metrics.bundleBytes+' bytes ('+metrics.bundleGzipBytes+' gzip bytes).');

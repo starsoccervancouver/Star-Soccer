@@ -45,7 +45,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE TABLE IF NOT EXISTS coach_review_snoozes(review_key TEXT PRIMARY KEY,snoozed_at TEXT NOT NULL,actor_email TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS removed_player_profiles(player_id TEXT PRIMARY KEY,removed_at TEXT NOT NULL,removed_by TEXT NOT NULL REFERENCES coach_users(email),recovery TEXT);
  CREATE TABLE IF NOT EXISTS books_review_decisions(review_key TEXT PRIMARY KEY,decision TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer));
+ CREATE TABLE IF NOT EXISTS coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,expected_due_cents INTEGER,UNIQUE(actor,payer));
  CREATE TABLE IF NOT EXISTS coach_tasks(id TEXT PRIMARY KEY,author_email TEXT NOT NULL,session_id TEXT,title TEXT NOT NULL,due_date TEXT,status TEXT NOT NULL,version INTEGER NOT NULL,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_audit(id TEXT PRIMARY KEY,actor_email TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,occurred_at TEXT NOT NULL,detail TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_attendance_saves(id TEXT PRIMARY KEY, actor TEXT NOT NULL, actor_version INTEGER NOT NULL, session_id TEXT NOT NULL, attendance_id TEXT NOT NULL, player_id TEXT NOT NULL, payload TEXT NOT NULL, outcome TEXT);
@@ -53,6 +53,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
  CREATE INDEX IF NOT EXISTS coach_attendance_saves_seat ON coach_attendance_saves(session_id,attendance_id,player_id) WHERE outcome IS NULL;
  CREATE TABLE IF NOT EXISTS coach_attendance_commands(id TEXT PRIMARY KEY,actor_email TEXT NOT NULL,session_id TEXT NOT NULL,attendance_id TEXT NOT NULL,payload TEXT NOT NULL,state TEXT NOT NULL,created_at TEXT NOT NULL);`);
  // Additive and repeatable for existing local SQLite and Durable Object databases.
+ if(!store.all('PRAGMA table_info(coach_pending_payments)').some(column=>column.name==='expected_due_cents'))store.run('ALTER TABLE coach_pending_payments ADD COLUMN expected_due_cents INTEGER');
  if(!store.all('PRAGMA table_info(coach_notes)').some(column=>column.name==='goal_json'))store.run('ALTER TABLE coach_notes ADD COLUMN goal_json TEXT');
  // Presentation only: canonical email continues to own every record and permission.
  if(!store.all('PRAGMA table_info(coach_users)').some(column=>column.name==='display_email'))store.run('ALTER TABLE coach_users ADD COLUMN display_email TEXT');
@@ -311,7 +312,7 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
     }
    });
   },
-  rememberPayment(actor,input,name){
+  rememberPayment(actor,input,name,expectedDueCents){
    api.owner(actor);
    const old=store.get('SELECT actor,payload FROM coach_pending_payments WHERE id=?',input.id);
    const resume=Object.keys(input).length===1;
@@ -322,14 +323,16 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    if(resume)return input; // Existing ledger receipts can predate the Overview marker.
    const payer=input.familyId||input.playerId;
    if(store.get('SELECT id FROM coach_pending_payments WHERE actor=? AND payer=?',actor.email,payer))deny('PAYMENT_PENDING',409);
-   store.run('INSERT INTO coach_pending_payments(id,actor,payer,name,payload) VALUES(?,?,?,?,?)',input.id,actor.email,payer,name,JSON.stringify(input));
+   // Keep the display estimate separate from the validated command used to recover the receipt.
+   const estimate=!input.receiptId&&Number.isSafeInteger(expectedDueCents)&&expectedDueCents>=0?expectedDueCents:null;
+   store.run('INSERT INTO coach_pending_payments(id,actor,payer,name,payload,expected_due_cents) VALUES(?,?,?,?,?,?)',input.id,actor.email,payer,name,JSON.stringify(input),estimate);
    return input;
   },
   pendingPayments(actor){
    api.owner(actor);
-   return store.all('SELECT id,name,payload FROM coach_pending_payments WHERE actor=?',actor.email).map(row=>{
+   return store.all('SELECT id,name,payload,expected_due_cents FROM coach_pending_payments WHERE actor=?',actor.email).map(row=>{
     const {familyId,playerId}=JSON.parse(row.payload);
-    return {id:row.id,name:row.name,...(familyId?{familyId}:{playerId}),resumeOnOpen:true};
+    return {id:row.id,name:row.name,...(familyId?{familyId}:{playerId}),...(row.expected_due_cents!==null?{expectedDueCents:row.expected_due_cents}:{}),resumeOnOpen:true};
    });
   },
   forgetPayment(actor,id){store.run('DELETE FROM coach_pending_payments WHERE actor=? AND id=?',actor.email,id);},

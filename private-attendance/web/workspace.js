@@ -51,7 +51,11 @@
   if(rosterMode)headers['X-Coach-Roster']=rosterMode;
   if(openingOverview&&path==='session-books')headers['X-Coach-Refresh']='unpaid';
   else if(openingOverview){headers['X-Coach-Overview']='unpaid';headers['X-Coach-Start']='balances-first';}
-  if(path==='booking-payment'&&Number.isFinite(displayedUnpaid?.checkedAt))headers['X-Coach-Payment-Balance']='payer';
+  if(path==='booking-payment'){
+   if(Number.isFinite(displayedUnpaid?.checkedAt))headers['X-Coach-Payment-Balance']='payer';
+   const estimate=paymentSaves.get(body?.id)?.expectedDueCents;
+   if(body?.items&&!body.receiptId&&Number.isSafeInteger(estimate)&&estimate>=0)headers['X-Coach-Expected-Owing-Cents']=String(estimate);
+  }
   const options={credentials:'same-origin',headers};
   if(path==='booking-payment')options.priority='high';
   if(body!==undefined){
@@ -1562,7 +1566,8 @@
    }
    async function save(command){
     actions.replaceChildren();status.textContent='Saving payment…';
-    const result=await submitBookingPayment(command,payer,balance.payerName||player.name,{inline:true});
+    const expectedDueCents=Number.isSafeInteger(balance.payerDueCents)?balance.payerDueCents-command.items[0].applyCents:undefined;
+    const result=await submitBookingPayment(command,payer,balance.payerName||player.name,{inline:true,expectedDueCents});
     if(!active())return;
     if(!result){receiptMessage='Checking the previous payment.';await check();return;}
     if(result.saved){
@@ -2634,11 +2639,35 @@
    if(tab==='books')loadBooks();
   }
  }
- async function submitBookingPayment(command,payer,name,{recover=false,attempt=0,inline=false}={}){
+ function expectedPaymentBalance(command){
+  if(!command.items?.length||command.receiptId)return;
+  const kind=command.familyId?'family':'player',payer=command.familyId||command.playerId;
+  let rows,total;
+  if(paymentFamily&&payerOf(paymentFamily)===payer&&bookTarget===kind+'-'+payer){
+   rows=paymentFamily.rows;
+  }else if(paymentFamily&&payerOf(paymentFamily)===payer&&bookTarget.startsWith('booking-')&&Number.isSafeInteger(selectedDetail?.payerDueCents)){
+   rows=paymentFamily.rows;total=selectedDetail.payerDueCents;
+  }else{
+   const all=booksRows||(Number.isFinite(displayedUnpaid?.checkedAt)?displayedUnpaid.rows:null);
+   if(!all)return;
+   rows=all.filter(row=>matchesTarget(row,kind,payer));
+  }
+  const [family]=unpaidByFamily(rows);
+  const dueByBooking=new Map((family?.rows||[]).map(row=>[row.bookingId,Math.round(row.amountDue*100)]));
+  let remaining=total??family?.cents??0;
+  for(const item of command.items){
+   const due=dueByBooking.get(item.bookingId);
+   if(due===undefined&&item.timing!=='advance')return;
+   // An advance can cover the due-now portion of its own booking as well as future visits.
+   remaining-=Math.min(due||0,item.applyCents);
+  }
+  if(Number.isSafeInteger(remaining)&&remaining>=0)return remaining;
+ }
+ async function submitBookingPayment(command,payer,name,{recover=false,attempt=0,inline=false,expectedDueCents}={}){
   if(!canRecordPayment())return;
   const existing=savingFor(payer);
   if(existing&&(existing.command.id!==command.id||existing.state!=='retry'))return {error:'Another payment for this account is being checked.'};
-  const save={command,payer,name,state:'saving'};
+  const save={command,payer,name,state:'saving',expectedDueCents:existing?.expectedDueCents??expectedDueCents??expectedPaymentBalance(command)};
   paymentSaves.set(command.id,save);
   observedPayments.add(command.id);
   try{
@@ -2877,7 +2906,7 @@
    for(const pending of displayedUnpaid?.pendingPayments||[]){
     if(pending.resumeOnOpen&&observedPayments.has(pending.id))continue;
     const payer=pending.familyId||pending.playerId||pending.id;
-    families.set(payer,{...families.get(payer),name:pending.name,save:{payer,name:pending.name,command:{id:pending.id},state:'resume'}});
+    families.set(payer,{...families.get(payer),name:pending.name,save:{payer,name:pending.name,command:{id:pending.id},state:'resume',expectedDueCents:pending.expectedDueCents}});
    }
    for(const save of paymentSaves.values())families.set(save.payer,{...families.get(save.payer),name:save.name,save});
   }
@@ -2898,16 +2927,22 @@
     if(hint)name.append(node('small',hint,'balance-player-context'));
     row.tabIndex=-1;row.dataset.paymentId=save.command.id;
     row.append(name);
-    if(save.state==='retry'||save.state==='resume'){
+    const needsAction=save.state==='retry'||save.state==='resume';
+    const status=node(needsAction?'div':'strong','','payment-save-status');
+    if(needsAction){
      const label=save.state==='retry'?'Retry save':'Check payment';
      const retry=node('button',label,'secondary');retry.type='button';
      retry.setAttribute('aria-label',label+' for '+[family.name,hint].filter(Boolean).join(' · '));
-     retry.addEventListener('click',()=>submitBookingPayment(save.command,save.payer,save.name));
-     row.append(retry);
+     retry.addEventListener('click',()=>submitBookingPayment(save.command,save.payer,save.name,{expectedDueCents:save.expectedDueCents}));
+     status.append(retry);
     }else{
-     const status=node('strong',save.state==='checking'?'Checking balance…':'Saving…');
-     status.setAttribute('role','status');row.append(status);
+     status.append(node('span',save.state==='checking'?'Checking balance…':'Saving…'));
+     status.setAttribute('role','status');
     }
+    if(Number.isSafeInteger(save.expectedDueCents)&&save.expectedDueCents>=0){
+     status.append(' ',node('span',familyMoney(save.expectedDueCents/100)+' expected owing','payment-estimate'));
+    }
+    row.append(status);
     item.append(row);rows.push(item);
    }else{
     const href='#view=books&balance='+familyBalanceTarget(family);
@@ -2958,7 +2993,7 @@
   displayedUnpaid=result;unpaidFamilies=unpaidByFamily(result.rows);homeUnpaidState='ready';$('home-unpaid-retry').hidden=true;
   $('home-unpaid').classList.remove('awaiting-balances');
   if(canRecordPayment())for(const pending of result.pendingPayments||[]){
-   if(pending.resumeOnOpen&&!observedPayments.has(pending.id))submitBookingPayment({id:pending.id},pending.familyId||pending.playerId,pending.name,{recover:true});
+   if(pending.resumeOnOpen&&!observedPayments.has(pending.id))submitBookingPayment({id:pending.id},pending.familyId||pending.playerId,pending.name,{recover:true,expectedDueCents:pending.expectedDueCents});
   }
   renderUnpaidRows(true);$('home-unpaid-status').textContent=balanceStatus(result,'');
  }
@@ -3004,7 +3039,7 @@
    if(ticket!==booksRequest||!canViewBooks())return;
    if(!Array.isArray(result.rows))throw Error('Booking unavailable.');
    status.dataset.loading='false';
-   selectedDetail={target,checkedAt:result.checkedAt};
+   selectedDetail={target,checkedAt:result.checkedAt,payerDueCents:result.payerDueCents};
    renderSelectedBalance(result,hasDetails);
    if(!status.textContent)status.textContent=balanceStatus(selectedDetail,'');
   }catch(error){

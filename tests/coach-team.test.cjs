@@ -68,7 +68,7 @@ test('Review checks the exact attended visit and the confirmed balance before of
  const read=async()=>{const response=await request(owner,path,target);assert.equal(response.status,200);return response.json();};
  assert.equal((await request(one,path,target)).status,403);
  assert.equal((await request(owner,path,{...target,sessionId:'bad'})).status,400);
- const due={state:'due',bookingId:row.bookingId,familyId:row.familyId,payerName:'Parent',dueCents:1875};
+ const due={state:'due',bookingId:row.bookingId,familyId:row.familyId,payerName:'Parent',dueCents:1875,payerDueCents:1875};
  assert.deepEqual(await read(),due);
  const command={id:'fictional-payment-12345',familyId:row.familyId};coaches.rememberPayment(owner,command,'Parent');
  assert.deepEqual(await read(),{state:'pending'});coaches.awaitPaymentBalance(owner,command.id);assert.deepEqual(await read(),due);
@@ -79,6 +79,33 @@ test('Review checks the exact attended visit and the confirmed balance before of
  row.scope='booking';row.attendanceOptions=[{id:target.attendanceId,sessionId:target.sessionId,status:'Present'}];
  row.status='package';row.sessionLabel='Pass or package';assert.deepEqual(await read(),{state:'package'});
  row.status='due';row.attendanceBilled=true;assert.deepEqual(await read(),{...due,state:'shared'});
+});
+test('booking and roster shortcuts include the same whole-payer Overview total for an owner',async t=>{
+ const visit={attendanceId:rid(1),sessionId:rid(2),playerId:rid(3)};
+ const row={...visit,scope:'session',status:'due',attendanceStatus:'Present',bookingId:rid(4),familyId:rid(5),amountDue:17.25};
+ const sibling={...row,playerId:rid(6),attendanceId:rid(7),bookingId:rid(8),amountDue:11.25};
+ const unlinked={...row,familyId:null,attendanceId:rid(9),bookingId:rid(10),amountDue:8.15};
+ const rows=[row,sibling,{...sibling}, {...sibling,bookingId:null,amountDue:1.50},
+  {...sibling,bookingId:rid(11),status:'upcoming',amountDue:25},unlinked,
+  {...unlinked,attendanceId:rid(12),bookingId:null,amountDue:2.10},
+  {...unlinked,attendanceId:rid(13),bookingId:rid(14),playerId:rid(15),amountDue:9}];
+ let reads=0;
+ const {owner,admin,coaches,request}=await setup(t,{sessionBooks:async()=>{reads++;return {rows};}});
+ coaches.saveUser(owner,{email:admin.email,name:'Finance admin',role:'super_admin',expectedVersion:1});
+ async function book(person,actor=owner){return (await request(actor,'session-books',{view:'statement'},{'X-Coach-Balance':'booking-'+person.bookingId})).json();}
+ async function roster(person,actor=owner){return (await request(actor,'review-visit-balance',{
+  attendanceId:person.attendanceId,sessionId:person.sessionId,playerId:person.playerId
+ })).json();}
+ for(const [person,expected] of [[row,3000],[unlinked,1025]]){
+  const booking=await book(person);
+  assert.equal(booking.payerDueCents,expected);
+  assert.deepEqual(booking.rows,[person]);
+  assert.equal((await roster(person)).payerDueCents,expected);
+ }
+ assert.equal((await book(row,admin)).payerDueCents,undefined);assert.equal((await roster(row,admin)).payerDueCents,undefined);
+ const family=await request(owner,'session-books',{view:'statement'},{'X-Coach-Balance':'family-'+row.familyId});
+ assert.equal((await family.json()).payerDueCents,undefined);
+ assert.equal(reads,7,'the shortcut total uses the same ledger read as its booking or roster detail');
 });
 test('authored notes include inactive coaches, exclude archived and other authors, and cap newest results at 200',async t=>{
  const {store,coaches,owner,one,two,admin,request}=await setup(t);
@@ -705,14 +732,14 @@ test('the owner can reopen a durable pending payment and recover the original su
   return {saved:true,balanceSnapshot:{rows:[],checkedAt:45}};
  }});
  const command={id:require('node:crypto').randomUUID(),playerId:rid(22),method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(30),applyCents:500,dueCents:1000}]};
- const submit=request(owner,'booking-payment',{...command,payerName:'Sample player'});await entered.promise;
+ const submit=request(owner,'booking-payment',{...command,payerName:'Sample player'},{'X-Coach-Expected-Owing-Cents':'500'});await entered.promise;
  const open=async actor=>{
   const token=actor&&auth.createVerifiedSession(actor.email).token;
   return (await handler(new Request('https://attendance.starsoccer.ca/workspace/api/bootstrap',{headers:{
    'X-Coach-Desk':'full','X-Coach-Overview':'unpaid','X-Coach-Start':'balances-first',...(token?{cookie:'__Host-ss_staff='+token}:{})
   }}))).json();
  };
- const pending={id:command.id,playerId:command.playerId,name:'Sample player',resumeOnOpen:true};
+ const pending={id:command.id,playerId:command.playerId,name:'Sample player',expectedDueCents:500,resumeOnOpen:true};
  assert.deepEqual((await open(owner)).balanceSnapshot,{rows:[],pendingPayments:[pending]});
  assert.equal((await open(null)).balanceSnapshot,undefined);
  coaches.saveUser(owner,{email:admin.email,name:admin.name,role:'super_admin',expectedVersion:1});
@@ -720,11 +747,36 @@ test('the owner can reopen a durable pending payment and recover the original su
  interrupted.resolve();assert.equal((await submit).ok,false);
  const [{createCoachStore}]=await mods;
  assert.deepEqual(createCoachStore({store,ownerEmail:owner.email,ownerName:owner.name}).pendingPayments(owner),[pending]);
+ coaches.rememberPayment(owner,calls[0],'Sample player',0);
+ assert.deepEqual(coaches.pendingPayments(owner),[pending],'retries keep the first estimate');
  assert.equal((await request(owner,'booking-payment',{...command,items:[{...command.items[0],applyCents:600}]})).status,409);
  assert.equal((await request(owner,'booking-payment',{...command,id:require('node:crypto').randomUUID()})).status,409);
- assert.equal((await request(owner,'booking-payment',{id:command.id})).status,200);
+ assert.equal((await request(owner,'booking-payment',{id:command.id},{'X-Coach-Expected-Owing-Cents':'1234'})).status,200);
  assert.deepEqual(calls,[command,command]);
  assert.deepEqual(coaches.pendingPayments(owner),[]);
+});
+test('pending payment estimates preserve zero and migrate older receipts with no estimate',async t=>{
+ const legacy={id:'legacy-receipt',familyId:rid(1)};
+ const {owner,coaches}=await setup(t,{beforeCoachStore(store){
+  store.run('CREATE TABLE coach_pending_payments(id TEXT PRIMARY KEY,actor TEXT NOT NULL,payer TEXT NOT NULL,name TEXT NOT NULL,payload TEXT NOT NULL,awaiting_balance INTEGER NOT NULL DEFAULT 0,UNIQUE(actor,payer))');
+  store.run('INSERT INTO coach_pending_payments(id,actor,payer,name,payload) VALUES(?,?,?,?,?)',legacy.id,'owner@example.test',legacy.familyId,'Legacy family',JSON.stringify(legacy));
+ }});
+ const old=coaches.pendingPayments(owner)[0];
+ assert.deepEqual(old,{id:legacy.id,familyId:legacy.familyId,name:'Legacy family',resumeOnOpen:true});
+ assert.deepEqual(coaches.rememberPayment(owner,{id:legacy.id},'Unknown',0),legacy);
+ assert.deepEqual(coaches.pendingPayments(owner)[0],old);
+ const settled={familyId:rid(2),id:'settling-receipt'};
+ coaches.rememberPayment(owner,settled,'Settling family',0);
+ const pendingEstimate=id=>coaches.pendingPayments(owner).find(row=>row.id===id)?.expectedDueCents;
+ assert.equal(pendingEstimate(settled.id),0);
+ for(const [i,estimate] of [null,-1,1.5,Number.MAX_SAFE_INTEGER+1].entries()){
+  const payment={familyId:rid(3+i),id:'other-receipt-'+i};
+  coaches.rememberPayment(owner,payment,'Other family',estimate);
+  assert.equal(pendingEstimate(payment.id),undefined);
+ }
+ const allocation={familyId:rid(7),id:'allocate-existing',receiptId:rid(8)};
+ coaches.rememberPayment(owner,allocation,'Family with credit',0);
+ assert.equal(pendingEstimate(allocation.id),undefined);
 });
 test('a confirmed receipt remains recoverable until a fresh unpaid read checks its balance',async t=>{
  const oldRead=Promise.withResolvers(),started=Promise.withResolvers();let reads=0;

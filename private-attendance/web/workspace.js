@@ -3003,6 +3003,12 @@
   if(!profile||tab!=='profiles'||!['observation','priority','check','report'].includes(operation))return reject(Error('Open the player card again to save.'));
   api('match-analysis/'+operation,input).then(resolve,reject);
  });
+ window.addEventListener('coach:draft-parent-report-email',event=>{
+  const {playerId,reportId,version,resolve,reject}=event.detail;
+  if(!profile?.familyAccess||tab!=='profiles'||window.CoachProfiles?.currentPlayer()!==playerId)
+   return reject(Error('Open this player’s card with family access to draft the email.'));
+  api('match-analysis/report-email-draft',{playerId,reportId,version}).then(resolve,reject);
+ });
  window.addEventListener('coach:registered-players',event=>{
   const {resolve,reject}=event.detail;
   if(!profile?.familyAccess||tab!=='profiles')return reject(Error('Family access required'));

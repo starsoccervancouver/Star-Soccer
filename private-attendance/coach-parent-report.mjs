@@ -3,6 +3,11 @@ export const parentReportFields = ['id','playerId','version','priorityId','obser
   'observationSummary','strengths','trainingFocus','progress'];
 
 export const parentReportMessages = {
+  REPORT_PARENT_UNVERIFIED:'Check the family linked to this player and its parent email before drafting.',
+  REPORT_DRAFT_REVIEW:'Check the existing report email in Gmail before creating another draft.',
+  REPORT_MAIL_UNAVAILABLE:'Coach Desk could not prepare the email. Check the Gmail connection and try again.',
+  REPORT_FONT_UNAVAILABLE:'Coach Desk could not load the font for this report. Try drafting again.',
+  REPORT_FONT_UNSUPPORTED:'Use Download PDF and attach it to a Gmail draft. This report needs a font available on your device.',
   INVALID_PARENT_REPORT:'Choose the supporting observations and priority, then complete the parent-facing sections.',
   PARENT_REPORT_UNAVAILABLE:'This report or its supporting match records are unavailable on this player card.',
   PARENT_REPORT_CHANGED:'This draft changed since you opened it. Reopen the player card to review the latest version.'

@@ -603,8 +603,10 @@
       }
       return article;
     }
-    function downloadAction(copy) {
-      const feedback = node('span','','small pdf-download-status');
+    function exportActions(copy, savedReport) {
+      const group = node('div','','parent-report-exports');
+      group.setAttribute('role','group'); group.setAttribute('aria-label','Report actions');
+      const feedback = node('span','','small report-action-status');
       feedback.setAttribute('role','status');
       const control = button('Download PDF', async () => {
         if (control.disabled || control.hasAttribute('aria-busy')) return;
@@ -614,7 +616,7 @@
         control.disabled = true; control.setAttribute('aria-busy','true');
         feedback.textContent = 'Preparing PDF…';
         try {
-          const {createParentReportPdf} = await import(moduleUrl).catch(error => {
+          const {createParentReportPdf,parentReportFilename} = await import(moduleUrl).catch(error => {
             // Browsers retain failed module imports for the lifetime of this page.
             moduleUrl = pdfModule + '#retry-' + Date.now();
             throw error;
@@ -622,13 +624,10 @@
           if (!stillVisible()) return;
           const pdf = await createParentReportPdf(copy);
           if (!stillVisible()) return;
-          const name = Array.from(copy.playerName.normalize('NFC')
-            .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/gu,' ').trim())
-            .slice(0,80).join('').replace(/[. ]+$/u,'') || 'Player';
           const link = node('a'); link.hidden = true;
           const url = URL.createObjectURL(pdf);
           try {
-            link.href = url; link.download = name + ' - Parent match report.pdf';
+            link.href = url; link.download = parentReportFilename(copy.playerName);
             document.body.append(link); link.click();
           } finally {
             link.remove(); setTimeout(()=>URL.revokeObjectURL(url),10_000);
@@ -642,7 +641,40 @@
           if (!stillVisible()) feedback.textContent = '';
         }
       });
-      const action = document.createDocumentFragment(); action.append(control,feedback); return action;
+      group.append(control);
+      const actions = document.createDocumentFragment(); actions.append(group,feedback);
+      if (!context.profile.familyAccess) return actions;
+
+      const emailStatus = node('span','','small report-action-status');
+      emailStatus.setAttribute('role','status');
+      const email = button('Draft parent email', async () => {
+        if (email.disabled || active?.saving || !context?.profile.familyAccess || currentPlayer() !== entry.id) return;
+        if (!savedReport) {
+          emailStatus.textContent = 'Save this report in Coach Desk before drafting the parent email.';
+          return;
+        }
+        const account = identity;
+        const sameReport = () => identity === account && currentPlayer() === entry.id &&
+          selectedReport === savedReport.id && email.isConnected && !email.closest('[hidden], details:not([open])');
+        email.disabled = true; email.setAttribute('aria-busy','true');
+        emailStatus.textContent = 'Preparing Gmail draft…';
+        try {
+          const {recipient} = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:draft-parent-report-email',{
+            detail:{playerId:entry.id,reportId:savedReport.id,version:savedReport.version,resolve,reject}
+          })));
+          if (sameReport()) emailStatus.textContent = 'Unsent Gmail draft for '+recipient+'. '+copy.playerName+'’s report is attached.';
+        } catch (error) {
+          if (sameReport()) {
+            emailStatus.textContent = error.message || 'Could not prepare the email draft.';
+            if (error.code === 'PARENT_REPORT_CHANGED') emailStatus.append(' ',button('Reload saved report',()=>load(true)));
+            email.disabled = false;
+          }
+        } finally {
+          email.removeAttribute('aria-busy');
+        }
+      });
+      group.append(email); actions.append(emailStatus);
+      return actions;
     }
     function landing() {
       content.replaceChildren(); status.textContent = '';
@@ -663,7 +695,7 @@
         }
         const copy = familyCopy(current);
         content.append(node('p','Private draft · Parent preview','small'),paper(copy));
-        actions.append(downloadAction(copy));
+        actions.append(exportActions(copy,current));
         if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
       }
       actions.append(button('Prepare report',()=>edit(null),current?'secondary':'button')); content.append(actions);
@@ -770,7 +802,7 @@
       function displayPreview() {
         payload=read(); if (!payload) return;
         const copy = familyCopy(payload), previewActions = node('div','','match-log-actions');
-        previewActions.append(back,button('Save draft',()=>save(payload),'button'),downloadAction(copy));
+        previewActions.append(back,button('Save draft',()=>save(payload),'button'),exportActions(copy));
         feedback.textContent=''; preview.replaceChildren(paper(copy),previewActions); preview.hidden=false; form.hidden=true;
         preview.querySelector('h3').focus();
       }

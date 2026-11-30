@@ -1,4 +1,6 @@
 import {Buffer} from 'node:buffer';
+import {createHash} from 'node:crypto';
+import {parentReportMime} from './parent-report-email.mjs';
 import {marker} from './draft-rules.mjs';
 import {classifyMessage} from './gmail-message.mjs';
 import {possiblePriorConfirmation} from './confirmation-drafts.mjs';
@@ -143,6 +145,32 @@ export function draftMailbox({read,fetchFn,access,owner}){
    return null;
   },
   create:c=>write('drafts','POST',{raw:mime(c)}),
+  createReportDraft:c=>write('drafts','POST',{raw:parentReportMime(c)}),
+  async findReportDraft({draftId,reference,recipient,filename,digest}){
+   if(!draftId){
+    const matches=await read('drafts',[['q','in:drafts rfc822msgid:'+reference+'@starsoccer.ca'],['maxResults','2']]);
+    if(matches.nextPageToken||matches.drafts?.length!==1)return null;
+    draftId=matches.drafts[0].id;
+   }
+   const path='drafts/'+encodeURIComponent(draftId);
+   let draft;
+   try{draft=await read(path,[['format','full']]);}catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+   const m=draft.message, headers=m?.payload?.headers||[];
+   if(draft.id!==draftId||!m?.labelIds?.includes('DRAFT')||m.labelIds.some(v=>v==='TRASH'||v==='SENT')||
+      headers.filter(h=>h.name.toLowerCase()==='to').length!==1||
+      header(m,'to').trim().toLowerCase()!==recipient||headers.some(h=>/^(?:cc|bcc|resent-.*)$/i.test(h.name))||
+      header(m,'message-id')!=='<'+reference+'@starsoccer.ca>'||m.payload.mimeType!=='multipart/mixed')return null;
+   const parts=m.payload.parts||[];
+   const attachment=parts.find(p=>p.mimeType==='application/pdf'&&p.filename===filename);
+   if(parts.length!==2||!parts.some(p=>p.mimeType==='text/plain'&&!p.filename)||!attachment)return null;
+   let encoded=attachment.body?.data;
+   if(!encoded&&attachment.body?.attachmentId){
+    const attachmentPath='messages/'+encodeURIComponent(m.id)+'/attachments/'+encodeURIComponent(attachment.body.attachmentId);
+    encoded=(await read(attachmentPath)).data;
+   }
+   if(typeof encoded!=='string'||createHash('sha256').update(Buffer.from(encoded,'base64url')).digest('hex')!==digest)return null;
+   return {id:draftId};
+  },
   async reviseReceipt(id,c,state,signature,beforeWrite){
    const section=c.receiptAnchor+c.allocationHtml;
    const previousSignature=list=>signature({...c,html:c.html.replace(section,()=>c.receiptAnchor+list)});

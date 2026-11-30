@@ -36,7 +36,7 @@ const random=()=>randomBytes(32).toString('base64url');
 const same=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",'Permissions-Policy':'publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(self), geolocation=()'};
-export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyPlayerLink=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,gmailSync=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
+export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyPlayerLink=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,gmailSync=null,parentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
  origin=validateWorkspaceOrigin(origin);basePath=validateCoachPath(basePath);
  const preview = origin==='https://starsoccer.ca' && basePath==='/coachdesk' && googleAuth
    ? createOperationsPreview({cookieKey,origin,coaches,overview,familyLedger,clock}) : null;
@@ -470,6 +470,36 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    const sessionActor=()=>currentSession(raw,signed).actor;
    const action=path.slice('/workspace/api/match-analysis/'.length);
+   if(action==='report-email-draft'){
+    coaches.requireFamilyAccess(sessionActor());
+    const {playerId,reportId,version}=await body(request,['playerId','reportId','version']);
+    if(typeof playerId!=='string'||!/^rec[A-Za-z0-9]{14}$/.test(playerId)||typeof reportId!=='string'||
+       !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId)||!Number.isSafeInteger(version)||version<1)deny('INVALID_PARENT_REPORT',400);
+    if(!parentReportEmail||!familyLedger?.reportRecipient)deny('REPORT_MAIL_UNAVAILABLE',503);
+    function savedReport(){
+     const fresh=sessionActor();coaches.requireFamilyAccess(fresh);
+     const report=coaches.playerMatchLog(fresh,playerId,null).reports.find(item=>item.id===reportId);
+     if(!report)deny('PARENT_REPORT_UNAVAILABLE',404);
+     if(report.version!==version)deny('PARENT_REPORT_CHANGED',409);
+     return report;
+    }
+    savedReport();
+    const contact=await familyLedger.reportRecipient(playerId);
+    const {observationSummary,strengths,trainingFocus,progress,checkId}=savedReport();
+    if(!contact)deny('REPORT_PARENT_UNVERIFIED',409);
+    try{
+     const result=await parentReportEmail({playerId,reportId,version,...contact,
+      report:{observationSummary,strengths,trainingFocus,progress,checkId:!!checkId}});
+     coaches.requireFamilyAccess(sessionActor());
+     return json(200,{recipient:contact.recipient,draftId:result.draftId});
+    }catch(error){
+     if(error.message==='REPORT_DRAFT_REVIEW')deny('REPORT_DRAFT_REVIEW',409);
+     if(error.message==='REPORT_FONT_UNAVAILABLE')deny('REPORT_FONT_UNAVAILABLE',503);
+     if(error.message==='REPORT_FONT_UNSUPPORTED')deny('REPORT_FONT_UNSUPPORTED',422);
+     if(error.code)throw error;
+     deny('REPORT_MAIL_UNAVAILABLE',503);
+    }
+   }
    if(action==='player'||Object.hasOwn(matchLogFields,action)){
     const input=await body(request,action==='player'?['playerId']:matchLogFields[action]);
     const roster=sessionActor().familyAccess?null:await overview({});

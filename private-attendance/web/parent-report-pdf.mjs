@@ -12,6 +12,13 @@ const name = {size: 27, leading: 34, bold: true, color: ink};
 const brand = {size: 13, leading: 18, bold: true, color: rgb(1, 1, 1)};
 const sectionHeadings = ['Match observations', 'Strengths', 'Training priority', 'Next-game progress'];
 
+export function parentReportFilename(playerName) {
+  const name = Array.from(playerName.normalize('NFC')
+    .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/gu, ' ').trim())
+    .slice(0, 80).join('').replace(/[. ]+$/u, '') || 'Player';
+  return name + ' - Parent match report.pdf';
+}
+
 function wrapLines(text, widthOf) {
   const lines = [];
   for (const paragraph of text.replace(/\r\n?/g, '\n').split('\n')) {
@@ -45,7 +52,7 @@ function wrapLines(text, widthOf) {
 }
 
 // Accept only the contents of the reviewed report. The generator never receives the player card.
-export async function createParentReportPdf({playerName, sections}) {
+export async function createParentReportPdf({playerName, sections}, prepareFallback) {
   if (typeof playerName !== 'string' || !playerName.trim() || !Array.isArray(sections) ||
       sections.length !== sectionHeadings.length || sectionHeadings.some((heading, index) =>
         sections[index]?.heading !== heading || typeof sections[index].text !== 'string')) {
@@ -58,12 +65,15 @@ export async function createParentReportPdf({playerName, sections}) {
     bold: await doc.embedFont(StandardFonts.HelveticaBold)
   };
   const westernCharacters = new Set(fonts.regular.getCharacterSet());
-  const drawSystemText = systemTextPainter(doc);
   const native = text => Array.from(text).every(char => westernCharacters.has(char.codePointAt(0)));
+  const text = [playerName, ...sections.map(section => section.text)].join(' ').replace(/\s/gu, ' ');
+  const fallback = prepareFallback && !native(text)
+    ? await prepareFallback(doc, text)
+    : {width: systemTextWidth, draw: systemTextPainter(doc)};
   const fontFor = style => style.bold ? fonts.bold : fonts.regular;
   const linesFor = (text, style) => wrapLines(text, value => native(value)
     ? fontFor(style).widthOfTextAtSize(value, style.size)
-    : systemTextWidth(value, style));
+    : fallback.width(value, style));
 
   let page = doc.addPage(letter);
   let y = letter[1] - margin;
@@ -78,7 +88,7 @@ export async function createParentReportPdf({playerName, sections}) {
       if (native(line)) {
         page.drawText(line, {x: margin, y: y - style.size, size: style.size, color: style.color, font: fontFor(style)});
       } else {
-        drawSystemText(page, line, style, margin, y - style.size);
+        fallback.draw(page, line, style, margin, y - style.size);
       }
     }
     y -= style.leading;

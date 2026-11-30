@@ -51,7 +51,7 @@
    options.body=JSON.stringify(body);
    if(path==='booking-payment'&&new Blob([options.body]).size<64000)options.keepalive=true;
   }
-  const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
+  const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(path==='family-parent-name'&&e.code==='PARENT_FAMILY_CHOICE_REQUIRED')e.candidates=v.candidates;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
  const plannerDirty=()=>!!window.CoachPlanner?.isDirty()||!!window.CoachLibrary?.isDirty()||!!window.CoachResources?.isDirty()||!!window.CoachProfiles?.isDirty();
  const plannerBusy=()=>!!window.CoachPlanner?.isBusy()||!!window.CoachLibrary?.isBusy()||!!window.CoachResources?.isBusy()||!!window.CoachProfiles?.isBusy();
  const discardPlanner=()=>{window.CoachPlanner?.discard();window.CoachLibrary?.discard();window.CoachResources?.discard();window.CoachProfiles?.discard();};
@@ -641,21 +641,132 @@
  });
  let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, familyLinksLoaded=false, lastFamilyLink=null;
  const familyDirectoryReads=new Map();
+ let canAddParentName=false,parentEditor=null;
+ function closeParentEditor(focus=false){
+  if(!parentEditor)return;
+  const {form,button}=parentEditor;parentEditor=null;form.remove();
+  button.hidden=false;button.closest('li').classList.remove('editing-parent');
+  if(focus)button.focus();
+ }
+ function mountParentEditor(editor,button,group){
+  if(editor.button){
+   editor.button.hidden=false;editor.button.closest('li').classList.remove('editing-parent');
+  }
+  editor.button=button;editor.group=group;button.hidden=true;
+  button.closest('li').classList.add('editing-parent');button.after(editor.form);
+ }
+ function showParentChoices(fieldset,families){
+  fieldset.querySelectorAll('label').forEach(label=>label.remove());
+  const addChoice=(value,text)=>{
+   const radio=node('input'),label=node('label');radio.type='radio';radio.name='familyChoice';radio.value=value;radio.required=true;
+   label.append(radio,node('span',text));fieldset.append(label);
+  };
+  for(const family of families){
+   const players=(family.players||[]).join(', ');
+   addChoice(family.id,family.name+' · '+(players||'No linked players'));
+  }
+  addChoice('separate','Create a separate family');fieldset.hidden=false;
+ }
+ function applySavedParent(original,saved){
+  const existing=familyDirectory.find(f=>f.id===saved.id);
+  const updated={...existing,id:saved.id,name:saved.name};
+  delete updated.needsParentName;
+  if(familyLinksLoaded){
+   updated.playerIds=[...new Set([...(existing?.playerIds||[]),...(original.playerIds||[]),...(original.unlinkedPlayer?[original.id]:[])])];
+  }
+  familyDirectory=familyDirectory.filter(f=>f.id!==original.id&&f.id!==saved.id);
+  familyDirectory.push(updated);familyDirectory.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
+  familyDirectoryReads.clear();renderFamilyDirectory();
+  if(!activeFamilyId||activeFamilyId===saved.id)showFamilyView(activeFamilyId);
+ }
+ function editParentName(family,button,group){
+  if(!canAddParentName||!hasFinanceRole())return;
+  if(parentEditor?.id===family.id){
+   mountParentEditor(parentEditor,button,group);parentEditor.form.elements.guardianName.focus();return;
+  }
+  if(parentEditor?.saving)return;
+  closeParentEditor();
+  const form=$('family-parent-editor').content.firstElementChild.cloneNode(true);
+  form.setAttribute('aria-label','Add parent name for '+family.name);
+  const input=form.elements.guardianName,choices=form.querySelector('fieldset'),status=form.querySelector('[role="status"]');
+  const submit=form.querySelector('[type="submit"]'),cancel=form.querySelector('[data-cancel]');
+  const editor={id:family.id,form,saving:false};parentEditor=editor;
+  mountParentEditor(editor,button,group);input.focus();
+  cancel.addEventListener('click',()=>closeParentEditor(true));
+  form.addEventListener('keydown',e=>{if(e.key==='Escape'&&!editor.saving){e.preventDefault();closeParentEditor(true);}});
+  input.addEventListener('input',()=>{
+   input.setCustomValidity('');status.textContent='';
+   choices.hidden=true;choices.querySelectorAll('label').forEach(label=>label.remove());
+  });
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();if(editor.saving||!hasFinanceRole()||!canAddParentName)return;
+   const guardianName=input.value.trim();
+   if(!/\p{L}/u.test(guardianName)){input.setCustomValidity('Enter the parent or guardian’s name.');input.reportValidity();return;}
+   const payload=family.unlinkedPlayer?{playerId:family.id,guardianName}:{familyId:family.id,guardianName};
+   const choice=form.elements.familyChoice?.value;
+   if(choice==='separate')payload.separateFamily=true;else if(choice)payload.existingFamilyId=choice;
+   const flow=generation;
+   editor.saving=true;input.readOnly=true;choices.disabled=true;submit.disabled=true;cancel.disabled=true;status.textContent='Saving…';
+   for(const add of $('family-directory').querySelectorAll('.family-add-parent'))add.disabled=true;
+   try{
+    const {family:saved}=await api('family-parent-name',payload);
+    if(flow!==generation||!profile?.familyAccess)return;
+    if(tab!=='families'){resetFamilyRecords();return;}
+    const restoreFocus=parentEditor===editor&&form.isConnected&&(form.contains(document.activeElement)||document.activeElement===document.body);
+    if(parentEditor===editor)closeParentEditor();
+    applySavedParent(family,saved);
+    if(!activeFamilyId){
+     $('family-status').textContent='Parent name saved.';
+     if(restoreFocus){
+      const links=[...$('family-directory').querySelectorAll('a')].filter(item=>item.hash.endsWith('family='+saved.id)&&item.getClientRects().length);
+      const link=links.find(item=>item.closest('details')?.dataset.group===editor.group)||links[0];
+      link?.focus();
+     }
+    }
+   }catch(error){
+    if(parentEditor!==editor||flow!==generation)return;
+    if(error.code==='FAMILY_PARENT_NAME_CHANGED'){
+     closeParentEditor();familyDirectoryReads.clear();familyDirectoryLoaded=false;familyLinksLoaded=false;
+     renderFamilyDirectory();showFamilyView(activeFamilyId);notice('A parent name was already saved. Showing the latest record.');return;
+    }
+    if(error.code==='PARENT_FAMILY_CHOICE_REQUIRED'&&Array.isArray(error.candidates)){
+     showParentChoices(choices,error.candidates);status.textContent='Choose a family to save this name.';
+    }else status.textContent=error.message||'Could not save the parent name. Please try again.';
+   }finally{
+    editor.saving=false;input.readOnly=false;choices.disabled=false;submit.disabled=false;cancel.disabled=false;
+    if(flow===generation&&!parentEditor?.saving){
+     for(const add of $('family-directory').querySelectorAll('.family-add-parent'))add.disabled=false;
+    }
+   }
+  });
+ }
  function renderFamilyDirectory(){
   const container=$('family-directory');
+  const openGroups=new Set([...container.querySelectorAll('details[open]')].map(d=>d.dataset.group));
   container.replaceChildren();
   for(const b of document.querySelectorAll('[data-family-mode]'))b.setAttribute('aria-pressed',String(b.dataset.familyMode===familyMode));
   if(!familyDirectoryLoaded||(familyMode==='session'&&!familyLinksLoaded))return;
-  function collection(families,layout){
+  function collection(families,layout,group=''){
    const list=node('ul','','families-'+layout);
    for(const family of families){
-    const li=node('li'),link=node('a',family.name,'family-choice');
-    link.href='#view=families&family='+encodeURIComponent(family.id);
-    link.addEventListener('click',event=>{
-     if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
-     event.preventDefault();lastFamilyLink=link;go('families',false,family.id);
-    });
-    li.append(link);list.append(li);
+    const li=node('li'),editable=canAddParentName&&hasFinanceRole()&&family.needsParentName;
+    const link=node(family.unlinkedPlayer?'span':'a',family.name,'family-choice');
+    if(!family.unlinkedPlayer){
+     link.href='#view=families&family='+encodeURIComponent(family.id);
+     link.addEventListener('click',event=>{
+      if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+      event.preventDefault();lastFamilyLink=link;go('families',false,family.id);
+     });
+    }
+    li.append(link);
+    if(editable){
+     li.className=family.unlinkedPlayer?'family-missing family-unlinked':'family-missing';
+     const add=node('button','Add parent name','family-add-parent');add.type='button';add.disabled=parentEditor?.saving===true;
+     add.setAttribute('aria-label','Add parent name for '+family.name);
+     add.addEventListener('click',()=>editParentName(family,add,group));li.append(add);
+     if(parentEditor?.id===family.id&&(parentEditor.group===group||familyMode!=='session'))mountParentEditor(parentEditor,add,group);
+    }
+    list.append(li);
    }
    return list;
   }
@@ -668,7 +779,8 @@
   function group(label,families){
    const details=node('details','','family-session'),summary=node('summary',label);
    summary.append(node('small',families.length+' '+(families.length===1?'family':'families')));
-   details.append(summary,families.length?collection(families,'list'):node('p','No linked families yet.','muted'));container.append(details);
+   details.dataset.group=label;details.open=openGroups.has(label);
+   details.append(summary,families.length?collection(families,'list',label):node('p','No linked families yet.','muted'));container.append(details);
   }
   for(const roster of window.CoachGroups.familyGroups(data?.sessions||[])){
    const linked=new Set();
@@ -2356,6 +2468,7 @@
  $('books-clear-search').addEventListener('click',()=>{$('books-search').value='';filterBooks();$('books-search').focus();});
  $('books-more').addEventListener('click',()=>{booksLimit+=booksPageSize;renderBooks();});
  function resetFamilyRecords() {
+  closeParentEditor();canAddParentName=false;
   familyRequest++;familyDirectory=[];familyDirectoryLoaded=false;familyLinksLoaded=false;familyDirectoryReads.clear();activeFamilyId=null;lastFamilyLink=null;
   $('family-directory').replaceChildren();$('family-results').replaceChildren();
   $('family-status').textContent='';$('family-back').hidden=true;$('family-browse').hidden=false;
@@ -2476,7 +2589,7 @@
    $('family-status').textContent='';
    if(id)renderFamilyRecord(records.family);
    else{
-    familyDirectory=records.families;familyDirectoryLoaded=true;
+    familyDirectory=records.families;familyDirectoryLoaded=true;canAddParentName=records.canAddParentName===true;
     // Older servers include player links in their first response.
     familyLinksLoaded=view==='linked'||familyDirectory.every(family=>Array.isArray(family.playerIds));
     renderFamilyDirectory();

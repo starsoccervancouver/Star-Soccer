@@ -69,36 +69,45 @@ export class AttendanceCoordinator{
   const url=new URL(request.url);
   const base=url.origin===this.env.COACH_MAIN_ORIGIN?'/coachdesk':
    url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)?'/workspace':null;
-  const displayRead=!!this.handler&&base!==null&&(
-   request.method==='GET'&&(url.pathname===base+'/api/desk'||
-    url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
-   request.method==='POST'&&url.pathname===base+'/api/session-books'&&
+  const route=base&&url.pathname.startsWith(base+'/api/')?url.pathname.slice(base.length+5):'';
+  const get=request.method==='GET',post=request.method==='POST';
+  const displayRead=!!this.handler&&(
+   get&&(route==='desk'||route==='bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first')||
+   post&&route==='session-books'&&
     (request.headers.get('X-Coach-Refresh')==='unpaid'||request.headers.has('X-Coach-Balance')));
-  const payment=base!==null&&url.pathname===base+'/api/booking-payment'&&request.method==='POST';
-  const opening=displayRead&&url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Overview')==='unpaid'&&request.headers.get('X-Coach-Desk')==='full';
+  const rosterMode=request.headers.get('X-Coach-Roster');
+  const cachedRoster=get&&(route==='desk'||route==='bootstrap')&&rosterMode==='last-checked';
+  const checkingRoster=get&&route==='desk'&&rosterMode==='refresh';
+  const openingBalances=get&&route==='bootstrap'&&request.headers.get('X-Coach-Start')==='balances-first'&&
+   request.headers.get('X-Coach-Overview')==='unpaid'&&request.headers.get('X-Coach-Desk')==='full';
+  const snapshotRead=cachedRoster||checkingRoster||openingBalances||post&&route==='attendance/status';
   let run;
-  if(displayRead&&request.method==='GET'&&url.pathname===base+'/api/desk'&&request.headers.get('X-Coach-Roster')==='refresh'){
+  if(snapshotRead&&this.openingAfterAcceptance){
+   run=this.openingAfterAcceptance.promise.then(()=>this.handle(request));
+  }else if(displayRead&&checkingRoster){
    // This read rechecks the signed-in account after loading. Let coaches keep marking
    // attendance while it runs. Regular writes still share the same ordered queue.
    run=(this.displayStart||this.tail).then(()=>this.handle(request));
-  }else if(payment){
-   // The cached opening can read the durable marker as soon as it exists.
-   // Other operations still wait for the complete payment in the normal queue.
+  }else if(post&&(route==='booking-payment'||route==='attendance')){
+   // Persist intent before waiting on earlier Airtable writes. Reopened rosters
+   // can display it immediately, while the actual ledger writes stay in order.
    const gate=Promise.withResolvers(),beforeWrite=this.tail;
-   const beforeAcceptance=this.paymentOpening?.promise||beforeWrite;
+   const beforeAcceptance=this.nextAcceptance?.promise||beforeWrite;
    this.displayStart=null;
-   this.paymentOpening=gate;
+   this.nextAcceptance=this.openingAfterAcceptance=gate;
    run=beforeAcceptance.then(()=>this.handle(request,()=>{
     gate.resolve();return beforeWrite;
    })).finally(()=>{
-    gate.resolve();if(this.paymentOpening===gate)this.paymentOpening=null;
+    gate.resolve();
+    if(this.openingAfterAcceptance===gate)this.openingAfterAcceptance=null;
+    if(this.nextAcceptance===gate)this.nextAcceptance=null;
    });
    this.tail=Promise.all([beforeWrite,run.catch(()=>{})]).then(()=>{});
    this.ctx.waitUntil?.(run.catch(()=>{}));
-  }else if(opening&&this.paymentOpening){
-   run=this.paymentOpening.promise.then(()=>this.handle(request));
   }else{
-   if(!displayRead)this.paymentOpening=null;
+   if(!displayRead)this.nextAcceptance=null;
+   // Never take an early snapshot across a queued sign-out or permission change.
+   if(!route||route==='logout'||route==='assign'||route==='users/save'||route.startsWith('auth/'))this.openingAfterAcceptance=null;
    run=this.schedule(()=>this.handle(request),displayRead);
   }
   return run.catch(error=>{
@@ -137,7 +146,7 @@ export class AttendanceCoordinator{
     body:JSON.stringify({changed:result.added>0,issues:result.issues||[]})});
   });
  }
- async handle(request,paymentAccepted){
+ async handle(request,writeAccepted){
   if(!active(this.env))return disabled();
   if(new URL(request.url).hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();
@@ -310,8 +319,8 @@ export class AttendanceCoordinator{
    const liveHTML=html.replace(/<p class="demo-note">[\s\S]*?<\/p>/,'');
    this.handler=createProductionHandler({service:this.service,origin,adminKey:env.ADMIN_KEY,cookieKey:env.COOKIE_KEY,refreshRoster,flush,ownerAuth,ownerData,legacyOwnerEnabled:!coachEnabled,coachBootstrap:coachAuth?()=>coachAuth.bootstrapOwner():null,assets:{'/email-preview':{body:emailPreview,type:'text/html; charset=utf-8'},'/assets/email-preview.js':{body:emailPreviewJS,type:'text/javascript; charset=utf-8'},'/overview':{body:overview,type:'text/html; charset=utf-8'},'/assets/overview.css':{body:overviewCSS,type:'text/css; charset=utf-8'},'/assets/overview.js':{body:overviewJS,type:'text/javascript; charset=utf-8'},'/':{body:landing,type:'text/html; charset=utf-8'},'/respond':{body:liveHTML,type:'text/html; charset=utf-8'},'/assets/app.css':{body:css,type:'text/css; charset=utf-8'},'/assets/parent.js':{body:parentJS,type:'text/javascript; charset=utf-8'},'/assets/logo.svg':{body:logo,type:'image/svg+xml'}}});
   }
-  if(this.mainCoachHandler&&new URL(request.url).origin===this.env.COACH_MAIN_ORIGIN)return this.mainCoachHandler(request,paymentAccepted);
-  if(this.coachHandler&&new URL(request.url).pathname.startsWith('/workspace'))return this.coachHandler(request,paymentAccepted);
+  if(this.mainCoachHandler&&new URL(request.url).origin===this.env.COACH_MAIN_ORIGIN)return this.mainCoachHandler(request,writeAccepted);
+  if(this.coachHandler&&new URL(request.url).pathname.startsWith('/workspace'))return this.coachHandler(request,writeAccepted);
   if(this.coachOnly&&!['/assets/app.css','/assets/logo.svg'].includes(new URL(request.url).pathname))return new Response(null,{status:new URL(request.url).pathname==='/'?303:404,headers:{...(new URL(request.url).pathname==='/'?{Location:'/workspace'}:{}),'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
   return this.handler(request);
  }

@@ -19,7 +19,7 @@
   const dirty = () => !!composer && (!!composer.body.value.trim() || !!composer.review.value || !!window.CoachGoals?.isDirty('profile-note'));
   function discard() { window.CoachGoals?.unmount('profile-note'); composer = null; }
   function leaveDraft() { if (saving || context?.busy) return false; if (dirty() && !confirm('Discard this unsaved player note?')) return false; discard(); return true; }
-  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving,discard});
+  window.CoachProfiles = Object.freeze({isDirty:dirty,isBusy:()=>saving,discard,openIntakePlayer});
   const toolbar = node('div', '', 'profiles-toolbar'), searchLabel = node('label', 'Find a player'), search = node('input');
   search.id = 'profiles-search'; search.type = 'search'; search.placeholder = 'Search player names'; search.autocomplete = 'off'; searchLabel.htmlFor = search.id; searchLabel.append(search);
   const groupLabel = node('label', 'Training group'), filter = node('select'); filter.id = 'profiles-filter'; groupLabel.htmlFor = filter.id; groupLabel.append(filter);
@@ -95,6 +95,15 @@
         registered = players; directoryError = false; buildDirectory(); render();
         if (returnFocus && !search.closest('[hidden]')) search.focus();
       }, () => { if (version === loadVersion) { retryRegistry.disabled = false; directoryError = true; render(); } });
+  }
+  function openIntakePlayer(player) {
+    if (context?.tab !== 'profiles' || !(context.profile.familyAccess || context.personalInquiryInbox) || !leaveDraft()) return;
+    if (context.profile.familyAccess && !registered.some(item => item.id === player.id)) registered.push({id:player.id,name:player.name,familyId:player.familyId});
+    buildDirectory();
+    if (!directory.some(item => item.id === player.id)) return;
+    deletedView = null; selected = player.id; group = ''; render();
+    const section = detail.querySelector('#profile-match-analysis');
+    if (section) { section.open = true; section.querySelector('summary').focus(); }
   }
   function switchDirectory(showDeleted) {
     if (!context?.profile?.familyAccess || selected || saving || showDeleted === !!deletedView) return;
@@ -348,8 +357,45 @@
     });
     return section;
   }
+  function matchAnalysis(entry) {
+    const section = node('details', '', 'profile-history');
+    section.id = 'profile-match-analysis'; section.dataset.playerId = entry.id;
+    const summary = node('summary', 'Match Analysis'), content = node('div');
+    content.setAttribute('aria-live', 'polite'); section.append(summary,content);
+    let loaded = false, loading = false;
+    async function load() {
+      if (loading || loaded || !section.open) return;
+      loading = true; content.textContent = 'Loading Match Analysis…';
+      try {
+        const intakes = await new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:player-match-analysis', {
+          detail:{playerId:entry.id,resolve,reject}
+        })));
+        if (!section.isConnected || selected !== entry.id || context?.tab !== 'profiles') return;
+        loaded = true;
+        content.textContent = intakes.length ? '' : 'No Match Analysis inquiries linked to this player.';
+        for (const intake of intakes) {
+          const item = node('article', '', 'profile-match-record');
+          item.append(node('h3', intake.kind === 'video' ? 'Video Analysis' : 'Match Observation'), node('p', intake.subject, 'small'));
+          const fields = node('dl');
+          for (const [label,text] of [['Development focus',intake.focus],[intake.kind === 'video' ? 'Video reference' : 'Match details',intake.details],['Next action',intake.nextAction]]) {
+            if (text) fields.append(node('dt', label), node('dd', text));
+          }
+          if (fields.childElementCount) item.append(fields);
+          item.append(button('Review intake', () => window.dispatchEvent(new CustomEvent('coach:review-match-intake', {detail:{messageId:intake.messageId}}))));
+          content.append(item);
+        }
+      } catch {
+        if (!section.isConnected) return;
+        content.textContent = 'Could not load Match Analysis. ';
+        content.append(button('Retry Match Analysis', load));
+      } finally { loading = false; }
+    }
+    section.addEventListener('toggle', load);
+    return section;
+  }
   function renderDetail(entry) {
     const previousSessions = detail.querySelector('#profile-registered-sessions');
+    const previousAnalysis = detail.querySelector('#profile-match-analysis');
     const keepSessionsOpen = previousSessions?.open && previousSessions.dataset.playerId === entry.id;
     detail.replaceChildren();
     const back = button('←\u00a0All players', () => {
@@ -360,6 +406,7 @@
     back.id = 'profile-back'; back.disabled = saving || context.busy; detail.append(back);
     const header = node('div', '', 'profile-heading'), name = node('h2', entry.name); name.tabIndex = -1;
     header.append(name); detail.append(header);
+    if (context.profile.familyAccess || context.personalInquiryInbox) detail.append(previousAnalysis?.dataset.playerId === entry.id ? previousAnalysis : matchAnalysis(entry));
     if (context.profile.familyAccess) detail.append(paidBookings(entry));
     if (!entry.rows.length) {
       detail.append(node('p','No sessions on the current roster.'));

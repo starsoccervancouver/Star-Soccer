@@ -32,6 +32,10 @@ const { openSession, openView, leaveGroup } = require('./coach-fixture-navigatio
       }
       else if (url.pathname.endsWith('/logout') && allowRoster) value = {signedOut:true};
       else if (url.pathname.endsWith('/session')) value = { plan: { version: 0, content: {} } };
+      else if (allowMark && url.pathname.endsWith('/attendance/status')) {
+        assert(writes.some(row => row.commandId === request.postDataJSON().commandId));
+        return route.fulfill({status:404,json:{error:'NOT_FOUND',message:'The save was not received.'}});
+      }
       else if (allowMark && url.pathname.endsWith('/attendance')) { const payload = request.postDataJSON(); writes.push(payload);const index=writes.length-1;const result=await new Promise(resolve=>{pendingMarks[index]=resolve;});pendingMarks[index]=null;if(result==='lost')return route.abort();if(['fail','unauthorized'].includes(result))return route.fulfill({status:result==='fail'?503:401,json:{error:result==='fail'?'SAVE_UNAVAILABLE':'SIGN_IN_REQUIRED',message:'Fictional save could not be confirmed.'}});value=result||{saved:true,status:payload.status}; }
       else throw Error('Unexpected fixture request: ' + url.pathname);
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(value) });
@@ -77,23 +81,23 @@ const { openSession, openView, leaveGroup } = require('./coach-fixture-navigatio
     const pending = await fixture(pendingRows, 'owner', true);
     await openSession(pending.page, pendingRows, rid(2), 'attendance');
     await pending.page.locator('#roster').getByRole('button', { name: 'Present', exact: true }).click();
-    await pending.page.waitForFunction(() => document.querySelector('#planner-back').disabled);
+    await pending.page.getByText(/Present · Saving/).waitFor();
     assert.match(await pending.page.locator('.attendance-status').innerText(),/Present · Saving/,'Selection changes before the server responds');
     assert.equal(pending.writes.length, 1); assert.equal(pending.writes[0].sessionId, rid(2));
-    assert.equal(await pending.page.locator('#planner-focus-date').isDisabled(), true);
-    assert.equal(await pending.page.locator('#session-workspace-tabs [data-session-view="notes"]').isDisabled(), true);
-    pending.release(); await pending.page.waitForFunction(() => !document.querySelector('#planner-back').disabled);
+    assert(await pending.page.locator('#planner-focus-date').isEnabled());
+    assert(await pending.page.locator('#session-workspace-tabs [data-session-view="notes"]').isEnabled());
+    pending.release(); await pending.page.locator('.attendance-status').filter({hasText:/^Present$/}).waitFor();
     assert.equal(await pending.page.locator('.attendance-status').innerText(),'Present');
     assert.equal(await pending.page.locator('#planner-back').isDisabled(), false);
     assert.deepEqual(pending.errors, []); await pending.context.close(); checks++;
     const superseded = await fixture(pendingRows, 'owner', true);
     await openSession(superseded.page, pendingRows, rid(2), 'attendance');
     await superseded.page.locator('#roster').getByRole('button', { name: 'Present', exact: true }).click();
-    await superseded.page.waitForFunction(() => document.querySelector('#planner-back').disabled);
+    await superseded.page.locator('.attendance-status').filter({hasText:/Present · Saving/}).waitFor();
     superseded.release('lost');
     await superseded.page.locator('#global-error').waitFor({ state: 'visible' });
     await superseded.page.locator('#roster').getByRole('button', { name: 'Present', exact: true }).click();
-    await superseded.page.waitForFunction(() => document.querySelector('#planner-back').disabled);
+    await superseded.page.locator('.attendance-status').filter({hasText:/Present · Saving/}).waitFor();
     superseded.release({ saved: true, duplicate: true, superseded: true, status: 'Absent' });
     await superseded.page.locator('#roster button.current').getByText('Absent', { exact: true }).waitFor();
     assert.equal(superseded.writes.length, 2);
@@ -111,7 +115,7 @@ const { openSession, openView, leaveGroup } = require('./coach-fixture-navigatio
     await second.getByRole('button',{name:'Absent',exact:true}).click();
     await first.getByRole('button',{name:'Absent',exact:true}).evaluate(n=>n.click());assert.equal(multi.writes.length,2,'Pending player cannot start a conflicting write');
     multi.release(undefined,1);await second.waitFor({state:'hidden'});
-    assert.equal(await multi.page.locator('#planner-back').isDisabled(),true,'Navigation stays locked until every save settles');
+    assert(await multi.page.locator('#planner-back').isEnabled(),'Other rows and navigation stay available during a save');
     multi.release('fail',0);await first.locator('.attendance-save-error').waitFor();
     assert.equal(await first.locator('.attendance-status').innerText(),'Not marked','Failed save restores only that player');
     assert.equal(await multi.page.locator('#planner-back').isDisabled(),false);
@@ -127,7 +131,7 @@ const { openSession, openView, leaveGroup } = require('./coach-fixture-navigatio
     await refreshed.page.locator('#roster').getByRole('button',{name:'Present',exact:true}).nth(0).click();
     await refreshed.page.locator('#roster').getByRole('button',{name:'Present',exact:true}).nth(1).click();
     refreshed.release('lost',0);await refreshedFirst.locator('.attendance-save-error').waitFor();
-    refreshed.release(undefined,1);await refreshed.page.waitForFunction(()=>!document.querySelector('#planner-back').disabled);
+    refreshed.release(undefined,1);await refreshed.page.locator('[data-attendance-id="'+rid(220)+'"] .attendance-status').filter({hasText:/^Present$/}).waitFor();
     assert.equal(await refreshed.page.locator('#global-error').isVisible(),true,'Another player saving must not hide the failed save');
     refreshedRows[0].players[0].actualAttendance='Present';
     await leaveGroup(refreshed.page);await refreshed.page.locator('#refresh').click();await refreshed.page.waitForFunction(()=>!document.querySelector('#refresh').disabled);

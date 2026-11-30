@@ -47,6 +47,34 @@ test('siblings from one form retain their shared visit ID on separate registrati
  assert.equal(new Set(db.tables.registrations.map(row=>row.fields.Reference)).size,3);
 });
 
+test('both Match Analysis website links create one parent inquiry even with an empty message',async()=>{
+ const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const {readFileSync}=require('node:fs');
+ const page=readFileSync(require('node:path').join(__dirname,'../program-private-small-group.html'),'utf8');
+ const urls=[...page.matchAll(/href="(mailto:[^"]+\?subject=[^"]+)"/g)].map(m=>new URL(m[1]))
+   .filter(url=>/pilot inquiry$/i.test(url.searchParams.get('subject')));
+ assert.equal(urls.length,2);
+ const db=ledger(),initialBookings=structuredClone(db.tables.bookings);
+ for(const [i,url] of urls.entries()){
+   const subject=url.searchParams.get('subject');
+   const mail=msg('fictional-parent@example.test',subject,'',['INBOX']);
+   Object.assign(mail,{id:'analysis'+i,threadId:'analysis-thread'+i});
+   mail.payload.headers.push({name:'To',value:url.pathname});
+   const event=classifyMessage(mail,ids,owner);
+   assert.equal(event.type,'inquiry');
+   for(let retry=0;retry<2;retry++)await syncLedgerEvent(db,event);
+   assert.equal(classifyMessage({...mail,labelIds:['registrations']},ids,owner).type,'inquiry');
+   mail.payload.headers.push({name:'Auto-Submitted',value:'auto-replied'});
+   assert.equal(classifyMessage(mail,ids,owner),null);
+ }
+ assert.deepEqual(db.tables.intake.map(r=>r.fields['Requested training']).sort(),['Match Observation','Video Analysis']);
+ assert.ok(db.tables.intake.every(r=>r.fields.Kind==='Question' && r.fields['Original message link'].endsWith(r.fields['Message ID'])));
+ assert.deepEqual(db.tables.bookings,initialBookings);
+ assert.equal(db.tables.registrations.length,0);
+ assert.equal(db.tables.players.length,0);
+});
+
 test('unplaced registered siblings get one family and individual profiles across retries',async()=>{
  const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');

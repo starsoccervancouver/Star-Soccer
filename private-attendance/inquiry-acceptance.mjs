@@ -1,4 +1,5 @@
 import {classifyMessage,messageText} from './gmail-message.mjs';
+import {matchAnalysisType} from './match-analysis-type.mjs';
 
 const header=(m,name)=>m.payload?.headers?.find(h=>h.name.toLowerCase()===name)?.value?.trim()||'';
 const address=value=>/^(?:[^<>,;@]*<([^<>,;\s@]+@[^<>,;\s@]+)>|([^<>,;\s@]+@[^<>,;\s@]+))$/.exec(value)?.slice(1).find(Boolean)?.toLowerCase();
@@ -13,6 +14,7 @@ const value=(text,label)=>{
 // Bind the parent's decision to the exact offer they received. Do not promote
 // a forwarded or quoted "yes", an answered question, or an unrelated thread.
 export async function acceptedInquiry(message,{owners,readThread,activatedAt}){
+  if(matchAnalysisType(header(message,'subject')))return;
   if(skip(message)||message.labelIds?.includes('SENT')||!(Number(message.internalDate)>=activatedAt)||
      !/^[a-f0-9]{8,32}$/i.test(message.threadId||'')||!header(message,'in-reply-to')||
      header(message,'cc')||header(message,'bcc')||header(message,'list-unsubscribe')||

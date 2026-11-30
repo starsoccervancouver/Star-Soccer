@@ -55,9 +55,9 @@
    headers['X-CSRF-Token']=csrf;
    options.method='POST';
    options.body=JSON.stringify(body);
-   if(path==='booking-payment'&&new Blob([options.body]).size<64000)options.keepalive=true;
+   if(['booking-payment','attendance'].includes(path)&&new Blob([options.body]).size<64000)options.keepalive=true;
   }
-  const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(path==='attendance'&&e.code==='ATTENDANCE_CHANGED'&&['Present','Absent','Not marked'].includes(v.currentStatus))e.currentStatus=v.currentStatus;if(path==='family-parent-name'&&e.code==='PARENT_FAMILY_CHOICE_REQUIRED')e.candidates=v.candidates;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
+  const response=await fetch('/workspace/api/'+path,options),v=await response.json();if(!response.ok){if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;if(path==='attendance'&&e.code==='ATTENDANCE_CHANGED'&&['Present','Absent','Not marked'].includes(v.currentStatus))e.currentStatus=v.currentStatus;if(response.status>=500&&/^[a-f0-9]{32}$/.test(v.requestId||''))e.message+=' Support reference: '+v.requestId;throw e;}if(flow!==generation)throw Error('Your session changed. Please try again.');return v;}
  const plannerDirty=()=>!!window.CoachPlanner?.isDirty()||!!window.CoachLibrary?.isDirty()||!!window.CoachResources?.isDirty()||!!window.CoachProfiles?.isDirty()||!!window.CoachAssessments?.isDirty();
  const plannerBusy=()=>!!window.CoachPlanner?.isBusy()||!!window.CoachLibrary?.isBusy()||!!window.CoachResources?.isBusy()||!!window.CoachProfiles?.isBusy()||!!window.CoachAssessments?.isBusy();
  const discardPlanner=()=>{window.CoachPlanner?.discard();window.CoachLibrary?.discard();window.CoachResources?.discard();window.CoachProfiles?.discard();window.CoachAssessments?.discard();};
@@ -112,7 +112,7 @@
  let lastCoachContext;
  // Typing changes the unsaved indicator, not the roster or saved plan. Avoid
  // rebuilding all the supporting panels for each subsequent keystroke.
- function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,reportView,reviewFilter,bookTarget,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
+ function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,personalInquiryInbox:!!data.personalInquiryInbox,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,reportView,reviewFilter,bookTarget,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
  function openCoachingSession(sessionId,next,view){if(saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!profile||!data||!['home','attendance','notes','plan'].includes(next))return false;const target=data.sessions.find(item=>item.id===sessionId);if(!target||!allowSessionChange(sessionId))return false;const targetView=view||(['attendance','notes'].includes(next)?next:workspaceView);if(selected!==sessionId){const same=window.CoachGroups?.sameGroup(session(),target);if(!same)noteFolder='';resetNote();resetRosterFilters();}selected=sessionId;workspaceView=targetView;$('show-all').checked=true;go('plan',true);renderAttendance();renderNotes();publishCoachContext();const opened=tab==='plan'&&selected===sessionId;if(opened){hasOpenedGroup=true;window.CoachPlanner?.focusSession(sessionId);renderWorkspaceView();}return opened;}
  window.addEventListener('coach:profile-open',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;const target=data?.sessions.find(row=>row.id===v.sessionId);if((tab!=='profiles'&&(tab!=='coaches'||!full()))||!target?.players.some(player=>player.playerId===v.playerId)||!openCoachingSession(v.sessionId,'notes'))return v.resolve(false);noteFolder=v.playerId;resetNote();$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;renderSelector();renderNotes();if(v.goal){$('note-category').value='Goal';window.CoachGoals?.reset('note');$('note-body').focus();}publishCoachContext();v.resolve(true);});
  window.addEventListener('coach:focus-changed',()=>{renderWorkspaceView();document.dispatchEvent(new Event('coach:dictation-state'));});
@@ -157,7 +157,7 @@
   notice(v.diagram?'Activity and diagram added. Save the shared plan when ready.':'Activity added to your sequence. Save the shared plan when ready.');
  });
  window.addEventListener('coach:copy-plan',async event=>{const sourceId=event.detail?.sourceSessionId;if(saveBusy||loadingDesk||tab!=='plan'||planSession!==selected||!data?.sessions.some(item=>item.id===sourceId&&item.status!=='Cancelled')||sourceId===selected)return;if(planDirty()&&!confirm('Replace this draft preparation with the selected session plan? The reflection stays unchanged.'))return;stopDictation();const targetId=selected,controls=[...$('plan-form').querySelectorAll('input,textarea,select,button')];saveBusy=true;controls.forEach(control=>control.disabled=true);renderAttendanceNavigation();try{const response=await api('session',{sessionId:sourceId}),content=response.plan?.content||{};if(!planKeys.slice(0,5).some(key=>String(content[key]||'').trim())&&!content.activities?.length)return notice('No saved preparation plan for that session.',true);if(selected!==targetId)return;for(const key of planKeys.slice(0,5))$('plan-'+key).value=String(content[key]||'').slice(0,$('plan-'+key).maxLength);window.CoachPlanBlocks?.copy(content);syncDraftIndicators();notice('Preparation copied to this draft. Review it and save when ready.');}catch(error){notice(error.message,true);}finally{saveBusy=false;controls.forEach(control=>control.disabled=false);renderAttendanceNavigation();}});
- function clearPrivate(){rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();attendancePending.clear();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
+ function clearPrivate(){rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();clearPendingAttendance();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
  const planKeys=['focus','warmup','technical','game','equipment','reflection'];
  const planActivityFingerprint=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
  let planSaveState='idle',rosterLoadFailed=false;
@@ -304,10 +304,10 @@
  function renderAttendance(){
   renderAttendanceNavigation();
   const s=session(),query=$('roster-search').value.trim().toLocaleLowerCase(),players=s?.players||[],statusFilter=$('roster-status-filter').value,filtered=!!query||statusFilter!=='all',visible=players.filter(p=>(!query||String(p.name||'').toLocaleLowerCase().includes(query))&&(statusFilter==='all'||(p.actualAttendance||'Not marked')===statusFilter||attendancePending.has(s.id+'|'+p.attendanceId)||attendanceErrors.has(s.id+'|'+p.attendanceId)));
-  $('roster-search').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;
-  $('roster-status-filter').disabled=(saveBusy&&!attendancePending.size)||loadingDesk||!players.length;
+  $('roster-search').disabled=saveBusy||loadingDesk||!players.length;
+  $('roster-status-filter').disabled=saveBusy||loadingDesk||!players.length;
   $('roster-search-clear').hidden=!query;
-  $('roster-search-clear').disabled=saveBusy&&!attendancePending.size;
+  $('roster-search-clear').disabled=saveBusy;
   $('roster-search-count').textContent=filtered?visible.length+' of '+players.length+' players shown':players.length+' '+(players.length===1?'player':'players');
   const present=players.filter(p=>p.actualAttendance==='Present').length,absent=players.filter(p=>p.actualAttendance==='Absent').length;
   $('attendance-summary').hidden=!s;
@@ -344,14 +344,14 @@
    slot.hidden=!!query&&!String(p.name||'').toLocaleLowerCase().includes(query);
    if(!visible.has(p)){oldRow?.remove();return;}
    const row=node('div','','roster-row'),info=node('div'),controls=node('div','','attendance-controls');
-   const rowKey=sessionId+'|'+p.attendanceId,pending=attendancePending.has(rowKey);
+   const rowKey=sessionId+'|'+p.attendanceId,save=attendancePending.get(rowKey),pending=!!save&&save.command.playerId===p.playerId;
    controls.setAttribute('role','group');controls.setAttribute('aria-label','Attendance for '+p.name);
    const badgeClass={Present:'status-present',Absent:'status-absent','Not marked':'status-unmarked'}[p.actualAttendance]||'status-unmarked';
    info.append(node('strong',p.name),node('span',(p.actualAttendance||'Not marked')+(pending?' · Saving…':''),'attendance-status '+badgeClass),
     node('p',(p.age?'Age '+p.age+' · ':'')+({dropin:'Weekly drop-in',pass:'Four-session pass',camp:'Camp',unknown:'Booking type to review'})[p.kind]+' · '+p.status));
    for(const status of ['Present','Absent','Not marked']){
     const current=p.actualAttendance===status,b=node('button',status,current?'current'+(status==='Absent'?' absent':status==='Not marked'?' unmarked':''):'');
-    b.type='button';b.disabled=(saveBusy&&!attendancePending.size)||pending||loadingDesk||data?.attendanceWritesEnabled===false||session.status==='Cancelled'||status!=='Not marked'&&session.date>today();
+    b.type='button';b.disabled=saveBusy||pending||loadingDesk||data?.attendanceWritesEnabled===false||session.status==='Cancelled'||status!=='Not marked'&&session.date>today();
     b.setAttribute('aria-pressed',String(current));
     b.onclick=async()=>{
      const result=current&&status==='Present'?{status:'Present'}:await markAttendance(p,status,session);
@@ -365,6 +365,11 @@
     controls.append(b);
    }
    row.dataset.attendanceId=p.attendanceId;row.setAttribute('aria-busy',String(pending));
+   if(pending&&save.checkFailed){
+    const retry=node('button','Check again','secondary');retry.type='button';
+    retry.onclick=()=>{clearTimeout(save.timer);save.timer=null;scheduleAttendanceCheck(save,0);};
+    info.append(node('p','Waiting for Airtable to confirm.','small'));controls.append(retry);
+   }
    if(attendanceErrors.has(rowKey))info.append(node('p',attendanceErrors.get(rowKey),'attendance-save-error'));
    row.append(info,controls);
    if(oldRow)oldRow.replaceWith(row);else slot.prepend(row);
@@ -493,55 +498,211 @@
  let attendanceRevision=0;
  const confirmedAttendance=new Map();
  function beginAttendanceRead(){return attendanceRevision;}
- function mergeAttendanceRead(desk,readRevision){
-  if(!attendancePending.size&&!confirmedAttendance.size)return desk;
-  for(const session of desk.sessions)for(const player of session.players){
-   const key=session.id+'|'+player.attendanceId,pending=attendancePending.get(key),confirmed=confirmedAttendance.get(key);
-   if(confirmed?.playerId===player.playerId&&confirmed.revision>readRevision){
-    player.actualAttendance=confirmed.status;
-   }
-   if(pending?.playerId===player.playerId){
-    pending.serverStatus=player.actualAttendance;
-    player.actualAttendance=pending.status;
+ const attendanceHintKey='coach-attendance-receipts-v1',attendanceHintChecks=new Map();
+ function attendanceHints(){
+  try{
+   const rows=JSON.parse(sessionStorage.getItem(attendanceHintKey)||'[]');
+   return Array.isArray(rows)?rows.filter(row=>Array.isArray(row)&&typeof row[0]==='string'&&/^[A-Za-z0-9_-]{16,100}$/.test(row[0])&&row[1]>Date.now()):[];
+  }catch{return [];}
+ }
+ function attendanceHint(id,remember){
+  try{
+   const rows=attendanceHints().filter(([commandId])=>commandId!==id);
+   if(remember)rows.push([id,Date.now()+12*60*60*1000]);
+   if(rows.length)sessionStorage.setItem(attendanceHintKey,JSON.stringify(rows));
+   else sessionStorage.removeItem(attendanceHintKey);
+  }catch{}
+  if(!remember){clearTimeout(attendanceHintChecks.get(id)?.timer);attendanceHintChecks.delete(id);}
+ }
+ function clearPendingAttendance(){
+  try{sessionStorage.removeItem(attendanceHintKey);}catch{}
+  for(const check of attendanceHintChecks.values())clearTimeout(check.timer);
+  attendanceHintChecks.clear();
+  for(const pending of attendancePending.values()){clearTimeout(pending.timer);pending.resolve?.();}
+  attendancePending.clear();
+ }
+ const attendanceStatus=value=>['Present','Absent','Not marked'].includes(value);
+ const attendanceKey=command=>command.sessionId+'|'+command.attendanceId;
+ function trackAttendance(command,serverStatus){
+  clearTimeout(attendanceHintChecks.get(command.commandId)?.timer);attendanceHintChecks.delete(command.commandId);
+  const pending={command,serverStatus,delay:1000,sending:false,checking:false,timer:null};
+  attendancePending.set(attendanceKey(command),pending);attendanceCommands.set(attendanceKey(command),command);
+  return pending;
+ }
+ function rosterPlayer(desk,command){
+  return desk?.sessions.find(s=>s.id===command.sessionId)?.players.find(p=>p.playerId===command.playerId&&p.attendanceId===command.attendanceId);
+ }
+ function isTracked(pending){return attendancePending.get(attendanceKey(pending.command))===pending;}
+ function paintAttendanceSave(){
+  if(!data)return;
+  if(tab==='plan'&&workspaceView==='attendance')renderAttendance();
+  renderHome();
+  if(tab==='attention'&&reportView==='roster')renderRosterReviews();
+ }
+ function scheduleAttendanceCheck(pending,delay){
+  if(!isTracked(pending)||pending.checking||pending.timer!==null)return;
+  pending.timer=setTimeout(()=>{
+   pending.timer=null;
+   checkAttendanceSave(pending);
+  },delay);
+ }
+ function finishAttendanceSave(pending,status,error=null,allowRetry=false){
+  if(!isTracked(pending))return;
+  const command=pending.command,key=attendanceKey(command);
+  clearTimeout(pending.timer);attendancePending.delete(key);attendanceHint(command.commandId,false);
+  const currentPlayer=rosterPlayer(data,command);
+  if(currentPlayer)currentPlayer.actualAttendance=attendanceStatus(status)?status:pending.serverStatus;
+  if(!allowRetry)confirmedAttendance.set(key,{commandId:command.commandId,playerId:command.playerId,status:attendanceStatus(status)?status:null,revision:++attendanceRevision});
+  if(!allowRetry)attendanceCommands.delete(key);
+  if(error){
+   attendanceErrors.set(key,error);notice(error,true);
+  }else{
+   attendanceErrors.delete(key);
+   if(data){delete data.unpaid;delete data.openingBalanceRead;}
+   homeUnpaidState='idle';
+   if(currentPlayer&&!attendanceErrors.size&&selected===command.sessionId&&tab==='plan'){
+    notice(command.status===status?currentPlayer.name+' marked '+status.toLowerCase()+'.':currentPlayer.name+'’s attendance changed after your earlier action. Current status: '+status.toLowerCase()+'.');
    }
   }
+  paintAttendanceSave();
+  pending.resolve?.(error?undefined:{saved:true,status});
+ }
+ function completedAttendanceReceipt(pending,result){
+  if(result.state==='confirmed'&&attendanceStatus(result.status))finishAttendanceSave(pending,result.status);
+  else if(result.state==='failed')finishAttendanceSave(pending,result.currentStatus,result.message||'Couldn’t save attendance. Review this player’s mark.');
+  else return false;
+  return true;
+ }
+ async function sendAttendanceSave(pending){
+  if(!isTracked(pending)||pending.sending)return;
+  pending.sending=true;
+  try{
+   const result=await api('attendance',pending.command);
+   if(!isTracked(pending))return;
+   if(!result.saved||!attendanceStatus(result.status))throw Error('Save not confirmed.');
+   finishAttendanceSave(pending,result.status);
+   return result;
+  }catch(error){
+   if(!isTracked(pending))return;
+   if(error.status<500&&error.status!==429||error.code==='ATTENDANCE_WRITES_DISABLED'){
+    finishAttendanceSave(pending,error.currentStatus,error.message);
+   }
+   // A lost response can still mean the original mark reached Airtable.
+  }finally{
+   pending.sending=false;
+   scheduleAttendanceCheck(pending,0);
+  }
+ }
+ async function checkAttendanceSave(pending){
+  if(!isTracked(pending)||pending.checking)return;
+  pending.checking=true;
+  try{
+   const result=await api('attendance/status',{commandId:pending.command.commandId});
+   if(!isTracked(pending))return;
+   if(completedAttendanceReceipt(pending,result))return;
+   if(pending.checkFailed){pending.checkFailed=false;paintAttendanceSave();}
+   if(result.state==='pending'&&result.retry===true){
+    // Only a known, interrupted command can resume automatically.
+    await sendAttendanceSave(pending);
+   }
+  }catch(error){
+   if(!isTracked(pending))return;
+   if(error.status===404&&!pending.sending){
+    finishAttendanceSave(pending,null,'Save not confirmed. Tap a status to retry.',true);
+   }else if(error.status===403){
+    finishAttendanceSave(pending,null,'Your access to this attendance record changed. Refresh the roster.');
+    checkRosterInBackground(true);
+   }else if(!pending.checkFailed&&error.status!==404){
+    pending.checkFailed=true;paintAttendanceSave();
+   }
+  }finally{
+   pending.checking=false;
+   scheduleAttendanceCheck(pending,Math.max(pending.delay,attendancePending.size*1000));
+   pending.delay=Math.min(pending.delay*2,15000);
+  }
+ }
+ function resumeAttendanceChecks(){
+  for(const pending of attendancePending.values()){
+   clearTimeout(pending.timer);pending.timer=null;
+   scheduleAttendanceCheck(pending,0);
+  }
+ }
+ window.addEventListener('online',resumeAttendanceChecks);
+ window.addEventListener('pageshow',event=>{if(event.persisted)resumeAttendanceChecks();});
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeAttendanceChecks();});
+ // Only an opaque receipt id survives reload in this tab. The server supplies the
+ // mark and its exact roster row after checking the signed-in coach's permissions.
+ function recoverAttendanceHints(){
+  const tracked=new Set(Array.from(attendancePending.values(),p=>p.command.commandId));
+  for(const [id] of attendanceHints()){
+   if(tracked.has(id)||attendanceHintChecks.has(id))continue;
+   const check={started:Date.now(),revision:beginAttendanceRead(),delay:1000,timer:null};
+   attendanceHintChecks.set(id,check);
+   async function read(){
+    try{
+     const result=await api('attendance/status',{commandId:id});
+     if(attendanceHintChecks.get(id)!==check)return;
+     const command=result.command;
+     if(command?.commandId!==id||!attendanceStatus(command.status)||!attendanceStatus(command.expectedStatus)){attendanceHint(id,false);return;}
+     const player=rosterPlayer(data,command);
+     const key=attendanceKey(command),recent=confirmedAttendance.get(key);
+     if(!player||attendancePending.has(key)||recent&&recent.revision>check.revision){attendanceHint(id,false);return;}
+     const pending=trackAttendance(command,player.actualAttendance);
+     if(!completedAttendanceReceipt(pending,result)){
+      player.actualAttendance=command.status;
+      paintAttendanceSave();scheduleAttendanceCheck(pending,0);
+     }
+    }catch(error){
+     if(attendanceHintChecks.get(id)!==check)return;
+     if(error.status===403||error.status===404&&Date.now()-check.started>=60000){attendanceHint(id,false);return;}
+    }finally{
+     if(attendanceHintChecks.get(id)===check){
+      check.timer=setTimeout(read,check.delay);check.delay=Math.min(check.delay*2,15000);
+     }
+    }
+   }
+   check.timer=setTimeout(read,0);
+  }
+ }
+ function mergeAttendanceRead(desk,readRevision){
+  if(!attendancePending.size&&!confirmedAttendance.size&&!desk.pendingAttendance?.length){recoverAttendanceHints();return desk;}
+  const saved=new Map((desk.pendingAttendance||[]).map(command=>[attendanceKey(command),command]));
+  for(const session of desk.sessions)for(const player of session.players){
+   const key=session.id+'|'+player.attendanceId,confirmed=confirmedAttendance.get(key),command=saved.get(key);
+   const newer=confirmed&&confirmed.playerId===player.playerId&&confirmed.revision>readRevision;
+   if(newer&&confirmed.status)player.actualAttendance=confirmed.status;
+   let pending=attendancePending.get(key);
+   if(!pending&&command&&command.playerId===player.playerId&&attendanceStatus(command.status)&&
+      !newer&&confirmed?.commandId!==command.commandId){
+    pending=trackAttendance(command,player.actualAttendance);
+    attendanceErrors.delete(key);
+    scheduleAttendanceCheck(pending,0);
+   }
+   if(pending&&pending.command.playerId===player.playerId){
+    pending.serverStatus=player.actualAttendance;
+    player.actualAttendance=pending.command.status;
+   }
+  }
+  recoverAttendanceHints();
   return desk;
  }
  async function markAttendance(p,status,target=session()){
   if(!target||target.status==='Cancelled'||data?.attendanceWritesEnabled===false)return;
-  const selectedSessionId=target.id,rowKey=selectedSessionId+'|'+p.attendanceId;
-  if(saveBusy&&!attendancePending.size||attendancePending.has(rowKey)||loadingDesk||p.actualAttendance===status)return;
-  const flow=generation,previousStatus=p.actualAttendance||'Not marked',key=rowKey+'|'+status;
-  const currentPlayer=()=>data?.sessions.find(s=>s.id===selectedSessionId)?.players.find(player=>player.attendanceId===p.attendanceId&&player.playerId===p.playerId);
-  function displayStatus(value){
-   p.actualAttendance=value;
-   const current=currentPlayer();if(current)current.actualAttendance=value;
+  const rowKey=target.id+'|'+p.attendanceId;
+  if(saveBusy||attendancePending.has(rowKey)||loadingDesk||p.actualAttendance===status)return;
+  const previousStatus=p.actualAttendance||'Not marked';
+  let command=attendanceCommands.get(rowKey);
+  if(!command||command.status!==status||command.expectedStatus!==previousStatus||command.playerId!==p.playerId){
+   command={commandId:crypto.randomUUID(),sessionId:target.id,attendanceId:p.attendanceId,playerId:p.playerId,status,expectedStatus:previousStatus};
   }
-  function confirmStatus(value){
-   confirmedAttendance.set(rowKey,{playerId:p.playerId,status:value,revision:++attendanceRevision});
-   displayStatus(value);
-  }
-  let payload=attendanceCommands.get(key);
-  if(!payload){payload={commandId:crypto.randomUUID(),sessionId:selectedSessionId,attendanceId:p.attendanceId,playerId:p.playerId,status,expectedStatus:previousStatus};attendanceCommands.set(key,payload);}
-  const pending={playerId:p.playerId,status,serverStatus:previousStatus};
-  attendancePending.set(rowKey,pending);attendanceErrors.delete(rowKey);saveBusy=true;displayStatus(status);if(data){renderAttendance();renderHome();}
-  try{
-   const r=await api('attendance',payload);if(flow!==generation)return;
-   confirmStatus(r.status);attendanceCommands.delete(key);
-   if(data){delete data.unpaid;delete data.openingBalanceRead;}
-   homeUnpaidState='idle';
-   if(!attendanceErrors.size)notice(r.superseded?p.name+'’s attendance changed after your earlier action. Current status: '+r.status.toLowerCase()+'.':p.name+' marked '+r.status.toLowerCase()+'.');
-   return r;
-  }catch(e){
-   if(flow!==generation)return;
-   if(e.code==='ATTENDANCE_CHANGED'&&e.currentStatus)confirmStatus(e.currentStatus);
-   else displayStatus(pending.serverStatus);
-   attendanceErrors.set(rowKey,e.code==='ATTENDANCE_CHANGED'?e.message:'Save not confirmed. Tap a status to retry.');
-   if(e.code==='ATTENDANCE_CHANGED')attendanceCommands.delete(key);
-   notice(e.message,true);
-  }finally{
-   if(flow===generation){attendancePending.delete(rowKey);saveBusy=attendancePending.size>0;if(data){renderAttendance();renderHome();if(tab==='attention'&&reportView==='roster')renderRosterReviews();}}
-  }
+  attendanceHint(command.commandId,true);
+  const pending=trackAttendance(command,previousStatus);
+  attendanceErrors.delete(rowKey);p.actualAttendance=status;
+  const currentPlayer=rosterPlayer(data,command);if(currentPlayer)currentPlayer.actualAttendance=status;
+  const finished=new Promise(resolve=>{pending.resolve=resolve;});
+  paintAttendanceSave();
+  sendAttendanceSave(pending);
+  return finished;
  }
 
  function renderNoteList(target,list,actions=true){target.replaceChildren(...list.map(n=>{const card=node('article','','note-card'),head=node('div');card.dataset.noteId=n.id;head.append(node('span',n.category,'tag'+(n.category==='Goal'?' goal':'')));if(n.review_date)head.append(node('span','Review '+day(n.review_date),'tag'));card.append(head,node('h3',playerName(n.player_id)),node('p',(n.author_email===profile.email?'Your note':n.author_email)+' · '+when(n.updated_at),'note-meta'),node('p',n.body,'note-body'));const goalCard=window.CoachGoals?.renderCard(n);if(goalCard)card.append(goalCard);if(actions){const buttons=node('div','','note-actions'),edit=node('button','Edit','secondary'),archive=node('button','Archive','secondary');edit.type=archive.type='button';edit.disabled=archive.disabled=saveBusy||loadingDesk;edit.addEventListener('click',()=>{if(saveBusy||loadingDesk)return;if(editingNote?.id===n.id){$('note-body').focus();return;}if(n.session_id!==selected){if(!allowSessionChange(n.session_id))return;}else if(noteDirty()&&!confirm('Edit this note and discard the current unsaved note?'))return;stopDictation();noteUncertain=false;editingNote=n;noteFolder=n.player_id||'';selected=n.session_id;$('show-all').checked=true;renderSelector();$('note-player').value=n.player_id||'';$('note-category').value=n.category;$('note-body').value=n.body;$('note-review').value=n.review_date||'';window.CoachGoals?.load('note',n);$('note-title').textContent=n.author_email===profile.email?'Edit your coaching note':'Edit note by '+n.author_email;$('note-cancel').hidden=false;renderAttendance();loadPlan();renderNotes();publishCoachContext();window.CoachPlanner?.focusSession(selected);renderWorkspaceView();$('note-body').focus();});archive.addEventListener('click',async()=>{if(saveBusy||loadingDesk)return;if(!confirm('Archive this note? It will leave the active notes list.'))return;const archiveControls=[...$('note-form').querySelectorAll('input,select,textarea,button')];stopDictation();saveBusy=true;archiveControls.forEach(c=>c.disabled=true);renderAttendanceNavigation();try{await api('notes/archive',{id:n.id,expectedVersion:n.version});notes=notes.filter(x=>x.id!==n.id);if(editingNote?.id===n.id)resetNote();notice('Note archived.');}catch(e){notice(e.message,true);}finally{saveBusy=false;archiveControls.forEach(c=>c.disabled=false);renderNotes();renderHome();renderAttendanceNavigation();}});buttons.append(edit,archive);card.append(buttons);}return card;}));if(!list.length)target.append(empty('No notes yet. A short observation is a good place to start.'));}
@@ -710,116 +871,16 @@
  });
  let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, familyLinksLoaded=false, lastFamilyLink=null;
  const familyDirectoryReads=new Map();
- let canAddParentName=false,parentEditor=null;
- function closeParentEditor(focus=false){
-  if(!parentEditor)return;
-  const {form,button}=parentEditor;parentEditor=null;form.remove();
-  button.hidden=false;button.closest('li').classList.remove('editing-parent');
-  if(focus)button.focus();
- }
- function mountParentEditor(editor,button,group){
-  if(editor.button){
-   editor.button.hidden=false;editor.button.closest('li').classList.remove('editing-parent');
-  }
-  editor.button=button;editor.group=group;button.hidden=true;
-  button.closest('li').classList.add('editing-parent');button.after(editor.form);
- }
- function showParentChoices(fieldset,families){
-  fieldset.querySelectorAll('label').forEach(label=>label.remove());
-  const addChoice=(value,text)=>{
-   const radio=node('input'),label=node('label');radio.type='radio';radio.name='familyChoice';radio.value=value;radio.required=true;
-   label.append(radio,node('span',text));fieldset.append(label);
-  };
-  for(const family of families){
-   const players=(family.players||[]).join(', ');
-   addChoice(family.id,family.name+' · '+(players||'No linked players'));
-  }
-  addChoice('separate','Create a separate family');fieldset.hidden=false;
- }
- function applySavedParent(original,saved){
-  const existing=familyDirectory.find(f=>f.id===saved.id);
-  const updated={...existing,id:saved.id,name:saved.name};
-  delete updated.needsParentName;
-  if(familyLinksLoaded){
-   updated.playerIds=[...new Set([...(existing?.playerIds||[]),...(original.playerIds||[]),...(original.unlinkedPlayer?[original.id]:[])])];
-  }
-  familyDirectory=familyDirectory.filter(f=>f.id!==original.id&&f.id!==saved.id);
-  familyDirectory.push(updated);familyDirectory.sort((a,b)=>a.name.localeCompare(b.name)||a.id.localeCompare(b.id));
-  familyDirectoryReads.clear();renderFamilyDirectory();
-  if(!activeFamilyId||activeFamilyId===saved.id)showFamilyView(activeFamilyId);
- }
- function editParentName(family,button,group){
-  if(!canAddParentName||!hasFinanceRole())return;
-  if(parentEditor?.id===family.id){
-   mountParentEditor(parentEditor,button,group);parentEditor.form.elements.guardianName.focus();return;
-  }
-  if(parentEditor?.saving)return;
-  closeParentEditor();
-  const form=$('family-parent-editor').content.firstElementChild.cloneNode(true);
-  form.setAttribute('aria-label','Add parent name for '+family.name);
-  const input=form.elements.guardianName,choices=form.querySelector('fieldset'),status=form.querySelector('[role="status"]');
-  const submit=form.querySelector('[type="submit"]'),cancel=form.querySelector('[data-cancel]');
-  const editor={id:family.id,form,saving:false};parentEditor=editor;
-  mountParentEditor(editor,button,group);input.focus();
-  cancel.addEventListener('click',()=>closeParentEditor(true));
-  form.addEventListener('keydown',e=>{if(e.key==='Escape'&&!editor.saving){e.preventDefault();closeParentEditor(true);}});
-  input.addEventListener('input',()=>{
-   input.setCustomValidity('');status.textContent='';
-   choices.hidden=true;choices.querySelectorAll('label').forEach(label=>label.remove());
-  });
-  form.addEventListener('submit',async event=>{
-   event.preventDefault();if(editor.saving||!hasFinanceRole()||!canAddParentName)return;
-   const guardianName=input.value.trim();
-   if(!/\p{L}/u.test(guardianName)){input.setCustomValidity('Enter the parent or guardian’s name.');input.reportValidity();return;}
-   const payload=family.unlinkedPlayer?{playerId:family.id,guardianName}:{familyId:family.id,guardianName};
-   const choice=form.elements.familyChoice?.value;
-   if(choice==='separate')payload.separateFamily=true;else if(choice)payload.existingFamilyId=choice;
-   const flow=generation;
-   editor.saving=true;input.readOnly=true;choices.disabled=true;submit.disabled=true;cancel.disabled=true;status.textContent='Saving…';
-   for(const add of $('family-directory').querySelectorAll('.family-add-parent'))add.disabled=true;
-   try{
-    const {family:saved}=await api('family-parent-name',payload);
-    if(flow!==generation||!profile?.familyAccess)return;
-    if(tab!=='families'){resetFamilyRecords();return;}
-    const restoreFocus=parentEditor===editor&&form.isConnected&&(form.contains(document.activeElement)||document.activeElement===document.body);
-    if(parentEditor===editor)closeParentEditor();
-    applySavedParent(family,saved);
-    if(!activeFamilyId){
-     $('family-status').textContent='Parent name saved.';
-     if(restoreFocus){
-      const links=[...$('family-directory').querySelectorAll('a')].filter(item=>item.hash.endsWith('family='+saved.id)&&item.getClientRects().length);
-      const link=links.find(item=>item.closest('details')?.dataset.group===editor.group)||links[0];
-      link?.focus();
-     }
-    }
-   }catch(error){
-    if(parentEditor!==editor||flow!==generation)return;
-    if(error.code==='FAMILY_PARENT_NAME_CHANGED'||error.status===404){
-     closeParentEditor();familyDirectoryReads.clear();familyDirectoryLoaded=false;familyLinksLoaded=false;
-     renderFamilyDirectory();showFamilyView(activeFamilyId);
-     notice(error.status===404?'This record is no longer available.':'The family record changed. Showing the latest name.');return;
-    }
-    if(error.code==='PARENT_FAMILY_CHOICE_REQUIRED'&&Array.isArray(error.candidates)){
-     showParentChoices(choices,error.candidates);status.textContent='Choose a family to save this name.';
-    }else status.textContent=error.message||'Could not save the parent name. Please try again.';
-   }finally{
-    editor.saving=false;input.readOnly=false;choices.disabled=false;submit.disabled=false;cancel.disabled=false;
-    if(flow===generation&&!parentEditor?.saving){
-     for(const add of $('family-directory').querySelectorAll('.family-add-parent'))add.disabled=false;
-    }
-   }
-  });
- }
  function renderFamilyDirectory(){
   const container=$('family-directory');
   const openGroups=new Set([...container.querySelectorAll('details[open]')].map(d=>d.dataset.group));
   container.replaceChildren();
   for(const b of document.querySelectorAll('[data-family-mode]'))b.setAttribute('aria-pressed',String(b.dataset.familyMode===familyMode));
   if(!familyDirectoryLoaded||(familyMode==='session'&&!familyLinksLoaded))return;
-  function collection(families,layout,group=''){
+  function collection(families,layout){
    const list=node('ul','','families-'+layout);
    for(const family of families){
-    const li=node('li'),editable=canAddParentName&&hasFinanceRole()&&family.needsParentName;
+    const li=node('li');
     const link=node(family.unlinkedPlayer?'span':'a',family.name,'family-choice');
     if(!family.unlinkedPlayer){
      link.href='#view=families&family='+encodeURIComponent(family.id);
@@ -829,13 +890,6 @@
      });
     }
     li.append(link);
-    if(editable){
-     li.className=family.unlinkedPlayer?'family-missing family-unlinked':'family-missing';
-     const add=node('button','Add parent name','family-add-parent');add.type='button';add.disabled=parentEditor?.saving===true;
-     add.setAttribute('aria-label','Add parent name for '+family.name);
-     add.addEventListener('click',()=>editParentName(family,add,group));li.append(add);
-     if(parentEditor?.id===family.id&&(parentEditor.group===group||familyMode!=='session'))mountParentEditor(parentEditor,add,group);
-    }
     list.append(li);
    }
    return list;
@@ -850,7 +904,7 @@
    const details=node('details','','family-session'),summary=node('summary',label);
    summary.append(node('small',families.length+' '+(families.length===1?'family':'families')));
    details.dataset.group=label;details.open=openGroups.has(label);
-   details.append(summary,families.length?collection(families,'list',label):node('p','No linked families yet.','muted'));container.append(details);
+   details.append(summary,families.length?collection(families,'list'):node('p','No linked families yet.','muted'));container.append(details);
   }
   for(const roster of window.CoachGroups.familyGroups(data?.sessions||[])){
    const linked=new Set();
@@ -900,7 +954,156 @@
  const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other email',advertising:'Advertising'};
  let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportSaved='';
  const reportGroups=new Map(),pendingReports=new Set();
+ const intakeEditor=$('match-analysis-editor'),intakeForm=$('match-analysis-form'),intakeStatus=$('match-analysis-status');
+ const intakeFields=intakeForm.elements,saveIntake=intakeForm.querySelector('[type=submit]');
+ const originalInquiry=$('match-analysis-original');
+ const moveForm=$('match-analysis-move'),movePlayer=moveForm.elements.playerId;
+ const canUseMatchIntake=()=>!!(profile?.familyAccess||data?.personalInquiryInbox);
+ let intakeDraft=null;
+ function closeMatchIntake(){
+  intakeDraft=null;intakeEditor.hidden=true;intakeForm.hidden=true;intakeForm.reset();
+  intakeFields.playerId.replaceChildren();$('match-analysis-subject').textContent='';intakeStatus.textContent='';
+  originalInquiry.removeAttribute('href');originalInquiry.hidden=true;
+  moveForm.hidden=true;movePlayer.replaceChildren();
+ }
+ function canLeaveMatchIntake(){
+  return !intakeDraft||!intakeDraft.saving&&(!intakeDraft.dirty||confirm('Discard your unsaved intake changes?'));
+ }
+ async function intakePlayers(){
+  const {players}=await api('registered-players');
+  const counts=new Map();
+  for(const player of players){
+   const key=player.name.trim().toLowerCase();counts.set(key,(counts.get(key)||0)+1);
+  }
+  let families=[];
+  if([...counts.values()].some(total=>total>1))families=(await api('families')).families;
+  return players.map(player=>{
+   let label=player.name;
+   if(counts.get(player.name.trim().toLowerCase())>1){
+    const family=families.find(item=>item.id===player.familyId);
+    label+=' · '+[family?.name,player.id].filter(Boolean).join(' · ');
+   }
+   return {...player,label};
+  }).sort((a,b)=>a.label.localeCompare(b.label));
+ }
+ function showOriginalInquiry(source){
+  if(!source.href)return;
+  const href=new URL(source.href,location.origin);
+  const personalPath=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+source.messageId;
+  if(href.origin==='https://mail.google.com'&&href.hash==='#all/'+source.messageId)originalInquiry.href=href.href;
+  else if(href.origin===location.origin&&href.pathname.endsWith('/api/coach-inquiry/'+source.messageId))originalInquiry.href=personalPath;
+  originalInquiry.hidden=!originalInquiry.hasAttribute('href');
+ }
+ function showIntakeRecord(draft,record){
+  draft.record=record;draft.dirty=false;
+  $('match-analysis-retry').hidden=true;
+  const linked=!!record;
+  intakeFields.playerId.value=record?.playerId||'';intakeFields.playerId.disabled=linked;
+  for(const name of ['focus','details','nextAction'])intakeFields[name].value=record?.[name]||'';
+  saveIntake.textContent=linked?'Save intake changes':'Link inquiry to player card';
+  $('match-analysis-card').hidden=!linked;
+  $('match-analysis-change').hidden=!linked||profile.role!=='owner'||draft.players.length<2;
+  moveForm.hidden=true;movePlayer.replaceChildren();intakeForm.hidden=false;
+  intakeStatus.textContent=linked?'Linked to '+intakeFields.playerId.selectedOptions[0].textContent+'.':
+   draft.players.length?'Choose the player named in the inquiry. If you’re unsure, leave it unlinked.':'No active player cards are available to link.';
+  saveIntake.disabled=!draft.players.length;
+ }
+ async function openMatchIntake(messageId){
+  if(!canUseMatchIntake()||tab!=='attention'||reportView==='roster'||!canLeaveMatchIntake())return;
+  closeMatchIntake();
+  const draft={messageId,dirty:false,saving:false};intakeDraft=draft;
+  $('match-analysis-heading').textContent='Match Analysis intake';intakeEditor.hidden=false;
+  $('match-analysis-heading').focus();intakeStatus.textContent='Opening inquiry…';$('match-analysis-retry').hidden=true;
+  try{
+   const [result,registry]=await Promise.all([api('match-analysis/source',{messageId}),profile.familyAccess?intakePlayers():null]);
+   if(intakeDraft!==draft)return;
+   const {source,intake}=result;
+   const players=registry||(result.players||[]).map(player=>{
+    const duplicate=result.players.some(other=>other.id!==player.id&&other.name===player.name&&other.context===player.context);
+    return {...player,label:[player.name,player.context,duplicate&&player.id].filter(Boolean).join(' · ')};
+   });
+   draft.source=source;draft.players=players;
+   $('match-analysis-heading').textContent=source.kind==='video'?'Video Analysis':'Match Observation';
+   $('match-analysis-subject').textContent=source.subject;showOriginalInquiry(source);
+   $('match-analysis-details-label').textContent=source.kind==='video'?'Video link or reference':'Match date, time and field';
+   intakeFields.playerId.replaceChildren(new Option('Choose a player',''),...players.map(player=>new Option(player.label,player.id)));
+   if(intake&&!players.some(player=>player.id===intake.playerId))throw Error('The linked player card is currently unavailable.');
+   intakeForm.querySelector('fieldset').disabled=false;intakeForm.hidden=false;
+   showIntakeRecord(draft,intake);
+  }catch(error){
+   if(intakeDraft!==draft)return;
+   intakeStatus.textContent=error.message;$('match-analysis-retry').hidden=false;
+  }
+ }
+ intakeForm.addEventListener('input',()=>{if(intakeDraft)intakeDraft.dirty=true;});
+ intakeForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const draft=intakeDraft;
+  if(!draft?.source||draft.saving||!canUseMatchIntake()||tab!=='attention')return;
+  const payload={messageId:draft.source.messageId,playerId:intakeFields.playerId.value,version:draft.record?.version||0};
+  for(const name of ['focus','details','nextAction'])payload[name]=intakeFields[name].value.trim();
+  draft.saving=true;intakeForm.querySelector('fieldset').disabled=true;saveIntake.disabled=true;
+  intakeStatus.textContent='Saving intake…';
+  try{
+   const {intake}=await api('match-analysis/link',payload);
+   if(intakeDraft===draft)showIntakeRecord(draft,intake);
+  }catch(error){
+   if(intakeDraft!==draft)return;
+   intakeStatus.textContent=error.message+' Reload the intake to see its current link.';
+   $('match-analysis-retry').hidden=false;
+  }finally{
+   if(intakeDraft===draft){draft.saving=false;intakeForm.querySelector('fieldset').disabled=false;saveIntake.disabled=false;}
+  }
+ });
+ $('match-analysis-close').addEventListener('click',()=>{
+  if(!canLeaveMatchIntake())return;
+  const id=intakeDraft?.messageId;closeMatchIntake();
+  ([...$('attention-groups').querySelectorAll('[data-match-message]')].find(button=>button.dataset.matchMessage===id)||$('report-search')).focus();
+ });
+ $('match-analysis-retry').addEventListener('click',()=>{if(intakeDraft)openMatchIntake(intakeDraft.messageId);});
+ $('match-analysis-change').addEventListener('click',()=>{
+  const draft=intakeDraft;
+  if(profile?.role!=='owner'||!draft?.record||draft.saving)return;
+  if(draft.dirty){intakeStatus.textContent='Save your intake changes before changing the linked player.';saveIntake.focus();return;}
+  const choices=draft.players.filter(player=>player.id!==draft.record.playerId);
+  movePlayer.disabled=false;moveForm.querySelector('[type=submit]').disabled=false;
+  movePlayer.replaceChildren(new Option('Choose a different player',''),...choices.map(player=>new Option(player.label,player.id)));
+  intakeForm.hidden=true;moveForm.hidden=false;movePlayer.focus();
+ });
+ $('match-analysis-cancel-move').addEventListener('click',()=>{
+  if(!intakeDraft?.record||intakeDraft.saving)return;
+  showIntakeRecord(intakeDraft,intakeDraft.record);$('match-analysis-change').focus();
+ });
+ moveForm.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const draft=intakeDraft;
+  if(profile?.role!=='owner'||!draft?.record||draft.saving||moveForm.hidden)return;
+  const from=draft.players.find(player=>player.id===draft.record.playerId);
+  const to=draft.players.find(player=>player.id===movePlayer.value);
+  if(!from||!to||from.id===to.id||!confirm('Move this inquiry from '+from.label+' to '+to.label+'?'))return;
+  draft.saving=true;movePlayer.disabled=true;moveForm.querySelector('[type=submit]').disabled=true;
+  intakeStatus.textContent='Moving inquiry…';
+  try{
+   const {intake}=await api('match-analysis/move',{messageId:draft.record.messageId,fromPlayerId:from.id,playerId:to.id,version:draft.record.version});
+   if(intakeDraft===draft){showIntakeRecord(draft,intake);$('match-analysis-card').focus();}
+  }catch(error){
+   if(intakeDraft===draft){intakeStatus.textContent=error.message;$('match-analysis-retry').hidden=false;}
+  }finally{
+   if(intakeDraft===draft){draft.saving=false;movePlayer.disabled=false;moveForm.querySelector('[type=submit]').disabled=false;}
+  }
+ });
+ $('match-analysis-card').addEventListener('click',()=>{
+  const player=intakeDraft?.players?.find(item=>item.id===intakeDraft.record?.playerId);
+  if(!player)return;
+  go('profiles');
+  if(tab==='profiles')window.CoachProfiles.openIntakePlayer(player);
+ });
+ window.addEventListener('coach:review-match-intake',event=>{
+  if(!canUseMatchIntake()||tab!=='profiles')return;
+  go('attention',false,null,{reportView:'open'});openMatchIntake(event.detail.messageId);
+ });
  function clearAttention(keepView=false){
+  if(!keepView)closeMatchIntake();
   $('roster-visit-payments').replaceChildren();
   followupRequest++;$('owner-family-followups').hidden=true;$('family-followup-state').textContent='';$('family-followup-items').replaceChildren();
   attentionRequest++;attentionRunning=false;attentionTime=0;reportGroups.clear();pendingReports.clear();
@@ -960,6 +1163,11 @@
    if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
    info.append(link,node('small',item.reopened?'Reopened for review':item.status));
+   const messageId=item.messageId||(data.personalInquiryInbox?item.key:'');
+   if(canUseMatchIntake()&&kind==='inquiries'&&/^[a-f0-9]{10,32}$/.test(messageId)&&/^(?:re:\s*)*(?:video analysis|match observation) pilot inquiry$/i.test(item.title.trim())){
+    const intake=node('button','Match Analysis intake','secondary match-intake-trigger');
+    intake.type='button';intake.dataset.matchMessage=messageId;intake.onclick=()=>openMatchIntake(messageId);info.append(intake);
+   }
    const date=node('time',item.date||'');
    if(/^\d{4}-\d{2}-\d{2}$/.test(item.date||'')){
     date.dateTime=item.date;date.textContent=dateWithYearFormat.format(new Date(item.date+'T12:00:00Z'));
@@ -1092,9 +1300,9 @@
      const button=node('button',label,'secondary');button.type='button';button.disabled=data.attendanceWritesEnabled===false||attendancePending.has(session.id+'|'+player.attendanceId);
      button.onclick=async()=>{
       for(const b of choices.children)b.disabled=true;
-      const saved=await markAttendance(player,status,session);
+      const filter=reviewFilter,saved=await markAttendance(player,status,session);
       if(row.isConnected)for(const b of choices.children)b.disabled=data?.attendanceWritesEnabled===false;
-      if(saved?.status==='Present'&&canViewBooks()&&tab==='attention'&&reportView==='roster')reviewVisitPayment($('roster-visit-payments'),player,session);
+      if(saved?.status==='Present'&&canViewBooks()&&tab==='attention'&&reportView==='roster'&&reviewFilter===filter)reviewVisitPayment($('roster-visit-payments'),player,session);
      };
      choices.append(button);
     }
@@ -2629,7 +2837,6 @@
  $('books-clear-search').addEventListener('click',()=>{$('books-search').value='';filterBooks();$('books-search').focus();});
  $('books-more').addEventListener('click',()=>{booksLimit+=booksPageSize;renderBooks();});
  function resetFamilyRecords() {
-  closeParentEditor();canAddParentName=false;
   familyRequest++;familyDirectory=[];familyDirectoryLoaded=false;familyLinksLoaded=false;familyDirectoryReads.clear();activeFamilyId=null;lastFamilyLink=null;
   $('family-directory').replaceChildren();$('family-results').replaceChildren();
   $('family-status').textContent='';$('family-back').hidden=true;$('family-browse').hidden=false;
@@ -2750,7 +2957,7 @@
    $('family-status').textContent='';
    if(id)renderFamilyRecord(records.family);
    else{
-    familyDirectory=records.families;familyDirectoryLoaded=true;canAddParentName=records.canAddParentName===true;
+    familyDirectory=records.families;familyDirectoryLoaded=true;
     // Older servers include player links in their first response.
     familyLinksLoaded=view==='linked'||familyDirectory.every(family=>Array.isArray(family.playerIds));
     renderFamilyDirectory();
@@ -2793,6 +3000,11 @@
   const {operation,payload,resolve,reject}=event.detail;
   if(!profile||tab!=='assessments'||!['list','get','save'].includes(operation))return reject(Error('Open Player Assessments to continue.'));
   api('assessments/'+operation,payload).then(resolve,reject);
+ });
+ window.addEventListener('coach:player-match-analysis',event=>{
+  const {playerId,resolve,reject}=event.detail;
+  if(!canUseMatchIntake()||tab!=='profiles')return reject(Error('Match Analysis intake is unavailable.'));
+  api('match-analysis/player',{playerId}).then(result=>resolve(result.intakes),reject);
  });
  window.addEventListener('coach:registered-players',event=>{
   const {resolve,reject}=event.detail;
@@ -2851,6 +3063,10 @@
  async function loadActivity(){try{const r=await api('audit');$('activity-list').replaceChildren(...r.events.map(e=>{const row=node('div','','audit-row');row.append(node('strong',e.action.replaceAll('-',' ')),node('p',e.actor_email+' · '+when(e.occurred_at)));return row;}));if(!r.events.length)$('activity-list').append(empty('Changes will appear here as the team uses Coach Desk.'));}catch(e){notice(e.message,true);}}
  async function loadLegacy(){try{const r=await api('legacy-notes',{});$('legacy-list').replaceChildren(...r.notes.map(n=>{const card=node('article','','note-card');card.append(node('h3',n.title||'Existing coaching record'),node('p','Legacy record · original authorship not verified','note-meta'));for(const [label,value]of Object.entries(n.fields||{}))if(value)card.append(node('strong',label),node('p',value,'note-body'));return card;}));if(!r.notes.length)$('legacy-list').append(empty('No written legacy coaching notes were returned.'));}catch(e){notice(e.message,true);}}
  function go(next,preserveSession=false,familyId=null,route=null){
+  if(tab==='attention'&&intakeDraft&&(next!=='attention'||route?.reportView&&route.reportView!==reportView)){
+   if(!canLeaveMatchIntake())return;
+   closeMatchIntake();
+  }
   const preview=next==='books'&&route?.bookTarget&&!route.keepSelection?(tab==='home'?bookingPreview(route.bookTarget):route.bookPreview):null;
   if(next==='tasks')return;const shortcut=['attendance','notes'].includes(next),reopenGroup=shortcut&&hasOpenedGroup&&!!session();const requestedView=['attendance','notes'].includes(next)?next:next==='plan'&&!preserveSession?'plan':workspaceView;if(['attendance','notes'].includes(next))next='plan';if(saveBusy||loadingDesk||tacticsBusy()||plannerBusy()||!profile||!titles[next]||next==='families'&&!profile.familyAccess||next==='books'&&!canViewBooks()||next==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(next)&&!full())return;if(next!==tab&&tab==='assessments'&&window.CoachAssessments?.isDirty()){if(!confirm('Discard the unsaved assessment changes?'))return;window.CoachAssessments.discard();}if(next!==tab&&tab==='tasks'&&taskDirty()){if(!confirm('Leave follow-ups and discard your unsaved task changes?'))return;resetTaskDraft();}if(next!==tab&&tab==='library'&&(window.CoachLibrary?.isDirty()||window.CoachResources?.isDirty())){if(!confirm('Leave resources and discard your unsaved draft?'))return;window.CoachLibrary?.discard();window.CoachResources?.discard();}if(next!==tab&&tab==='profiles'&&window.CoachProfiles?.isDirty()){if(!confirm('Leave this profile and discard your unsaved note?'))return;window.CoachProfiles.discard();}if(next!==tab)stopDictation();if(next===tab&&next==='plan'&&planDirty())return;if(tab==='plan'&&next!=='plan'&&(noteDirty()||planDirty()||tacticsDirty()||plannerDirty())){if(!confirm('Leave the planner and discard unsaved changes?'))return;resetNote();restorePlanDraft();discardTactics();discardPlanner();}if(next==='plan'&&tab!=='plan'&&!preserveSession){const target=selected&&session()?selected:window.CoachPlanner?.nextSession(data?.sessions)?.id||'';if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;$('show-all').checked=true;}if(next==='attendance'){const target=attendanceDefault(attendanceSessions());if(!allowSessionChange(target))return;if(target!==selected){resetNote();resetRosterFilters();}selected=target;}else {
    const current=session();
@@ -3033,7 +3249,7 @@
  $('settings-navigation').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const buttons=[...$('settings-navigation').querySelectorAll('button')].filter(b=>!b.hidden&&!b.disabled),index=buttons.indexOf(document.activeElement);if(index<0)return;event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowLeft'?-1:1)+buttons.length)%buttons.length].focus();});
  $('note-player').addEventListener('change',()=>{stopDictation();publishCoachContext();});$('note-form').addEventListener('input',syncDraftIndicators);$('plan-form').addEventListener('input',syncDraftIndicators);window.addEventListener('coach:blocks-changed',syncDraftIndicators);window.addEventListener('coach:request-status',publishStatus);
  window.addEventListener('afterprint',clearPrintRoster);
- window.addEventListener('beforeunload',event=>{if(attendancePending.size||noteDirty()||planDirty()||tacticsDirty()||tacticsBusy()||plannerDirty()||plannerBusy()||taskDirty()){event.preventDefault();event.returnValue='';}});
+ window.addEventListener('beforeunload',event=>{if(noteDirty()||planDirty()||tacticsDirty()||tacticsBusy()||plannerDirty()||plannerBusy()||taskDirty()){event.preventDefault();event.returnValue='';}});
  $('navigation').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;const buttons=[...$('navigation').querySelectorAll('button')].filter(button=>!button.hidden&&!button.disabled&&button.getClientRects().length),index=buttons.indexOf(document.activeElement);if(index<0)return;event.preventDefault();const target=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1)+buttons.length)%buttons.length;buttons[target].focus();buttons[target].scrollIntoView({block:'nearest',inline:'nearest'});});
  const requestedView=fragment.get('view');if([...startViews,'settings'].includes(requestedView))tab=requestedView;
  $('attendance-past-day').replaceChildren(new Option('All days','all'),...trainingDays.map(d=>new Option(d.label,String(d.number))));

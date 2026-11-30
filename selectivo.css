@@ -1,4 +1,5 @@
 /* Selectivo uses the same local font, wordmark, buttons and header as the public site. */
+.selectivo-page::before { display: none; }
 .selectivo-main {
   --sel-navy: #10253a;
   --sel-line: #c6d3da;
@@ -24,7 +25,9 @@
   gap: clamp(2rem,6vw,6rem);
   padding: clamp(2.5rem,5vw,5rem) var(--sel-inset);
   color: #fff;
-  background: radial-gradient(ellipse at top right,#214f76,transparent 64%), #0b2036;
+  background:
+    radial-gradient(circle at 100% 50%,transparent calc(11rem - 1px),#aad9f026 11rem,transparent calc(11rem + 1px)),
+    linear-gradient(145deg,#0b2036 35%,#183e5e 80%,#265473);
   border-bottom: 4px solid #8fcffc;
 }
 .sel-label { font-size: .9rem; font-weight: 800; letter-spacing: .06em; }
@@ -37,16 +40,27 @@
   line-height: .98;
   letter-spacing: -.065em;
 }
-.sel-intro h1 em { display: block; color: var(--sel-accent); font-weight: inherit; }
+.sel-intro h1 em {
+  display: block;
+  color: var(--sel-accent);
+  font: italic 400 1.15em/.94 "Instrument Serif", Georgia, serif;
+  letter-spacing: -.035em;
+}
 .sel-lead { max-width: 43ch; color: #e2ebf4; font-size: clamp(1rem,1.5vw,1.17rem); }
+.sel-lead strong { color: #fff; }
 .sel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem 1.3rem; margin-top: 1.6rem; }
 .sel-actions a:not(.button) { color: #e2ebf4; padding-block: .55rem; }
 .sel-intro a.button { background: var(--sel-accent); color: #10253a; border-color: transparent; }
-.sel-facts { padding: 0; margin: 0; border-top: 1px solid #77a7c8; }
-.sel-facts > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: .1rem .9rem; padding: 1rem 0; border-bottom: 1px solid #537188; }
-.sel-facts dt { font-size: 1rem; font-weight: 700; color: #f2f7fa; }
-.sel-facts dd { margin: 0; font-size: clamp(1.5rem,2.7vw,2.5rem); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; }
-.sel-facts dd.sel-fact-note { grid-column: 1/-1; font-size: .94rem; font-weight: 400; line-height: 1.5; letter-spacing: normal; color: #cee0ef; }
+.sel-facts {
+  margin: 0; padding: .2rem clamp(1rem,2vw,1.65rem);
+  color: var(--sel-navy); background: #eff6fa;
+  border-top: 4px solid var(--sel-accent); border-radius: 0 0 .65rem .65rem;
+}
+.sel-facts > div { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .25rem 1rem; padding: 1.25rem 0; }
+.sel-facts > div + div { border-top: 1px solid #c6d7e2; }
+.sel-facts dt { font-size: 1rem; font-weight: 750; }
+.sel-facts dd { margin: 0; align-self: center; grid-column: 2; grid-row: 1/3; font-size: clamp(1.5rem,2.35vw,2.15rem); font-weight: 800; letter-spacing: -.045em; line-height: 1.15; }
+.sel-facts dd.sel-fact-note { grid-column: 1; grid-row: 2; font-size: .94rem; font-weight: 400; line-height: 1.45; letter-spacing: normal; color: #37566b; }
 .sel-story, .sel-journey, .sel-interest, .sel-questions { padding: clamp(2.2rem,4.5vw,4.4rem) var(--sel-inset); }
 .sel-story, .sel-interest, .sel-questions { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: clamp(1.3rem,5vw,5rem); align-items: start; }
 .sel-story h2, .sel-questions h2 { max-width: 12ch; }
@@ -84,7 +98,7 @@
   border-radius: .5rem;
 }
 .sel-keeper-photo { object-position: center top; }
-.sel-gallery figcaption { padding: .65rem 0; color: #32495b; font-size: .95rem; line-height: 1.45; }
+.sel-gallery figcaption { margin-top: .85rem; padding-left: .8rem; border-left: 2px solid #9ac4dc; color: #32495b; font-size: .95rem; line-height: 1.45; }
 .sel-gallery figcaption strong { display: block; margin-bottom: .25rem; color: var(--sel-navy); font-size: 1.1rem; }
 .sel-photo-credits { margin-top: .65rem; font-size: .9rem; color: #32495b; }
 .sel-photo-credits summary { width: fit-content; padding-block: .65rem; min-height: 44px; cursor: pointer; }
@@ -119,6 +133,8 @@
 .sel-interest summary, .sel-questions summary { min-height: 44px; padding: .7rem 0; cursor: pointer; font-weight: 700; }
 .sel-interest form > :is(details,label,.button,.form-privacy), .sel-interest .quick-extras > label { margin-top: .9rem; }
 .sel-interest .form-privacy { color: #3b5061; font-size: .9rem; }
+.sel-interest form > details { border-block: 1px solid var(--sel-line); }
+.sel-interest .quick-extras { padding-bottom: 1rem; }
 .sel-interest label.sel-consent { grid-template-columns: 1.2rem 1fr; align-items: start; gap: .65rem; font-weight: 400; }
 .sel-interest form :is(input,select,textarea) { font-size: max(16px,1rem); }
 .sel-consent input { width: 1.2rem; height: 1.2rem; margin: .15rem 0 0; }
@@ -133,13 +149,14 @@
 .sel-questions details p { padding-bottom: 1rem; max-width: 65ch; }
 .sel-questions .button { margin-top: 1.5rem; }
 .selectivo-main :is(a,button,summary,input,select,textarea):focus-visible { outline: 3px solid #1877b7; outline-offset: 3px; }
-.sel-hero a:focus-visible { outline-color: white; }
+.selectivo-main .sel-hero a:focus-visible { outline-color: white; }
+@media (min-width:751px) and (max-width:980px) {
+  .sel-journey ol { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 1.75rem; }
+}
 @media (max-width: 750px) {
   .sel-hero,.sel-story,.sel-interest,.sel-questions { grid-template-columns: 1fr; }
+  .sel-hero { background: linear-gradient(145deg,#0b2036 35%,#183e5e 80%,#265473); }
   .sel-intro h1 { font-size: clamp(3.8rem,11vw,5.6rem); }
-  .sel-facts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
-  .sel-facts > div { display: flex; flex-direction: column; gap: .3rem; padding: .8rem .7rem 0 0; border: 0; }
-  .sel-facts dt { font-size: .9rem; }
   .sel-journey ol { grid-template-columns: 1fr; }
   .sel-journey li { border: 0; border-left: 1px solid #7294ad; padding: 0 0 1.25rem 1.3rem; }
   .sel-journey li:last-child { border-color: transparent; padding-bottom: 0; }
@@ -148,9 +165,7 @@
 }
 @media (max-width: 520px) {
   .sel-hero { gap: 1.5rem; padding-block: 2rem; }
-  .sel-facts { display: block; }
-  .sel-facts > div { display: grid; padding: .75rem 0; border-bottom: 1px solid #537188; }
-  .sel-facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
-  .sel-facts dd { font-size: 1.5rem; }
+  .sel-facts > div { padding: .85rem 0; }
   .sel-fields { grid-template-columns: 1fr; }
+  .sel-interest button[type=submit] { width: 100%; }
 }

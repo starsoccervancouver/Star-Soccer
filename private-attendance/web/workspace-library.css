@@ -131,6 +131,24 @@ body.drill-creator-focus .library-editor-header :is(button,input):focus-visible{
 .library-standalone .library-card { border-color:var(--desk-line); border-radius:12px; }
 #library-view-present { margin-block:8px 0; }
 .library-results-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:4px 12px; }
+.collection-read-status { line-height:1.5; }
+.collection-read-status:empty { display:none; }
+.collection-read-status[data-loading="true"]::before {
+  content:"";
+  display:inline-block;
+  width:.65rem;
+  height:.65rem;
+  margin-right:.55rem;
+  vertical-align:-.02rem;
+  border:2px solid var(--desk-line);
+  border-top-color:var(--desk-accent);
+  border-right-color:var(--desk-accent);
+  border-radius:50%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .collection-read-status[data-loading="true"]::before { animation:collection-read-turn 1.2s linear infinite; }
+  @keyframes collection-read-turn { to { transform:rotate(1turn); } }
+}
 #app #library-clear-filters { min-height:44px; padding:6px 10px; font-size:.82rem; }
 .library-viewer:has(.library-view-written) { width:min(42rem,calc(100% - 1rem)); }
 .library-view-written { display:block; }

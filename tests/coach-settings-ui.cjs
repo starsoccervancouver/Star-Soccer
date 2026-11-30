@@ -146,6 +146,53 @@ require('./coach-fixture-fonts.cjs')(assets);
     await require('./coach-navigation-load-cases.cjs')(fixture); checks++;
     await require('./coach-books-ui-cases.cjs')(fixture); checks++;
 
+    {
+      const f=await fixture({homeQueues:true,hash:'#view=reports',viewport:{width:390,height:844}});
+      const {page}=f,subject=page.getByRole('link',{name:'Session question'});
+      const refresh=page.locator('#attention-refresh'),action=page.getByRole('button',{name:'Mark complete: Session question'});
+      await action.click({trial:true});
+      let release;
+      const held=new Promise(resolve=>release=resolve);
+      await page.route('**/needs-attention/inquiries',async route=>{
+        await held;
+        await route.fulfill({status:503,contentType:'application/json',body:'{}'});
+      });
+      await refresh.click();
+      await subject.waitFor();assert(await action.isDisabled());
+      assert.equal(await page.locator('#attention-status').innerText(),'Updating reports…');
+      await subject.focus();release();
+      await page.getByText(/Couldn’t update Inquiries/).waitFor();
+      assert(await subject.evaluate(el=>el===document.activeElement),'The focused report survives the background check');
+      assert(await action.isDisabled());
+      await page.unroute('**/needs-attention/inquiries');await refresh.click();
+      await action.click({trial:true});assert(await page.locator('#attention-status').isHidden());
+      await page.route('**/needs-attention/inquiries',route=>route.fulfill({status:403,contentType:'application/json',body:'{}'}));
+      await refresh.click();await subject.waitFor({state:'hidden'});
+      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+    }
+    {
+      const f=await fixture({hash:'#view=settings',viewport:{width:390,height:844}});
+      const {page}=f;
+      let release,requests=0;
+      const held=new Promise(resolve=>release=resolve);
+      await page.route('**/api/audit',async route=>{requests++;await held;await route.fallback();});
+      await section(f,'activity').click();await page.getByText('Loading recent activity…').waitFor();
+      await clickSettings(f);await section(f,'activity').click();release();
+      await page.getByText('plan updated',{exact:true}).waitFor();assert.equal(requests,1);
+      await page.unroute('**/api/audit');
+      await page.route('**/api/audit',route=>route.fulfill({status:503,contentType:'application/json',body:'{}'}));
+      await clickSettings(f);await section(f,'activity').click();
+      await page.getByText('Couldn’t refresh. Showing the last checked recent activity.').waitFor();
+      assert(await page.getByText('plan updated',{exact:true}).isVisible());
+      await page.unroute('**/api/audit');await page.getByRole('button',{name:'Retry activity'}).click();
+      await page.locator('#activity-read-status').waitFor({state:'hidden'});
+      await page.route('**/api/audit',route=>route.fulfill({status:403,contentType:'application/json',body:'{}'}));
+      await clickSettings(f);await section(f,'activity').click();
+      await page.getByText('Access to recent activity is unavailable.').waitFor();
+      assert(await page.getByText('plan updated',{exact:true}).isHidden());
+      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
+    }
+
     for (const role of ['owner', 'admin', 'coach']) {
       const f = await fixture({ role }); await clickSettings(f);
       assert.equal(await f.page.locator('#panel-settings').isVisible(), true);

@@ -13,7 +13,8 @@
   let context = null, identity = '', epoch = 0, active = 'drills', records = [], loaded = false, loading = false, writing = false, recovery = null, record = null, baseline = signature(blank()), limit = 9;
   const allowed = row => context?.profile && (['owner','admin'].includes(context.profile.role) || row.author_email === context.profile.email);
   const ready = () => !!context?.profile && context.tab === 'library';
-  const locked = () => !ready() || context.busy || loading || writing;
+  const browseLocked = () => !ready() || context.busy || writing;
+  const locked = () => browseLocked() || loading;
   const values = () => Object.fromEntries(fields.map(key => [key, key === 'favourite' ? $('resource-' + key).checked : $('resource-' + key).value.trim()]));
   const dirty = () => !!identity && (!!recovery || signature(values()) !== baseline);
   const request = (operation, payload = {}) => new Promise((resolve,reject) => window.dispatchEvent(new CustomEvent('coach:resources-request',{detail:{operation,payload,resolve,reject}})));
@@ -38,7 +39,8 @@
   actions.append(save,cancel);editor.append(actions);pane.append(editor);
   const recoveryBox=node('div','','resource-recovery'), retry=button('Retry same action',()=>{if(recovery&&!locked())persist(recovery);});retry.id='resources-retry';
   recoveryBox.append(node('p','The previous result is uncertain. Refresh to check it, or retry the same action.'),retry);recoveryBox.hidden=true;pane.append(recoveryBox);
-  const count=node('p','','small');count.id='resources-count';count.setAttribute('role','status');
+  const count=node('p','','small collection-read-status');count.id='resources-count';count.setAttribute('role','status');
+  let resultSummary = '';
   const list=node('div','','resource-grid');list.id='resources-list';
   const more=button('Show more links',()=>{limit+=9;renderList();});more.id='resources-more';more.hidden=true;pane.append(count,list,more);
   pane.append(node('p','Your saved links are private to you and approved full-access coaches. Links open on their original websites; videos are not loaded automatically.','small'));
@@ -47,8 +49,13 @@
   window.CoachResources=Object.freeze({isDirty:dirty,isBusy:()=>writing,discard});
   function renderState(){
     for(const el of editor.querySelectorAll('input,select,textarea,button'))el.disabled=locked()||!!recovery;
-    cancel.disabled=locked();add.disabled=locked()||!!recovery;reload.disabled=locked();reload.textContent=loading?'Loading…':'Refresh links';
-    search.disabled=filter.disabled=favourite.disabled=locked();recoveryBox.hidden=!recovery;retry.disabled=locked();save.textContent=writing?'Saving…':record?'Save changes':'Save link';
+    cancel.disabled=locked();add.disabled=locked()||!!recovery;reload.disabled=locked();
+    search.disabled=filter.disabled=favourite.disabled=browseLocked();recoveryBox.hidden=!recovery;retry.disabled=locked();save.textContent=writing?'Saving…':record?'Save changes':'Save link';
+    list.setAttribute('aria-busy', String(loading));
+    count.dataset.loading = String(loading);
+    const pendingLabel = loaded ? 'Updating saved links…' : 'Loading saved links…';
+    const summary = [loading && pendingLabel, loaded && resultSummary].filter(Boolean).join(' · ');
+    if (count.textContent !== summary) count.textContent = summary;
     for(const el of list.querySelectorAll('button'))el.disabled=locked()||!!recovery;
     for(const el of host.querySelectorAll('[data-resource-tab]'))el.disabled=writing||!!context?.busy||!!window.CoachLibrary?.isBusy();
   }
@@ -56,7 +63,9 @@
   const payloadFor=row=>({id:row.id,...Object.fromEntries(fields.map(key=>[key,row[key]])),expectedVersion:row.version});
   function renderList(){
     const query=search.value.trim().toLowerCase(),matching=records.filter(allowed).filter(row=>(!filter.value||row.kind===filter.value)&&(!favourite.checked||row.favourite)&&(!query||[row.title,row.url,row.topic,row.notes].join(' ').toLowerCase().includes(query))).sort((a,b)=>Number(b.favourite)-Number(a.favourite)||b.updated_at.localeCompare(a.updated_at));
-    list.replaceChildren();count.textContent=loaded?Math.min(limit,matching.length)+' of '+matching.length+' saved links':'Your collection will appear here.';
+    const countLabel = matching.length > limit ? limit + ' of ' + matching.length : String(matching.length);
+    resultSummary = countLabel + (matching.length === 1 ? ' saved link' : ' saved links');
+    list.replaceChildren();
     for(const row of matching.slice(0,limit)){
       const card=node('article','','resource-card');card.dataset.resourceId=row.id;
       card.append(node('p',[kinds[row.kind],row.topic].filter(Boolean).join(' · '),'resource-kind'));
@@ -75,7 +84,7 @@
     if(!ready()||locked())return;const ticket=++epoch,started=identity;loading=true;renderState();
     try{const result=await request('list');if(ticket!==epoch||started!==identity)return;records=verified(result.resources);loaded=true;
       if(recovery){const done=recovery.operation==='archive'?!records.some(row=>row.id===recovery.payload.id):records.some(row=>matches(row,recovery.payload));if(done){reset();notify('Your previous action is verified.');}else notify('The previous action is not verified yet. Retry the same action or review before discarding.',true);}
-      else notify('Saved links are up to date.');renderList();
+      else notify('');renderList();
     }catch(error){if(ticket===epoch&&started===identity)notify(error.message||'Links could not load. Try Refresh links.',true);}
     finally{if(ticket===epoch&&started===identity){loading=false;renderState();}}
   }

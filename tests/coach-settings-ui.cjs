@@ -31,7 +31,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, familyWrite } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -75,11 +75,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         else if (path.endsWith('/families') && familyAccess) {
           const namesOnly=request.headers()['x-coach-family-view']==='names';
           if(familyReads){const override=await familyReads(namesOnly);if(override)return route.fulfill(override);}
-          value={families:namesOnly?families.map(({playerIds,...card})=>card):families,canAddParentName:!!familyWrite};
-        }
-        else if(path.endsWith('/family-parent-name')&&familyWrite){
-          assert.equal(request.method(),'POST');assert.equal(request.headers()['x-csrf-token'],'fictional-settings-csrf');
-          return route.fulfill(await familyWrite(payload));
+          value={families:namesOnly?families.map(({playerIds,...card})=>card):families,canAddParentName:true};
         }
         else if (path.endsWith('/needs-attention/inquiries') && familyAccess && payload.completionToken==='fixture-row') {reportCompleted=payload.completed;value={completed:reportCompleted};}
         else if (path.includes('/needs-attention/') && familyAccess) {
@@ -245,103 +241,28 @@ require('./coach-fixture-fonts.cjs')(assets);
       assert.deepEqual(f.errors,[]); await f.context.close(); checks++;
     }
     {
-      const missing={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
-      let tries=0;
-      const f=await fixture({role:'admin',familyAccess:true,families:[missing],viewport:{width:320,height:750},familyWrite:payload=>{
-        assert.deepEqual(payload,{familyId:missing.id,guardianName:'Morgan Example'});
-        if(!tries++)return {status:503,json:{message:'Please try again.'}};
-        missing.name=payload.guardianName;delete missing.needsParentName;
-        return {status:200,json:{family:{id:missing.id,name:missing.name}}};
-      }});
-      const {page}=f;
+      const linked={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
+      const unlinked={id:rid(102),name:'Alex Example',needsParentName:true,unlinkedPlayer:true,playerIds:[rid(102)]};
+      const f=await fixture({role:'admin',familyAccess:true,families:[linked,unlinked],viewport:{width:320,height:750}});
+      const {page}=f, directory=page.locator('#family-directory');
       await openDestination(page,'families');
-      const add=page.getByRole('button',{name:'Add parent name for Jamie Example'}),input=page.getByLabel('Parent or guardian name');
-      await add.click();assert(await input.evaluate(el=>el===document.activeElement));
-      await input.fill('   ');await page.getByRole('button',{name:'Save name'}).click();
-      assert.equal(count(f,'/family-parent-name'),0);
-      await page.getByRole('button',{name:'Cancel'}).click();assert(await add.evaluate(el=>el===document.activeElement));
-      await page.getByRole('button',{name:'By session'}).click();await page.locator('.family-session summary').first().click();
-      await add.click();await input.fill('  Morgan Example ');
-      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-      await page.getByRole('button',{name:'Save name'}).click();await page.getByText('Please try again.',{exact:true}).waitFor();
-      assert.equal(await input.inputValue(),'  Morgan Example ');
-      await page.getByRole('button',{name:'Save name'}).click();
-      await page.locator('.family-session[open]').getByRole('link',{name:'Morgan Example'}).waitFor();
-      await page.getByRole('button',{name:'List',exact:true}).click();await page.getByRole('link',{name:'Morgan Example'}).waitFor();
-      await page.getByRole('button',{name:'Grid',exact:true}).click();assert.equal(await add.count(),0);
-      await page.reload();await page.getByRole('link',{name:'Morgan Example'}).waitFor();
-      assert.equal(tries,2);assert.deepEqual(f.errors,[]);await f.context.close();checks++;
-    }
-    {
-      const family={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
-      const f=await fixture({families:[family],familyWrite:()=>{
-        family.name='Morgan Example';delete family.needsParentName;
-        return {status:409,json:{error:'FAMILY_PARENT_NAME_CHANGED'}};
-      }});
-      const {page}=f;await openDestination(page,'families');
-      await page.getByRole('button',{name:'Add parent name for Jamie Example'}).click();
-      await page.getByLabel('Parent or guardian name').fill('Different name');
-      await page.getByRole('button',{name:'Save name'}).click();
-      await page.getByRole('link',{name:'Morgan Example'}).waitFor();
-      assert.equal(await page.getByLabel('Parent or guardian name').count(),0);assert.equal(count(f,'/family-parent-name'),1);
-      assert.deepEqual(f.errors,[]);await f.context.close();checks++;
-    }
-    for(const leaveDirectory of [false,true]){
-      const original={id:rid(50),name:'Jamie Example',needsParentName:true,playerIds:[rid(101)]};
-      const families=[original];
-      let finishSave,releaseOldRead,firstLinked=true;
-      const startedSave=new Promise(resolve=>{finishSave=resolve;});
-      const oldRead=new Promise(resolve=>{releaseOldRead=resolve;});
-      const f=await fixture({families,familyReads:async namesOnly=>{
-        if(!namesOnly&&!leaveDirectory&&firstLinked){
-          firstLinked=false;await oldRead;
-          return {status:200,json:{families:[original],canAddParentName:true}};
+      for(const mode of ['Grid','List','By session']){
+        await page.getByRole('button',{name:mode,exact:true}).click();
+        if(mode==='By session'){
+          await directory.locator('.family-session summary').first().waitFor();
+          for(const summary of await directory.locator('.family-session summary').all())await summary.click();
         }
-      },familyWrite:async ({guardianName})=>{
-        await startedSave;
-        families[0]={id:original.id,name:guardianName,playerIds:original.playerIds};
-        return {status:200,json:{family:{id:original.id,name:guardianName}}};
-      }});
-      const {page}=f;await openDestination(page,'families');
-      await page.getByRole('button',{name:'Add parent name for Jamie Example'}).click();
-      await page.getByLabel('Parent or guardian name').fill('Morgan Example');
-      const saving=page.waitForRequest(r=>r.url().endsWith('/family-parent-name'));
-      await page.getByRole('button',{name:'Save name'}).click();await saving;
-      if(leaveDirectory)await openDestination(page,'home');
-      else{
-        const loading=page.waitForRequest(r=>r.url().endsWith('/families'));
-        await page.getByRole('button',{name:'By session'}).click();await loading;
+        await directory.getByRole('link',{name:linked.name,exact:true}).first().waitFor();
+        assert(await directory.getByText(unlinked.name,{exact:true}).first().isVisible());
+        assert.equal(await directory.getByRole('link',{name:unlinked.name,exact:true}).count(),0);
+        assert.equal(await directory.getByRole('button',{name:/add parent name/i}).count(),0);
+        assert.equal(await directory.getByLabel('Parent or guardian name').count(),0);
       }
-      const saved=page.waitForResponse(r=>r.url().endsWith('/family-parent-name'));finishSave();await saved;
-      if(leaveDirectory)await openDestination(page,'families');
-      else{
-        await page.locator('.family-session summary').first().click();
-        const late=page.waitForResponse(r=>r.url().endsWith('/families'));releaseOldRead();await late;
-      }
-      await page.getByRole('link',{name:'Morgan Example'}).first().waitFor();
-      assert.equal(await page.getByRole('button',{name:'Add parent name for Jamie Example'}).count(),0);
+      await directory.getByRole('link',{name:linked.name,exact:true}).first().click();
+      await page.getByText('Family history',{exact:true}).waitFor();
+      assert.equal(f.requests.findLast(request=>request.path.endsWith('/family')).payload.familyId,linked.id);
+      assert.equal(count(f,'/family-parent-name'),0);
       assert.deepEqual(f.errors,[]);await f.context.close();checks++;
-    }
-    for(const separate of [false,true]){
-      const existing={id:rid(50),name:'Morgan Example',playerIds:[rid(102)]};
-      const child={id:rid(101),name:'Jamie Example',needsParentName:true,unlinkedPlayer:true,playerIds:[rid(101)]};
-      const f=await fixture({families:[existing,child],familyWrite:payload=>{
-        assert.equal(payload.playerId,child.id);assert.equal(payload.guardianName,existing.name);
-        if(!payload.existingFamilyId&&!payload.separateFamily)return {status:409,json:{error:'PARENT_FAMILY_CHOICE_REQUIRED',candidates:[{id:existing.id,name:existing.name,players:['Jordan Example']}]}};
-        assert.deepEqual(payload,separate?{playerId:child.id,guardianName:existing.name,separateFamily:true}:{playerId:child.id,guardianName:existing.name,existingFamilyId:existing.id});
-        return {status:200,json:{family:{id:separate?rid(60):existing.id,name:existing.name}}};
-      }});
-      const {page}=f;await openDestination(page,'families');
-      const add=page.getByRole('button',{name:'Add parent name for Jamie Example'});
-      await add.waitFor();assert.equal(await page.getByRole('link',{name:'Jamie Example'}).count(),0);
-      await add.click();await page.getByLabel('Parent or guardian name').fill(existing.name);
-      const submit=page.getByRole('button',{name:'Save name'});await submit.click();
-      await page.getByRole('radio',{name:'Create a separate family'}).waitFor();
-      assert.equal(await page.locator('.family-parent-form input:checked').count(),0);
-      await page.getByRole('radio',{name:separate?'Create a separate family':'Morgan Example · Jordan Example'}).check();
-      await submit.click();await page.getByText('Parent name saved.',{exact:true}).waitFor();
-      assert.equal(await page.getByRole('link',{name:'Morgan Example'}).count(),separate?2:1);
-      assert.equal(await add.count(),0);assert.deepEqual(f.errors,[]);await f.context.close();checks++;
     }
     for (const [role, familyAccess] of [['coach',false],['admin',false],['admin',true],['owner',true]]) {
       const f = await fixture({ role, familyAccess });

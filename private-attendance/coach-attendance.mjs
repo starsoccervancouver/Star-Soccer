@@ -20,7 +20,12 @@ export function createCoachAttendance({store,coaches,baseId,tableId,token,writes
   // Prepare the allocation target before changing the mark. A failed write
   // leaves no collectible charge, and repeating the command reuses its target.
   if(prepareVisit && status==='Present' && (before===status || before===expectedStatus && old?.state!=='confirmed')){
-   try { await prepareVisit(input,session); } catch { deny('ATTENDANCE_SYNC_PENDING',503); }
+   try {
+    await prepareVisit(input,session);
+   } catch (error) {
+    if (error?.message === 'ATTENDANCE_BILLING_REVIEW') deny('ATTENDANCE_BILLING_REVIEW',409);
+    deny('ATTENDANCE_SYNC_PENDING',503);
+   }
   }
   if(old?.state==='confirmed')return {saved:true,duplicate:true,status:before,...(before!==status?{superseded:true}:{})};
   if(old&&before===status){store.run("UPDATE coach_attendance_commands SET state='confirmed' WHERE id=?",commandId);coaches.recordAudit(actor,'attendance-recovered',attendanceId,{status,sessionId});return {saved:true,recovered:true,status};}

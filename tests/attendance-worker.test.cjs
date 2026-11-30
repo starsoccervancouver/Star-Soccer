@@ -3,6 +3,25 @@ const {DatabaseSync}=require('node:sqlite');
 // Build once in the test command, before parallel workers import shared assets.
 const loaded=import('../private-attendance/cloudflare/production-worker.mjs');
 const fid=n=>'fld'+String(n).padStart(14,'0');
+test('using a pass in Books serializes with attendance and another owner request across both Coach Desk entries',async()=>{
+ const {AttendanceCoordinator}=await loaded;
+ const main='https://starsoccer.ca',legacy='https://attendance.starsoccer.ca';
+ const worker=new AttendanceCoordinator({storage:{sql:{exec(){}},transactionSync(){}}},{COACH_MAIN_ORIGIN:main,COACH_ORIGIN:legacy});
+ worker.handler=()=>{};
+ const firstWrite=Promise.withResolvers(),entered=[];
+ worker.handle=async request=>{
+  entered.push(new URL(request.url).pathname);
+  if(entered.length===1)await firstWrite.promise;
+  return new Response();
+ };
+ const paths=[main+'/coachdesk/api/pass-visits/apply',legacy+'/workspace/api/attendance',legacy+'/workspace/api/pass-visits/apply'];
+ const requests=paths.map(url=>worker.fetch(new Request(url,{method:'POST'})));
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual(entered,['/coachdesk/api/pass-visits/apply']);
+ firstWrite.resolve();
+ await Promise.all(requests);
+ assert.deepEqual(entered,paths.map(url=>new URL(url).pathname));
+});
 test('a background balance check can finish during roster loading and writes retain their order',async()=>{
  const {AttendanceCoordinator}=await loaded;
  const storage={sql:{exec(){}},transactionSync(){}};

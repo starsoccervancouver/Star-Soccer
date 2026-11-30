@@ -44,6 +44,9 @@
     }
   },
   "Bookings": {
+    "Pass visit assignments": {
+      "type": "multilineText"
+    },
     "Balance CAD": {
       "type": "formula",
       "formula": "IF({Billing basis}='Attendance',IF(COUNT({Attendance-adjusted charge CAD}),ROUND({Attendance-adjusted charge CAD}-{Verified applied CAD},2),BLANK()),IF({Charge CAD}=BLANK(),BLANK(),ROUND({Charge CAD}-{Verified applied CAD},2)))"
@@ -92,7 +95,18 @@
       "aggregation": "COUNTA(ARRAYUNIQUE(ARRAYFLATTEN(ARRAYCOMPACT(values))))"
     }
   },
+  "Recurring Enrollments": {
+    "Pass visit assignments": {
+      "type": "multilineText"
+    }
+  },
   "Attendance": {
+    "Pass visit assignment": {
+      "type": "singleLineText"
+    },
+    "Hold weekly visit charge": {
+      "type": "checkbox"
+    },
     "Weekly payment flag": {
       "type": "formula",
       "formula": "IF(AND(ARRAYJOIN({Web session date})!='',LEFT(ARRAYJOIN({Web session date}),10)>='2026-11-21'),IF(OR({Coverage state}!='Active',ARRAYJOIN({Web session status})='Cancelled',ARRAYJOIN({Web booking status})='Cancelled'),'Excluded',IF(OR({Billing schedule at date}='Four-session prepaid',FIND('SS-PASS-V1',ARRAYJOIN({Preparation registration kind})),ARRAYJOIN({Preparation booking type})='Four consecutive sessions',ARRAYJOIN({Booking billing basis})='Pass or package'),'Pass or package',IF({Attendance status}!='Present','No attendance charge',IF({Booking},ARRAYJOIN({Booking payment review}),'Review attended visit')))),IF({RSVP status}=\"No\",\"Not attending (RSVP)\",IF({RSVP status}=\"Yes\",IF({Billing schedule at date}=\"Per session\",\"Payment pending - review verified deposits\",IF(AND(OR({Billing schedule at date}=\"Four-session prepaid\",{Billing schedule at date}=\"Monthly agreement\"),{Coverage approved}),\"Covered by approved plan\",\"Billing needs review\")),IF({RSVP status}=\"Awaiting response\",\"Awaiting RSVP\",IF({RSVP status}=\"Needs clarification\",\"Clarify RSVP\",\"Not requested\")))))"
@@ -104,7 +118,7 @@
     },
     "Attended billing session": {
       "type": "formula",
-      "formula": "IF(AND({Attendance status}='Present',{Coverage state}='Active',OR(ARRAYJOIN({Web booking status})='Accepted',ARRAYJOIN({Web booking status})='Completed'),ARRAYJOIN({Web session status})!='Cancelled',REGEX_MATCH(ARRAYJOIN({Billing session ID}),'^rec[A-Za-z0-9]{14}$'),REGEX_MATCH(ARRAYJOIN({Web player key}),'^rec[A-Za-z0-9]{14}$'),ARRAYJOIN({Web player key})=ARRAYJOIN({Web booking player key}),REGEX_MATCH(ARRAYJOIN({Web session date}),'^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[^,]+)?$'),OR(NOT({Session date}),DATETIME_FORMAT({Session date},'YYYY-MM-DD')=LEFT(ARRAYJOIN({Web session date}),10)),IF(ARRAYJOIN({Web booking dates})!='',FIND(LEFT(ARRAYJOIN({Web session date}),10),ARRAYJOIN({Web booking dates})),LEFT(ARRAYJOIN({Web session date}),10)=LEFT(ARRAYJOIN({Web booking start}),10)),NOT(FIND(','&ARRAYJOIN({Billing session ID})&',',','&ARRAYJOIN({Player covered sessions})&',')),LEFT(ARRAYJOIN({Web session date}),10)<=DATETIME_FORMAT(SET_TIMEZONE(NOW(),'America/Vancouver'),'YYYY-MM-DD'),NOT(FIND('SS-PASS-V1',ARRAYJOIN({Preparation registration kind}))),NOT(AND(FIND('SS-CAMP-DROPIN-V1',ARRAYJOIN({Preparation registration kind})),LEFT(ARRAYJOIN({Web session date}),10)='2026-12-25'))),ARRAYJOIN({Billing session ID}),BLANK())"
+      "formula": "IF({Hold weekly visit charge},BLANK(),IF(AND({Attendance status}='Present',{Coverage state}='Active',OR(ARRAYJOIN({Web booking status})='Accepted',ARRAYJOIN({Web booking status})='Completed'),ARRAYJOIN({Web session status})!='Cancelled',REGEX_MATCH(ARRAYJOIN({Billing session ID}),'^rec[A-Za-z0-9]{14}$'),REGEX_MATCH(ARRAYJOIN({Web player key}),'^rec[A-Za-z0-9]{14}$'),ARRAYJOIN({Web player key})=ARRAYJOIN({Web booking player key}),REGEX_MATCH(ARRAYJOIN({Web session date}),'^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[^,]+)?$'),OR(NOT({Session date}),DATETIME_FORMAT({Session date},'YYYY-MM-DD')=LEFT(ARRAYJOIN({Web session date}),10)),IF(ARRAYJOIN({Web booking dates})!='',FIND(LEFT(ARRAYJOIN({Web session date}),10),ARRAYJOIN({Web booking dates})),LEFT(ARRAYJOIN({Web session date}),10)=LEFT(ARRAYJOIN({Web booking start}),10)),NOT(FIND(','&ARRAYJOIN({Billing session ID})&',',','&ARRAYJOIN({Player covered sessions})&',')),LEFT(ARRAYJOIN({Web session date}),10)<=DATETIME_FORMAT(SET_TIMEZONE(NOW(),'America/Vancouver'),'YYYY-MM-DD'),OR(NOT(FIND('SS-PASS-V1',ARRAYJOIN({Preparation registration kind}))),REGEX_MATCH({Pass visit assignment}&'','^released:rec[A-Za-z0-9]{14}$')),NOT(AND(FIND('SS-CAMP-DROPIN-V1',ARRAYJOIN({Preparation registration kind})),LEFT(ARRAYJOIN({Web session date}),10)='2026-12-25'))),ARRAYJOIN({Billing session ID}),BLANK()))"
     },
     "Booking billing basis": {
       "type": "multipleLookupValues",
@@ -118,7 +132,7 @@
     },
     "Covered session key": {
       "type": "formula",
-      "formula": "IF(AND({Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled',REGEX_MATCH(ARRAYJOIN({Billing session ID}),'^rec[A-Za-z0-9]{14}$'),OR(AND(ARRAYJOIN({Booking billing basis})='Pass or package',OR(ARRAYJOIN({Web booking status})='Accepted',ARRAYJOIN({Web booking status})='Completed'),ARRAYJOIN({Web booking player key})=ARRAYJOIN({Web player key}),FIND(LEFT(ARRAYJOIN({Web session date}),10),ARRAYJOIN({Web booking dates})&','&LEFT(ARRAYJOIN({Web booking start}),10))),AND(NOT({Booking}),{Billing schedule at date}='Four-session prepaid',{Coverage approved},{Billing review}='Approved coverage'))),ARRAYJOIN({Billing session ID}),BLANK())"
+      "formula": "IF({Pass visit assignment},IF(AND(REGEX_MATCH({Pass visit assignment}&'','^use:rec[A-Za-z0-9]{14}$'),{Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled',ARRAYJOIN({Web booking status})!='Cancelled',{Coverage approved},{Billing review}='Approved coverage',NOT({Hold weekly visit charge}),REGEX_MATCH(ARRAYJOIN({Billing session ID}),'^rec[A-Za-z0-9]{14}$'),REGEX_MATCH(ARRAYJOIN({Web player key}),'^rec[A-Za-z0-9]{14}$')),ARRAYJOIN({Billing session ID}),BLANK()),IF(AND({Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled',REGEX_MATCH(ARRAYJOIN({Billing session ID}),'^rec[A-Za-z0-9]{14}$'),OR(AND(ARRAYJOIN({Booking billing basis})='Pass or package',OR(ARRAYJOIN({Web booking status})='Accepted',ARRAYJOIN({Web booking status})='Completed'),ARRAYJOIN({Web booking player key})=ARRAYJOIN({Web player key}),FIND(LEFT(ARRAYJOIN({Web session date}),10),ARRAYJOIN({Web booking dates})&','&LEFT(ARRAYJOIN({Web booking start}),10))),AND(NOT({Booking}),{Billing schedule at date}='Four-session prepaid',{Coverage approved},{Billing review}='Approved coverage'))),ARRAYJOIN({Billing session ID}),BLANK()))"
     },
     "Player covered sessions": {
       "type": "multipleLookupValues",
@@ -127,7 +141,7 @@
     },
     "Unlinked attended visit": {
       "type": "formula",
-      "formula": "IF(AND({Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled',LEFT(ARRAYJOIN({Web session date}),10)>='2026-11-21',{Attendance status}='Present',NOT({Booking}),NOT(FIND(','&ARRAYJOIN({Billing session ID})&',',','&ARRAYJOIN({Player covered sessions})&','))),1,0)"
+      "formula": "IF(AND({Hold weekly visit charge},{Attendance status}='Present',{Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled'),1,IF(AND({Coverage state}='Active',ARRAYJOIN({Web session status})!='Cancelled',LEFT(ARRAYJOIN({Web session date}),10)>='2026-11-21',{Attendance status}='Present',NOT({Booking}),NOT(FIND(','&ARRAYJOIN({Billing session ID})&',',','&ARRAYJOIN({Player covered sessions})&','))),1,0))"
     }
   }
 }

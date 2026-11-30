@@ -4,13 +4,13 @@ import {sessionRateCutover} from './session-rate.mjs';
 
 // A booking owns the charge and its verified payment allocations. A roster place
 // alone does not establish a price, and a shared charge belongs in the books once.
-export const booksAttendanceFields = ['Session', 'Session date', 'Player', 'Booking', 'Enrollment', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review'];
+export const booksAttendanceFields = ['Session', 'Session date', 'Player', 'Booking', 'Enrollment', 'Coverage state', 'Attendance status', 'Covered session key', 'Attended billing session', 'Preparation registration kind', 'Billing review', 'Coverage approved', 'Pass visit assignment'];
 const fields = {
   sessions: ['Session', 'Source session ID', 'Weekly program', 'Date', 'Time', 'Venue', 'Session status', 'Attendance'],
   attendance: booksAttendanceFields,
   players: ['Player', 'Family', 'Attendance', 'Bookings'],
   bookings: ['Source booking ID', 'Player', 'Family', 'Attendance', 'First session', 'Start date', 'Covered dates', 'Booking status', 'Booking type',
-    'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', ...bookingTermsFields],
+    'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payments', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', ...bookingTermsFields],
   families: ['Family', 'Players', 'Bookings', 'Guardian name', 'Email', 'Phone', 'Payments', 'Unverified payment claims CAD', 'Verified family receipts CAD', 'Verified applied CAD'],
   payments: ['Family','Family reference','Players associated (not allocation)','Payment Allocations','Payment date','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD'],
   allocations: ['Payment','Booking','Review status','Amount CAD','Applied CAD']
@@ -274,21 +274,52 @@ export function buildSessionBooks(tables, today, source = {}) {
     const {attendanceId, playerId, player, sessionId, session, a, bookingId, valid, family} = seat;
     const booking=bookings.get(bookingId);
     const unlinkedCoachBooking=String(booking?.['Source booking ID']||'').startsWith('coach:')&&!links(booking?.Family).length;
-    return {scope: 'session', attendanceId, playerId, playerName: player?.Player || null, sessionId, sessionLabel: session.Session || null,
+    const weeklySession = /^rec[A-Za-z0-9]{14}$/.test(single(session['Weekly program']) || '') &&
+      !/-PROD$/i.test(session['Source session ID'] || '') && !links(a['Preparation registration kind']).some(kind=>/CAMP/.test(kind));
+    return {scope:'session', ...(weeklySession?{weeklySession:true}:{}), attendanceId, playerId, playerName: player?.Player || null, sessionId, sessionLabel:session.Session || null,
       date: session.Date || null, time: session.Time || null, location: session.Venue || null,
       attendanceStatus: a['Attendance status'] || 'Not marked', bookingId, bookingType: bookings.get(bookingId)?.['Booking type'] || null,
       status: 'review', ...emptyAmounts, reviewReason:null, reviewBalance:null,
       ...(groups.get(sessionId) || wholeBookings), ...household(unlinkedCoachBooking?null:single(player?.Family), unlinkedCoachBooking?null:valid ? family : null)};
   }
 
-  const processed = new Set();
+  const processed = new Set(), dropInsWithPassConflict = new Set();
+  function verifiedBookingPassMove(seat,passId) {
+    const a=seat.a;
+    return /^rec[A-Za-z0-9]{14}$/.test(passId) && a['Pass visit assignment']==='use:'+passId &&
+      a['Coverage approved']===true && a['Billing review']==='Approved coverage' && a['Covered session key']===seat.sessionId &&
+      single(a.Booking)===passId;
+  }
+  function absorbEmptyDropIn({player,playerId,session,sessionId}) {
+    // A pass displaces the provisional attendance-priced drop-in. Keep any
+    // payment, credit, duplicate, or unknown balance in the review list.
+    const candidates=links(player.Bookings).filter(id=>{
+      const b=bookings.get(id);
+      return b && recognizedBooking.has(b['Booking status']) && b['Booking type']==='Drop-in' &&
+        b['Billing basis']==='Attendance' && single(b['First session'])===sessionId;
+    });
+    const id=single(candidates),b=bookings.get(id);
+    if(b && single(b.Player)===playerId && familyForBooking(id,b,playerId,player,families).consistent &&
+       b['Start date']===session.Date && single(coveredDates(b))===session.Date && !links(b.Attendance).length &&
+       !links(b.Payments).length && !links(b['Payment Allocations']).length &&
+       ['Attendance-adjusted charge CAD','Balance CAD','Due now CAD','Upcoming booked CAD','Verified applied CAD','Unresolved price count']
+         .every(field=>b[field]===0)){
+      processed.add(id);
+      return true;
+    }
+    for(const candidate of candidates)dropInsWithPassConflict.add(candidate);
+    return false;
+  }
   for (const seats of bySeat.values()) {
     for (const seat of seats) {
       const {a, bookingId, playerId, sessionId, session, player, family} = seat;
       const row = sessionRow(seat), booking = bookings.get(bookingId);
       if (!booking) {
         if (seats.length === 1 && seat.valid && !links(a.Booking).length) {
-          if (a['Covered session key'] === sessionId) row.status = 'package';
+          if (a['Covered session key'] === sessionId) {
+            row.status = 'package';
+            if(single(a.Enrollment) && a['Billing review']==='Approved coverage' && absorbEmptyDropIn(seat))row.amountDue=0;
+          }
           else if (session.Date > today) row.status = 'upcoming';
           else if (a['Attendance status'] === 'Absent') row.status = 'no-charge';
         }
@@ -320,7 +351,8 @@ export function buildSessionBooks(tables, today, source = {}) {
       const historicalVisits=basis==='Historical' && !packageBooking && multiple && dates.length>1;
       const historicalMatches=historicalVisits && dates.every(day=>members.filter(m=>m.session.Date===day && m.a['Attendance status']==='Present').length===1) &&
         members.every(m=>dates.includes(m.session.Date)?m.a['Attendance status']==='Present':m.a['Attendance status']==='Absent');
-      const validMembers = members.every(m => m.valid && m.playerId === playerId && reverse.includes(m.attendanceId) && (dates.includes(m.session.Date) || historicalVisits && m.a['Attendance status']==='Absent') &&
+      const moved=packageBooking&&booking['Booking type']==='Four consecutive sessions' ? members.filter(m=>verifiedBookingPassMove(m,bookingId)) : [];
+      const validMembers = members.every(m => m.valid && m.playerId === playerId && reverse.includes(m.attendanceId) && (dates.includes(m.session.Date) || moved.includes(m) || historicalVisits && m.a['Attendance status']==='Absent') &&
         bySeat.get([m.playerId, m.sessionId].join('/')).length === 1);
       const familyAgrees = familyForBooking(bookingId, booking, playerId, player, families).consistent;
       const firstMatches = first.length === 0 || first.length === 1 && sessions.get(first[0])?.Date === starts && (multiple || first[0] === sessionId);
@@ -363,6 +395,10 @@ export function buildSessionBooks(tables, today, source = {}) {
           booking['Charge CAD'] === 0 || (session.Date.endsWith('-12-25') && links(a['Preparation registration kind']).includes('SS-CAMP-DROPIN-V1'))) {
           Object.assign(row, amounts, {status: 'no-charge'});
         }
+      }
+      if(row.status==='package'&&moved.length){
+        row.appliedPassVisits=moved.map(m=>({date:m.session.Date,session:m.session.Session}));
+        for(const member of moved)absorbEmptyDropIn(member);
       }
       if(advance?.status && amounts && row.status!=='review')row.prepayment=advance;
       if(advance?.terms && row.status==='upcoming'){
@@ -453,7 +489,8 @@ export function buildSessionBooks(tables, today, source = {}) {
       } else reason = issue || 'Confirm attendance and its booking link.';
     }
     if(source.outcomes && identity && !linked.length && validDate(date) && date>today && !cancelled && booking['Booking status']==='Accepted' && !links(booking['Payment Allocations']).length && !(booking['Verified applied CAD']||0))row.canCancel=true;
-    if (row.status === 'review') review(row, booking, reason);
+    if (row.status === 'review') review(row, booking, dropInsWithPassConflict.has(bookingId)
+      ? 'Reconcile this drop-in and any payment with the pass covering this visit.' : reason);
     rows.push(row);
   }
   // Build review actions from dated, uniquely identified roster visits.
@@ -471,7 +508,7 @@ export function buildSessionBooks(tables, today, source = {}) {
     if(source.outcomes && row.status==='review' && /^app[A-Za-z0-9]{14}$/.test(source.baseId) &&
         /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(row.bookingId))
       row.reviewUrl='https://airtable.com/'+source.baseId+'/'+source.bookings+'/'+row.bookingId;
-    if (row.status !== 'review' && !(row.status === 'upcoming' && row.attendanceStatus === 'Absent')) continue;
+    if (dropInsWithPassConflict.has(row.bookingId) || row.status !== 'review' && !(row.status === 'upcoming' && row.attendanceStatus === 'Absent')) continue;
     if (booking && (isPackage(booking) || booking['Billing basis'] === 'Pass or package' ||
         links(booking['Payment Allocations']).length || ['Balance CAD','Verified applied CAD','Due now CAD','Upcoming booked CAD']
           .some(field => Number.isFinite(booking[field]) && booking[field] !== 0))) continue;

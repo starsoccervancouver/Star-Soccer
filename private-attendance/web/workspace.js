@@ -2688,6 +2688,7 @@
   openingView=null;
  }
  function startOpeningView(snapshot,canRecord){
+  document.getElementById("app").style.removeProperty('--overview-scroll-space');
   if(!hasFinanceRole())return null;
   booksDenied=false;
   const marker=document.createComment('Overview attention'),card=$('home-attention');
@@ -3593,7 +3594,13 @@
     // visible family under the reader's finger when switching shells.
     if(anchor?.isConnected&&anchorTop>=0&&anchorTop<window.innerHeight){
      const delta=anchor.getBoundingClientRect().top-anchorTop;
-     if(Math.abs(delta)>1)window.scrollBy({top:delta,behavior:'instant'});
+     if(Math.abs(delta)>1){
+      const targetScroll=Math.max(0,window.scrollY+delta);
+      if(targetScroll+window.innerHeight>document.documentElement.scrollHeight){
+       $('app').style.setProperty('--overview-scroll-space',Math.ceil(targetScroll)+'px');
+      }
+      window.scrollTo({top:targetScroll,behavior:'instant'});
+     }
     }
    }
    if(fresh.rosterLastChecked)checkRosterInBackground();

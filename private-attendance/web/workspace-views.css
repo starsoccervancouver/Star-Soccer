@@ -287,3 +287,6 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 #session-add-player-status:empty { display:none; }
 #session-add-player-submit { justify-self:start; }
 @media (max-width:600px) { #session-add-player-submit { width:100%; } }
+
+/* A short roster can otherwise clamp the scroll position during the handoff. */
+#app:has(#panel-home:not([hidden])) { min-height:calc(100vh + var(--overview-scroll-space,0px)); }

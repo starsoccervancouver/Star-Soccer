@@ -587,6 +587,49 @@ export async function readPaymentBooks(read, now, timeZone, payment) {
 export const collectibleBooking = row => row.scope==='session' || (row.scope==='booking' && (row.pastBookingBalance===true || row.attendanceBilled===true));
 export const isUnpaidSession = row => collectibleBooking(row) && row.status==='due' && Number.isFinite(row.amountDue) && row.amountDue>0;
 
+export const samePayer = (row,payer) => payer.familyId ? row.familyId===payer.familyId : !row.familyId&&row.playerId===payer.playerId;
+export function payerDueCents(rows,payer){
+  if(!Array.isArray(rows)||!payer?.familyId&&!payer?.playerId)return undefined;
+  let total=0;
+  const seen=new Set();
+  for(const row of rows){
+    if(!isUnpaidSession(row)||row.bookingId&&seen.has(row.bookingId))continue;
+    if(row.bookingId)seen.add(row.bookingId);
+    if(samePayer(row,payer))total+=Math.round(row.amountDue*100);
+  }
+  return Number.isSafeInteger(total)?total:undefined;
+}
+
+// Only the full Books report can distinguish a settled account from a future fee
+// or a charge that is still under review. The Overview projection has neither.
+export function confirmedPayerBalance(rows,payer,dueRows=rows,items=[]){
+  const remainingDueCents=payerDueCents(dueRows,payer);
+  if(remainingDueCents===undefined)return {};
+  if(remainingDueCents>0)return {remainingDueCents};
+  const advances=new Map(items.filter(item=>item.timing==='advance').map(item=>[item.bookingId,item]));
+  const seen=new Set();
+  let dueLaterCents=0;
+  for(const row of rows){
+    if(!samePayer(row,payer))continue;
+    if(row.status==='review'||row.amountDue>0&&!isUnpaidSession(row)||
+        Math.round(row.amountOutstanding*100)>Math.round((row.amountDue||0)*100)+Math.round((row.amountUpcoming||0)*100)){
+      return {remainingDueCents,paidInFull:false,balanceNeedsReview:true};
+    }
+    if(row.bookingId&&seen.has(row.bookingId))continue;
+    if(row.bookingId)seen.add(row.bookingId);
+    let later=Math.round((row.amountUpcoming||0)*100);
+    const item=advances.get(row.bookingId);
+    if(item&&later>0){
+      // The report may have been read before or during an interrupted receipt.
+      // Use the verified end balance rather than subtracting the payment twice.
+      later=item.dueCents-item.applyCents-Math.max(0,item.dueBefore-item.applyCents);
+    }
+    dueLaterCents+=later;
+  }
+  if(!Number.isSafeInteger(dueLaterCents)||dueLaterCents<0)return {remainingDueCents};
+  return {remainingDueCents,paidInFull:dueLaterCents===0,...(dueLaterCents?{dueLaterCents}:{})};
+}
+
 export function unpaidSessionRows(report) {
   return report.rows.filter(isUnpaidSession)
     .map(row=>{

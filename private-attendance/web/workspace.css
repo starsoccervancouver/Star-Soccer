@@ -1295,6 +1295,7 @@ input:disabled, select:disabled, textarea:disabled {
   color:var(--desk-ink); font-size:.92rem; line-height:1.4; overflow-wrap:anywhere;
 }
 #overview-payment-confirmation strong { display:block; color:var(--desk-green); }
+#overview-payment-confirmation .receipt-balance { display:block; color:var(--desk-muted); font-variant-numeric:tabular-nums; }
 
 [hidden] {
   display: none !important;

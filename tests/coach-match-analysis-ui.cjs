@@ -162,7 +162,7 @@ async function walkthrough() {
       const card = page.locator('#player-profile-detail');
       const analysis = card.locator('#profile-match-analysis');
       async function openHistory(player = maya) {
-        await card.getByRole('heading', { name: player.name, exact: true }).waitFor();
+        await card.getByRole('heading', { level: 2, name: player.name, exact: true }).waitFor();
         if (!await analysis.evaluate(element => element.open)) await analysis.locator('summary').click();
       }
       async function openOtherCard(player) {
@@ -211,7 +211,7 @@ async function walkthrough() {
       assert.equal(replay.status, 200);
       await page.reload();
       await openDestination(page, 'profiles');
-      if (!await card.getByRole('heading', { name: maya.name, exact: true }).isVisible())
+      if (!await card.getByRole('heading', { level: 2, name: maya.name, exact: true }).isVisible())
         await page.locator('[data-profile-id="' + maya.id + '"]').click();
       await openHistory();
       for (const item of cases) {

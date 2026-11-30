@@ -39,7 +39,7 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
   async function reloadMayaCard() {
     assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('player'),maya.id);
     await page.reload();
-    await card.getByRole('heading',{name:maya.name,exact:true}).waitFor();
+    await card.getByRole('heading',{level:2,name:maya.name,exact:true}).waitFor();
   }
   async function reopenMayaReport() {
     await reloadMayaCard();

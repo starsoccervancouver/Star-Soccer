@@ -14,6 +14,7 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from uefa_highlights import UEFA_IMAGE, UEFA_URL, discover_highlights, match_key
+from youtube_highlights import discover_highlights as discover_youtube_highlights
 from espn_highlights import VIDEO_URL as ESPN_VIDEO_URL, safe_image as safe_espn_image
 from espn_highlights import discover_highlights as discover_espn_highlights
 
@@ -247,6 +248,24 @@ def add_champions_league_highlights(source, previous_items=()):
             match.pop("highlightThumbnail", None)
 
 
+def add_champions_league_youtube(source, previous_items):
+    manifest = Path(__file__).with_name("uefa-highlight-links.json")
+    seeds = json.loads(manifest.read_text(encoding="utf-8"))
+    # A previously rejected seed is recorded as null. A later network error
+    # must not revive that seed as though it were still a verified upload.
+    candidates = {match_key(row): row["officialYoutubeId"] for row in [*seeds, *previous_items]
+                  if "officialYoutubeId" in row}
+    matches = source["items"]
+    verified = discover_youtube_highlights(matches, download, candidates=candidates)
+    for match in matches:
+        key = match_key(match)
+        if key in verified or key in candidates:
+            match["officialYoutubeId"] = verified.get(key)
+        else:
+            match.pop("officialYoutubeId", None)
+    print(f"YouTube highlights: {len(verified)} official match videos for Canada")
+
+
 def add_espn_highlights(snapshot, previous_sources):
     fields = ("espnVideoUrl", "espnThumbnail", "espnVideoKind", "espnExpiresAt")
     for source, content in snapshot.items():
@@ -328,6 +347,7 @@ def main():
         source["items"] = [item for item in source["items"] if is_recent(item)]
     if "champions-league" in snapshot:
         add_champions_league_highlights(snapshot["champions-league"], previous_sources.get("champions-league", []))
+        add_champions_league_youtube(snapshot["champions-league"], previous_sources.get("champions-league", []))
     add_espn_highlights(snapshot, previous_sources)
     args.output.write_text(json.dumps({"version": 1, "sources": snapshot}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 

@@ -138,7 +138,7 @@
     },
     "champions-league": {
       "kind": "results",
-      "checkedAt": "2026-11-27T23:44:34+00:00",
+      "checkedAt": "2026-11-30T06:46:22+00:00",
       "items": [
         {
           "home": "Sabah",
@@ -151,7 +151,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-222871ca3407-ab3f8f54d19d-1000--champions-league-highlights-sabah-1-4-barcelona/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-222871ca3407-ab3f8f54d19d-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-222871ca3406-f80aec914f45-1000/format/wide1/sabah-barcelona_hl_-_facebook.jpeg",
+          "officialYoutubeId": "-ESYZ4dIkx4"
         },
         {
           "home": "Slavia Prag",
@@ -164,7 +166,8 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-22286ec0a31e-a65ed22a0fd7-1000--champions-league-highlights-slavia-praha-0-1-villarreal/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-22286ec0a31e-a65ed22a0fd7-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-22286ec0a31e-a2ee13bd9517-1000/format/wide1/slavia-villarreal_hl_-_facebook.jpeg"
         },
         {
           "home": "Inter Mailand",
@@ -177,7 +180,8 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228bc00c56a-d1df30a90905-1000--champions-league-highlights-inter-2-0-stuttgart/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228bc00c56a-d1df30a90905-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228bc00c569-748e620c9c7e-1000/format/wide1/inter-stuttgart_hl_-_facebook.jpeg"
         },
         {
           "home": "Atletico Madrid",
@@ -190,7 +194,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228b06054ea-ad0f4fda8792-1000--champions-league-highlights-atleti-2-0-viking/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228b06054ea-ad0f4fda8792-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228b06054e9-d72b27b064a1-1000/format/wide1/atleti-viking_hl_-_facebook.jpeg",
+          "officialYoutubeId": "ojvT53yMdxc"
         },
         {
           "home": "Paris St. Germain",
@@ -203,7 +209,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228984630a6-db8bc83542cb-1000--champions-league-highlights-paris-2-2-roma/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228984630a6-db8bc83542cb-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228984630a5-647331bf682b-1000/format/wide1/paris_roma.jpeg",
+          "officialYoutubeId": "e7ti0nKKGS8"
         },
         {
           "home": "FC Brügge",
@@ -216,7 +224,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228b380a58f-fe0d5fa65428-1000--champions-league-highlights-club-brugge-0-3-liverpool/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228b380a58f-fe0d5fa65428-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228b380a58e-76479cca2bf4-1000/format/wide1/brugge-liverpool_hl_-_facebook.jpeg",
+          "officialYoutubeId": "w49EE905ATM"
         },
         {
           "home": "Lille OSC",
@@ -229,7 +239,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228b69684ab-a8fcc3561a52-1000--champions-league-highlights-lille-2-1-bayern-munchen/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228b69684ab-a8fcc3561a52-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228b69684aa-5127265fd505-1000/format/wide1/lille-bayern_hl_-_facebook.jpeg",
+          "officialYoutubeId": "cbIRSFsSCNY"
         },
         {
           "home": "Sporting CP",
@@ -242,7 +254,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228babfaa22-73eee0c64012-1000--champions-league-highlights-sporting-cp-2-2-man-utd/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228babfaa22-73eee0c64012-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228babfaa21-1976d3257fb6-1000/format/wide1/sporting-united_hl_-_facebook.jpeg",
+          "officialYoutubeId": "QzMVgevmLdc"
         },
         {
           "home": "Shakhtar Donetsk",
@@ -255,7 +269,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2228b585da05-4849ca11d35a-1000--champions-league-highlights-shakhtar-0-1-fenerbahce/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228b585da05-4849ca11d35a-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228b585da04-c571a10a1c2c-1000/format/wide1/shakhtar-fener_hl_-_facebook_20261126012506.jpeg",
+          "officialYoutubeId": "tpZ6OBW7QHI"
         },
         {
           "home": "Galatasaray Istanbul",
@@ -268,7 +284,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-22267adb9120-372cf5dcb426-1000--champions-league-highlights-galatasaray-1-0-aston-villa/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-22267adb9120-372cf5dcb426-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-22267adb9120-1fef66450dbb-1000/format/wide1/galatasaray-aston_villa_-_facebook.jpeg",
+          "officialYoutubeId": "XBwEkrobPFc"
         },
         {
           "home": "FK Bodö/Glimt",
@@ -281,7 +299,9 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-22267758dc57-0902491aab96-1000--champions-league-highlights-bodo-glimt-1-0-lask/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-22267758dc57-0902491aab96-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2227675679cc-03b9570fec89-1000/format/wide1/24x27_ucl_-_youtube_highlights_-_facebook.jpeg",
+          "officialYoutubeId": "WfsEmAqRqUY"
         },
         {
           "home": "Real Madrid",
@@ -294,7 +314,96 @@
           "competition": "Champions League",
           "source": "OpenLigaDB",
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
-          "highlightUrl": "https://www.uefa.com/news-media/video/02ab-2226b40ed5c9-ad0d34dee894-1000--champions-league-highlights-real-madrid-5-1-psv/"
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226b40ed5c9-ad0d34dee894-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226b40ed5c7-de14c9baef82-1000/format/wide1/hls_real_madrid_-_psv.jpeg"
+        },
+        {
+          "home": "Manchester City",
+          "away": "SSC Napoli ",
+          "goals": [
+            2,
+            2
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226ac39f420-1c5c72baa84c-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226ac39f41e-3af7543aa109-1000/format/wide1/hls_mci_nap.jpeg",
+          "officialYoutubeId": "2cevkeqlqac"
+        },
+        {
+          "home": "FC Arsenal",
+          "away": "Borussia Dortmund",
+          "goals": [
+            1,
+            1
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226a60bc31f-92b86a092c72-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226a60bc31e-e70ca39221cb-1000/format/wide1/hls_ars_dor.jpeg",
+          "officialYoutubeId": "rvObzYt2dVA"
+        },
+        {
+          "home": "Feyenoord Rotterdam",
+          "away": "FC Porto",
+          "goals": [
+            0,
+            1
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226b2673773-0315efff684f-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226b2673772-2eca58b45f58-1000/format/wide1/hls_fey_por.jpeg",
+          "officialYoutubeId": "QeptGuWtWh8"
+        },
+        {
+          "home": "Slovan Bratislava",
+          "away": "Real Betis",
+          "goals": [
+            0,
+            2
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226b71661c9-368fcc951e32-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226b71661c7-8aee4e2877c8-1000/format/wide1/hls_brat_betis.jpeg",
+          "officialYoutubeId": "BrQGdRdZrC4"
+        },
+        {
+          "home": "RB Leipzig",
+          "away": "RC Lens",
+          "goals": [
+            3,
+            1
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226b5701132-d3ad08afeb36-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226b5701131-eeea027ce329-1000/format/wide1/hls_rbl_-_lens.jpeg"
+        },
+        {
+          "home": "Como 1907",
+          "away": "AEK Athen",
+          "goals": [
+            1,
+            0
+          ],
+          "date": "2026-11-24",
+          "competition": "Champions League",
+          "source": "OpenLigaDB",
+          "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
+          "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226add80df2-5117d11bf360-1000/",
+          "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226add80df1-e301ccfedd72-1000/format/wide1/hls_como_aek.jpeg"
         }
       ]
     },

@@ -55,7 +55,7 @@ module.exports = async function checkNavigation(fixture, {benchmarkOnly = false}
     page => page.locator('#family-directory .family-choice').first().waitFor());
   if (benchmarkOnly) return samples;
   const home = await visit('owner-home', {hash:'#view=home'}, async page => {
-    await page.getByRole('link',{name:'Inquiries in Reports, 1 open. Session question',exact:true}).waitFor();
+    await page.locator('#home-report-shortcuts a[href="#view=reports&filter=inquiries"]').waitFor();
     await page.waitForLoadState('networkidle');
     assert(await page.locator('#home-registration-review').isHidden());
   });

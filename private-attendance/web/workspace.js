@@ -148,13 +148,13 @@
  let lastCoachContext;
  // Typing changes the unsaved indicator, not the roster or saved plan. Avoid
  // rebuilding all the supporting panels for each subsequent keystroke.
- function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,personalInquiryInbox:!!data.personalInquiryInbox,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,assessmentCues:planSession===selected?sessionAssessmentCues:null,reportView,reviewFilter,reportKind,bookTarget,receiptId:bookReceiptId,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
+ function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,personalInquiryInbox:!!data.personalInquiryInbox,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,assessmentCues:planSession===selected?sessionAssessmentCues:null,reportView,reviewFilter,reportKind,reportItem,bookTarget,receiptId:bookReceiptId,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
  function openCoachingSession(sessionId,next,view){if(saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!profile||!data||!['home','attendance','notes','plan'].includes(next))return false;const target=data.sessions.find(item=>item.id===sessionId);if(!target||!allowSessionChange(sessionId))return false;const targetView=view||(['attendance','notes'].includes(next)?next:workspaceView);if(selected!==sessionId){const same=window.CoachGroups?.sameGroup(session(),target);if(!same)noteFolder='';resetNote();resetRosterFilters();}selected=sessionId;workspaceView=targetView;$('show-all').checked=true;go('plan',true);if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();publishCoachContext();const opened=tab==='plan'&&selected===sessionId;if(opened){hasOpenedGroup=true;window.CoachPlanner?.focusSession(sessionId);renderWorkspaceView();}return opened;}
  window.addEventListener('coach:profile-open',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;const target=data?.sessions.find(row=>row.id===v.sessionId);if((tab!=='profiles'&&(tab!=='coaches'||!full()))||!target?.players.some(player=>player.playerId===v.playerId)||!openCoachingSession(v.sessionId,'notes'))return v.resolve(false);noteFolder=v.playerId;resetNote();$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;renderSelector();renderNotes();if(v.goal){$('note-category').value='Goal';window.CoachGoals?.reset('note');$('note-body').focus();}publishCoachContext();v.resolve(true);});
  window.addEventListener('coach:focus-changed',()=>{renderWorkspaceView();document.dispatchEvent(new Event('coach:dictation-state'));});
  window.addEventListener('coach:navigate-route',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;if(!profile||!data||saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!['home','plan','profiles','assessments','families','books','attention','library','coaches','settings','team','activity','legacy'].includes(v.view)||v.view==='families'&&!profile.familyAccess||v.view==='books'&&!canViewBooks()||v.view==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(v.view)&&!full())return v.resolve(false);if(v.sessionId){if(v.view!=='plan'||!data.sessions.some(s=>s.id===v.sessionId))return v.resolve(false);return v.resolve(openCoachingSession(v.sessionId,'plan',v.section));}if(v.view==='plan'&&window.CoachPlanner?.isFocused()){if((noteDirty()||planDirty()||tacticsDirty()||plannerDirty())&&!confirm('Return to groups and discard unsaved changes?'))return v.resolve(false);resetNote();restorePlanDraft();discardTactics();discardPlanner();window.CoachPlanner?.exitFocus();}go(v.view,false,v.familyId,v);
   if(v.view==='profiles')return v.resolve(tab==='profiles'&&(window.CoachProfiles?.openPlayer(v.playerId||'',v.fromFamilyDirectory)??!v.playerId));
-  renderWorkspaceView();v.resolve(tab===v.view&&(tab!=='books'||bookTarget===(v.bookTarget||'')&&bookReceiptId===(v.receiptId||'')));});
+  renderWorkspaceView();v.resolve(tab===v.view&&(tab!=='attention'||reportItem===(v.reportItem||''))&&(tab!=='books'||bookTarget===(v.bookTarget||'')&&bookReceiptId===(v.receiptId||'')));});
  window.addEventListener('coach:request-context',()=>{if(!data||!profile)return;const next=tab==='plan'&&!selected&&data&&!saveBusy&&!loadingDesk&&window.CoachPlanner?.nextSession(data.sessions);if(next){selected=next.id;$('show-all').checked=true;render();}else publishCoachContext(true);});
  async function saveQuickNote(event){
   const v=event.detail||{},payload=v.payload,fromProfile=event.type==='coach:profile-note-save',targetRow=fromProfile?data?.sessions.find(row=>row.id===payload?.sessionId):session();
@@ -1074,7 +1074,7 @@
  }
  $('family-followup-check').addEventListener('click',()=>loadOwnerFollowups(true));
  const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other email',advertising:'Advertising'};
- let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportSaved='';
+ let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportItem='',reportSaved='';
  const reportGroups=new Map(),pendingReports=new Set();
  const intakeEditor=$('match-analysis-editor'),intakeForm=$('match-analysis-form'),intakeStatus=$('match-analysis-status');
  const intakeFields=intakeForm.elements,saveIntake=intakeForm.querySelector('[type=submit]');
@@ -1224,6 +1224,12 @@
   if(!canUseMatchIntake()||tab!=='profiles')return;
   go('attention',false,null,{reportView:'open'});openMatchIntake(event.detail.messageId);
  });
+ function reportRouteId(item){
+  // The first half identifies the record. Keep the completion signature with its action.
+  const token=/^([\w-]{43})\.[\w-]{43}$/.exec(item.completionToken||'');
+  if(token)return token[1];
+  return data?.personalInquiryInbox&&/^[a-f0-9]{10,32}$/.test(item.key)?item.key:'';
+ }
  function clearAttention(keepView=false){
   if(!keepView)closeMatchIntake();
   $('roster-visit-payments').replaceChildren();
@@ -1231,7 +1237,7 @@
   attentionRequest++;attentionRunning=false;attentionTime=0;reportGroups.clear();pendingReports.clear();
   if(!keepView){reportView='open';reviewFilter='all';}
   $('home-registration-review').hidden=true;$('home-registration-review').textContent='Review registration follow-ups';$('roster-review-list').replaceChildren();$('roster-review-type').replaceChildren();
-  if(!keepView)reportKind='all';reportSaved='';$('report-search').value='';
+  if(!keepView){reportKind='all';reportItem='';}reportSaved='';$('report-search').value='';
   $('home-report-shortcuts').hidden=true;$('home-report-shortcuts').replaceChildren();
   $('home-mail-summary').hidden=true;$('home-mail-summary').textContent='Review inbox';updateHomeAttention();
   historySearch++;$('automation-history').open=false;$('automation-history').hidden=true;$('automation-history-query').value='';$('automation-history-results').replaceChildren();
@@ -1240,8 +1246,8 @@
  }
  function renderHomeReportShortcuts(){
   const list=$('home-report-shortcuts'),summary=$('home-mail-summary'),remaining=[];
-  const focused=list.contains(document.activeElement)?document.activeElement.dataset.kind:null;
-  const links=[];
+  const focused=list.contains(document.activeElement)?document.activeElement:null;
+  const cards=[];
   for(const [kind,group] of reportGroups){
    if(!group.liveOK||!group.historyOK){
     if(group.finished)remaining.push({kind,label:categories[kind]+' unavailable'});
@@ -1249,16 +1255,28 @@
    }
    const open=[...group.rows.values()].filter(item=>!item.completed&&(item.category||kind)===kind);
    if(!open.length)continue;
-   if(links.length===2){remaining.push({kind,label:categories[kind]+' ('+open.length+')'});continue;}
+   if(cards.length===2){remaining.push({kind,label:categories[kind]+' ('+open.length+')'});continue;}
    const latest=open.reduce((a,b)=>String(b.date||'')>String(a.date||'')?b:a);
-   const link=node('a'),label=kind==='payments'?'Payment emails':categories[kind];
-   link.href='#view=reports&filter='+kind;link.dataset.kind=kind;
-   link.append(node('strong',label),node('span',String(open.length),'report-count'),node('small',latest.title));
-   link.setAttribute('aria-label',label+' in Reports, '+open.length+' open. '+latest.title);
-   links.push(link);
+   const card=node('div','','home-report-card'),label=kind==='payments'?'Payment emails':categories[kind];
+   const category=node('a','','home-report-category');
+   category.href='#view=reports&filter='+kind;category.dataset.kind=kind;category.tabIndex=0;
+   category.setAttribute('aria-label','View all '+label.toLowerCase()+', '+open.length+' open');
+   category.append(node('strong',label),node('span',String(open.length),'report-count'));
+   const id=reportRouteId(latest);
+   const subject=node(id?'a':'span','','home-report-subject');
+   subject.append(node('span',latest.title||'Untitled report item'));
+   if(id){
+    subject.href=category.hash+'&item='+id;subject.dataset.kind=kind;subject.dataset.item=id;subject.tabIndex=0;
+    subject.setAttribute('aria-label','Open '+subject.textContent+' in Reports');
+   }
+   card.append(category,subject);cards.push(card);
   }
-  list.replaceChildren(...links);list.hidden=!links.length;
-  if(focused)links.find(link=>link.dataset.kind===focused)?.focus({preventScroll:true});
+  list.replaceChildren(...cards);list.hidden=!cards.length;
+  if(focused){
+   const targets=Array.from(list.querySelectorAll('a'));
+   const next=targets.find(link=>link.hash===focused.hash)||targets.find(link=>link.dataset.kind===focused.dataset.kind);
+   next?.focus({preventScroll:true});
+  }
   summary.hidden=!remaining.length;
   summary.dataset.kind=remaining.length===1?remaining[0].kind:'all';
   summary.textContent=remaining.length===1?'Open report · '+remaining[0].label:['Review inbox',...remaining.map(item=>item.label)].join(' · ');
@@ -1268,9 +1286,19 @@
   const completed=reportView==='completed',query=$('report-search').value.trim().toLowerCase();
   renderHomeReportShortcuts();
   if(tab!=='attention'||reportView==='roster')return;
+  const back=$('report-item-back');
+  back.hidden=!reportItem;
+  $('report-search').parentElement.hidden=!!reportItem;
+  if(reportItem){
+   back.href='#view=reports&filter='+reportKind;
+   back.textContent='← All '+(reportKind==='payments'?'payment emails':categories[reportKind].toLowerCase());
+  }
   const rows=[],problems=[];
   for(const [kind,group] of reportGroups){
-   for(const item of group.rows.values())if(item.completed===completed)rows.push({kind,item});
+   if(reportItem&&kind!==reportKind)continue;
+   for(const item of group.rows.values()){
+    if(reportItem ? reportRouteId(item)===reportItem : !!item.completed===completed)rows.push({kind,item});
+   }
    if(group.finished&&(!group.historyOK||(!completed&&!group.liveOK)))problems.push(categories[kind]);
   }
   const filters=$('report-filters'),refocusFilter=filters.contains(document.activeElement);
@@ -1285,9 +1313,9 @@
    }
    b.addEventListener('click',()=>{reportKind=key;renderReports();publishCoachContext();});filters.append(b);
   }
-  filters.hidden=filters.childElementCount<=1;
+  filters.hidden=!!reportItem||filters.childElementCount<=1;
   if(refocusFilter&&!filters.hidden)filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-  const visible=rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
+  const visible=reportItem?rows.filter(({kind,item})=>(item.category||kind)===reportKind):rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
   const sortDate=item=>completed?(item.completedAt||item.date||''):(item.date||'');
   visible.sort((a,b)=>sortDate(b.item).localeCompare(sortDate(a.item))||a.item.title.localeCompare(b.item.title));
   const list=$('attention-groups'),focused=document.activeElement;
@@ -1296,15 +1324,16 @@
   for(const {kind,item} of visible){
    const row=node('div','','report-row');
    row.dataset.item=item.completionToken||item.key;
-   const action=node('button',completed?'Reopen':'Complete','report-action');
-   action.type='button';action.title=completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
+   const action=node('button',item.completed?'Reopen':'Complete','report-action');
+   action.type='button';action.title=item.completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
    const group=reportGroups.get(kind);
    action.disabled=!group.finished||!group.liveOK||!group.historyOK||pendingReports.has(item.completionToken);action.addEventListener('click',()=>saveReport(kind,item));
    const info=node('div','','report-info'),category=node('span',categories[item.category||kind],'report-tag report-'+kind);
    const link=node(data.personalInquiryInbox||item.href?'a':'strong',item.title,'report-subject');
    if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
-   info.append(link,node('small',item.reopened?'Reopened for review':item.status));
+   if(reportItem&&link.tagName==='STRONG')link.tabIndex=-1;
+   info.append(link,node('small',reportItem&&item.completed?'Completed':item.reopened?'Reopened for review':item.status));
    const messageId=item.messageId||(data.personalInquiryInbox?item.key:'');
    if(canUseMatchIntake()&&kind==='inquiries'&&/^[a-f0-9]{10,32}$/.test(messageId)&&/^(?:re:\s*)*(?:video analysis|match observation) pilot inquiry$/i.test(item.title.trim())){
     const intake=node('button','Match Analysis intake','secondary match-intake-trigger');
@@ -1321,10 +1350,11 @@
     if(next?.isConnected&&!next.disabled)next.focus({preventScroll:true});
    }
   }
-  if(!visible.length&&!attentionRunning){
+  const checking=reportItem?!(reportGroups.get(reportKind)?.finished??!!attentionTime):attentionRunning;
+  if(!visible.length&&!checking){
    const empty=node('div','','report-empty');
-   empty.append(node('p',problems.length?'No matching items in the available results.':query?'No reports match your search.':completed?'No completed reports here yet.':'Nothing to review.'));
-   if(query&&!attentionRunning){
+   empty.append(node('p',reportItem?'This report item is unavailable.':problems.length?'No matching items in the available results.':query?'No reports match your search.':completed?'No completed reports here yet.':'Nothing to review.'));
+   if(query&&!reportItem){
     const clear=node('button','Clear search','secondary');clear.type='button';
     clear.onclick=()=>{$('report-search').value='';renderReports();$('report-search').focus();};empty.append(clear);
    }
@@ -1332,8 +1362,8 @@
   }
   $('attention-refresh').disabled=attentionRunning||pendingReports.size>0;
   const status=$('attention-status');
-  status.dataset.loading=String(attentionRunning);
-  status.textContent=[reportSaved,attentionRunning?(visible.length?'Updating reports…':'Checking reports…'):problems.length?'Couldn’t update '+problems.join(', ')+'. Refresh to retry.':''].filter(Boolean).join(' ');
+  status.dataset.loading=String(checking);
+  status.textContent=[reportSaved,checking?(visible.length?'Updating reports…':'Checking reports…'):problems.length?'Couldn’t update '+problems.join(', ')+'. Refresh to retry.':''].filter(Boolean).join(' ');
  }
  async function saveReport(kind,item){
   const request=attentionRequest,token=item.completionToken,completed=!item.completed;
@@ -1709,13 +1739,18 @@
  $('roster-review-type').addEventListener('change',event=>openReview(event.target.value));
  $('roster-review-refresh').addEventListener('click',()=>loadDesk(true));
  $('home-registration-review').addEventListener('click',()=>openReview('registrations'));
+ $('report-item-back').addEventListener('click',event=>{
+  if(event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+  event.preventDefault();go('attention',false,null,{reportView:'open',reportKind});
+  if(!reportItem)$('report-search').focus();
+ });
  $('report-search').addEventListener('input',renderReports);
  $('home-report-shortcuts').addEventListener('click',event=>{
   const link=event.target.closest('a');
   if(!link||event.defaultPrevented||event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();$('report-search').value='';
-  go('attention',false,null,{reportView:'open',reportKind:link.dataset.kind});
-  if(tab==='attention')$('report-filters').querySelector('[aria-pressed="true"]')?.focus();
+  go('attention',false,null,{reportView:'open',reportKind:link.dataset.kind,reportItem:link.dataset.item||''});
+  if(tab==='attention'&&!link.dataset.item)$('report-filters').querySelector('[aria-pressed="true"]')?.focus();
  });
  $('home-mail-summary').addEventListener('click',()=>{$('report-search').value='';go('attention',false,null,{reportView:'open',reportKind:$('home-mail-summary').dataset.kind||'all'});});
  $('attention-refresh').addEventListener('click',()=>loadAttention(true));
@@ -3909,7 +3944,8 @@
   });
  }
  function go(next,preserveSession=false,familyId=null,route=null){
-  if(tab==='attention'&&intakeDraft&&(next!=='attention'||route?.reportView&&route.reportView!==reportView)){
+  if(tab==='attention'&&intakeDraft&&(next!=='attention'||route?.reportView&&route.reportView!==reportView||
+    route?.reportKind&&route.reportKind!==reportKind||(route?.reportItem||'')!==reportItem)){
    if(!canLeaveMatchIntake())return;
    closeMatchIntake();
   }
@@ -3929,11 +3965,13 @@
     reportView=(profile.familyAccess||data.personalInquiryInbox)?(route?.reportView||reportView):'roster';
     if(data.personalInquiryInbox&&reportView==='completed')reportView='open';
     if(route?.reportKind)reportKind=route.reportKind;
-    if(reportView!=='roster'&&(data.personalInquiryInbox&&reportKind!=='inquiries'||['other','advertising'].includes(reportKind)&&profile.role!=='owner'))reportKind='all';
+    if(!route?.reportItem&&reportView!=='roster'&&(data.personalInquiryInbox&&reportKind!=='inquiries'||['other','advertising'].includes(reportKind)&&profile.role!=='owner'))reportKind='all';
+    reportItem=reportView==='open'&&reportKind===route?.reportKind?(route.reportItem||''):'';
+    if(reportItem)$('report-search').value='';
     reviewFilter=route?.reviewFilter||reviewFilter;
     if(!reviewTypes().some(([key])=>key===reviewFilter))reviewFilter='all';
    }
-   workspaceView=requestedView;tab=next;renderSelector();$('session-toolbar').hidden=true;$('settings-navigation').hidden=!settingsTabs.includes(tab);$('refresh').hidden=settingsTabs.includes(tab)||['families','books','attention','library','assessments'].includes(tab);if(tab==='attendance')renderAttendance();document.querySelectorAll('.tab-panel').forEach(p=>{p.hidden=p.id!=='panel-'+tab;});document.querySelectorAll('#navigation button[data-tab]').forEach(b=>{const active=b.dataset.tab===(tab==='plan'?'plan':tab)||b.dataset.tab==='settings'&&settingsTabs.includes(tab);b.classList.toggle('nav-active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});document.querySelectorAll('[data-settings-tab]').forEach(b=>{if(b.dataset.settingsTab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});const t=tab==='plan'&&workspaceView!=='plan'?[titles[workspaceView][0],titles[workspaceView][1],'Choose a training group to open '+(workspaceView==='attendance'?'its attendance.':'its group and player notes.')]:titles[tab];$('page-eyebrow').textContent=t[0];$('page-title').textContent=t[1];$('page-copy').textContent=t[2];if(tab==='home'){renderHome();if(canViewBooks())loadBooks(true);if(data.familyFollowupsAvailable)loadOwnerFollowups();}if(tab==='attention'){renderReportPane();if(reportView==='roster'&&profile.role==='owner'&&data.familyFollowupsAvailable&&['all','registrations'].includes(reviewFilter))loadOwnerFollowups();}if((profile.familyAccess||data.personalInquiryInbox) && (tab==='attention'&&reportView!=='roster'||tab==='home'&&data.attentionAvailable))loadAttention();if(tab==='books'&&!route?.keepSelection)loadBooks(false,preview);if(tab==='families')showFamilyView(familyId);if(tab==='notes')renderNotes();if(tab==='plan'){if(!preserveSession&&!reopenGroup)window.CoachPlanner?.exitFocus();if(preserveSession||reopenGroup||window.CoachPlanner?.isFocused())loadPlan();renderWorkspaceView();}if(tab==='tasks')renderTasks();if(tab==='settings')renderSettings();if(tab==='team')loadTeam();if(tab==='activity')loadActivity();publishCoachContext();if(reopenGroup){if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();window.CoachPlanner?.focusSession(selected);}renderWorkspaceView();}
+   workspaceView=requestedView;tab=next;renderSelector();$('session-toolbar').hidden=true;$('settings-navigation').hidden=!settingsTabs.includes(tab);$('refresh').hidden=settingsTabs.includes(tab)||['families','books','attention','library','assessments'].includes(tab);if(tab==='attendance')renderAttendance();document.querySelectorAll('.tab-panel').forEach(p=>{p.hidden=p.id!=='panel-'+tab;});document.querySelectorAll('#navigation button[data-tab]').forEach(b=>{const active=b.dataset.tab===(tab==='plan'?'plan':tab)||b.dataset.tab==='settings'&&settingsTabs.includes(tab);b.classList.toggle('nav-active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});document.querySelectorAll('[data-settings-tab]').forEach(b=>{if(b.dataset.settingsTab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});const t=tab==='plan'&&workspaceView!=='plan'?[titles[workspaceView][0],titles[workspaceView][1],'Choose a training group to open '+(workspaceView==='attendance'?'its attendance.':'its group and player notes.')]:titles[tab];$('page-eyebrow').textContent=t[0];$('page-title').textContent=t[1];$('page-copy').textContent=t[2];if(tab==='home'){renderHome();if(canViewBooks())loadBooks(true);if(data.familyFollowupsAvailable)loadOwnerFollowups();}if(tab==='attention'){renderReportPane();if(reportItem)($('attention-groups').querySelector('.report-subject')||$('report-item-back')).focus();if(reportView==='roster'&&profile.role==='owner'&&data.familyFollowupsAvailable&&['all','registrations'].includes(reviewFilter))loadOwnerFollowups();}if((profile.familyAccess||data.personalInquiryInbox) && (tab==='attention'&&reportView!=='roster'||tab==='home'&&data.attentionAvailable))loadAttention();if(tab==='books'&&!route?.keepSelection)loadBooks(false,preview);if(tab==='families')showFamilyView(familyId);if(tab==='notes')renderNotes();if(tab==='plan'){if(!preserveSession&&!reopenGroup)window.CoachPlanner?.exitFocus();if(preserveSession||reopenGroup||window.CoachPlanner?.isFocused())loadPlan();renderWorkspaceView();}if(tab==='tasks')renderTasks();if(tab==='settings')renderSettings();if(tab==='team')loadTeam();if(tab==='activity')loadActivity();publishCoachContext();if(reopenGroup){if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();window.CoachPlanner?.focusSession(selected);}renderWorkspaceView();}
  function render(){
   if(!data)return;
   renderSelector();
@@ -4085,7 +4123,8 @@
     if(tab!=='home')renderHome();
     renderAttendance();renderNotes();
    }
-   const requested=opening?.target&&canViewBooks()?{view:'books',bookTarget:opening.target,receiptId:opening.receiptId,keepSelection}:undefined;
+   const requested=opening?.target&&canViewBooks()?{view:'books',bookTarget:opening.target,receiptId:opening.receiptId,keepSelection}:
+    refresh&&tab==='attention'&&reportItem?{view:'attention',reportView,reportKind,reportItem}:undefined;
    if(!window.CoachNavigation?.openInitial(requested))go(requested?.view||tab,false,null,{bookTarget:requested?.bookTarget||refreshedBookTarget,receiptId:requested?.receiptId||refreshedReceiptId,keepSelection});
    if(editing?.isConnected)editing.focus({preventScroll:true});
    if(tab==='home'){

@@ -13,6 +13,12 @@
   const parse = hash => {
     const p = new URLSearchParams(hash.replace(/^#/, '')), view = p.get('view')==='reports'?'attention':p.get('view');
     if (!views.has(view)) return null;
+    if (p.has('item')) {
+      const kind=p.get('filter'),id=p.get('item');
+      const validId=/^[\w-]{43}$/.test(id)||kind==='inquiries'&&/^[a-f0-9]{10,32}$/.test(id);
+      return p.get('view')==='reports'&&p.size===3&&['inquiries','registrations','payments','other'].includes(kind)&&validId
+        ? {view,reportView:'open',reportKind:kind,reportItem:id} : null;
+    }
     if (p.has('player')) {
       const playerId = p.get('player');
       return view === 'profiles' && p.size === 2 && /^rec[A-Za-z0-9]{14}$/.test(playerId) ? {view, playerId} : null;
@@ -44,12 +50,13 @@
   }
   if(route.view==='attention'&&route.reportView!=='roster'&&route.reportKind&&route.reportKind!=='all'){
     p.set('filter',route.reportKind);
+    if(route.reportItem)p.set('item',route.reportItem);
   } if(route.view==='books'&&route.bookTarget==='payments')p.set('section','payments');
   else if(route.view==='books'&&route.bookTarget){p.set('balance',route.bookTarget);if(route.receiptId)p.set('receipt',route.receiptId);} if (route.familyId) p.set('family', route.familyId); if (route.playerId) p.set('player', route.playerId); return '#' + p; };
   let context = null, saved = '', applying = false, pending = parse(window.CoachInitialRoute || '');
   function current() {
     if (!context?.profile) return null;
-    return {view:context.tab,bookTarget:context.bookTarget,receiptId:context.receiptId,reportView:context.reportView,reportKind:context.reportKind,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
+    return {view:context.tab,bookTarget:context.bookTarget,receiptId:context.receiptId,reportView:context.reportView,reportKind:context.reportKind,reportItem:context.reportItem,reviewFilter:context.reviewFilter,familyId:context.tab === 'families' ? context.familyId : null,playerId:context.tab === 'profiles' ? window.CoachProfiles?.currentPlayer() : null,sessionId:context.tab === 'plan' && window.CoachPlanner?.isFocused() ? context.session?.id : null,section:context.workspaceView || 'plan'};
   }
   function remember(replace = false) {
     const route = current(); if (!route || !views.has(route.view) || applying || pending) return;

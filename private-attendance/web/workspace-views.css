@@ -76,18 +76,33 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #home-report-shortcuts:not([hidden]) {
     display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); gap:6px;
   }
-  #home-report-shortcuts a {
-    display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:center; gap:3px 6px;
-    min-width:0; min-height:48px; padding:8px 11px; border:1px solid var(--desk-line); border-radius:9px;
-    background:var(--desk-inset); color:var(--desk-ink); text-decoration:none; line-height:1.3;
+  .home-report-card {
+    display:flex; flex-direction:column; min-width:0; border:1px solid var(--desk-line);
+    border-radius:9px; background:var(--desk-inset);
   }
-  #home-report-shortcuts strong { font-size:14px; }
-  #home-report-shortcuts .report-count {
-    align-self:start; min-width:1.6em; border-radius:5px; padding:1px 5px; background:var(--desk-accent-soft);
+  .home-report-category, .home-report-subject {
+    display:flex; align-items:center; justify-content:space-between; gap:7px; min-width:0; min-height:44px;
+    padding:6px 10px; text-decoration:none; line-height:1.35;
+  }
+  .home-report-category { border-radius:8px 8px 0 0; color:var(--desk-ink); font-size:14px; }
+  .home-report-category .report-count {
+    flex:none; min-width:24px; padding:2px 6px; border-radius:6px; background:var(--desk-accent-soft);
     color:var(--desk-accent); text-align:center; font-size:12px; font-weight:650; font-variant-numeric:tabular-nums;
   }
-  #home-report-shortcuts small { grid-column:1 / -1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--desk-muted); }
-  #home-report-shortcuts a:is(:hover,:focus-visible) { background:var(--desk-option-hover); border-color:var(--desk-option-hover-border); }
+  .home-report-subject {
+    flex:1; border-top:1px solid var(--desk-line); border-radius:0 0 8px 8px; color:var(--desk-muted); font-size:13px;
+  }
+  a.home-report-subject { color:var(--desk-accent); }
+  .home-report-subject > span {
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere;
+  }
+  a.home-report-subject::after {
+    content:''; flex:none; width:6px; height:6px; border-block-start:1.5px solid; border-inline-end:1.5px solid;
+    transform:rotate(45deg);
+  }
+  #home-report-shortcuts a:is(:hover,:focus-visible) { background:var(--desk-option-hover); }
+  #home-report-shortcuts a:focus-visible { outline:2px solid var(--desk-accent); outline-offset:-2px; }
+  #home-report-shortcuts a:active { background:var(--desk-accent-soft); }
   #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review) {
     display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:44px;
     margin:0; padding:8px 10px 8px 12px; border:1px solid var(--desk-line); border-radius:9px;

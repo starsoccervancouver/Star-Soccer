@@ -49,7 +49,7 @@ require('./coach-fixture-fonts.cjs')(assets);
         state.notes = [saved, ...state.notes.filter(item => item.id !== saved.id)]; value = { note: saved };
       } else if (pathname.endsWith('/attendance')) {
         const row = state.sessions.find(item => item.id === payload.sessionId)?.players.find(item => item.playerId === payload.playerId && item.attendanceId === payload.attendanceId);
-        assert(row, 'Mock attendance requires the exact session/player/attendance record'); row.actualAttendance = payload.status; value = { status: payload.status };
+        assert(row, 'Mock attendance requires the exact session/player/attendance record'); row.actualAttendance = payload.status; value = { saved: true, status: payload.status };
       } else if (pathname.endsWith('/logout')) { state.profile = null; value = { signedOut: true }; }
       else { errors.push('Unexpected fixture action: ' + request.method() + ' ' + pathname); status = 403; value = { error: 'UNEXPECTED_FIXTURE' }; }
       return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(value) });

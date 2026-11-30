@@ -106,6 +106,178 @@ async function fixture(browser) {
 const seat = (page, n) => page.locator('#roster [data-seat="' + rid(200+n) + '"]');
 const statusIs = (page, n, text) => seat(page, n).locator('.attendance-status').filter({ hasText: new RegExp('^' + text + '$') }).waitFor();
 
+async function verifyDurableMark(browser) {
+  const { page, state } = await fixture(browser);
+  const first = gate(), nextMark = gate(), statusRead = gate(), finalRead = gate(), rosterRead = gate();
+  const checks = [];
+  state.marks.set(rid(101), first);
+  await page.route('**/workspace/api/attendance/status', async route => {
+    const request = route.request();
+    assert.equal(request.method(), 'POST');
+    if (state.actor.role === 'coach') {
+      // An opaque tab receipt may still be looked up after the shared device changes hands.
+      assert.equal(request.postDataJSON().commandId, state.writes[1].commandId);
+      return route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } });
+    }
+    assert.deepEqual(request.postDataJSON(), { commandId: state.writes[0].commandId });
+    checks.push(request.postDataJSON());
+    const answer = await (checks.length === 1 ? statusRead : finalRead).wait();
+    return route.fulfill({ json: answer });
+  });
+  try {
+    await page.goto(direct);
+    await seat(page, 1).getByRole('button', { name: 'Present', exact: true }).click();
+    await first.started();
+    const saving = seat(page, 1).locator('.attendance-status').filter({ hasText: /Present.*Saving/ });
+    await saving.waitFor();
+    assert(await page.locator('#planner-home').isEnabled(), 'A saving mark only locks its own row');
+    await leaveGroup(page);
+    await openSession(page, state.live.sessions, rid(1));
+    await saving.waitFor();
+    assert(await seat(page, 1).getByRole('button', { name: 'Absent', exact: true }).isDisabled());
+    assert(await seat(page, 2).getByRole('button', { name: 'Absent', exact: true }).isEnabled());
+
+    state.snapshot = { ...state.live, pendingAttendance: [state.writes[0]] };
+    state.refresh = rosterRead;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await saving.waitFor();
+    await statusRead.started();
+    statusRead.respond({ state: 'pending' });
+    await finalRead.started();
+    assert(await saving.isVisible(), 'A pending status never clears the saving indicator');
+    finalRead.respond({ state: 'confirmed', status: 'Present' });
+    await statusIs(page, 1, 'Present');
+    await rosterRead.started();
+    rosterRead.respond({ body: state.live });
+    await page.locator('#attendance-freshness').filter({ hasNotText: 'Updating' }).waitFor();
+    await statusIs(page, 1, 'Present');
+    assert.equal(state.writes.length, 1, 'Neither navigation nor refresh resubmits the mark');
+    assert.deepEqual(state.errors, []);
+
+    state.marks.set(rid(102), nextMark);
+    await seat(page, 2).getByRole('button', { name: 'Absent', exact: true }).click();
+    await nextMark.started();
+    await seat(page, 2).locator('.attendance-status').filter({ hasText: /Absent.*Saving/ }).waitFor();
+    const secondCoach = { name: 'Other Coach', email: 'other@example.test', role: 'coach' };
+    state.actor = secondCoach;
+    state.snapshot = null;
+    state.live = desk([session(original)], secondCoach);
+    state.refresh = null;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await statusIs(page, 2, 'Not marked');
+    assert.equal(await page.locator('.attendance-status').filter({ hasText: 'Saving' }).count(), 0, 'A new account never inherits another coach’s pending save');
+    assert.equal(state.writes.length, 2);
+  } finally {
+    first.respond({ body: { saved: true, status: 'Present' } });
+    nextMark.respond({ body: { saved: true, status: 'Absent' } });
+    statusRead.respond({ state: 'pending' });
+    finalRead.respond({ state: 'confirmed', status: 'Present' });
+    rosterRead.respond({ body: state.live });
+    await page.close();
+  }
+}
+
+async function verifyAcceptanceRace(browser) {
+  const { page, state } = await fixture(browser);
+  const originalReply = gate(), confirmation = gate();
+  state.marks.set(rid(102), originalReply);
+  let lookups = 0;
+  await page.route('**/workspace/api/attendance/status', async route => {
+    const command = state.writes[0];
+    assert.deepEqual(route.request().postDataJSON(), { commandId: command.commandId });
+    if (++lookups === 1) return route.fulfill({ status: 404, json: { error: 'NOT_FOUND' } });
+    if (lookups === 2) return route.fulfill({ json: { state: 'pending', command } });
+    await confirmation.wait();
+    // A second coach subsequently recorded Absent for this exact seat.
+    return route.fulfill({ json: { state: 'confirmed', status: 'Absent', command } });
+  });
+  try {
+    await page.goto(direct);
+    await seat(page, 2).getByRole('button', { name: 'Present', exact: true }).click();
+    await originalReply.started();
+    const tabState = await page.evaluate(() => JSON.stringify(sessionStorage));
+    assert(tabState.includes(state.writes[0].commandId));
+    for (const privateValue of ['Blake Example', rid(1), rid(102), rid(202), 'Present']) {
+      assert(!tabState.includes(privateValue), 'Only the opaque command receipt belongs in tab storage');
+    }
+    // The reloaded page beats the original request to the worker. Neither the desk nor its first
+    // status lookup can see the command yet. A second lookup finds the same authorized player.
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await seat(page, 2).locator('.attendance-status').filter({ hasText: /Present.*Saving/ }).waitFor();
+    await confirmation.started();
+    confirmation.respond();
+    await statusIs(page, 2, 'Absent');
+    assert.equal(state.writes.length, 1, 'A missing early lookup cannot cause a second attendance submission');
+    assert.deepEqual(state.errors, []);
+  } finally {
+    confirmation.respond();
+    originalReply.respond({ body: { saved: true, status: 'Present' } });
+    await page.close();
+  }
+}
+
+async function verifyRestoredConflict(browser) {
+  const { page, state } = await fixture(browser);
+  const command = { commandId: 'fixture-pending-other-coach', sessionId: rid(1), attendanceId: rid(201),
+    playerId: rid(101), status: 'Absent', expectedStatus: 'Not marked' };
+  state.live = { ...state.live, pendingAttendance: [command] };
+  const final = gate();
+  let checks = 0;
+  await page.route('**/workspace/api/attendance/status', async route => {
+    assert.deepEqual(route.request().postDataJSON(), { commandId: command.commandId });
+    if (++checks === 1) return route.fulfill({ status: 503, json: { error: 'TEMPORARILY_UNAVAILABLE' } });
+    await final.wait();
+    return route.fulfill({ json: { state: 'failed', error: 'ATTENDANCE_CHANGED', currentStatus: 'Present' } });
+  });
+  try {
+    await page.goto(direct);
+    const saving = seat(page, 1).locator('.attendance-status').filter({ hasText: /Absent.*Saving/ });
+    await saving.waitFor();
+    await final.started();
+    assert(await saving.isVisible(), 'A temporary status lookup failure leaves the save in progress');
+    final.respond();
+    await statusIs(page, 1, 'Present');
+    await seat(page, 1).locator('.attendance-save-error').waitFor();
+    assert(await seat(page, 1).getByRole('button', { name: 'Absent', exact: true }).isEnabled());
+    assert.equal(state.writes.length, 0, 'Recovering the original conflict never issues another mark');
+    assert.deepEqual(state.errors, []);
+  } finally {
+    final.respond();
+    await page.close();
+  }
+}
+
+async function verifyInterruptedCommand(browser) {
+  const { page, state } = await fixture(browser);
+  const command = { commandId: 'fixture-interrupted-command', sessionId: rid(1), attendanceId: rid(202),
+    playerId: rid(102), status: 'Absent', expectedStatus: 'Not marked' };
+  state.live = { ...state.live, pendingAttendance: [command] };
+  const write = gate();
+  state.marks.set(command.playerId, write);
+  await page.route('**/workspace/api/attendance/status', route => {
+    assert.deepEqual(route.request().postDataJSON(), { commandId: command.commandId });
+    return route.fulfill({ json: { state: 'pending', retry: true } });
+  });
+  try {
+    await page.goto(direct);
+    await write.started();
+    assert.deepEqual(state.writes, [command], 'Recovery reuses the exact accepted command and expected mark');
+    assert.match(await seat(page, 2).locator('.attendance-status').innerText(), /Absent.*Saving/);
+    await leaveGroup(page);
+    const away = page.url();
+    const acknowledgement = page.waitForResponse(response => response.url().endsWith('/attendance') && response.ok());
+    write.respond({ body: { saved: true, recovered: true, status: 'Absent' } });
+    await acknowledgement;
+    assert.equal(page.url(), away, 'A save finishing in the background never takes the coach out of Overview');
+    await openSession(page, state.live.sessions, rid(1));
+    await statusIs(page, 2, 'Absent');
+    assert.deepEqual(state.errors, []);
+  } finally {
+    write.respond({ body: { saved: true, recovered: true, status: 'Absent' } });
+    await page.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch();
   try {
@@ -233,6 +405,10 @@ const statusIs = (page, n, text) => seat(page, n).locator('.attendance-status').
     assert.equal(coach.writes.length, 0);
     assert.deepEqual(coach.errors, []);
     await coachPage.close();
-    console.log('Last-checked roster passed on mobile: cold and warm entry, concurrent marks, live player changes, payment follow-up, and revoked access.');
+    await verifyDurableMark(browser);
+    await verifyRestoredConflict(browser);
+    await verifyInterruptedCommand(browser);
+    await verifyAcceptanceRace(browser);
+    console.log('Last-checked roster passed on mobile, including a pending mark across navigation and reload, confirmation, and account isolation.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

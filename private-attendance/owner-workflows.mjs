@@ -8,17 +8,18 @@ const day=ms=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year
 const money=n=>new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(n);
 const eligible=b=>b&&['Accepted','Completed'].includes(b['Booking status']);
 export const fields={
+families:['Family'],players:['Player','Family'],
 draftLog:['Email key','Email kind','Status','Review detail','Source record'],
 registrations:['Reference','Received at','Source Gmail ID','Status','Family','Player','Booking','Next session date','Visit ID','utm_source','Player history at registration','Confirmation Gmail ID'],
-bookings:['Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
+bookings:['Booking reference','Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
 payments:['Method','Family','Players associated (not allocation)','Verification','Direction','Source payment ID','Evidence reference','Payment reference','Amount CAD','Training portion CAD','Thank-you gift CAD'],
 allocations:['Payment','Booking','Review status','Applied CAD'],
-intake:['Message ID','Review','Candidate amount CAD','Next action'],
+intake:['Received date','Message ID','Review','Candidate amount CAD','Next action'],
 sessions:['Session','Source session ID','Date','Time','Venue','Coach','Calendar series ID','Session status','Expected headcount (owner reported)'],
 attendance:['Player','Booking','Session','Session date','Attendance status','Coverage state','Covered session key','Billing review','Enrollment'],
 staff:['Name','Hourly rate CAD'],expenses:['Expense ID','Supplier','Category','Expense status','Amount CAD','Notes','Date'],
 attribution:['Registration reference','Visit ID','utm_source']};
-export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,draftStates=[],draftError,published}){
+export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,draftStates=[],draftError,published,reviewControls}){
  const lines=[],items=[],line=(group,text)=>lines.push({group,text}),item=(group,title,action,link)=>items.push({group,title,action,link});
  if(published===null)item('Weekly programs','Weekly catalog unavailable','Check the published program feed and latest website deployment.','https://starsoccer.ca/program-catalog.json');
  const weekly=published ? published.sessions.map(s=>({...s,venue:published.locations[s.location].name})) : published===null?[]:reviewedPrograms.sessions;
@@ -62,7 +63,7 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
   item('Registrations','Private lesson terms need review',f['Next action'],'https://airtable.com/appnaG94HQpEaRios/tblwfy7ElygRhSwPx/'+id);
  }
  if(notices===null)item('Payments','Deposited mail unavailable','Check the club Gmail connection.','https://starsoccer.ca/coachdesk#view=settings');
- else for(const id of new Set(notices)){const r=intake.get(id);if(['Ignore','Duplicate','Matched'].includes(r?.Review))continue;
+ else for(const id of new Set(notices)){const decision=reviewControls?.payments.find(p=>p.id===id);if(decision&&decision.value!=='review')continue;const r=intake.get(id);if(['Ignore','Duplicate','Matched'].includes(r?.Review))continue;
   const hits=data.payments.filter(({fields:p})=>['Source payment ID','Evidence reference','Payment reference'].some(k=>String(p[k]||'').toLowerCase().split(/[^a-z0-9]+/).includes(id)));
   if(hits.length!==1)item('Payments','Deposit needs an exact receipt link'+(Number.isFinite(r?.['Candidate amount CAD'])?' · '+money(r['Candidate amount CAD']):''),'Check the transfer reference against Payments and link the original Gmail message.','https://mail.google.com/mail/u/?authuser=starsoccervancouver%40gmail.com#all/'+id);
  }
@@ -95,6 +96,10 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
  for(const id of winterBooks){const b=books.get(id);if(b['Charge review']==='Agreed'&&Number.isFinite(b['Agreed booked CAD']))booked+=b['Agreed booked CAD'];else unpricedCamp++;collected+=paid.get(id)||0;}
  line('Winter camp',money(booked)+' booked · '+money(collected)+' collected and allocated · '+money(7000)+' total target'+(unpricedCamp?' · '+unpricedCamp+' unpriced':''));
  const closeout=[];
+ for(const camp of reviewControls?.camps||[]){
+  const detail=camp.active?camp.active+' active roster dates':'Confirmed registration with no active roster dates';
+  item('Winter camp',camp.name+' · '+detail,camp.selected.length?'Requested afternoons: '+camp.selected.join(', ')+'. Review replacement placement.':'Confirm the intended dates in Camp cancellations.',camp.link);
+ }
  sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item,closeout});
  for(const [id,b] of books){
   if(eligible(b)&&b['Due now CAD']>0&&!single(b.Family)){

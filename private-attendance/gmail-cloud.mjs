@@ -2,6 +2,7 @@ import {coachReply} from './coach-reply.mjs';
 import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
+import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,receiptEligible} from './owner-review-tools.mjs';
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
 import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
@@ -291,7 +292,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       await storage.put(stateKey,{id:draft.id});
       return {id:draft.id};
     }
-    if(op==='owner-workflows'){
+    if(op==='owner-workflows'||op==='owner-review-decision'){
       if(config.baseId!=='appnaG94HQpEaRios')throw Error('WRONG_LEDGER');
       const data={};for(const [name,columns] of Object.entries(reportFields))data[name]=await ledger.list(name,columns);
       const from=clock()-86400000,until=from+9*86400000;
@@ -309,7 +310,16 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
        }catch{/* Surface unavailable reads in the report. */}
       }
       const drafts=await storage.list({prefix:'confirmation:booking:'});
-      const result=ownerWorkflows(data,{published:await readPublished().catch(()=>null),now:clock(),notices,desk:payload.desk,calendar,calendarReason,draftStates:[...drafts.values()],draftError:await storage.get('confirmation:error')});
+      const state=await storage.list({prefix:reviewPrefix});
+      const {clean,controls,hidden}=reviewWorkspace(data,notices,state);
+      if(op==='owner-review-decision'){
+       const saved=await recordDecision(storage,payload.input,controls,payload.actor);
+       reportWindow=null;
+       return saved;
+      }
+      await rememberTestLinks(storage,controls.tests,state);
+      const desk=payload.desk?{...payload.desk,sessions:payload.desk.sessions.filter(s=>!hidden.sessions.has(s.sessionId)).map(s=>({...s,players:s.players.filter(p=>!hidden.attendance.has(p.attendanceId))}))}:null;
+      const result=ownerWorkflows(clean,{reviewControls:controls,published:await readPublished().catch(()=>null),now:clock(),notices,desk,calendar,calendarReason,draftStates:[...drafts.values()],draftError:await storage.get('confirmation:error')});
       try{
         const response=await fetchFn('https://api.github.com/repos/starsoccervancouver/Star-Soccer/actions/workflows/deploy-pages.yml/runs?branch=main&status=success&per_page=1',{headers:{'User-Agent':'Star-Soccer-Coach-Desk','Accept':'application/vnd.github+json'},signal:AbortSignal.timeout(4000),cf:{cacheTtl:120}});
         const run=response.ok&&(await response.json()).workflow_runs?.[0];
@@ -317,7 +327,8 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
           result.pagesRelease={id:run.id,revision:run.head_sha,finished:run.updated_at};
         }
       }catch{/* Reports remain available while GitHub is unavailable. */}
-      result.calendarLinks=await readSessionCalendarLinks({sessions:data.sessions,storage,calendar,from,until});
+      result.reviewControls=controls;
+      result.calendarLinks=await readSessionCalendarLinks({sessions:clean.sessions,storage,calendar,from,until});
       if(await storage.get('calendar:write'))for(const issue of await storage.get('club-calendar:issues')||[])result.items.push({group:'Sessions',title:'Calendar sync needs review',action:issue.reason,link:issue.id?'https://airtable.com/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B/'+issue.id:'https://starsoccer.ca/coachdesk#view=settings'});
       for(const entry of (await storage.list({prefix:'finance:pending:'})).values()){
         if(clock()-Date.parse(entry.requestedAt)>=3600000)result.items.push({group:'Payments',title:'Financial write needs verification',
@@ -386,7 +397,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         if(context.labelRevision!==labelRevision)context.pages.clear();
         context.labelRevision=labelRevision;
         if(history)return await filterReportItems(history,payload.kind,{read,labels});
-        const value=await attentionPage({ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals},payload.kind,payload.cursor);
+        const decisions=payload.kind==='other'?await storage.list({prefix:reviewPrefix+'payment:'}):new Map();
+        const receipts=[...decisions.values()].some(d=>d.value==='link')?await context.ledger.list('payments',['Verification','Direction','Method']):[];
+        const verified=new Set(receipts.filter(r=>receiptEligible(r.fields)).map(r=>r.id));
+        const handledNotices=new Set([...decisions].filter(([,d])=>d.value==='link'&&verified.has(d.receiptId)||d.value==='accounted').map(([key])=>key.slice((reviewPrefix+'payment:').length)));
+        const value=await attentionPage({handledNotices,ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals},payload.kind,payload.cursor);
         if(context.pages.size<128)context.pages.set(key,value);
         return completions.include(payload.kind,value);
       }catch(error){

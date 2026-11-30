@@ -1326,6 +1326,70 @@
   }catch(e){if(request===attentionRequest)notice('Could not save that report change. Please try again.',true);}
   finally{if(request===attentionRequest){pendingReports.delete(token);renderReports();if(reportView!=='roster'&&tab==='attention'){const target=$('attention-groups').querySelector('button:not(:disabled)')||$(reportView==='completed'?'report-completed':'report-open');target.focus();}}}
  }
+ function ownerReviewControls(controls){
+  const panel=document.createElement('section');panel.className='owner-review-tools';
+  const section=(title,count)=>{
+   const d=document.createElement('details');d.append(node('summary',title+' · '+count));panel.append(d);return d;
+  };
+  const source=(text,href)=>{
+   const a=node('a',text);a.href=href;a.target='_blank';a.rel='noopener noreferrer';return a;
+  };
+  const option=(label,value)=>{const o=node('option',label);o.value=value;return o;};
+  function saveButton(parent,text,command){
+   const b=node('button',text,'secondary'),feedback=node('span','');b.type='button';feedback.setAttribute('role','status');
+   b.onclick=async()=>{
+    const payload=command();if(!payload)return;
+    b.disabled=true;feedback.textContent='Saving…';
+    try{await api('owner-review-decision',payload);await renderOwnerWorkflow();}
+    catch{feedback.textContent='Could not save. Reopen the report to check the latest records.';b.disabled=false;}
+   };
+   parent.append(b,feedback);
+  }
+  const payments=section('Historical payment notices',controls.payments.filter(p=>p.value==='review').length+' open');
+  for(const row of controls.payments){
+   const block=document.createElement('fieldset');block.append(node('legend',[row.date,row.amount==null?'Amount unknown':cadFormat.format(row.amount)].filter(Boolean).join(' · ')));
+   block.append(source('Original Gmail notice',row.link));
+   const choice=document.createElement('select');choice.setAttribute('aria-label','Decision for notice '+row.id);
+   for(const [value,label] of [['review','Keep in review'],['link','Link existing receipt'],['accounted','Already accounted for']])choice.append(option(label,value));
+   choice.value=row.value;block.append(choice);
+   const receipt=document.createElement('select');receipt.setAttribute('aria-label','Verified Interac receipt');receipt.append(option('Choose a receipt',''));
+   for(const r of controls.receipts.filter(r=>row.amount==null||r.amount===row.amount))receipt.append(option(r.label,r.id));
+   receipt.value=row.receiptId||'';receipt.hidden=choice.value!=='link';choice.onchange=()=>{receipt.hidden=choice.value!=='link';};block.append(receipt);
+   const current=controls.receipts.find(r=>r.id===row.receiptId);if(current)block.append(source('Linked receipt',current.link));
+   saveButton(block,'Save decision',()=>{
+    if(choice.value==='link'&&!receipt.value){receipt.focus();return null;}
+    return {kind:'payment',id:row.id,value:choice.value,receiptId:choice.value==='link'?receipt.value:null,revision:row.revision};
+   });payments.append(block);
+  }
+  const camps=section('Camp cancellations',controls.camps.length);
+  for(const row of controls.camps){
+   const block=document.createElement('fieldset');block.append(node('legend',row.name),source('Cancelled booking',row.link),node('p',row.active+' active roster dates'+(row.confirmed?' · Registration confirmed':'')));
+   const checks=[];
+   for(const date of row.dates){
+    const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.value=date;input.checked=row.selected.includes(date);
+    label.append(input,document.createTextNode(date+' afternoon'));block.append(label);checks.push(input);
+   }
+   if(row.selected.length)block.append(node('p','Requested afternoons: '+row.selected.join(', ')));
+   if(checks.length){
+    block.append(node('p','Save the family’s requested dates here before placing a replacement booking.'));
+    saveButton(block,'Save requested afternoons',()=>{
+     const value=checks.filter(c=>c.checked).map(c=>c.value);if(!value.length){checks[0].focus();return null;}
+     return {kind:'camp',id:row.id,value,revision:row.revision};
+    });
+   }
+   camps.append(block);
+  }
+  const tests=section('Test records and cleanup preview',controls.tests.length);
+  tests.append(node('p','Use SS-TEST- followed by a run name in a new test family’s name to mark it automatically. Each linked record below shares its family’s test ID.'));
+  const labels={families:'Family',players:'Player',bookings:'Booking',attendance:'Attendance',draftLog:'Email review'};
+  for(const row of controls.tests){
+   const block=document.createElement('fieldset');block.append(node('legend',row.name),node('p',row.runId+' · '+(row.marked?'Excluded from owner operations totals':'Included in owner operations totals')));
+   const list=document.createElement('ul');
+   for(const r of row.records){const li=document.createElement('li');li.append(source(labels[r.table]+' · '+r.label,r.link));list.append(li);}block.append(list);
+   saveButton(block,row.marked?'Remove test marker':'Mark as test',()=>({kind:'test',id:row.id,value:row.marked?'unmarked':'marked',revision:row.revision}));tests.append(block);
+  }
+  return panel;
+ }
  let workflowLoading=false;
  async function renderOwnerWorkflow(){
   const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||profile?.role!=='owner'||workflowLoading)return;
@@ -1344,7 +1408,7 @@
     const link=node('a',new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Vancouver'}).format(new Date(r.finished))+' Vancouver · '+r.revision.slice(0,7));
     link.href='https://github.com/starsoccervancouver/Star-Soccer/actions/runs/'+r.id;link.target='_blank';link.rel='noopener noreferrer';release.append(link);
    }else release.append(document.createTextNode('Unavailable'));
-   content.append(close,release);
+   content.append(close,release);if(data.reviewControls)content.append(ownerReviewControls(data.reviewControls));
    if(/^[0-9a-f]{40}$/.test(data.coachRevision||'')){
     const build=node('p','Coach Desk running revision · '),link=node('a',data.coachRevision.slice(0,7));
     link.href='https://github.com/starsoccervancouver/Star-Soccer/commit/'+data.coachRevision;

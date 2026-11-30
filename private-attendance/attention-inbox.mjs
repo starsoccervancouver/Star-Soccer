@@ -170,7 +170,7 @@ export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {
   });
   return {items:items.filter(Boolean),resolved:[],next:page.nextPageToken||null};
 }
-export async function attentionPage({ledger,read,labels,mailbox,now,allowOwnerApprovals=false}, kind, cursor='') {
+export async function attentionPage({handledNotices=new Set(),ledger,read,labels,mailbox,now,allowOwnerApprovals=false}, kind, cursor='') {
   const root='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mailbox);
   const result={items:[],resolved:[],next:null,inbox:root+'#inbox'};
   const known=new Map(), policy=inboxPolicy(labels);
@@ -282,6 +282,7 @@ export async function attentionPage({ledger,read,labels,mailbox,now,allowOwnerAp
       if(ignored(f)||f.Review==='Matched'||noReply(f))continue;
       const depositReview=f.Kind==='Payment claim'&&f.Review==='Needs clarification';
       const manual=f.Kind==='Other'&&(f.Review==='Needs clarification'||f['Lead stage']==='Follow-up needed'||['Needs review','Awaiting approval','Changes requested','Blocked'].includes(f['Reply workflow']));
+      if(depositReview&&handledNotices.has(sourceId(f)))continue;
       if(depositReview||manual)manualItems.push({f,status:depositReview?'Review the payment match':'Follow-up requested'});
     }
     if(!cursor||/^intake_\d+$/.test(cursor)){

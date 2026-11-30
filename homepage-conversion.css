@@ -625,6 +625,15 @@ body.home-landing .football-story h3 {
   font-weight: 800;
 }
 .football-story-video span:first-child { font-size: .65rem; }
+.football-story-fallback:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #c9d7e4;
+  font-size: .8rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .football-story a:focus-visible { outline: 3px solid #9cdbff; outline-offset: 3px; }
 .football-news-credits { margin-top: 14px; }
 .football-news-credits summary { display: inline-flex; align-items: center; cursor: pointer; min-height: 44px; }

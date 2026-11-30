@@ -24,6 +24,24 @@ NOW = datetime(2027, 2, 25, 12, tzinfo=UTC)
 
 
 class MatchdayCoverage(unittest.TestCase):
+    def test_refresh_prefers_verified_youtube_and_drops_rejected_cached_ids(self):
+        paris = {"date": "2026-11-25", "home": "Paris St. Germain", "away": "AS Rom", "goals": [2, 2]}
+        old = {"date": "2026-11-24", "home": "FC Arsenal", "away": "Borussia Dortmund", "goals": [1, 1],
+               "officialYoutubeId": "oldvideo123", "highlightUrl": VIDEO_URL}
+        rows = [dict(paris), dict(old)]
+        verified = {uefa.match_key(paris): "e7ti0nKKGS8"}
+        with patch.object(refresh, "discover_youtube_highlights", return_value=verified) as lookup:
+            refresh.add_champions_league_youtube({"items": rows}, [old])
+        candidates = lookup.call_args.kwargs["candidates"]
+        self.assertEqual(candidates[uefa.match_key(paris)], "e7ti0nKKGS8")
+        self.assertEqual(candidates[uefa.match_key(old)], "oldvideo123")
+        self.assertEqual(rows[0]["officialYoutubeId"], "e7ti0nKKGS8")
+        self.assertIsNone(rows[1]["officialYoutubeId"])
+        self.assertEqual(rows[1]["highlightUrl"], VIDEO_URL)
+        with patch.object(refresh, "discover_youtube_highlights", return_value={}) as retry:
+            refresh.add_champions_league_youtube({"items": [dict(old)]}, rows)
+        self.assertIsNone(retry.call_args.kwargs["candidates"][uefa.match_key(old)])
+
     def test_refresh_keeps_all_18_games_in_a_champions_league_matchday(self):
         kind, _, limit = refresh.SOURCES["champions-league"]
         games = [{"date": refresh.TODAY.isoformat(), "home": f"Home {index}",

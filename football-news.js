@@ -148,14 +148,11 @@
     }
   }
 
-  function videoOptions(key, game, known) {
+  const uefaVideoUrl = /^https:\/\/www\.uefa\.com\/(?:news-media\/video|uefachampionsleague\/video(?:\/highlights)?)\/[a-z0-9-]+\/$/;
+  const uefaVideoImage = /^https:\/\/editorial\.uefa\.com\/resources\/[0-9a-f-]+\/format\/wide1\/[A-Za-z0-9_.-]+$/;
+
+  function videoOptions(key, game, known, uefaUrl) {
     const options = [];
-    const uefa = /^https:\/\/www\.uefa\.com\/(?:news-media\/video|uefachampionsleague\/video(?:\/highlights)?)\/[a-z0-9-]+\/$/;
-    const uefaImage = /^https:\/\/editorial\.uefa\.com\/resources\/[0-9a-f-]+\/format\/wide1\/[A-Za-z0-9_.-]+$/;
-    if (key === 'champions-league' && uefa.test(game.highlightUrl ?? '') &&
-        uefaImage.test(game.highlightThumbnail ?? '')) {
-      options.push({url: game.highlightUrl, image: game.highlightThumbnail, source: 'UEFA', kind: 'highlights'});
-    }
 
     function addYouTube(id) {
       if (/^[A-Za-z0-9_-]{11}$/.test(id ?? '') && !options.some(option => option.id === id)) {
@@ -163,7 +160,15 @@
           image: 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg', source: 'YouTube', kind: 'highlights'});
       }
     }
-    addYouTube(known?.youtubeId);
+    if (key === 'champions-league') {
+      addYouTube(game.officialYoutubeId);
+      if (uefaUrl && uefaVideoImage.test(game.highlightThumbnail ?? '')) {
+        options.push({url: uefaUrl, image: game.highlightThumbnail, source: 'UEFA', kind: 'highlights'});
+      }
+      if (options.length) return options;
+    } else {
+      addYouTube(known?.youtubeId);
+    }
 
     const espnVideo = /^https:\/\/www\.espn\.com\/video\/clip\/_\/id\/\d+(?:\/[A-Za-z0-9-]+)?\/?$/;
     const expiry = game.espnExpiresAt;
@@ -172,8 +177,10 @@
       ['highlights', 'moment'].includes(game.espnVideoKind)
       ? {url: game.espnVideoUrl, image: game.espnThumbnail, source: 'ESPN', kind: game.espnVideoKind} : null;
     if (espn?.kind === 'highlights') options.push(espn);
-    addYouTube(game.youtubeId);
-    if (espn?.kind === 'moment') options.push(espn);
+    if (key !== 'champions-league') {
+      addYouTube(game.youtubeId);
+      if (espn?.kind === 'moment') options.push(espn);
+    }
     return options;
   }
 
@@ -188,6 +195,8 @@
     const interest = bigTeams * 10 + (bigTeams === 2 ? 5 : 0) +
       (competitionWeight[key] ?? 0) + Math.min(game.goals[0] + game.goals[1], 6) +
       (known?.lead ? 1 : 0);
+    const uefaUrl = key === 'champions-league' && uefaVideoUrl.test(game.highlightUrl ?? '')
+      ? game.highlightUrl : null;
     return {
       id: [key, game.date, game.home, game.away, ...game.goals].join('|'),
       category: key,
@@ -198,7 +207,8 @@
       title: known?.title ?? matchHeadline(game),
       summary: known?.summary,
       report: known?.report,
-      media: videoOptions(key, game, known),
+      uefaUrl,
+      media: videoOptions(key, game, known, uefaUrl),
       interest
     };
   }
@@ -238,6 +248,7 @@
     const time = card.querySelector('time');
     const summary = card.querySelector('.football-story-summary');
     const video = card.querySelector('.football-story-video');
+    const fallback = card.querySelector('.football-story-fallback');
     if (story.report) {
       heading.textContent = story.title;
       heading.href = story.report;
@@ -266,6 +277,11 @@
       video.querySelector('[data-story-video-label]').textContent = (media.kind === 'moment' ? 'Key moment' : 'Highlights') + ' · ' + media.source;
       video.setAttribute('aria-label', label + ' on ' + media.source + ': ' + story.title);
       video.hidden = false;
+      fallback.hidden = !story.uefaUrl || media.url === story.uefaUrl;
+      if (!fallback.hidden) {
+        fallback.href = story.uefaUrl;
+        fallback.setAttribute('aria-label', 'Watch on UEFA: ' + story.title);
+      }
     }
     photo.addEventListener('error', () => { mediaIndex += 1; showMedia(); });
     showMedia();

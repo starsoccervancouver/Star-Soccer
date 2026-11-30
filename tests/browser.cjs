@@ -118,9 +118,9 @@ async function checkFootballNews(page, base) {
     ]},
     'champions-league':{kind:'results',checkedAt,items:[
       {...game,home:'Sabah',away:'FC Barcelona',goals:[1,4],date:'2026-11-25',competition:'Champions League',
-        highlightUrl:barcaHighlight,highlightThumbnail:barcaThumbnail},
+        ...video,highlightUrl:barcaHighlight,highlightThumbnail:barcaThumbnail},
       {...game,home:'Paris St. Germain',away:'AS Rom',goals:[2,2],competition:'Champions League',
-        highlightUrl:uefaHighlight,highlightThumbnail:uefaThumbnail},
+        officialYoutubeId:'psgDAZNcard',highlightUrl:uefaHighlight,highlightThumbnail:uefaThumbnail},
       {...game,home:'Inter Mailand',away:'VfB Stuttgart',goals:[2,0],competition:'Champions League',
         highlightUrl:otherHighlight,highlightThumbnail:otherThumbnail},
     ]},
@@ -143,10 +143,12 @@ async function checkFootballNews(page, base) {
     ]},
   }};
   let blockParisImage=false;
+  let blockParisYouTube=false;
   const pixel='<svg xmlns="http://www.w3.org/2000/svg" width="16" height="9"/>';
   await page.route('**/football-news.json', route=>route.fulfill({json:payload}));
   await page.route('https://i.ytimg.com/**', route=>
-    blockParisImage && route.request().url().includes('/psgfixture1/')
+    (blockParisImage && route.request().url().includes('/psgfixture1/')) ||
+    (blockParisYouTube && route.request().url().includes('/psgDAZNcard/'))
       ? route.abort()
       : route.fulfill({contentType:'image/svg+xml',body:pixel}));
   await page.route('https://espnmedia-cdn.akamaized.net/**', route=>route.fulfill({contentType:'image/svg+xml',body:pixel}));
@@ -178,10 +180,23 @@ async function checkFootballNews(page, base) {
   ],'Only headlines with a match-specific report become links');
   assert.equal(await cards.nth(1).getByRole('link',{name:/Watch highlights on UEFA/}).getAttribute('href'),barcaHighlight);
   assert.equal(await cards.nth(1).locator('img').getAttribute('src'),barcaThumbnail);
-  assert.equal(await cards.nth(2).getByRole('link',{name:/Watch highlights on UEFA/}).getAttribute('href'),uefaHighlight);
-  assert.equal(await cards.nth(2).locator('img').getAttribute('src'),uefaThumbnail);
+  const paris=cards.nth(2);
+  assert.equal(await cards.nth(1).getByRole('link',{name:/Watch on UEFA/}).count(),0,'UEFA-only cards have one video link');
+  assert.equal(await paris.getByRole('link',{name:/Watch highlights on YouTube/}).getAttribute('href'),
+    'https://www.youtube.com/watch?v=psgDAZNcard');
+  assert.equal(await paris.locator('img').getAttribute('src'),'https://i.ytimg.com/vi/psgDAZNcard/hqdefault.jpg');
+  assert.equal(await paris.getByRole('link',{name:/Watch on UEFA/}).getAttribute('href'),uefaHighlight);
   assert.equal(await section.getByText(/Old result|Future result|Canada beat|No media|Villarreal/).count(),0,
     'Expired, future, duplicate-team and imageless items are omitted');
+
+  blockParisYouTube=true;
+  await page.reload();
+  await paris.scrollIntoViewIfNeeded();
+  const uefaOnly=paris.getByRole('link',{name:/Watch highlights on UEFA/});
+  await uefaOnly.waitFor();
+  assert.equal(await uefaOnly.getAttribute('href'),uefaHighlight,'Lost YouTube thumbnail switches this match to UEFA');
+  assert.equal(await paris.locator('img').getAttribute('src'),uefaThumbnail);
+  assert.equal(await paris.getByRole('link',{name:/Watch on UEFA/}).count(),0);
 
   blockParisImage=true;
   await page.reload();

@@ -12,3 +12,16 @@ Email derivatives use the same photographs, cropped to wide JPEG banners (`email
 Design references reviewed: [Soccer Shots](https://www.soccershots.com/) and [IFA Sport](https://www.ifasport.com/), for large photographic backgrounds with readable foreground content. Reference-site assets were not reused.
 
 The social preview image `star-soccer-social.jpg` combines the same licensed autumn field photograph with the existing approved Galactic Swoosh wordmark, a dark overlay and factual service text. It is a stock-field brand graphic, not a Star Soccer session photograph.
+
+
+## Selectivo • Estoril Praia
+
+The gallery in `selectivo.html` uses historical ground photographs and 2025 aerial photography of the training pitches north of the stadium. Captions give the year. Photographer and licence links appear in the gallery’s Photo credits disclosure.
+
+| Asset under `site-photos/estoril/` | Source | Licence |
+| --- | --- | --- |
+| stadium.webp | [Estorilsevilla.jpg by Usherkeith, 2013](https://commons.wikimedia.org/wiki/File:Estorilsevilla.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| training-pitches.webp | [Direção-Geral do Território, Ortofotos 2025](https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt), [RGB aerial extract](https://cartografia.dgterritorio.gov.pt/wms/ortos2025?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=Ortos2025-RGB&STYLES=&SRS=EPSG:4326&BBOX=-9.40902,38.71692,-9.40528,38.71915&WIDTH=960&HEIGHT=735&FORMAT=image/jpeg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| west-stand.webp | [Bancada Estoril-Praia.jpg by Herr.fmg, 2014](https://commons.wikimedia.org/wiki/File:Bancada_Estoril-Praia.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+
+Images are locally hosted WebP derivatives with responsive display crops. Club background comes from [Estoril’s history](https://www.estorilpraia.pt/historia) and its [academy announcement](https://estorilpraia.pt/blog/centro-de-treinos-e-formacao-desportiva-e-agora-academia-estoril-sol).

@@ -361,3 +361,52 @@ test('alternate views respect fixture dates and collection permissions, and canc
   duplicate.packet.evidence[0].captureId=captureId;duplicate.packet.evidence[1].captureId=captureId;
   assert.equal((await post(one,'save',duplicate)).data.error,'INVALID_ASSESSMENT');
 });
+
+test('match capture appends one authorized mark, replays safely and stays independent of bookings',async t=>{
+  const {owner,one,two,post,create,overview}=await setup(t);
+  const packet=baseline();
+  packet.sources.push({id:'S3',mode:'Live',sample:'Follow-up',fixture:'Fictional second match'});
+  const created=await post(one,'save',create({packet,approve:true}));
+  assert.equal(created.status,200);
+  const record=created.data,reads=overview.mock.callCount();
+  const caseView=await post(one,'get',{id:record.id,view:'capture'});
+  assert.equal(caseView.status,200);
+  assert.equal(caseView.data.captureView,true);
+  assert.deepEqual(caseView.data.history,[]);
+  assert.equal(caseView.data.bookedSessions,undefined);
+  assert.ok((await post(one,'list',{})).data.cases[0].canCapture);
+  const moment={captureId:randomUUID(),sourceId:'S3',priorityId:'P1',time:'45+2',code:'Success',action:'Finds the outlet'};
+  const capture={id:record.id,expectedVersion:record.version,moment};
+  assert.equal((await post(two,'capture',capture)).status,404);
+  assert.equal((await post(two,'get',{id:record.id,view:'capture'})).status,404);
+  const saved=await post(one,'capture',capture);
+  assert.equal(saved.status,200,JSON.stringify(saved.data));
+  assert.equal(saved.data.moment.id,'E4');
+  assert.equal(saved.data.approval.version,record.approval.version);
+  assert.equal(saved.data.entry.version,record.version+1);
+  assert.equal(saved.data.counts[0].followup,null,'comparison waits for fixture review');
+  const tally=saved.data.fixtures.find(f=>f.sourceIds.includes('S3')).priorities[0];
+  assert.equal(tally.success,1);assert.equal(tally.total,1);
+  assert.equal(saved.data.packet,undefined);
+  assert.equal(saved.data.history,undefined);
+  assert.deepEqual((await post(one,'capture',capture)).data,{id:record.id,refresh:true});
+  assert.equal((await post(one,'capture',{...capture,moment:{...moment,time:'46'}})).status,409);
+  const newMark={...moment,captureId:randomUUID()};
+  assert.equal((await post(one,'capture',{...capture,moment:newMark})).status,409);
+  const latest={...capture,expectedVersion:saved.data.version};
+  for(const invalid of [{sourceId:'S1',time:'12:65'},{sourceId:'S9'},{logId:randomUUID()},{code:'Unknown'},{priorityId:'P99'}]) {
+    assert.equal((await post(one,'capture',{...latest,moment:{...newMark,...invalid}})).status,400);
+  }
+  assert.equal(overview.mock.callCount(),reads);
+  const full=(await post(owner,'get',{id:record.id})).data;
+  assert.equal(full.packet.evidence.length,4);
+  assert.equal(full.history.length,2);
+  assert.ok(overview.mock.callCount()>reads);
+  const revoked=update(full);
+  revoked.packet.permissions.live='Declined';
+  const noLive=await post(one,'save',revoked);
+  assert.equal(noLive.status,200);
+  assert.equal((await post(one,'capture',{...latest,expectedVersion:noLive.data.version,moment:newMark})).data.error,'ASSESSMENT_PERMISSION');
+  const onlyLive=(await post(one,'save',create({packet:{intake:{mode:'Live'},sources:[{id:'S1',mode:'Live',sample:'Baseline'}]}}))).data;
+  assert.equal(!!(await post(one,'list',{})).data.cases.find(c=>c.id===onlyLive.id).canCapture,false);
+});

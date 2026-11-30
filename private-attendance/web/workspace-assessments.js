@@ -28,6 +28,8 @@
   let context, desk, current, draft, focusPlayer, playerOptions = [], query = '', filterStage = '';
   let page = 0, epoch = 0, listRead = 0, dirty = false, saving = false, loading = false, message = '', failure = false, conflict = false;
   let offered = null, requestedMoment = null, quick = {}, clockTimer;
+  let captureFocus=false, momentQuery='', momentLimit=8;
+  const disclosures=new Set();
   let planKey = '', displayedCues, savingPractice = false, savedPractice = '';
   const practiceEdits = new Map();
   const expanded = new Set();
@@ -54,7 +56,7 @@
     if (feedback) {feedback.textContent=value || quick.last || '';feedback.classList.toggle('assessment-error',error);}
   };
   function resetCase() {
-    current = null; draft = null; quick = {}; clearInterval(clockTimer); dirty = false; conflict = false; page = 0; expanded.clear();
+    current = null; draft = null; quick = {}; captureFocus=false; momentQuery=''; momentLimit=8; disclosures.clear(); clearInterval(clockTimer); dirty = false; conflict = false; page = 0; expanded.clear();
   }
   function clear() {
     epoch++; desk = null; context = null; resetCase(); focusPlayer = null; offered = null; requestedMoment = null; playerOptions = [];
@@ -75,9 +77,14 @@
     }
   });
 
-  function startCase(value) {
+  function startCase(value, capture=false) {
     resetCase(); current = value; draft = clone(value);
-    if (value.id && (samePlayerOffer() || requestedMoment)) page = 1;
+    const packet=value.packet;
+    if (value.id && packet.intake.goal && (permitted('Live') || permitted('Video')) && packet.intake.stage!=='Waiting for information') {
+      page=value.approval ? (packet.training.some(t=>t.delivered) || packet.intake.stage==='Reviewed'?4:3) : packet.evidence.length?2:1;
+    }
+    captureFocus=capture && !samePlayerOffer() && !requestedMoment;
+    if (value.id && (captureFocus || samePlayerOffer() || requestedMoment)) page = 1;
     if (requestedMoment && requestedMoment.caseId === value.id) {
       expanded.add(requestedMoment.evidenceId); requestedMoment = null;
     }
@@ -117,8 +124,8 @@
     const run = ++epoch;
     loading = true; announce(); render();
     try {
-      const record = await api('get', {id});
-      if (epoch === run) { startCase(record); if (capture) page=1; }
+      const record = await api('get', {id,...(capture && !offered && !requestedMoment ? {view:'capture'} : {})});
+      if (epoch === run) startCase(record,capture);
     } catch (error) { if (epoch === run) { requestedMoment = null; announce(error.message, true); } }
     finally { if (epoch === run) { loading = false; render(); } }
   }
@@ -155,25 +162,30 @@
     resetCase(); loadList();
   }
   async function persist(payload, run) {
-    try { return await api('save',payload); }
+    const moment=quick.pending && payload.packet.evidence.find(e => e.id===quick.pending);
+    if (!quick.isolated || !moment || !payload.id || payload.approve) return api('save',payload);
+    const {id:localId,...entry}=moment;
+    const getLatest=() => api('get',{id:payload.id,...(captureFocus?{view:'capture'}:{})});
+    async function append(base) {
+      const result=await api('capture',{id:base.id,expectedVersion:base.version,moment:entry});
+      if (epoch!==run) return;
+      if (result.refresh) return getLatest();
+      return {...base,version:result.version,approval:result.approval,counts:result.counts,fixtures:result.fixtures,
+        history:[result.entry,...base.history],packet:{...base.packet,intake:{...base.packet.intake,stage:result.entry.stage},
+          evidence:[...base.packet.evidence,result.moment]}};
+    }
+    try { return await append(current); }
     catch (error) {
-      if (error.code !== 'ASSESSMENT_CHANGED' || epoch !== run || !payload.id || payload.approve || !quick.pending) throw error;
-      const moment = payload.packet.evidence.find(e => e.id === quick.pending);
-      const withoutMoment = {...payload.packet,evidence:payload.packet.evidence.filter(e => e !== moment)};
-      if (!moment?.captureId || payload.lead !== current.lead || JSON.stringify(withoutMoment) !== JSON.stringify(current.packet)) throw error;
-      const latest = await api('get',{id:payload.id});
-      if (epoch !== run) throw error;
-      if (latest.packet.evidence.some(e => e.captureId === moment.captureId)) return latest;
-      const unchanged = (rows,id) => {
-        const find = packet => packet[rows].find(row => row.id === id);
-        return JSON.stringify(find(current.packet)) === JSON.stringify(find(latest.packet));
-      };
-      if (!unchanged('sources',moment.sourceId) || !unchanged('priorities',moment.priorityId) ||
-          latest.packet.intake.mode !== current.packet.intake.mode || JSON.stringify(latest.packet.permissions) !== JSON.stringify(current.packet.permissions) ||
-          latest.packet.evidence.length >= 150) throw error;
-      const packet = latest.packet;
-      packet.evidence.push({...moment,id:rowId(packet.evidence,'E')});
-      return api('save',{...payload,lead:latest.lead,expectedVersion:latest.version,packet});
+      if (error.code!=='ASSESSMENT_CHANGED' || epoch!==run) throw error;
+      const latest=await getLatest();
+      if (epoch!==run) throw error;
+      if (latest.packet.evidence.some(e => e.captureId===entry.captureId)) return latest;
+      const unchanged=(key,id) => JSON.stringify(current.packet[key].find(r => r.id===id)) ===
+        JSON.stringify(latest.packet[key].find(r => r.id===id));
+      if (!unchanged('sources',entry.sourceId) || !unchanged('priorities',entry.priorityId) ||
+          latest.packet.intake.mode!==current.packet.intake.mode ||
+          JSON.stringify(latest.packet.permissions)!==JSON.stringify(current.packet.permissions)) throw error;
+      return append(latest);
     }
   }
   async function save(approve = false) {
@@ -183,8 +195,12 @@
     const run = epoch;
     const payload = {playerId:draft.playerId, lead:draft.lead, expectedVersion:draft.version, packet:draft.packet, approve,
       ...(draft.id ? {id:draft.id} : {requestId:draft.requestId})};
-    if (new Blob([JSON.stringify(payload)]).size > 62000) { announce('Shorten long notes or use a source reference before saving.', true); return; }
-    saving = true; announce('Saving…'); render();
+    if (!quick.isolated && new Blob([JSON.stringify(payload)]).size > 62000) { announce('Shorten long notes or use a source reference before saving.', true); return; }
+    saving = true; announce('Saving…');
+    if (captureFocus) {
+      host.querySelector('.assessment-body').disabled=true;
+      host.querySelector('.assessment-back').disabled=true;
+    } else render();
     try {
       const result = await persist(payload,run);
       if (epoch !== run) return;
@@ -197,9 +213,10 @@
       const marked = quick.pending;
       if (marked) {
         quick.last = 'Saved at ' + quick.markTime + ' · ' + quick.markLabel;
-        quick.pending = ''; quick.note = ''; quick.time = '';
+        quick.pending = ''; quick.note = ''; quick.time = ''; quick.isolated=false; quick.noteOpen=false;
       }
       announce(approve ? 'Coach approval recorded.' : marked ? quick.last : unmarked() ? 'Assessment saved. Mark the moment to save its time and note.' : 'Assessment saved.');
+      return true;
     } catch (error) {
       if (epoch !== run) return;
       if (error.code === 'ASSESSMENT_UNAVAILABLE') {
@@ -218,18 +235,16 @@
     }
   }
   function changed() {
+    quick.isolated=false;
     dirty = true; announce('Unsaved changes');
     if (draft) {
-      const state=host.querySelector('[data-save-state]'); if (state) state.textContent='Unsaved edits';
       const stage=host.querySelector('.assessment-case-title .assessment-stage');
       if (stage) stage.textContent=draft.packet.intake.stage || 'Enquiry';
-      const footer=host.querySelector('.assessment-editor > .assessment-toolbar');
-      if (footer && !footer.firstChild && !conflict) {
-        const finish=button('Save changes',() => save(),'button'); finish.disabled=!draft.playerId; footer.append(finish);
-      }
     }
     const saveButton = host.querySelector('[data-save-case]');
-    if (saveButton) saveButton.disabled = saving || conflict || !draft.playerId;
+    if (saveButton) {saveButton.hidden=false;saveButton.disabled=saving || conflict || !draft.playerId;}
+    const nextStep=host.querySelector('[data-next-step]');if(nextStep) nextStep.disabled=saving || conflict || !draft.playerId;
+    const approve=host.querySelector('[data-approve]'); if (approve) approve.hidden=false;
     const copy = host.querySelector('[data-copy-report]');
     if (copy) copy.disabled = true;
     host.querySelector('[data-approved-report]')?.remove();
@@ -255,6 +270,7 @@
   }
   function options(spec, data) {
     const p = draft.packet;
+    if (spec.key==='mode' && data===p.intake) return [['Live','At the match'],['Video','On video'],['Combined','Both']];
     if (spec.options) return spec.options.map(v => [v,v]);
     if (spec.type === 'fixtureSource') return p.sources.filter(s=>s.id!==data.id && s.sample===data.sample && (!data.date || !s.date || s.date===data.date)).map(s=>[s.id,[s.id,s.fixture,s.date,s.sample].filter(Boolean).join(' · ')]);
     if (spec.type === 'source') {
@@ -280,6 +296,9 @@
   function control(spec, data) {
     const put = v => {
       data[spec.key] = v; changed();
+      if (spec.key==='mode' && data===draft.packet.intake) {
+        render();host.querySelector('[data-intake-mode]')?.focus({preventScroll:true});
+      }
       if (['sample','mode','fixture'].includes(spec.key) && draft.packet.sources.includes(data)) {
         if (spec.key === 'sample' || spec.key === 'mode') data.reviewState = 'Pending';
         if (spec.key !== 'fixture') render();
@@ -288,6 +307,7 @@
     const choices = options(spec,data), value = data[spec.key];
     if (choices) {
       const label=selectInput(spec.label,choices,value,put);
+      if (data===draft.packet.intake && spec.key==='mode') label.querySelector('select').dataset.intakeMode='';
       if (spec.type === 'session' && value && !choices.some(([id]) => id === value)) {
         const cancelled=context.sessions.find(s => s.id===value && s.status==='Cancelled');
         if (cancelled) {
@@ -304,17 +324,35 @@
       const baselineIds = new Set(draft.packet.sources.filter(s => s.sample === 'Baseline').map(s => s.id));
       const rows = draft.packet.evidence.filter(e => baselineIds.has(e.sourceId) && e.code !== 'Excluded' || value?.includes(e.id));
       if (!rows.length) box.append(node('p','Add a baseline moment in Match evidence to link it here.','small'));
-      for (const e of rows) {
-        const label = node('label'), check = node('input');
-        check.type = 'checkbox'; check.checked = !!value?.includes(e.id);
-        label.append(check, document.createTextNode(momentLabel(e)));
-        check.addEventListener('change', () => {
-          const next = new Set(data[spec.key] || []);
-          if (check.checked) next.add(e.id); else next.delete(e.id);
-          put([...next]);
-        });
-        box.append(label);
+      if (!rows.length) return box;
+      const choices=node('div','','assessment-checklist');
+      let limit=8,search='';
+      function drawChoices() {
+        const matches=rows.filter(e=>!search || momentLabel(e).toLowerCase().includes(search));
+        choices.replaceChildren();
+        for (const e of matches.slice(0,limit)) {
+          const label=node('label'),check=node('input');
+          check.type='checkbox'; check.checked=!!data[spec.key]?.includes(e.id);
+          label.append(check,document.createTextNode(momentLabel(e)));
+          check.addEventListener('change',()=>{
+            const selected=new Set(data[spec.key] || []);
+            if (check.checked) selected.add(e.id); else selected.delete(e.id);
+            put([...selected]);
+          });
+          choices.append(label);
+        }
+        if (!matches.length) choices.append(node('p','No matching moments.','small'));
+        if (matches.length>limit) choices.append(button('Show more moments',()=>{
+          const previous=limit;limit+=8;drawChoices();choices.querySelectorAll('input')[previous]?.focus();
+        }));
       }
+      if (rows.length>limit) {
+        const label=node('label','Search baseline moments','assessment-search'),input=node('input');
+        input.type='search';input.placeholder='Time or observation';
+        input.addEventListener('input',()=>{search=input.value.trim().toLowerCase();limit=8;drawChoices();});
+        label.append(input);box.append(label);
+      }
+      drawChoices();box.append(choices);
       return box;
     }
     const wrapper = node('label',spec.label), el = node(spec.type === 'long' ? 'textarea' : 'input');
@@ -334,9 +372,18 @@
   }
   function addRow(s) {
     const rows = draft.packet[s.key], id = rowId(rows,s.prefix);
-    rows.push({id, ...(s.key === 'sources' ? {sample:'Baseline',reviewState:'Pending'} : s.key === 'evidence' ? {code:'Uncoded'} : {})});
+    const sourceMode=draft.packet.intake.mode;
+    let defaults={};
+    if (s.key==='sources') defaults={sample:rows.some(r=>r.sample==='Baseline')?'Follow-up':'Baseline',
+      mode:['Live','Video'].includes(sourceMode)?sourceMode:'',reviewState:'Pending'};
+    if (s.key==='evidence') defaults={code:'Uncoded',sourceId:draft.packet.sources.length===1?draft.packet.sources[0].id:''};
+    if (s.key==='training' && draft.packet.priorities.length===1) defaults.priorityId=draft.packet.priorities[0].id;
+    rows.push({id,...defaults});
+    if (s.key==='sources') disclosures.add('match-setup');
+    if (s.key==='evidence') {momentQuery='';momentLimit=8;}
     expanded.add(id); changed(); render();
-    host.querySelector('[data-row="' + id + '"] summary')?.focus();
+    const target=host.querySelector('[data-row="' + id + '"] > summary') || host.querySelector('.assessment-intake :is(input,select)');
+    target?.focus();
   }
   function removeRow(s,row) {
     const p = draft.packet;
@@ -353,41 +400,89 @@
       const linked = linkFor(data);
       fields.append(node('p',linked ? [linked.matchLabel,linked.matchDate,linked.moment,linked.observed].join(' · ') : 'Linked observation is unavailable to this account.','assessment-wide'));
     }
+    const secondary={
+      sources:['Match details and footage',['sample',...(['Live','Video'].includes(draft.packet.intake.mode) && data.mode ? ['mode'] : []),'role','coverage','context','limits','reference','url','sameFixture']],
+      evidence:['Context and second view',['secondSource','secondTime','situation','limit']],
+      priorities:['Coaching details',['hypothesis','playerView','metLabel','otherLabel']],
+      training:['Session details',['date','minutes','groupSize','equipment','drillId','adjustments']]
+    }[s.key];
+    const additional=[];
     for (const f of s.fields) {
-      if (f.key === 'reviewState' || s.key === 'review' && ['baselineReviewed','followupReviewed'].includes(f.key)) continue;
+      if (f.key==='reviewState' || s.key==='review' && ['baselineReviewed','followupReviewed'].includes(f.key)) continue;
       if (data.logId && ['time','action'].includes(f.key)) continue;
-      fields.append(control(f,data));
+      if (secondary?.[1].includes(f.key)) additional.push(f);else fields.append(control(f,data));
+    }
+    if (additional.length) {
+      const more=moreFields('fields-'+data.id,secondary[0],()=>{
+        const options=node('div','','assessment-fields');
+        for(const f of additional) options.append(control(f,data));
+        return options;
+      });
+      more.classList.add('assessment-wide');fields.append(more);
     }
     return fields;
   }
+  function entryCard(s,row) {
+    const card=node('details','','assessment-row'),title=node('summary');
+    function updateTitle() {
+      if (s.key==='evidence') {
+        const link=linkFor(row),stamp=link?.moment || row.time || row.id;
+        const description=link?.observed || row.action || (row.logId?'Profile observation':'Match moment');
+        const outcome=row.code && row.code!=='Uncoded'?row.code:'';
+        title.className='assessment-moment-heading';
+        title.setAttribute('aria-label',[stamp,description,outcome].filter(Boolean).join(', '));
+        title.replaceChildren(node('span',stamp,'assessment-stamp'),node('span',description,'assessment-event-label'));
+        if (outcome) title.append(node('small',outcome,'assessment-outcome'));
+      } else if (s.key==='sources') title.textContent=row.fixture || ((row.sample || 'New')+' match');
+      else title.textContent=[row.id,row.title || row.date || s.singular].join(' · ');
+    }
+    updateTitle();
+    card.addEventListener('change',updateTitle);
+    card.dataset.row=row.id;card.open=expanded.has(row.id);card.append(title);
+    function showFields() {
+      if(!card.open) {
+        expanded.delete(row.id);while(title.nextSibling) title.nextSibling.remove();return;
+      }
+      expanded.add(row.id);if(title.nextSibling)return;
+      card.append(renderFields(s,row),button('Remove '+s.singular,()=>removeRow(s,row)));
+      if(s.key==='training' && row.sessionId && ownSessionsFor(draft.playerId).some(session=>session.id===row.sessionId)) {
+        card.append(button('Open booked session plan',()=>window.dispatchEvent(new CustomEvent('coach:open-session',{
+          detail:{sessionId:row.sessionId,tab:'plan',workspaceView:'plan'}}))));
+      }
+    }
+    if(card.open)showFields();
+    card.addEventListener('toggle',()=>{if(card.isConnected)showFields();});
+    return card;
+  }
   function section(s) {
-    const block = node('section', '', 'assessment-section'); block.append(node('h3',s.title));
-    if (!s.prefix) { block.append(renderFields(s, draft.packet[s.key])); return block; }
-    const rows = draft.packet[s.key];
-    for (const row of rows) {
-      const card = node('details','','assessment-row'), title = node('summary',s.key==='evidence' ? momentLabel(row) : [row.id,row.title || row.fixture || row.date || s.singular].join(' · '));
-      card.dataset.row = row.id; card.open = expanded.has(row.id);
-      card.append(title);
-      function showFields() {
-        if (!card.open) {
-          expanded.delete(row.id);
-          while (title.nextSibling) title.nextSibling.remove();
-          return;
-        }
-        expanded.add(row.id);
-        if (title.nextSibling) return;
-        card.append(renderFields(s,row),button('Remove '+s.singular,() => removeRow(s,row)));
-        if (s.key === 'training' && row.sessionId && ownSessionsFor(draft.playerId).some(s => s.id === row.sessionId)) {
-          card.append(button('Open booked session plan',() => {
-            window.dispatchEvent(new CustomEvent('coach:open-session',{detail:{sessionId:row.sessionId,tab:'plan',workspaceView:'plan'}}));
-          }));
+    const isEvidence=s.key==='evidence', block=node('section','','assessment-section'+(isEvidence?' assessment-notebook':''));
+    block.append(node('h3',isEvidence?'Recorded moments':s.title));
+    if(!s.prefix){block.append(renderFields(s,draft.packet[s.key]));return block;}
+    const rows=draft.packet[s.key];
+    if(isEvidence) {
+      const list=node('div','','assessment-event-list'), sourceNames=new Map(draft.packet.sources.map(m=>[m.id,m.fixture]));
+      function draw() {
+        const term=momentQuery.trim().toLocaleLowerCase();
+        const ordered=rows.slice().reverse().filter(e=>!term || [momentLabel(e),e.code,e.outcome,sourceNames.get(e.sourceId)].join(' ').toLocaleLowerCase().includes(term));
+        const visible=ordered.filter((r,i)=>i<momentLimit || expanded.has(r.id));
+        list.replaceChildren(...visible.map(r=>entryCard(s,r)));
+        if(!visible.length) list.append(node('p',term?'No matching moments.':'Your recorded moments will appear here.','small'));
+        if(visible.length<ordered.length) {
+          const older=button('Show earlier moments',()=>{
+            momentLimit+=8;draw();
+            list.querySelector('[data-row="'+ordered[Math.min(momentLimit-8,ordered.length-1)].id+'"] summary')?.focus();
+          });
+          list.append(older);
         }
       }
-      if (card.open) showFields();
-      card.addEventListener('toggle',() => { if (card.isConnected) showFields(); });
-      block.append(card);
-    }
-    if (rows.length < s.max) block.append(button('Add '+s.singular, () => addRow(s)));
+      if(rows.length>8) {
+        const label=node('label','Find a moment','assessment-search'),input=node('input');
+        input.type='search';input.placeholder='Time, fixture or observation';input.value=momentQuery;
+        input.addEventListener('input',()=>{momentQuery=input.value;momentLimit=8;draw();});label.append(input);block.append(label);
+      }
+      draw();block.append(list);
+    } else for(const row of rows)block.append(entryCard(s,row));
+    if(rows.length<s.max)block.append(button('Add '+s.singular,()=>addRow(s)));
     return block;
   }
   function profileLink() {
@@ -428,50 +523,49 @@
 
   function quickCapture() {
     const p = draft.packet, box = node('section','','assessment-section assessment-quick');
-    box.append(node('h3','Quick capture'));
-    const sources = p.sources.filter(s => s.mode && s.sample);
+    const sources=p.sources.filter(s=>s.mode && s.sample);
+    const source=sources.find(s=>s.id===quick.sourceId) || (quick.sourceId===undefined && sources.length===1 ? sources[0] : null);
+    if (source) quick.sourceId=source.id;
+    const priority=p.priorities.find(pr=>pr.id===quick.priorityId) || (quick.priorityId===undefined && p.priorities.length===1?p.priorities[0]:null);
+    const title=node('h2',source ? source.fixture || source.sample+' match' : sources.length?'Choose a match':'Set up the match');
+    title.tabIndex=-1;title.dataset.pageHeading='';
+    const heading=node('header','','assessment-match-heading');
+    heading.append(title);
+    if(source) heading.append(node('p',[source.sample,source.date,source.mode==='Live'?'Live observation':'Video analysis'].filter(Boolean).join(' · '),'small'));
+    box.append(heading);
     if (!sources.length) {
-      box.append(node('p','Choose a match and observation type to start recording.','small'),
-        button('Set up a match',() => {
-          const section = desk.form.find(s => s.key === 'sources');
-          const incomplete = p.sources.find(s => !s.mode || !s.sample);
-          if (!incomplete) { addRow(section); return; }
-          expanded.add(incomplete.id); render();
-          host.querySelector('[data-row="'+incomplete.id+'"] summary').focus();
-        }));
-      return box;
+      box.append(button('Set up a match',async ()=>{
+        await changeView(1);
+        if (!draft || captureFocus) return;
+        const section=desk.form.find(s=>s.key==='sources'),incomplete=p.sources.find(s=>!s.mode || !s.sample);
+        if (!incomplete) {addRow(section);return;}
+        disclosures.add('match-setup');expanded.add(incomplete.id);render();
+        host.querySelector('[data-row="'+incomplete.id+'"] summary')?.focus();
+      },'button assessment-primary'));return box;
     }
-    if (quick.sourceId === undefined && sources.length === 1) quick.sourceId = sources[0].id;
-    const source = sources.find(s => s.id === quick.sourceId);
-    const priority = p.priorities.find(v => v.id === quick.priorityId) ||
-      (quick.priorityId === undefined && p.priorities.length === 1 ? p.priorities[0] : null);
-    const choices = node('div','','assessment-fields assessment-capture-choices');
-    const fixtures = selectInput('Capture fixture',sources.map(s =>
-      [s.id,[s.fixture || s.id,s.date,s.sample].filter(Boolean).join(' · ')]),source?.id,id => {
-      if ((unmarked() || quick.started || quick.pausedSeconds !== undefined) &&
+    const settings=node('div','','assessment-fields');
+    const fixtures=selectInput('Capture fixture',sources.map(s=>[s.id,[s.fixture || s.id,s.date,s.sample].filter(Boolean).join(' · ')]),source?.id,id=>{
+      if ((unmarked() || quick.started || quick.pausedSeconds!==undefined) &&
           !confirm('Change fixtures and clear this clock and unmarked entry?')) {
-        fixtures.querySelector('select').value = source?.id || ''; return;
+        fixtures.querySelector('select').value=source?.id || '';return;
       }
-      quick = {sourceId:id}; announce(); render();
-      host.querySelector('[data-capture-fixture]')?.focus({preventScroll:true});
+      quick={sourceId:id};disclosures.delete('capture-match');disclosures.delete('capture-extra');announce();render();
+      host.querySelector('[data-page-heading]')?.focus({preventScroll:true});
     },'Choose a fixture');
-    const fixtureSelect = fixtures.querySelector('select');
-    fixtureSelect.dataset.captureFixture = ''; fixtureSelect.disabled = !!quick.pending;
-    choices.append(fixtures);
-    if (source && p.priorities.length) {
-      const priorities = selectInput('Capture priority',p.priorities.map(v=>[v.id,v.title || v.id]),priority?.id,id => {
-        quick.priorityId=id; render(); host.querySelector('[data-capture-priority]')?.focus({preventScroll:true});
-      },'Mark without scoring');
-      const select = priorities.querySelector('select'); select.dataset.capturePriority=''; select.disabled=!!quick.pending;
-      const pick=node('details','','assessment-priority-choice'); pick.open=!!quick.editPriority;
-      pick.append(node('summary',priority ? 'Priority · '+(priority.title || priority.id) : 'Choose a scoring priority'),priorities);
-      pick.addEventListener('toggle',()=>{if (pick.isConnected) quick.editPriority=pick.open;});
-      choices.append(pick);
+    fixtures.querySelector('select').disabled=!!quick.pending;
+    if(!source || sources.length>1) settings.append(fixtures);
+    if(source && p.priorities.length) {
+      const priorities=selectInput('Capture priority',p.priorities.map(v=>[v.id,v.title || v.id]),priority?.id,id=>{
+        quick.priorityId=id;disclosures.delete('capture-match');render();host.querySelector('[data-page-heading]')?.focus({preventScroll:true});
+      },'Record without scoring');
+      priorities.querySelector('select').disabled=!!quick.pending;settings.append(priorities);
     }
-    box.append(choices);
-    if (!source) { box.append(node('p','Choose the match you are watching.','small')); return box; }
-    if (!permitted(source.mode)) {
-      box.append(button('Confirm match permission in Intake',()=>goToPage(0))); return box;
+    if(!source) {box.append(settings);return box;}
+    if(!priority && quick.priorityId===undefined && p.priorities.length>1) disclosures.add('capture-match');
+    if(settings.children.length) box.append(moreFields('capture-match',priority ? 'Focus · '+(priority.title || priority.id) : 'Match settings',()=>settings));
+    if(!permitted(source.mode)) {
+      box.append(node('p','Record permission before logging this match.'),
+        button('Confirm match permission in Intake',()=>goToPage(0),'button assessment-primary'));return box;
     }
 
     const live = source.mode === 'Live';
@@ -480,12 +574,12 @@
     const timeLabel = node('label',live?'Match minute or clock offset':'Original video timestamp');
     const time = node('input');
     time.placeholder = live ? 'e.g. 17:30' : 'e.g. 08:14'; time.maxLength=24; time.value=quick.time || '';
-    time.disabled = !!quick.pending;
+    time.disabled = !!quick.pending; if (live) time.dataset.matchOffset='';
     time.addEventListener('input',()=>{quick.time=time.value;}); timeLabel.append(time);
 
     if (live) {
       const timer = node('div','','assessment-clock'), face = node('div','','assessment-clock-face');
-      const clock = node('span',elapsed() === undefined ? '–:––' : format(elapsed()),'assessment-clock-time');
+      const clock = node('span',elapsed() === undefined ? '0:00' : format(elapsed()),'assessment-clock-time');
       clock.setAttribute('role','timer'); clock.setAttribute('aria-label','Elapsed match time');
       face.append(node('span',quick.started ? 'Match clock running' : quick.pausedSeconds !== undefined ? 'Match clock paused' : 'Match clock','small'),clock);
       const toggle = button(quick.started ? 'Pause clock' : quick.pausedSeconds !== undefined ? 'Resume clock' : 'Start match clock',() => {
@@ -497,7 +591,7 @@
             if (!offset) { announce('Enter minutes or minutes:seconds, for example 17:30.',true); return; }
             seconds=Number(offset[1])*60+Number(offset[2] || 0); quick.time='';
           }
-          quick.started=Date.now()-seconds*1000; quick.editTime=false;
+          quick.started=Date.now()-seconds*1000; disclosures.delete('capture-extra');
         }
         render(); host.querySelector('[data-clock-toggle]')?.focus({preventScroll:true});
       });
@@ -515,47 +609,54 @@
       const stamp=manual || (live && elapsed() !== undefined ? format(elapsed()) : '');
       const valid = live ? /^(?:\d{1,3}(?::[0-5]\d)?|\d{1,3}\+\d{1,2})$/ : /^(?:\d{1,3}:[0-5]\d|\d{1,2}:[0-5]\d:[0-5]\d)$/;
       if (!valid.test(stamp)) {
-        quick.editTime=true;
-        if (live) time.closest('details').open=true;
-        time.focus();
+        if (live) {
+          disclosures.add('capture-extra');render();
+          host.querySelector('[data-match-offset]')?.focus();
+        } else time.focus();
         announce(live?'Start the match clock or enter a match minute, such as 17:30 or 45+2.':'Enter the original video time, for example 08:14.',true); return;
       }
+      const isolated=!!draft.id && !dirty;
       const id=rowId(p.evidence,'E'), scored=code==='Success' || code==='Other outcome';
       p.evidence.push({id,captureId:crypto.randomUUID(),sourceId:source.id,time:stamp,priorityId:priority?.id || '',code,
         action:(quick.note || '').trim() || (scored ? priority.title || 'Measured opportunity' : ''),
         outcome:scored ? (code==='Success' ? priority.success || 'Met the measure' : 'Did not meet the measure') : '',
         limit:code==='Excluded' ? 'Could not judge this moment.' : ''});
       quick.pending=id; quick.markTime=stamp; quick.markLabel=label; quick.markCode=code; quick.focusAction=code;
-      changed(); save();
+      changed(); quick.isolated=isolated; save();
     }
     function captureButton(label,code,style) {
       const action=button(label,()=>mark(code,label),style);
       action.dataset.captureAction=code; action.disabled=conflict; return action;
     }
     if (quick.pending) {
-      const retry=button('Retry saving moment',()=>{quick.focusAction=quick.markCode;save();},'button');
-      retry.dataset.captureAction='retry'; retry.disabled=conflict; actions.append(retry);
-    } else {
-      if (priority) actions.append(captureButton(priority.metLabel || 'Met the measure','Success','button'),
-        captureButton(priority.otherLabel || 'Other outcome','Other outcome','secondary assessment-other'));
-      actions.append(captureButton('Mark moment','Uncoded',priority?'secondary':'button'),
-        captureButton('Couldn’t see','Excluded','secondary'));
-    }
+      const retry=button('Retry saving moment',()=>{quick.focusAction=quick.markCode;save();},'button assessment-primary');
+      retry.dataset.captureAction='retry';retry.disabled=conflict || saving;actions.append(retry);
+    } else if (priority) {
+      actions.append(captureButton(priority.metLabel || 'Met the measure','Success','button assessment-positive'),
+        captureButton(priority.otherLabel || 'Other outcome','Other outcome','button assessment-other'));
+    } else actions.append(captureButton('Mark moment','Uncoded','button assessment-primary'));
     box.append(actions);
-    const feedback=node('p',failure ? message : quick.last || (saving?'Saving…':''),'small assessment-quick-feedback');
-    feedback.classList.toggle('assessment-error',failure); box.append(feedback);
-    const noteLabel=node('label','Short note (optional)'), note=node('input');
-    note.maxLength=600; note.value=quick.note || ''; note.disabled=!!quick.pending;
-    note.addEventListener('input',()=>{quick.note=note.value;}); noteLabel.append(note);
-    const extras=node('div','','assessment-fields assessment-capture-extras');
-    if (live) {
-      const adjust=node('details','','assessment-adjust'); adjust.open=!!quick.editTime;
-      adjust.append(node('summary','Enter a match minute'),timeLabel);
-      adjust.addEventListener('toggle',()=>{if(adjust.isConnected) quick.editTime=adjust.open;});
-      extras.append(adjust);
+    const feedback=node('p',failure ? message : saving?'Saving…':quick.last || '','small assessment-quick-feedback');
+    feedback.classList.toggle('assessment-error',failure);box.append(feedback);
+    const fixture=current.fixtures?.find(f=>f.sourceIds.includes(source.id));
+    const score=priority && fixture?.priorities.find(pr=>pr.id===priority.id);
+    if (score) {
+      const tally=node('p','','assessment-tally');
+      tally.append(node('strong',score.success+' / '+score.total),document.createTextNode(' successful opportunities'));box.append(tally);
     }
-    extras.append(noteLabel); box.append(extras);
-    if (priority?.success) box.append(node('p','Success · '+priority.success,'small assessment-measure'));
+    box.append(moreFields('capture-extra',live?'Notes and clock options':'Notes and other marks',()=>{
+      const extras=node('div','','assessment-fields'), noteLabel=node('label','Short note (optional)'),note=node('input');
+      note.maxLength=600;note.value=quick.note || '';note.disabled=!!quick.pending;
+      note.addEventListener('input',()=>{quick.note=note.value;});noteLabel.append(note);extras.append(noteLabel);
+      if(live) extras.append(timeLabel);
+      if(!quick.pending) {
+        const other=node('div','','assessment-minor-actions assessment-wide');
+        if(priority) other.append(captureButton('Mark moment','Uncoded','secondary'));
+        other.append(captureButton('Couldn’t see','Excluded','secondary'));extras.append(other);
+      }
+      if(priority?.success) extras.append(node('p','Success · '+priority.success,'small assessment-wide'));
+      return extras;
+    }));
     return box;
   }
 
@@ -569,7 +670,8 @@
     const approval = current.approval;
     body.append(node('p', approval ? 'Approved by ' + approval.coach + ' · ' + when(approval.at) + ' · version ' + approval.version : 'Coach review pending.'));
     if (draft.lead === context.profile.email) {
-      const approve = button('Save and approve report', () => save(true));
+      const approve = button('Save and approve report', () => save(true),'button assessment-primary');
+      approve.dataset.approve='';approve.hidden=!!approval && !dirty;
       approve.disabled = !draft.playerId || conflict; body.append(approve);
     }
     const p = current.packet.permissions;
@@ -644,76 +746,181 @@
     for (const entry of current.history) log.append(node('p','v'+entry.version+' · '+entry.stage+' · '+(entry.approved?'Report approved':'Draft report')+' · '+when(entry.at)+' · '+entry.coach,'small'));
     body.append(log);
   }
-  function goToPage(index) {
-    if (saving) return;
+  function moreFields(key,label,contents) {
+    const panel=node('details','','assessment-more');
+    const summary=node('summary',label);
+    panel.open=disclosures.has(key);
+    panel.append(summary);
+    function display() {
+      if (panel.open) {
+        disclosures.add(key);
+        if (!summary.nextSibling) panel.append(contents());
+      } else {
+        disclosures.delete(key);
+        summary.nextSibling?.remove();
+      }
+    }
+    // On construction render open fields immediately, so focus and links work on first paint.
+    if (panel.open) display();
+    panel.addEventListener('toggle',()=>{if(panel.isConnected) display();});
+    return panel;
+  }
+
+  function intakeForm() {
+    const group=node('section','','assessment-section assessment-intake');
+    const first=node('div','','assessment-fields');
+    const form=key => desk.form.find(s=>s.key===key);
+    const field=(key,name) => control(form(key).fields.find(f=>f.key===name),draft.packet[key]);
+    const {intake}=draft.packet;
+    if (!draft.id && !focusPlayer) {
+      const player=selectInput('Player record',labelledPlayers(),draft.playerId,id=>{
+        draft.playerId=id; draft.playerName=playerOptions.find(p=>p.id===id)?.name || '';
+        changed(); render();
+      },'Choose a player');
+      first.append(player);
+    }
+    first.append(field('intake','goal'),field('intake','mode'));
+    const permissions=['Live','Video'].filter(mode=>intake.mode===mode || intake.mode==='Combined').map(mode=>mode.toLowerCase());
+    if (permissions.length) {
+      for (const key of permissions) first.append(field('permissions',key));
+      first.append(field('permissions','reference'));
+    }
+    group.append(first);
+    group.append(moreFields('intake-details','Case details and sharing',()=>{
+      const extra=node('div','','assessment-fields');
+      const lead=selectInput('Assigned coach',desk.leads.map(u=>[u.email,u.name]),draft.lead,email=>{draft.lead=email;changed();});
+      if (context.profile.role==='coach') lead.querySelector('select').disabled=true;
+      extra.append(lead);
+      for (const f of form('intake').fields) if (!['goal','mode'].includes(f.key)) extra.append(control(f,intake));
+      for (const f of form('permissions').fields) if (!permissions.includes(f.key) && !(permissions.length && f.key==='reference'))
+        extra.append(control(f,draft.packet.permissions));
+      return extra;
+    }));
+    return group;
+  }
+
+  async function changeView(index, focus=false, commit=false) {
+    if (saving || loading) return;
     const invalid=host.querySelector('.assessment-body input:invalid');
-    if (invalid) { invalid.reportValidity(); return; }
-    page=index; render();
-    const navigation=host.querySelector('.assessment-section-picker select');
-    (navigation?.offsetWidth ? navigation : host.querySelector('[aria-current="step"]'))?.focus({preventScroll:true});
+    if (invalid) {invalid.reportValidity();return;}
+    if (commit && (dirty || !draft?.id) && !await save()) return;
+    if (!draft) return;
+    // Pitch-side entry opens from the private case store. Fetch bookings and original
+    // profile observations only when the coach asks to open the full case.
+    if (!focus && current.captureView) {
+      const id=current.id,run=epoch;
+      loading=true;render();
+      try {
+        const latest=await api('get',{id});
+        if (run!==epoch) return;
+        if (!dirty) {current=latest;draft=clone(latest);}
+        else {
+          current={...current,captureView:false,bookedSessions:latest.bookedSessions,
+            bookedSessionsUnavailable:latest.bookedSessionsUnavailable,linkedObservations:latest.linkedObservations,history:latest.history};
+          draft.captureView=false;
+        }
+      } catch(error) {
+        if(run===epoch) {
+          loading=false;
+          if(error.code==='ASSESSMENT_UNAVAILABLE') {resetCase();desk=null;focusPlayer=offered=requestedMoment=null;}
+          announce(error.message,true);render();
+        }
+        return;
+      }
+      loading=false;
+    }
+    const firstMatch=commit && page===0 && index===1 && !draft.packet.sources.length && !samePlayerOffer() &&
+      ['Live','Video','Combined'].includes(draft.packet.intake.mode);
+    captureFocus=focus;page=index;announce();
+    if (firstMatch) {
+      addRow(desk.form.find(s=>s.key==='sources'));
+      return;
+    }
+    render();
+    const heading=host.querySelector('[data-page-heading]');
+    heading?.focus({preventScroll:true});
+    if (heading) heading.scrollIntoView({block:'nearest'});
+  }
+  const goToPage=index=>changeView(index);
+  function conflictControls(parent) {
+    if (!conflict) return;
+    if (!draft.id) {parent.append(button('Check saved cases',back));return;}
+    parent.append(button('Reopen saved version',()=>{
+      if(confirm('Discard this draft and reopen the latest saved version?')) openCase(draft.id,captureFocus);
+    }));
   }
   function editor() {
-    const wrapper = node('div','','assessment-editor');
+    const wrapper=node('div','','assessment-editor'+(captureFocus?' assessment-field-view':''));
+    if (captureFocus) {
+      const bar=node('header','','assessment-field-bar');
+      const leave=button('Review moments',()=>changeView(1),'secondary assessment-back'); leave.disabled=saving;
+      bar.append(leave,node('span',draft.playerName,'assessment-player-name'));
+      const panel=node('fieldset','','assessment-body');panel.disabled=saving;panel.setAttribute('aria-label','Match capture');
+      panel.append(quickCapture());conflictControls(panel);wrapper.append(bar,panel);return wrapper;
+    }
     const top=node('header','','assessment-case-header');
     const backButton=button('All assessments',back,'secondary assessment-back');
-    const heading=node('div','','assessment-case-title');
-    heading.append(node('h2',draft.playerName || 'New assessment'),node('span',draft.packet.intake.stage || 'Enquiry','assessment-stage'));
-    const state=node('span',failure ? 'Save needs attention' : saving ? 'Saving…' : dirty ? 'Unsaved edits' : draft.id ? 'Saved' : 'New case','small assessment-save-state');
-    state.dataset.saveState=''; state.setAttribute('aria-hidden','true');
-    if (draft.playerId && (context.profile.familyAccess || context.sessions.some(s => s.players?.some(p => p.playerId === draft.playerId && !p.profileRemoved)))) {
-      heading.append(playerCardButton(draft.playerId));
-    }
-    top.append(backButton,state,heading);
-    const saveButton=button(saving?'Saving…':'Save assessment',()=>save(),'button');
-    saveButton.dataset.saveCase=''; saveButton.disabled=saving || conflict || !draft.playerId; top.append(saveButton);
-    wrapper.append(top);
-    const tabs = node('nav','','assessment-tabs'); tabs.setAttribute('aria-label','Assessment sections');
-    pages.forEach(([label],i) => {
-      const action = button(label,() => goToPage(i)); action.disabled = saving;
-      if (page === i) action.setAttribute('aria-current','step');
-      tabs.append(action);
+    const picker=selectInput('Assessment section',pages.map(([title],i)=>[String(i),title]),String(page),async v=>{
+      await goToPage(Number(v));
+      if (select.isConnected) select.value=String(page);
     });
-    const picker=selectInput('Assessment section',pages.map(([title],i) => [String(i),title]),String(page),v => goToPage(Number(v)));
-    picker.className='assessment-section-picker'; picker.querySelector('select').setAttribute('aria-label','Assessment section'); picker.querySelector('option[value=""]').remove();
-    picker.querySelector('select').disabled=saving;
-    const body = node('fieldset','','assessment-body');
-    body.disabled = saving; body.setAttribute('aria-label',pages[page][0]);
-    if (page === 0) {
-      const identity = node('div','','assessment-fields');
-      if (!draft.id) {
-        const player = selectInput('Player record',labelledPlayers(),draft.playerId,id => {
-          draft.playerId = id; draft.playerName = playerOptions.find(p => p.id === id)?.name || '';
-          changed(); render();
-        },'Choose a player');
-        if (focusPlayer) player.querySelector('select').disabled = true;
-        identity.append(player);
-      }
-      const lead = selectInput('Assigned coach',desk.leads.map(u => [u.email,u.name]),draft.lead,email => { draft.lead = email; changed(); });
-      if (context.profile.role === 'coach') lead.querySelector('select').disabled = true;
-      identity.append(lead); body.append(identity, node('p','The assigned coach and staff with full coaching access can open this assessment.','small'));
-    }
-    if (page === 1) {
+    picker.className='assessment-section-picker';const select=picker.querySelector('select');
+    select.setAttribute('aria-label','Assessment section');select.querySelector('option[value=""]').remove();select.disabled=saving;
+    const heading=node('div','','assessment-case-title'), title=node('h2',draft.playerName || 'New assessment');
+    title.dataset.pageHeading='';title.tabIndex=-1;
+    heading.append(title);
+    if (draft.id) heading.append(node('span',draft.packet.intake.stage || 'Enquiry','assessment-stage'));
+    const saveButton=button(saving?'Saving…':'Save assessment',()=>save(),'secondary assessment-save-draft');
+    saveButton.dataset.saveCase='';saveButton.disabled=saving || conflict || !draft.playerId;
+    saveButton.hidden=!dirty;
+    top.append(backButton,picker,heading,saveButton);
+    wrapper.append(top);
+    const body=node('fieldset','','assessment-body');body.disabled=saving;body.setAttribute('aria-label',pages[page][0]);
+    if (page===0) {
+      body.append(intakeForm());
+      if (samePlayerOffer()) body.append(node('p','Confirm observation permission before linking the player’s match note.','small'));
+    } else if (page===1) {
       if (samePlayerOffer()) body.append(profileLink());
-      body.append(quickCapture());
+      const sources=desk.form.find(s=>s.key==='sources'), evidence=desk.form.find(s=>s.key==='evidence');
+      const matches=draft.packet.sources;
+      if (!matches.length) {
+        const empty=node('section','','assessment-section assessment-empty');
+        empty.append(node('h3','Which match are you observing?'),
+          button('Set up a match',()=>addRow(sources),'button assessment-primary'));
+        body.append(empty);
+      } else if (matches.length===1 && !draft.packet.evidence.length && !current.packet.sources.length && !samePlayerOffer()) {
+        const setup=node('section','','assessment-section assessment-intake');
+        setup.append(node('h3','Set up the match'),renderFields(sources,matches[0]));
+        const record=button('Record moments',()=>changeView(1,true,true),'button assessment-primary');
+        record.disabled=!draft.playerId || !matches[0].mode || !matches[0].sample;
+        setup.append(record);body.append(setup);
+      } else {
+        if (matches.some(s=>s.mode && s.sample)) {
+          const entry=node('div','','assessment-entry');
+          entry.append(node('div',draft.packet.intake.goal || 'Match observation','assessment-objective'),
+            button('Record moments',()=>changeView(1,true,true),'button assessment-primary'));
+          body.append(entry);
+        }
+        body.append(section(evidence));
+        body.append(moreFields('match-setup','Match setup',()=>section(sources)));
+      }
+    } else {
+      if (page===3 && current.bookedSessionsUnavailable) body.append(node('p','Bookings are unavailable. Reopen this case to check again.','small'));
+      if (page===4) matchResults(body);
+      for (const key of pages[page].slice(1)) body.append(section(desk.form.find(s=>s.key===key)));
+      if (page===2) reportControls(body);
+      if (page===5) pilotLog(body);
     }
-    if (page === 0 && samePlayerOffer()) body.append(node('p','Confirm permission here, then open Match evidence to link the profile observation.','small'));
-    if (page === 3 && current.bookedSessionsUnavailable) {
-      body.append(node('p','Booked sessions could not be checked. Reopen the assessment to try again.','small'));
+    const footer=node('footer','','assessment-case-footer');
+    const next=['Continue to match',draft.packet.evidence.length?'Continue to coach report':'',
+      current.approval?'Plan training':'',draft.packet.training.length?'Review progress':'','',''][page];
+    if(next) {
+      const forward=button(next,()=>changeView(page+1,false,true),'button '+(page===1?'secondary':'assessment-primary'));
+      forward.dataset.nextStep='';forward.disabled=saving || conflict || !draft.playerId;footer.append(forward);
     }
-    if (page === 4) matchResults(body);
-    for (const key of pages[page].slice(1)) body.append(section(desk.form.find(s => s.key === key)));
-    if (page === 2) reportControls(body);
-    if (page === 5) pilotLog(body);
-    const footer = node('div','','assessment-toolbar');
-    if (dirty && !conflict) {
-      const finish = button('Save changes',() => save(),'button');
-      finish.disabled=saving || !draft.playerId; footer.append(finish);
-    }
-    if (conflict && !draft.id) footer.append(button('Check saved cases',back));
-    if (conflict && draft.id) footer.append(button('Reopen saved version',() => {
-      if (confirm('Discard this draft and reopen the latest saved version?')) openCase(draft.id);
-    }));
-    wrapper.append(tabs, picker, body, footer); return wrapper;
+    if (draft.playerId && (context.profile.familyAccess || context.sessions.some(s=>s.players?.some(p=>p.playerId===draft.playerId && !p.profileRemoved))))
+      footer.append(playerCardButton(draft.playerId));
+    conflictControls(footer);wrapper.append(body,footer);return wrapper;
   }
   function drawCases(list) {
     list.replaceChildren();
@@ -731,7 +938,9 @@
       card.append(node('strong',c.playerName),node('span',c.stage,'assessment-stage'),node('span',[c.priority,c.coach].filter(Boolean).join(' · '),'small'));
       if (c.next) card.append(node('span','Next · '+c.next,'small'));
       const actions=node('div','','assessment-case-actions');
-      actions.append(card,button('Quick capture',()=>openCase(c.id,true)));
+      actions.append(card);
+      if(c.canCapture) actions.append(button('Quick capture',()=>openCase(c.id,true),'button assessment-primary'));
+      else actions.classList.add('assessment-case-only');
       list.append(actions);
     }
   }
@@ -771,19 +980,26 @@
   }
   function directory() {
     const wrapper = node('div','','assessment-directory'), top = node('div','','assessment-toolbar');
-    top.append(node('h2',focusPlayer ? focusPlayer.name : 'Assessment cases'),button('New assessment',newCase,'button'));
-    if (focusPlayer) top.append(playerCardButton(focusPlayer.id),button('Show all players',() => {
-      focusPlayer = null; offered = null; requestedMoment = null; query = ''; filterStage = ''; render();
+    top.append(node('h2',focusPlayer ? focusPlayer.name : 'Assessment cases'),button('New assessment',newCase,'button assessment-primary'));
+    if (focusPlayer) top.append(moreFields('player-options','Player options',()=>{
+      const actions=node('div','','assessment-minor-actions');
+      actions.append(playerCardButton(focusPlayer.id),button('Show all players',() => {
+        focusPlayer=null; offered=null; requestedMoment=null; query=''; filterStage=''; render();
+      }));
+      return actions;
     }));
     const filters = node('div','','assessment-fields'), list = node('div','','assessment-case-list');
     const label = node('label','Find an assessment'), search = node('input');
     search.type = 'search'; search.value = query; search.placeholder = 'Player, priority or coach';
     search.addEventListener('input',() => { query = search.value; drawCases(list); }); label.append(search);
     const stages = desk.form[0].fields.find(f => f.key === 'stage').options;
-    filters.append(label,selectInput('Filter by status',stages.map(s => [s,s]),filterStage,v => {filterStage = v; drawCases(list);},'All statuses'));
+    const cases=desk.cases.filter(c=>!focusPlayer || c.playerId===focusPlayer.id);
+    if (cases.length || query) filters.append(label);
+    if (filterStage || new Set(cases.map(c=>c.stage)).size>1)
+      filters.append(selectInput('Filter by status',stages.map(s=>[s,s]),filterStage,v=>{filterStage=v;drawCases(list);},'All statuses'));
     wrapper.append(top);
     if (offered) wrapper.append(node('p','Choose an assessment for the moment at '+offered.moment+' · '+offered.observed));
-    drawCases(list); wrapper.append(filters, list, guide()); return wrapper;
+    drawCases(list); if (filters.children.length) wrapper.append(filters); wrapper.append(list,guide()); return wrapper;
   }
   function render() {
     clearInterval(clockTimer);

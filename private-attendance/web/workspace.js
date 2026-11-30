@@ -3707,7 +3707,7 @@
  });
  window.addEventListener('coach:assessment-request',event=>{
   const {operation,payload,resolve,reject}=event.detail;
-  if(!profile||tab!=='assessments'||!['list','get','save'].includes(operation))return reject(Error('Open Player Assessments to continue.'));
+  if(!profile||tab!=='assessments'||!['list','get','save','capture'].includes(operation))return reject(Error('Open Player Assessments to continue.'));
   api('assessments/'+operation,payload).then(resolve,reject);
  });
  window.addEventListener('coach:assessment-practice',async event=>{

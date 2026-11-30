@@ -7,7 +7,7 @@ const group = (key, title, fields, rows) => ({key, title, fields, ...(rows || {}
 
 export const assessmentForm = [
   group('intake', 'Intake', [
-    choice('stage', 'Case status', stages), choice('mode', 'Assessment mode', ['Video', 'Live', 'Combined']),
+    choice('stage', 'Case status', stages), choice('mode', 'How will you watch?', ['Video', 'Live', 'Combined']),
     field('goal', 'What does the player want to improve?', 'long'), field('perspective', 'Parent or team coach observations', 'long'),
     field('enquiry', 'Original enquiry reference'), field('playerContext', 'Age group, team and usual position'),
     field('identity', 'Shirt number and team colours'), field('fixture', 'Fixture, kickoff and venue'),
@@ -23,7 +23,7 @@ export const assessmentForm = [
   ]),
   group('sources', 'Match sources', [
     choice('sample', 'Match sample', ['Baseline', 'Follow-up']), choice('mode', 'Source type', ['Live', 'Video']),
-    field('fixture', 'Match and date'), field('date', 'Match date', 'date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
+    field('fixture', 'Opponent or match name'), field('date', 'Match date', 'date'), field('role', 'Format and playing position'), field('coverage', 'Minutes or periods observed'),
     field('context', 'Team instructions and match context'), field('limits', 'Gaps, angle and player identification'),
     field('reference', 'Source or notes reference'), field('url', 'Restricted footage link', 'url'),
     field('sameFixture', 'Another source from the same fixture (optional)', 'fixtureSource'),

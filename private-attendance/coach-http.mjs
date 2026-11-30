@@ -796,13 +796,19 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    await body(request,[]);return json(200,coaches.assessmentDesk(currentSession(raw,signed).actor));
   }
   if(path==='/workspace/api/assessments/get'){
-   const {id}=await body(request,['id']),fresh=()=>currentSession(raw,signed).actor;
+   const {id,view}=await body(request,['id','view']),fresh=()=>currentSession(raw,signed).actor;
+   if(view!==undefined && view!=='capture')deny('INVALID_ASSESSMENT',400);
+   if(view==='capture')return json(200,coaches.assessment(fresh(),id,undefined,true));
    coaches.requireAssessment(fresh(),id);
    let roster;
    try{roster=await overview({});}catch{
     return json(200,{...coaches.assessment(fresh(),id),bookedSessionsUnavailable:true});
    }
    return json(200,coaches.assessment(fresh(),id,roster));
+  }
+  if(path==='/workspace/api/assessments/capture'){
+   const input=await body(request,['id','expectedVersion','moment']);
+   return json(200,coaches.captureMoment(currentSession(raw,signed).actor,input));
   }
   if(path==='/workspace/api/assessments/practice'){
    const v=await body(request,['sessionId','caseId','trainingId','expectedVersion','practiceRevision','practiceSuccess','practiceTotal','delivered']);

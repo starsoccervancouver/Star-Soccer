@@ -1,5 +1,16 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
+test('owner check reports the persisted ID, including when a different event matches the schedule',async()=>{
+ const {readSessionCalendarLinks}=await import('../private-attendance/session-calendar.mjs');
+ const sessions=[{id:'wed',fields:{Date:'2026-12-02',Time:'4:00 pm – 5:15 pm',Venue:'Kitsilano Turf'}}];
+ const read=async(id,calendar)=>readSessionCalendarLinks({sessions,storage:{list:async({prefix})=>new Map([[prefix+'wed',{eventId:id}]])},calendar,from:Date.parse('2026-11-29'),until:Date.parse('2026-12-07')});
+ const event={id:'original',summary:'Star Soccer | Wednesday training',location:'Kitsilano Turf',start:{dateTime:'2026-12-02T23:00:00Z'},end:{dateTime:'2026-12-03T00:15:00Z'}};
+ const [row]=await read('original',[event]);assert.equal(row.eventId,'original');assert.match(row.status,/Exact event ID/);
+ assert.match((await read('different',[event]))[0].status,/Saved ID missing/);
+ assert.match((await read(null,[event]))[0].status,/No event ID saved/);
+ assert.match((await read('original',[event,{...event,id:'second'}]))[0].status,/Another club event/);
+ assert.match((await read('original',null))[0].status,/Calendar unavailable/);
+});
 test('club calendar adopts, creates, moves and retries individual sessions without duplicate events',async()=>{
  const {syncSessionCalendar}=await import('../private-attendance/session-calendar.mjs');
  const values=new Map(),events=new Map(),rows=[],calls=[];

@@ -798,12 +798,13 @@ test('retrying a saved receipt returns only an Overview checked after the paymen
  const sessionBooks=Object.assign(async()=>{throw Error('The response should not wait for Books');},{
   lastUnpaid:()=>last,invalidate:({balanceSnapshot})=>{last=balanceSnapshot??null;}
  });
- const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20})});
- const replay=async()=> (await (await request(owner,'booking-payment',{id:'fixture-retry'})).json()).balanceSnapshot;
- assert.equal(await replay(),null);
+ const paymentConfirmation={payerName:'Verified family',amountCents:1250};
+ const {owner,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,alreadySaved:true,confirmedAt:20,paymentConfirmation})});
+ const replay=async()=> (await request(owner,'booking-payment',{id:'fixture-retry'})).json();
+ assert.deepEqual(await replay(),{saved:true,paymentConfirmation,balanceSnapshot:null});
  assert.equal(last,null);
  last={checkedAt:30,rows:[]};
- assert.deepEqual(await replay(),{checkedAt:30,rows:[]});
+ assert.deepEqual(await replay(),{saved:true,paymentConfirmation,balanceSnapshot:{checkedAt:30,rows:[]}});
 });
 
 test('phone receipts return just the confirmed payer and retain the full Overview for reloads',async t=>{
@@ -815,17 +816,18 @@ test('phone receipts return just the confirmed payer and retain the full Overvie
  const sessionBooks=Object.assign(async()=>{throw Error('unnecessary ledger refresh');},{
   invalidate:({balanceSnapshot})=>{written=balanceSnapshot;},lastUnpaid:()=>written
  });
- const {owner,one,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,balanceSnapshot:snapshot})});
+ const paymentConfirmation={payerName:'Verified payer',amountCents:1000};
+ const {owner,one,request}=await setup(t,{sessionBooks,bookingPayments:async()=>({saved:true,balanceSnapshot:snapshot,paymentConfirmation})});
  const submit=(actor,payer,headers)=>request(actor,'booking-payment',{id:require('node:crypto').randomUUID(),...payer,
   method:'Cash',date:'2025-05-01',reference:'',items:[{bookingId:rid(6),applyCents:1000,dueCents:2500}]},headers);
  const compact={'X-Coach-Payment-Balance':'payer'};
  for(const [payer,rows] of [[{familyId},[familyRow]],[{playerId},[playerRow]],[{familyId:rid(9)},[]]]){
   const r=await submit(owner,payer,compact);assert.equal(r.status,200);
-  assert.deepEqual(await r.json(),{saved:true,payerBalance:{...payer,rows,checkedAt:42}});
+  assert.deepEqual(await r.json(),{saved:true,paymentConfirmation,payerBalance:{...payer,rows,checkedAt:42}});
   assert.deepEqual(written,snapshot);
  }
  assert.equal((await submit(one,{familyId},compact)).status,403);
- assert.deepEqual((await (await submit(owner,{familyId})).json()).balanceSnapshot,snapshot);
+ assert.deepEqual(await (await submit(owner,{familyId})).json(),{saved:true,balanceSnapshot:snapshot,paymentConfirmation});
 });
 
 test('a Books read finishing after a payment rechecks the ledger before returning its balance',async t=>{

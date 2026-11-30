@@ -1660,7 +1660,10 @@
   }
   closeOpeningView();
   selectedDetail=null;
-  if(!keepBalances){displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();confirmedPayerBalances.clear();newestReceiptTime=0;}
+  if(!keepBalances){
+   displayedUnpaid=null;paymentSaves.clear();observedPayments.clear();confirmedPayerBalances.clear();newestReceiptTime=0;
+   $('overview-payment-confirmation').replaceChildren();
+  }
   $('home-unpaid-retry').hidden=true;
   paymentFamily=null;$('booking-payment-form').reset();$('payment-split').textContent='';$('payment-result').textContent='';$('payment-target').replaceChildren();$('payment-entry').hidden=true;
   $('payment-lines').replaceChildren();$('payment-allocations').hidden=true;$('payment-allocations').disabled=true;
@@ -2645,6 +2648,20 @@
    if(tab==='books')loadBooks();
   }
  }
+ function showPaymentConfirmation(id,confirmation,accountName){
+  const host=$('overview-payment-confirmation');
+  if(Array.from(host.children).some(item=>item.dataset.receipt===id))return;
+  const message=node('p');
+  message.dataset.receipt=id;
+  message.append(node('strong','Payment confirmed.'));
+  const receiptName=typeof confirmation?.payerName==='string'?confirmation.payerName.trim():'';
+  const payerName=!receiptName||receiptName==='Family'||receiptName==='Player'?accountName||receiptName:receiptName;
+  if(payerName&&Number.isSafeInteger(confirmation?.amountCents)&&confirmation.amountCents>0){
+   message.append(' '+payerName+' paid '+familyMoney(confirmation.amountCents/100)+'.');
+  }
+  host.append(message);
+  setTimeout(()=>message.remove(),6000);
+ }
  function expectedPaymentBalance(command){
   if(!command.items?.length||command.receiptId)return;
   const kind=command.familyId?'family':'player',payer=command.familyId||command.playerId;
@@ -2705,7 +2722,10 @@
    resetFamilyRecords();
    if(tab==='families')showFamilyView(openFamily);
    if(openingView)$('opening-roster-status').textContent=rosterLoadFailed?'Payment saved. Roster unavailable.':'Payment saved. Loading roster…';
-   notice('Payment recorded in Airtable.');
+   showPaymentConfirmation(command.id,receipt.paymentConfirmation,name);
+   if(openingView?!openingView.target:tab==='home'){
+    $('global-error').hidden=true;$('global-error').textContent='';$('notice').hidden=true;
+   }else notice('Payment recorded in Airtable.');
    refreshPaymentBalances(snapshot);
    return {saved:true,snapshot:snapshot||(scoped?payerBalance:null)};
   }catch(error){

@@ -1443,6 +1443,56 @@
   };
   return action;
  }
+ function passVisitControl(row){
+  const box=node('div','','book-review-actions'),open=node('button','Use pass visit','secondary'),panel=node('div'),status=node('span');
+  open.type='button';status.setAttribute('role','status');box.append(open,panel,status);
+  open.onclick=async()=>{
+   open.disabled=true;panel.replaceChildren();status.textContent='Checking pass coverage…';
+   try{
+    const result=await api('pass-visits/preview',{attendanceId:row.attendanceId});
+    if(!box.isConnected)return;
+    if(result.attendanceId!==row.attendanceId||!Array.isArray(result.options))throw Error('Pass coverage could not be verified.');
+    if(!result.options.length){status.textContent=result.reason||'No approved pass visit is available.';return;}
+    if(result.options.some(o=>!o?.passId||!o.label||!o.coveredFrom||!o.coveredUntil||!Number.isInteger(o.used)||
+      o.used<0||o.total!==4||o.used>o.total||!Number.isFinite(o.resultingDue)||o.resultingDue<0||!o.revision||
+      o.sourceAttendanceId!==null&&!o.sourceLabel))throw Error('The pass details are incomplete. Check the pass in Airtable.');
+    const select=node('select'),description=node('p'),confirm=node('button','Apply pass visit','secondary');
+    const options=result.options;select.setAttribute('aria-label','Pass and visit to use');confirm.type='button';
+    options.forEach((option,index)=>select.add(new Option([option.label,option.sourceLabel].filter(Boolean).join(' · '),String(index))));
+    let command;
+    const choose=()=>{
+     const option=options[select.selectedIndex];
+     command=null;
+     description.textContent=[option.label,'Approved '+familyDate(option.coveredFrom)+' – '+familyDate(option.coveredUntil),
+      option.used+' of '+option.total+' visits used',option.sourceLabel?'Move coverage from '+option.sourceLabel:'Use an available visit',
+      familyMoney(option.resultingDue)+' due for this session after applying'].join(' · ');
+    };
+    select.onchange=choose;choose();
+    if(options.length>1)panel.append(select);
+    panel.append(description,confirm);status.textContent='';open.hidden=true;
+    confirm.onclick=async()=>{
+     if(confirm.disabled||!box.isConnected)return;
+     const option=options[select.selectedIndex];
+     command??={attendanceId:row.attendanceId,passId:option.passId,sourceAttendanceId:option.sourceAttendanceId,
+      revision:option.revision,commandId:crypto.randomUUID()};
+     confirm.disabled=select.disabled=true;status.textContent='Applying pass visit…';
+     try{
+      const saved=await api('pass-visits/apply',command);
+      if(!saved.applied)throw Error('Check this pass visit before trying again.');
+      if(!box.isConnected)return;
+      notice('Pass visit applied.');homeUnpaidState='idle';await loadBooks();
+     }catch(error){
+      if(!box.isConnected)return;
+      status.textContent=error.status===409?'The pass or booking changed. Check coverage again.':error.message;
+      if(error.status===409){panel.replaceChildren();open.hidden=false;open.disabled=false;}
+      else{confirm.disabled=false;confirm.textContent='Retry pass application';}
+     }
+    };
+   }catch(error){if(box.isConnected)status.textContent=error.message;}
+   finally{if(box.isConnected)open.disabled=false;}
+  };
+  return box;
+ }
  function bookRecord(row,groupMode,caption=bookPaymentLabel(row),showActions=true){
   const li=node('li','','books-record'),details=node('details'),summary=node('summary');
   if(row.bookingId||row.attendanceId)details.dataset.record=row.bookingId||row.attendanceId;
@@ -1466,12 +1516,14 @@
    }
    if(amounts.length)body.append(node('span',amounts.join(' · ')));
    if(row.coveredDates?.length>2&&Array.isArray(row.coveredDates))body.append(node('span',row.coveredDates.map(familyDate).join(', ')));
+   for(const visit of row.appliedPassVisits||[])body.append(node('span','Pass visit applied · '+familyDate(visit.date)+' · '+visit.session));
    if(row.location)body.append(node('span',row.location));
    if(groupMode==='family'&&(row.bookingType||row.attendanceStatus))body.append(node('span',[row.bookingType,row.attendanceStatus].filter(Boolean).join(' · ')));
    if(row.reviewReason&&row.scope!=='family')body.append(node('span',row.reviewReason));
    if(groupMode!=='family')body.append(bookContact(row.contact));
    if(!body.childElementCount)body.append(node('span',bookStatuses[row.status]||'Needs review'));
    if(row.decision)body.append(node('span','Resolved · '+row.decision));
+   if(showActions&&tab==='books'&&profile?.role==='owner'&&row.canPreviewPassVisit)body.append(passVisitControl(row));
    if(groupMode!=='family'&&canRecordPayment()&&(sessionDue(row)||advanceLimit(row)>0)&&row.bookingId&&(row.familyId||row.playerId)){
     body.append(bookPaymentAction('booking-'+row.bookingId,[row],row.playerName||bookFamilyLabel(row),'secondary'));
    }

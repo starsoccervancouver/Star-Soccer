@@ -1,6 +1,55 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const mods=Promise.all([import('../private-attendance/coach-store.mjs'),import('../private-attendance/sqlite-store.mjs'),import('../private-attendance/coach-auth.mjs'),import('../private-attendance/coach-attendance.mjs')]);
 const rid=n=>'rec'+String(n).padStart(14,'0');
+test('attendance uses the actual session program and a corrected absence only writes the physical mark', async t => {
+  const {store, coaches, owner} = await setup(t);
+  const [,,, {createCoachAttendance}] = await mods;
+  const {createCoachHandler} = await import('../private-attendance/coach-http.mjs');
+  const {buildOwnerOverview} = await import('../private-attendance/owner-overview.mjs');
+  const sessionId = rid(1), playerId = rid(2), attendanceId = rid(3), programId = rid(4);
+  const date = '2026-11-27', origin = 'https://attendance.starsoccer.ca';
+  const seat = {id: attendanceId, fields: {Session: [sessionId], Player: [playerId], Enrollment: [rid(5)],
+    'Coverage state': 'Active', 'Session date': date, 'Web session date': [date], 'Web session status': ['Completed'],
+    'Billing schedule at date': 'Four-session prepaid', 'Attendance status': 'Not marked'}};
+  const tables = {sessions: [{id: sessionId, fields: {Session: 'Friday', Date: date, Time: '4 pm – 5 pm', 'Weekly program': [programId], 'Session status': 'Completed'}}],
+    attendance: [seat], players: [{id: playerId, fields: {Player: 'Test player'}}], families: [], enrollments: [], bookings: [], registrations: []};
+  const preparedFor = [], writes = [];
+  let holdForReview = false;
+  const attendance = createCoachAttendance({store, coaches, writesEnabled: true, token: 'test', baseId: 'app00000000000000', tableId: 'tbl00000000000000',
+    clock: () => new Date('2026-11-28T19:00:00Z'), prepareVisit: (_, session) => {
+      if (holdForReview) throw Error('ATTENDANCE_BILLING_REVIEW');
+      preparedFor.push(session.programId);
+    },
+    fetchFn: async (url, init) => {
+      assert.equal(url.pathname.endsWith('/' + attendanceId), true);
+      if (init.method === 'PATCH') {
+        const fields = JSON.parse(init.body).fields;
+        writes.push(fields);
+        Object.assign(seat.fields, fields);
+      }
+      return Response.json(seat);
+    }});
+  const handler = createCoachHandler({coaches, attendance, auth: {session: () => ({actor: owner, csrf: 'csrf'})}, cookieKey: 'test',
+    overview: async () => buildOwnerOverview(tables, '2026-11-28T19:00:00Z'),
+    gmailSync: () => assert.fail('Attendance must not contact Gmail'), bookingPayments: () => assert.fail('Attendance must not create payments')});
+  async function mark(commandId, expectedStatus, status, expectedHttpStatus = 200) {
+    const result = await handler(new Request(origin + '/workspace/api/attendance', {method: 'POST',
+      headers: {origin, 'content-type': 'application/json', 'x-csrf-token': 'csrf'},
+      body: JSON.stringify({commandId, attendanceId, sessionId, playerId, expectedStatus, status})}));
+    assert.equal(result.status, expectedHttpStatus);
+    return result.json();
+  }
+  await mark('fictional_presence_001', 'Not marked', 'Present');
+  await mark('fictional_absence_0001', 'Present', 'Absent');
+  await mark('fictional_absence_0001', 'Present', 'Absent');
+  holdForReview = true;
+  const held = await mark('fictional_review_0001', 'Absent', 'Present', 409);
+  assert.equal(held.error, 'ATTENDANCE_BILLING_REVIEW');
+  assert.match(held.message, /review this roster entry/);
+  assert.deepEqual(preparedFor, [programId]);
+  assert.deepEqual(writes, [{'Attendance status': 'Present'}, {'Attendance status': 'Absent'}]);
+  assert.deepEqual(seat.fields.Enrollment, [rid(5)]);
+});
 async function setup(t){const [{createCoachStore,OWNER_EMAIL},{openStore},{createCoachAuth}]=await mods,store=openStore();t.after(()=>store.close());const coaches=createCoachStore({store}),owner=coaches.actor(OWNER_EMAIL);for(const [name,email,role]of [['One','one@example.test','coach'],['Two','two@example.test','coach'],['Admin','admin@example.test','admin']])coaches.saveUser(owner,{name,email,role});const one=coaches.actor('one@example.test'),two=coaches.actor('two@example.test'),admin=coaches.actor('admin@example.test');for(const a of [one,two])coaches.assign(owner,{email:a.email,sessionId:rid(1),assigned:true});coaches.assign(owner,{email:two.email,sessionId:rid(3),assigned:true});return {store,coaches,owner,one,two,admin,auth:createCoachAuth({store,coaches})};}
 test('coaches only read their own private notes even when sharing a session; admins read all',async t=>{const {coaches,owner,one,two,admin}=await setup(t);for(const a of [owner,one,two])coaches.saveNote(a,{sessionId:rid(1),playerId:rid(2),body:a.email+' private observation',category:'Technical'});assert.equal(coaches.notes(one).length,1);assert.equal(coaches.notes(two).length,1);assert(coaches.notes(one)[0].body.includes(one.email));assert.equal(coaches.notes(owner).length,3);assert.equal(coaches.notes(admin).length,3);assert.equal(coaches.full({...one,role:'owner'}),false);});
 test('coaches cannot edit or archive another coach note or change immutable author/target links',async t=>{const {coaches,one,two,owner}=await setup(t),n=coaches.saveNote(one,{sessionId:rid(1),playerId:rid(2),body:'Private',category:'General'});assert.throws(()=>coaches.saveNote(two,{id:n.id,sessionId:rid(1),playerId:rid(2),body:'Overwrite',category:'General',expectedVersion:1}),/ACCESS_DENIED/);assert.throws(()=>coaches.archiveNote(two,{id:n.id,expectedVersion:1}),/ACCESS_DENIED/);assert.throws(()=>coaches.saveNote(owner,{id:n.id,sessionId:rid(3),playerId:rid(2),body:'Move',expectedVersion:1}),/NOTE_TARGET_CHANGED/);const edited=coaches.saveNote(owner,{id:n.id,sessionId:rid(1),playerId:rid(2),body:'Reviewed',expectedVersion:1});assert.equal(edited.author_email,one.email);assert.equal(edited.version,2);assert.throws(()=>coaches.saveNote(one,{id:n.id,sessionId:rid(1),playerId:rid(2),body:'Stale',expectedVersion:1}),/NOTE_CHANGED/);});

@@ -128,6 +128,25 @@ test('passes and historical multi-session booking payments appear once', async (
   assert.deepEqual([pass.status, pass.scope, pass.amountDue], ['package', 'session', null]);
 });
 
+test('a booked pass includes its approved moved visit once and preserves the original package balance',async()=>{
+ const {buildSessionBooks}=await books;
+ const t=fixture();nextSeat(t);
+ const passId='rec00000000000070',pass=t.bookings[0],seat=t.attendance[1].fields;
+ pass.id=passId;
+ Object.assign(pass.fields,{'Booking type':'Four consecutive sessions','Billing basis':'Pass or package','Covered dates':'2026-11-20,2026-11-21'});
+ for(const r of t.attendance)r.fields.Booking=[passId];
+ Object.assign(seat,{'Coverage approved':true,'Billing review':'Approved coverage','Covered session key':'sunday','Pass visit assignment':'use:'+passId});
+ t.players[0].fields.Bookings=[passId,'dropin'];t.families[0].fields.Bookings=[passId,'dropin'];
+ t.bookings.push({id:'dropin',fields:{Player:['child'],Family:['f'],'Booking type':'Drop-in','Booking status':'Accepted','Billing basis':'Attendance',
+  'Start date':'2026-11-22','First session':['sunday'],'Attended visits':0,'Attendance-adjusted charge CAD':0,'Due now CAD':0,'Upcoming booked CAD':0,
+  'Balance CAD':0,'Verified applied CAD':0,'Unresolved price count':0}});
+ const report=()=>buildSessionBooks(t,today).rows;
+ assert.deepEqual(report().map(r=>[r.status,r.bookingId,r.amountCharged,r.amountDue]),[['package',passId,45,25]]);
+ assert.deepEqual(report()[0].appliedPassVisits,[{date:'2026-11-22',session:t.sessions[1].fields.Session}]);
+ seat['Pass visit assignment']='use:rec00000000000099';
+ assert.equal(report().find(row=>row.bookingId===passId).status,'review');
+});
+
 test('a replacement pass uses the linked session date if the copied date is missing',async()=>{
   for (const [date,key,expected] of [[undefined,'friday','package'],['2026-11-19','friday','review'],[undefined,'another-session','review']]) {
     const [row]=await project(t=>{
@@ -135,6 +154,37 @@ test('a replacement pass uses the linked session date if the copied date is miss
       Object.assign(t.attendance[0].fields,{Booking:[],Enrollment:['replacement'],'Billing review':'Approved coverage','Covered session key':key,'Session date':date});
     });
     assert.deepEqual([row.status,row.amountDue],[expected,null]);
+  }
+});
+
+test('one pass-covered visit absorbs only a uniquely matched drop-in with verified zero financial activity', async () => {
+  const {buildSessionBooks} = await books;
+  for (const variant of ['clean', 'paid', 'allocation', 'direct payment', 'missing balance', 'balance', 'ambiguous']) {
+    const t = fixture(), a = t.attendance[0].fields, b = t.bookings[0].fields;
+    Object.assign(a, {Booking: [], Enrollment: ['pass'], 'Billing review': 'Approved coverage', 'Covered session key': 'friday'});
+    Object.assign(b, {Attendance: [], 'Billing basis': 'Attendance', 'Attendance-adjusted charge CAD': 0,
+      'Verified applied CAD': 0, 'Due now CAD': 0, 'Balance CAD': 0, 'Upcoming booked CAD': 0});
+    if (variant === 'paid') Object.assign(b, {'Verified applied CAD': 25, 'Balance CAD': -25});
+    if (variant === 'allocation') b['Payment Allocations'] = ['allocation'];
+    if (variant === 'direct payment') b.Payments = ['receipt'];
+    if (variant === 'missing balance') delete b['Balance CAD'];
+    if (variant === 'balance') b['Due now CAD'] = 25;
+    if (variant === 'ambiguous') {
+      t.bookings.push({id: 'other', fields: structuredClone(b)});
+      t.players[0].fields.Bookings.push('other');
+      t.families[0].fields.Bookings.push('other');
+    }
+    const {rows} = buildSessionBooks(t, today);
+    assert.equal(rows.filter(row => row.status === 'package').length, 1, variant);
+    if (variant === 'clean') {
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].amountDue, 0);
+    } else {
+      const conflict = rows.find(row => row.bookingId === 'b');
+      assert.equal(conflict?.status, 'review', variant);
+      assert.equal(conflict.historyOnly, undefined, variant);
+      assert.match(conflict.reviewReason, /pass covering this visit/, variant);
+    }
   }
 });
 

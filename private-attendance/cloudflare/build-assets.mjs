@@ -1,4 +1,8 @@
 import {readFile,writeFile} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+import {dirname,join} from 'node:path';
+import {build} from 'esbuild';
 import {buildCoachFrontend,digest} from './build-coach-frontend.mjs';
 import {validateClubConfig,clubConfigScript} from '../club-config.mjs';
 const files={teamJS:'workspace-team.js',teamCSS:'workspace-team.css',navigationJS:'workspace-navigation.js',goalsJS:'workspace-goals.js',presetsJS:'workspace-presets.js',presetsCSS:'workspace-presets.css',startersJS:'workspace-starters.js',startersCSS:'workspace-starters.css',blocksJS:'workspace-blocks.js',blocksCSS:'workspace-blocks.css',statusJS:'workspace-status.js',statusCSS:'workspace-status.css',html:'respond.html',landing:'landing.html',css:'app.css',parentJS:'parent.js',logo:'logo.svg',coachDeskMark:'coach-desk-mark.svg',overview:'overview.html',overviewCSS:'overview.css',overviewJS:'overview.js',emailPreview:'email-preview.html',emailPreviewJS:'email-preview.js',workspace:'workspace.html',workspaceCSS:'workspace.css',workspaceJS:'workspace.js',groupsJS:'workspace-groups.js',viewsJS:'workspace-views.js',viewsCSS:'workspace-views.css',resourcesJS:'workspace-resources.js',resourcesCSS:'workspace-resources.css',profilesJS:'workspace-profiles.js',profilesCSS:'workspace-profiles.css',foldersJS:'workspace-folders.js',foldersCSS:'workspace-folders.css',dictationJS:'workspace-dictation.js',coachingJS:'workspace-coaching.js',coachingCSS:'workspace-coaching.css',sessionJS:'workspace-session.js',sessionCSS:'workspace-session.css',libraryJS:'workspace-library.js',libraryCSS:'workspace-library.css',plannerJS:'workspace-planner.js',tacticsJS:'workspace-tactics.js',tacticsCSS:'workspace-tactics.css'};
@@ -22,6 +26,16 @@ for (const [path,key,type] of entries.filter(entry => entry[2] === 'font/woff2')
  values.workspace = values.workspace.replaceAll(path,versioned);
 }
 entries.push([coachLogoPath,'coachLogo','image/webp']);
+// No report data goes through the Worker. This public module loads only when a coach downloads a PDF.
+const pdfRequire = createRequire(import.meta.resolve('pdf-lib'));
+const pdfLicenses = await Promise.all(Object.entries({
+  'pdf-lib':'../LICENSE.md','@pdf-lib/standard-fonts':'../LICENSE.md','@pdf-lib/upng':'../LICENSE',pako:'LICENSE',tslib:'LICENSE.txt'
+}).map(async ([name,file]) => name + '\n' + await readFile(join(dirname(pdfRequire.resolve(name)),file),'utf8')));
+const pdfModule=await build({entryPoints:[fileURLToPath(new URL('../web/parent-report-pdf.mjs',import.meta.url))],
+  bundle:true,write:false,platform:'browser',format:'esm',target:['chrome100','firefox100','safari15'],minify:true,legalComments:'inline',
+  footer:{js:'/*!\n'+pdfLicenses.join('\n\n')+'\n*/'}});
+values.parentReportPDF=pdfModule.outputFiles[0].text;
+entries.push(['/workspace/assets/parent-report-pdf.js','parentReportPDF','text/javascript; charset=utf-8']);
 for(const [key,file]of Object.entries(files))if(file.startsWith('workspace')&&/\.(js|css)$/.test(file))entries.push(['/workspace/assets/'+file.replace('workspace-',''),key,file.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8']);
 const assets=Object.fromEntries(entries.map(([path,key,type])=>[path,{body:type==='image/webp'||type.startsWith('font/')?Buffer.from(values[key],'base64'):values[key],type}]));
 const workspaceHTML = values.workspace.replaceAll('src="/assets/logo.svg"', 'src="' + coachLogoPath + '"');

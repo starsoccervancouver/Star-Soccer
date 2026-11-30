@@ -319,7 +319,7 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
  assert.equal((await handler(new Request(route))).status,401);
  for(const actor of [one,admin]){
   assert.equal((await (await request(actor,'desk')).json()).booksAvailable,undefined);
-  for(const input of [{},{view:'unpaid'},{role:'owner'}])assert.equal((await request(actor,'session-books',input)).status,403);
+  for(const input of [{},{view:'unpaid'},{view:'payments'},{role:'owner'}])assert.equal((await request(actor,'session-books',input)).status,403);
  }
  for(const input of [{view:'all'},{view:null},{view:['unpaid']},{sessionId:rid(1)},{view:'unpaid',familyAccess:true}])
   assert.equal((await request(owner,'session-books',input)).status,400);
@@ -344,8 +344,13 @@ test('Books and Home unpaid require the stored finance grant and select exact-se
   assert.deepEqual(await home.json(),{rows:[{scope:'session',status:'due',amountDue:25}],checkedAt,recentPayments:[{
    receiptId:rid(15),familyId:rid(20),payerName:'Paid family',method:'Cash',date:'2026-11-18',amountCents:1000,recordedAt:Date.parse('2026-11-18')}]});
   assert.deepEqual(options,{unpaid:true});
+  const payments=await request(actor,'session-books',{view:'payments'});
+  assert.equal(payments.status,200);
+  assert.deepEqual(await payments.json(),{checkedAt,receipts:[{id:rid(15),familyId:rid(20),accountName:'Paid family',searchNames:['Paid family'],
+   date:'2026-11-18',method:'Cash',amount:10,recordedAt:Date.parse('2026-11-18')}]});
+  assert.deepEqual(options,{unpaid:true});
  }
- assert.equal(reads,4);
+ assert.equal(reads,6);
  const refresh=await handler(new Request(route,{method:'POST',headers:{origin,cookie:'__Host-ss_staff='+ownerSession.token,
   'X-CSRF-Token':ownerSession.csrf,'X-Coach-Refresh':'unpaid','Content-Type':'application/json'},body:JSON.stringify({view:'unpaid'})}));
  assert.equal(refresh.status,200);
@@ -379,6 +384,7 @@ test('a selected balance refresh returns only the current unpaid bookings for th
   assert.equal(response.status,200);assert.deepEqual(await response.json(),{rows:expected,checkedAt});
  }
  assert.equal((await select('family-invalid')).status,400);
+ assert.equal((await select('family-'+row.familyId,owner,{view:'payments'})).status,400);
  for(const [target,expectedRows,expectedReceipts] of [
   ['family-'+row.familyId,rows.filter(r=>r.familyId===row.familyId),[receipts[0]]],
   ['player-'+row.playerId,[unlinked],[receipts[1]]]]){
@@ -412,7 +418,7 @@ test('Books discard financial data when sign-in or grant changes during a read',
    };
    const response=await handler(new Request(origin+'/workspace/api/session-books',{method:'POST',headers:{
     origin,cookie:'__Host-ss_staff='+session.token,'x-csrf-token':session.csrf,'content-type':'application/json'
-   },body:JSON.stringify(change==='remove grant'?{view:'unpaid'}:{})}));
+   },body:JSON.stringify(change==='remove grant'?{view:'unpaid'}:change==='downgrade'?{view:'payments'}:{})}));
    assert.equal(response.status,change==='remove grant'?403:401);
    assert.doesNotMatch(await response.text(),/Books-only|private upstream diagnostic/);
   });

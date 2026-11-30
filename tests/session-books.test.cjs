@@ -440,6 +440,33 @@ test('Overview keeps three verified receipt links across reopening, including se
  assert.equal(ledger.receipts.find(row=>row.id===id(12)).unapplied,0);
 });
 
+test('payment history includes older receipts and verified names even with no open bookings',async()=>{
+ const {buildSessionBooks,paymentHistoryRows,unpaidSessionRows}=await books;
+ const id=n=>'rec'+String(n).padStart(14,'0'), record=(n,fields)=>({id:id(n),fields});
+ const family=id(1),other=id(2),day='2026-11-21';
+ const payment=n=>record(n,{Family:[family],Direction:'Incoming',Verification:'Verified',
+  Method:'Cash','Amount CAD':25,'Payment date':day});
+ const tables={sessions:[],attendance:[],families:[
+  record(1,{Family:'Lane Family','Guardian name':'Morgan Fox',Players:[3,4,5].map(id),Bookings:[id(6)],Payments:[10,11,12,13].map(id)}),
+  record(2,{Family:'Hill Family',Players:[id(5),id(7)]})],
+  players:[record(3,{Player:'Taylor Lane',Family:[family]}),record(4,{Player:'Blake Lane',Family:[family]}),
+   record(5,{Player:'Unrelated Hill',Family:[other]}),record(7,{Player:'Former Player',Family:[other],Bookings:[id(6)]})],
+  bookings:[record(6,{Family:[family],Player:[id(7)],'Booking status':'Cancelled','Payment Allocations':[id(8)]})],
+  allocations:[record(8,{Payment:[id(10)],Booking:[id(6)],'Review status':'Verified allocation','Applied CAD':25,'Amount CAD':25})],
+  payments:[10,11,12,13].map(payment)};
+ tables.payments[0].fields['Payment Allocations']=[id(8)];
+ const report=buildSessionBooks(tables,day);
+ assert.deepEqual(unpaidSessionRows(report),[]);
+ const history=paymentHistoryRows(report);
+ assert.deepEqual(history.map(row=>row.id),[13,12,11,10].map(id),'Matching dates retain a stable order across all receipts');
+ const current=['Lane Family','Morgan Fox','Taylor Lane','Blake Lane'];
+ assert.deepEqual(history.map(row=>row.searchNames),[current,current,current,[...current,'Former Player']]);
+ assert.equal(report.receipts.find(r=>r.id===id(10)).unapplied,0);
+ assert(!JSON.stringify(history).includes('Unrelated Hill'),'A one-sided roster link is not a searchable name');
+ tables.payments[0].fields['Payment Allocations']=[];
+ assert.deepEqual(paymentHistoryRows(buildSessionBooks(tables,day))[3].searchNames,current,'Historical names require the receipt-to-allocation link');
+});
+
 test('opening summaries persist only display fields and an old read cannot undo invalidation',async()=>{
  const {createBooksReader}=await books;
  let value=null,finish;

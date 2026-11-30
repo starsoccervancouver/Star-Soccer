@@ -364,6 +364,53 @@ module.exports = async function checkBooks(fixture) {
   }finally{await history.context.close();}
   const emptyHome = {homeQueues:true,roster:[],openInquiry:false};
   {
+    const reference={familyId:due.familyId,accountName:'Jordan Sample',method:'Cash',date:'2026-10-14',amount:25,unapplied:0,
+      searchNames:['Jordan Sample','Alessándro Sample'],allocations:[{bookingId:due.bookingId,amount:25,booking:due}]};
+    const older={...reference,id:recordId(1030)};
+    const receipts=Array.from({length:42},(_,i)=>({...reference,id:recordId(1031+i),accountName:'Other Parent',
+      searchNames:['Other Parent'],familyId:otherParent.familyId})).concat(older);
+    const roster=Promise.withResolvers(),ledger=Promise.withResolvers();
+    const f=await fixture({...emptyHome,role:'admin',familyAccess:true,priorityStart:true,openingUnpaid:[],receipts,
+      recentPayments:receipts.slice(0,3).map((r,i)=>recentPayment(r,r.accountName,100-i)),deskGate:roster.promise,booksGate:ledger.promise,
+      viewport:{width:320,height:700}});
+    try{
+      const {page}=f,search=page.locator('#payment-history-search'),links=page.locator('#payment-history-list a'),more=page.locator('#payment-history-more');
+      await page.getByRole('link',{name:'View all payments'}).click();
+      await more.waitFor();assert.equal(await links.count(),40);
+      assert(await page.locator('#app').isHidden(),'History works while roster is still loading');
+      await more.click();assert.equal(await links.count(),43);
+      await search.fill('alessandro');assert.equal(await links.count(),1);
+      assert.match(await links.first().innerText(),/Jordan Sample/);
+      assert.match(await links.first().innerText(),/Alessándro Sample/);
+      assert.equal(await links.first().getAttribute('href'),receiptHash(older));
+      await links.first().click();
+      await expandedReceipt(page,older.id).getByText(due.sessionLabel,{exact:true}).waitFor();
+      await page.getByRole('link',{name:'← All payments',exact:true}).click();
+      await search.waitFor();assert.equal(await search.inputValue(),'alessandro');
+      roster.resolve();ledger.resolve();await page.locator('#app').waitFor();
+      assert.equal(await search.inputValue(),'alessandro');await links.first().click();
+      await expandedReceipt(page,older.id).waitFor();await page.goBack();await search.waitFor();
+      assert.equal(await search.inputValue(),'alessandro');
+      await search.fill('no matching name');await page.getByText('No payments match that name.').waitFor();
+      assert.equal(await links.count(),0);
+      await search.fill('jordan');await links.first().waitFor();assert.equal(await links.count(),1);
+      assert.deepEqual(f.errors,[]);
+    }finally{roster.resolve();ledger.resolve();await f.context.close();}
+  }
+  {
+    const f=await fixture({...emptyHome,hash:'#view=books'});
+    try{
+      const {page}=f;
+      await bookMode(page,'payments').click();
+      await page.getByText('No payments recorded yet.').waitFor();
+      assert.equal(new URL(page.url()).hash,'#view=books&section=payments');
+      await page.reload();
+      await page.getByRole('heading',{name:'All payments'}).waitFor();
+      await page.getByText('No payments recorded yet.').waitFor();
+      assert.deepEqual(f.errors,[]);
+    }finally{await f.context.close();}
+  }
+  {
     const timestamp=Date.parse('2026-10-29T17:57:00Z');
     const familyReceipt={id:recordId(970),familyId:due.familyId,date:'2026-10-29',method:'Cash',amount:25,unapplied:0,
       allocations:[{bookingId:due.bookingId,amount:10,booking:due},{bookingId:siblingPackage.bookingId,amount:15,booking:siblingPackage}]};

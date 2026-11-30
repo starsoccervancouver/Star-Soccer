@@ -68,6 +68,7 @@ export const playerPaymentReference=id=>'player:'+id;
 // Surface both signals together; only verified training money has an amount.
 function receiptReviews(tables, families, bookings, players) {
   const verifiedAllocations = new Map();
+  const familyNames = new Map(), searchNames = new Map();
   const history = [], invalidFamilies=new Set(), invalidPlayers=new Set();
   const unresolvedLinks=new Set();
   const applied = new Map(), reviews = new Map(), familyIssues = new Set(), playerIssues = new Set();
@@ -122,9 +123,27 @@ function receiptReviews(tables, families, bookings, players) {
       }
       // The receipt can outlive the booking and its review row in the Books register.
       const family=families.get(linked);
-      const accountName=linked?(family.Family?.trim()||family['Guardian name']?.trim()||
-        links(family.Players).filter(pid=>single(players.get(pid)?.Family)===linked).map(pid=>players.get(pid)?.Player).filter(Boolean).join(' & ')):
-        owner?.Player?.trim();
+      let accountName=owner?.Player?.trim();
+      if (linked) {
+        if (!familyNames.has(linked)) {
+          const children=links(family.Players).map(pid=>players.get(pid)).filter(child=>single(child?.Family)===linked)
+            .map(child=>child.Player?.trim()).filter(Boolean);
+          const guardian=family['Guardian name']?.trim(),label=family.Family?.trim()||guardian||children.join(' & ');
+          familyNames.set(linked,{label,names:[...new Set([label,guardian,...children].filter(Boolean))]});
+        }
+        const current=familyNames.get(linked);
+        accountName=current.label;
+        const names=new Set(current.names);
+        // A former player is searchable on the particular receipt that paid their booking.
+        for (const entry of entries) {
+          const bookingId=single(entry.fields.Booking),child=players.get(entry.player);
+          if (entry.amount>0 && reverse.includes(entry.id) && links(family.Bookings).includes(bookingId) &&
+              links(bookings.get(bookingId)?.['Payment Allocations']).includes(entry.id) && links(child?.Bookings).includes(bookingId) && child.Player?.trim()) {
+            names.add(child.Player.trim());
+          }
+        }
+        searchNames.set(id,[...names]);
+      }
       const recordedAt=Date.parse(createdTime);
       history.push({id,familyId:linked, playerId:linked?null:player,...(accountName?{accountName}:{}),date:validDate(p['Payment date'])?p['Payment date']:null,
         ...(Number.isFinite(recordedAt)?{recordedAt}:{}),method:p.Method, amount:training/100, unapplied:remainder/100,
@@ -153,7 +172,7 @@ function receiptReviews(tables, families, bookings, players) {
       sessionGroupKey:'payment-review',sessionGroupLabel:'Family payment reviews'};
   });
   history.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  return {rows, history, verifiedAllocations, familyIssues, invalidFamilies, playerIssues, invalidPlayers, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
+  return {rows, history, searchNames, verifiedAllocations, familyIssues, invalidFamilies, playerIssues, invalidPlayers, paymentFamilies:new Map(tables.payments.map(p=>[p.id,single(p.fields.Family)]))};
 }
 
 function reconciledAmounts(booking, familyId, family, upcoming, receipts, advance) {
@@ -530,7 +549,7 @@ export function buildSessionBooks(tables, today, source = {}) {
     line.booking={scope:'booking',bookingType:booking['Booking type']||null,sessionLabel:session?.Session||null,
       playerName:player.Player||null,date,coveredDates:dates,time:dates.length<=1?session?.Time||null:null};
   }
-  return {asOf:today,...(source.receiptId?{allocationEligible:!!(receipts.allocationFamily||allocateForPlayer)}:{}),receipts:receipts.history,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+  return {asOf:today,...(source.receiptId?{allocationEligible:!!(receipts.allocationFamily||allocateForPlayer)}:{}),receipts:receipts.history,receiptSearchNames:receipts.searchNames,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
     String(a.sessionLabel || '').localeCompare(String(b.sessionLabel || '')) || String(a.playerName || '').localeCompare(String(b.playerName || '')))};
 }
 
@@ -641,7 +660,7 @@ export function unpaidSessionRows(report) {
     });
 }
 
-export function recentPaymentRows(receipts = [], confirmed) {
+function sortedPaymentRows(receipts = [], confirmed) {
   const recordId = /^rec[A-Za-z0-9]{14}$/;
   const payments = [];
   for (const receipt of receipts) {
@@ -651,7 +670,17 @@ export function recentPaymentRows(receipts = [], confirmed) {
       amountCents:cents(amount), date, method, recordedAt:receipt.recordedAt ?? (validDate(date) ? Date.parse(date) : 0)});
   }
   if (confirmed) payments.push(confirmed);
-  return payments.sort((a,b) => b.recordedAt-a.recordedAt || b.receiptId.localeCompare(a.receiptId)).slice(0,3);
+  return payments.sort((a,b) => b.recordedAt-a.recordedAt || b.receiptId.localeCompare(a.receiptId));
+}
+
+export function recentPaymentRows(receipts, confirmed) {
+  return sortedPaymentRows(receipts, confirmed).slice(0,3);
+}
+
+export function paymentHistoryRows(report) {
+  return sortedPaymentRows(report.receipts).map(({receiptId,payerName,amountCents,...payment})=>({
+    ...payment,id:receiptId,accountName:payerName,amount:amountCents/100,searchNames:report.receiptSearchNames?.get(receiptId)||[payerName]
+  }));
 }
 
 export function createBooksReader(load, clock = Date.now, summaryStore) {

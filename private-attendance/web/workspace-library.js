@@ -238,7 +238,6 @@
     viewPause.disabled = !playing;
     if (focused === viewPlay && playing) viewPause.focus({preventScroll:true});
     if (focused === viewPause && !playing) viewPlay.focus({preventScroll:true});
-    viewBoard.classList.toggle('is-playing', playing);
   }
   function pauseView() { cancelAnimationFrame(viewAnimation); viewAnimation = 0; setViewPlaying(false); }
   function clearView() { pauseView(); viewedDrill = null; viewTime = viewTotal = 0; viewPhaseIndex = -1; viewTitle.textContent = viewMeta.textContent = viewPhaseTitle.textContent = viewPhaseNotes.textContent = ''; viewBoard.replaceChildren(); viewBoard.removeAttribute('aria-label'); viewPhases.replaceChildren(); viewInstructions.replaceChildren(); }
@@ -248,7 +247,10 @@
   viewer.addEventListener('close', clearView);
   document.addEventListener('visibilitychange', () => { if (document.hidden) pauseView(); });
   viewProgress.addEventListener('input', () => seekView(Number(viewProgress.value)));
-  viewBoard.addEventListener('click', () => { if (viewPlaying) pauseView(); });
+  viewBoard.addEventListener('click', () => {
+    if (viewPlaying) pauseView();
+    else if (!viewControls.hidden) playView();
+  });
   function renderView(poseTime = viewTime) {
     if (!viewedDrill) return;
     let result = null;
@@ -258,6 +260,7 @@
     viewProgress.setAttribute('aria-valuetext', Math.round(viewTime) + ' of ' + viewTotal + ' seconds');
     viewBoard.setAttribute('aria-label', result ? viewedDrill.title + ' — ' + viewedDrill.diagram.frames[result.index].title : 'Drill diagram unavailable');
     viewControls.hidden = viewScrub.hidden = !result || !viewTotal; viewPhases.hidden = !result;
+    viewBoard.classList.toggle('is-playable', !viewControls.hidden);
     const index = result?.index ?? -1;
     if (index !== viewPhaseIndex) {
       viewPhaseIndex = index; const phase = viewedDrill.diagram?.frames?.[index];
@@ -275,10 +278,12 @@
     let lastFrame = -1, lastReduced;
     const tick = now => {
       if (!viewPlaying || !viewer.open || !viewedDrill) return;
-      viewTime = Math.min(viewTotal, (now - started) / 1000);
+      const nextTime = Math.min(viewTotal, (now - started) / 1000);
       const reduced = reducedMotion.matches || document.body.dataset.deskReducedMotion === 'true';
-      const frame = reduced ? viewStepStarts.findLastIndex(seconds => seconds <= viewTime) : Math.floor(viewTime * 30);
-      if (frame !== lastFrame || reduced !== lastReduced || viewTime >= viewTotal) {
+      const frame = reduced ? viewStepStarts.findLastIndex(seconds => seconds <= nextTime) : Math.floor(nextTime * 30);
+      const redraw = frame !== lastFrame || reduced !== lastReduced || nextTime >= viewTotal;
+      if (redraw || reduced) viewTime = nextTime;
+      if (redraw) {
         renderView(reduced ? viewStepStarts[frame] : viewTime);
         lastReduced = reduced; lastFrame = frame;
       }

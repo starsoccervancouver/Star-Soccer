@@ -55,7 +55,9 @@ async function checkSessionPresentation(page, sessions, sessionId) {
  assert(await pause.isDisabled(), 'Tapping the pitch pauses the animation on a phone');
  assert.equal(await loopStep.getAttribute('aria-pressed'),'false');
  assert.equal(await page.locator('#field-timer-toggle').getAttribute('aria-pressed'),'true');
- await loopStep.tap();
+ await screen.locator('.presentation-stage').tap();
+ assert(await pause.isEnabled(), 'A second tap on the pitch resumes the animation on a phone');
+ assert.equal(await loopStep.getAttribute('aria-pressed'),'true');
  await nextStep.tap();
  assert.equal(await loopStep.getAttribute('aria-pressed'),'false');
  assert.equal(await title.innerText(), 'Receive and turn');

@@ -1019,6 +1019,7 @@
       phase.hidden = !starts;
       footer.hidden = !starts && drillControls.hidden;
       stage.classList.toggle('presentation-written', !starts);
+      stage.classList.toggle('presentation-playable', total > 0);
       if (starts) {
         headingGroup.append(heading);
         stage.setAttribute('role', 'img');
@@ -1047,7 +1048,6 @@
       pause.disabled = !running;
       if (focus === play && play.disabled) pause.focus({preventScroll:true});
       if (focus === pause && pause.disabled) play.focus({preventScroll:true});
-      stage.classList.toggle('presentation-playing', running);
       if (loop.getAttribute('aria-pressed') !== String(looping)) {
         loop.setAttribute('aria-pressed', String(looping));
         loop.textContent = looping ? 'Stop loop' : 'Loop step';
@@ -1056,7 +1056,12 @@
     function pauseShow() {
       cancelAnimationFrame(raf); raf = 0; updatePlay();
     }
-    stage.addEventListener('click', () => { if (raf) pauseShow(); });
+    stage.addEventListener('click', () => {
+      if (!total || document.hidden) return;
+      if (raf) pauseShow();
+      else if (loopIndex !== null) startPlayback();
+      else playDrill();
+    });
     setup.addEventListener('toggle', () => { if (setup.open) pauseShow(); });
     function paint() {
       if (!dialog.open || !starts) return;
@@ -1123,7 +1128,9 @@
       }
       // Reduced motion shows discrete poses. Continuous playback draws at most 30 frames per second.
       const poseChanged = loopIndex === null ? time >= starts[index + 1] : pastLoopMidpoint(time) !== pastLoopMidpoint(previousTime);
-      if (reduced() ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
+      const reducedMotion = reduced();
+      if (reducedMotion ? poseChanged : now - lastPaint >= 1000 / 30) { paint(); lastPaint = now; }
+      else if (!reducedMotion) time = previousTime; // A pause between redraws should keep the time of the visible pose.
       if (raf) raf = requestAnimationFrame(tick);
     }
     function playDrill() {

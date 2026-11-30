@@ -2554,6 +2554,9 @@ body select:disabled { opacity:.6; }
 
 .report-inbox{overflow:hidden;border:1px solid var(--desk-line);border-radius:18px;background:var(--desk-surface);color:var(--desk-ink);box-shadow:0 5px 20px rgb(16 43 57 / 5%)}
 .report-tools{display:flex;align-items:center;gap:12px;padding:18px 20px 12px}
+#report-item-back{display:inline-flex;align-items:center;min-height:44px;margin-inline-end:auto;padding-inline:8px;border-radius:7px;color:var(--desk-accent);font-weight:600;text-decoration:none}
+#report-item-back:is(:hover,:focus-visible){background:var(--desk-option-hover)}
+#report-item-back:focus-visible{outline:2px solid var(--desk-accent)}
 .report-tools #attention-refresh{flex:none;border-radius:24px}
 .report-search{display:flex;flex:1;align-items:center;gap:12px;margin:0;min-width:0;padding:0 16px;border:1px solid transparent;border-radius:28px;background:var(--desk-inset);color:var(--desk-muted)}
 .report-search:focus-within{background:var(--desk-field);border-color:var(--desk-accent)}

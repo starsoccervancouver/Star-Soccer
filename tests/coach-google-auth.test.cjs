@@ -32,6 +32,20 @@ test('an exact Books receipt link survives Google sign-in without exposing its I
   for(const invalid of [fragment+'&section=notes',fragment.replace(kind+'-','booking-'),fragment.slice(0,-1)])assert.equal(coachReturnFragment(invalid),'');
  }
 });
+test('report-item sign-in restores an exact private identifier within its category',async t=>{
+ const x=await setup(t),{coachReturnFragment}=await import('../private-attendance/coach-path.mjs');
+ const digest='r'.repeat(43),gmailId='abcd1234ef56';
+ for(const [kind,id] of [['registrations',digest],['inquiries',gmailId]]){
+  const fragment='#view=reports&filter='+kind+'&item='+id;
+  const flow=await x.prepare({},{returnFragment:fragment});
+  assert(!flow.url.href.includes(id));
+  assert.equal((await x.google.finish({state:flow.state,code:flow.code,browser:x.browser})).returnFragment,fragment);
+  for(const invalid of [fragment+'.'+digest,fragment+'&filter=other',fragment.replace(kind,'all'),fragment.replace('reports','books')]){
+   assert.equal(coachReturnFragment(invalid),'');
+  }
+ }
+ assert.equal(coachReturnFragment('#view=reports&filter=payments&item='+gmailId),'');
+});
 test('operations preview requires a linked owner and never creates a staff session',async t=>{
  const x=await setup(t);
  const finish=flow=>x.google.finish({state:flow.state,code:flow.code,browser:x.browser});

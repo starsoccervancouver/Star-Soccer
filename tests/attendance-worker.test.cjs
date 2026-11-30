@@ -60,6 +60,81 @@ function coordinatorFixture(t){
  const config={baseId:'app00000000000000',tables:Object.fromEntries(['attendance','enrollments','sessions','players','families','bookings','registrations'].map((k,i)=>[k,'tbl'+String(i).padStart(14,'0')])),rsvpFields:{rsvpStatus:fid(1),rsvpUpdatedAt:fid(2),rsvpNotes:fid(3),player:fid(4),session:fid(5)},preferenceFields:{player:fid(6),family:fid(7),preference:fid(8),updatedAt:fid(9)},exclusiveWriter:true,handoffEvidence:'fictional test fixture only'};
  return {storage,config,db};
 }
+test('adding a parent from either Coach Desk entry updates only the missing Airtable name and survives retries',async t=>{
+ const [{AttendanceCoordinator},{createCoachStore,OWNER_EMAIL},{createCoachAuth}]=await Promise.all([
+  loaded,import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-auth.mjs')
+ ]);
+ const {storage,config}=coordinatorFixture(t),legacy='https://attendance.starsoccer.ca/workspace',main='https://starsoccer.ca/coachdesk';
+ const familyId='rec00000000000001',playerId='rec00000000000002',name='Émilie O’Connor',field='Guardian name',changes=[];
+ const record={id:familyId,fields:{Family:'Fictional family',Players:[playerId],Notes:'Prior note'}};
+ const originalFetch=globalThis.fetch;
+ let loseWriteResponse=true,reviewCandidates=false;
+ globalThis.fetch=async(url,options)=>{
+  const target=new URL(url),family=target.pathname.endsWith('/'+config.tables.families);
+  assert.equal(target.hostname,'api.airtable.com');
+  if(reviewCandidates&&target.pathname.endsWith('/'+config.tables.players)){
+   const filter=target.searchParams.get('filterByFormula');
+   const players=[{id:'rec00000000000003',fields:{Player:'Unlinked'}},{id:playerId,fields:{Player:'Linked sibling',Family:[familyId]}}];
+   return Response.json({records:players.filter(row=>filter?.includes(row.id))});
+  }
+  if(options.method==='PATCH'){
+   assert(family);
+   const patch=JSON.parse(options.body);
+   assert.deepEqual(patch,{records:[{id:familyId,fields:{[field]:name}}]});
+   Object.assign(record.fields,patch.records[0].fields);changes.push(patch);
+   if(loseWriteResponse){loseWriteResponse=false;throw Error('Simulated lost response after save');}
+  }
+  return Response.json({records:family?[record]:[]});
+ };
+ t.after(()=>{globalThis.fetch=originalFetch;});
+ const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'true',
+  ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:JSON.stringify(config),
+  COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true'};
+ const ledger=new AttendanceCoordinator({storage:coordinatorFixture(t).storage},env);
+ env.ATTENDANCE_COORDINATOR={idFromName:n=>n,get(n){
+  assert.equal(n,'private-gmail-ledger-v1');
+  return {fetch:(url,opts)=>ledger.fetch(new Request(url,opts))};
+ }};
+ const workspace=new AttendanceCoordinator({storage},env);
+ await workspace.fetch(new Request(legacy+'/api/families'));
+ const coaches=createCoachStore({store:workspace.store}),auth=createCoachAuth({store:workspace.store,coaches}),owner=coaches.actor(OWNER_EMAIL);
+ function session(role){
+  const address=role==='owner'?OWNER_EMAIL:role+'@example.test';
+  if(role!=='owner')coaches.saveUser(owner,{email:address,name:role,role});
+  return auth.createVerifiedSession(address);
+ }
+ const superAdmin=session('super_admin'),ownerSession=session('owner');
+ const post=(base,session,input,csrf=session.csrf)=>workspace.fetch(new Request(base+'/api/family-parent-name',{method:'POST',
+  headers:{origin:new URL(base).origin,'content-type':'application/json',cookie:'__Host-ss_staff='+session.token,'x-csrf-token':csrf},
+  body:JSON.stringify(input)}));
+ const directory=async()=>{const response=await workspace.fetch(new Request(main+'/api/families',{headers:{
+  cookie:'__Host-ss_staff='+ownerSession.token,'X-Coach-Family-View':'names'
+ }}));assert.equal(response.status,200);return response.json();};
+ const initial=await directory();assert.equal(initial.canAddParentName,true);assert.equal(initial.families[0].needsParentName,true);
+ const input={familyId,guardianName:'  '+name.normalize('NFD')+'  '};
+ for(const role of ['coach','admin'])assert.equal((await post(main,session(role),input)).status,403);
+ assert.equal((await post(main,ownerSession,input,'different')).status,403);
+ for(const invalid of [{familyId,guardianName:'\nName'},{familyId,guardianName:'  '},{familyId,guardianName:'A'.repeat(121)},
+  {...input,playerId},{...input,separateFamily:true},{...input,existingFamilyId:familyId},{...input,email:'x@example.test'}]){
+  assert.equal((await post(main,ownerSession,invalid)).status,400);
+ }
+ coaches.removePlayerProfile(owner,playerId,{name:'Fictional'});
+ assert.equal((await post(main,ownerSession,{playerId,guardianName:name})).status,404);
+ assert.equal(changes.length,0);
+ assert.equal((await post(main,superAdmin,input)).status,503);
+ const [retry,racing]=await Promise.all([post(legacy,superAdmin,input),post(main,ownerSession,{familyId,guardianName:'Another name'})]);
+ assert.equal(retry.status,200);assert.deepEqual(await retry.json(),{family:{id:familyId,name}});
+ assert.equal(racing.status,409);assert.equal((await racing.json()).error,'FAMILY_PARENT_NAME_CHANGED');
+ assert.equal(changes.length,1);assert.deepEqual(record.fields,{Family:'Fictional family',Players:[playerId],Notes:'Prior note',[field]:name});
+ assert.equal((await directory()).families.find(f=>f.id===familyId).name,name);
+ reviewCandidates=true;
+ const choose=await post(main,ownerSession,{playerId:'rec00000000000003',guardianName:name});
+ assert.equal(choose.status,409);
+ const choice=await choose.json();
+ assert.equal(choice.error,'PARENT_FAMILY_CHOICE_REQUIRED');
+ assert.deepEqual(choice.candidates,[{id:familyId,name,players:['Linked sibling']}]);
+ assert.equal(changes.length,1);
+});
 test('Durable Object initializes shared SQL schema and exposes no public coach or admin roster',async t=>{
  const {AttendanceCoordinator}=await loaded,{storage,config,db}=coordinatorFixture(t);
  const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'false',ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fictional-test',AIRTABLE_CONFIG:JSON.stringify(config)};

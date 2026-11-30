@@ -2,6 +2,7 @@ import {bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 // The ledger is read on demand after the staff permission check. Monetary totals
 // come from the ledger's reconciliation fields, including sibling allocations.
 const recordId = /^rec[A-Za-z0-9]{14}$/;
+const directoryPlayerFields = ['Family', 'Player', 'Player status'];
 const familyFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players', 'Website Registrations', 'Bookings', 'Payments',
   'Balance CAD', 'Balance status', 'Due now total CAD', 'Verified family receipts CAD', 'Unpriced bookings'];
 const linkedFields = {
@@ -20,6 +21,10 @@ function familyName(fields, players) {
   const child = players.find(player => player.name)?.name;
   return [guardian, child].filter(Boolean).join(' / ') || fields.Family || 'Unnamed family';
 }
+function activeNamedPlayer(fields) {
+  return fields['Player status'] !== 'Inactive' && typeof fields.Player === 'string' && fields.Player.trim().length > 0;
+}
+const playerLinks = fields => Array.isArray(fields.Players) ? fields.Players : [];
 
 export function createFamilyLedger(read, {clock = Date.now} = {}) {
   let recentDirectory;
@@ -41,21 +46,42 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     }
     return results;
   }
+  async function missingParentPlayers(families, cache) {
+    if (cache.players) return cache.players;
+    const ids = [...new Set(families.filter(({fields}) => !fields['Guardian name']?.trim())
+      .flatMap(({fields}) => playerLinks(fields)).filter(id => typeof id === 'string' && recordId.test(id)))];
+    // One filtered lookup normally covers both children of unnamed families and players without a family record.
+    const conditions = ['NOT({Family})', ...ids.slice(0, 100).map(id => "RECORD_ID()='" + id + "'")];
+    const formula = ids.length ? 'OR(' + conditions.join(',') + ')' : conditions[0];
+    const players = [...await read('players', directoryPlayerFields, null, formula)];
+    for (let offset = 100; offset < ids.length; offset += 100) {
+      players.push(...await read('players', directoryPlayerFields, ids.slice(offset, offset + 100)));
+    }
+    return players;
+  }
   async function readDirectory(cache, includePlayerLinks) {
-    // Grid and List need only names. Share the family read if By session opens next.
     cache.families ??= read('families', ['Guardian name', 'Players']);
-    if (includePlayerLinks) cache.players ??= read('players', ['Family']);
-    const [rows, players] = await Promise.all([cache.families, includePlayerLinks ? cache.players : null]);
-    const familiesByPlayer = players && new Map(players.map(player => [player.id, player.fields.Family]));
-    return rows.map(({id, fields}) => {
-      const name = fields['Guardian name']?.trim() || 'Parent name unavailable';
-      if (!includePlayerLinks) return {id, name};
-      const playerIds = [...new Set(fields.Players || [])].filter(playerId => {
-        const parents = familiesByPlayer.get(playerId);
+    if (includePlayerLinks) cache.players ??= read('players', directoryPlayerFields);
+    const [rows, allPlayers] = await Promise.all([cache.families, includePlayerLinks ? cache.players : null]);
+    const players = allPlayers ?? await missingParentPlayers(rows, cache);
+    const byId = new Map(players.filter(({id}) => recordId.test(id)).map(player => [player.id, player.fields]));
+    const cards = rows.filter(({id}) => recordId.test(id)).map(({id, fields}) => {
+      const guardian = fields['Guardian name']?.trim();
+      if (guardian && !includePlayerLinks) return {id, name:guardian};
+      const playerIds = [...new Set(playerLinks(fields))].filter(playerId => {
+        const parents = byId.get(playerId)?.Family;
         return parents?.length === 1 && parents[0] === id;
       });
-      return {id, name, playerIds};
-    }).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      const name = guardian || playerIds.map(key => byId.get(key).Player).filter(name => typeof name === 'string')
+        .map(name => name.trim()).filter(Boolean).join(', ') || 'Parent name unavailable';
+      return {id, name, ...(!guardian && {needsParentName:true}), ...(includePlayerLinks && {playerIds})};
+    });
+    const claimed = new Set(rows.flatMap(({fields}) => playerLinks(fields)));
+    for (const [id, fields] of byId) {
+      if (claimed.has(id) || !(fields.Family == null || (Array.isArray(fields.Family) && !fields.Family.length)) || !activeNamedPlayer(fields)) continue;
+      cards.push({id, name:fields.Player.trim(), unlinkedPlayer:true, needsParentName:true, ...(includePlayerLinks && {playerIds:[id]})});
+    }
+    return cards.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
   return {
     async paidPlayerBookings(playerId) {
@@ -90,7 +116,7 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     },
     async registeredPlayers() {
       const players = await read('players', ['Player', 'Family', 'Player status']);
-      return players.filter(({fields}) => fields.Player?.trim() && fields['Player status'] !== 'Inactive' && !/\(name pending\)/i.test(fields.Player))
+      return players.filter(({fields}) => activeNamedPlayer(fields) && !/\(name pending\)/i.test(fields.Player))
         .map(({id, fields}) => ({id, name: fields.Player, familyId: fields.Family?.length === 1 ? fields.Family[0] : null}));
     },
     async balances() {

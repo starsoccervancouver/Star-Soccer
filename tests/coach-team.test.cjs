@@ -384,24 +384,25 @@ test('directory shares recent verified links, expires and refreshes without cach
  ledger.invalidateDirectory();fail=true;await assert.rejects(()=>ledger.directory(recent),/read failed/);
  fail=false;linked=true;assert.deepEqual((await ledger.directory(recent))[0].playerIds,[player]);assert.equal(reads,8);
 });
-test('family cards load without the player table, then reuse the same families to verify session links',async()=>{
+test('family cards load only unlinked players alongside named families, then reuse families to verify session links',async()=>{
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
  const reads=[],family=rid(1),player=rid(2),conflict=rid(3);
  let releasePlayers;
- const ledger=createFamilyLedger(async table=>{
+ const ledger=createFamilyLedger(async (table,fields,ids,filter)=>{
   reads.push(table);
   if(table==='families')return [{id:family,fields:{'Guardian name':'Guardian',Players:[player,conflict]}}];
+  if(filter){assert.equal(filter,'NOT({Family})');return [];}
   await new Promise(resolve=>{releasePlayers=resolve;});
   return [{id:player,fields:{Family:[family]}},{id:conflict,fields:{Family:[rid(4),family]}}];
  });
  const names={reuseRecent:true,includePlayerLinks:false},full={reuseRecent:true};
  assert.deepEqual(await ledger.directory(names),[{id:family,name:'Guardian'}]);
- assert.deepEqual(reads,['families']);
+ assert.deepEqual(reads,['families','players']);
  const linked=ledger.directory(full);
  assert.deepEqual(await ledger.directory(names),[{id:family,name:'Guardian'}]);
  releasePlayers();
  assert.deepEqual(await linked,[{id:family,name:'Guardian',playerIds:[player]}]);
- assert.deepEqual(reads,['families','players']);
+ assert.deepEqual(reads,['families','players','players']);
 });
 test('directory names recheck the sign-in after reading the ledger',async t=>{
  let started,finish,options;
@@ -417,6 +418,70 @@ test('directory names recheck the sign-in after reading the ledger',async t=>{
  const response=await pending;
  assert.equal(response.status,401);assert(!JSON.stringify(await response.json()).includes('Guardian'));
  assert.deepEqual(options,{reuseRecent:true,includePlayerLinks:false});
+});
+test('missing-parent cards fetch only their potential children, in bounded batches, and verify each family link',async()=>{
+ const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
+ const known=rid(1),missing=rid(2),unlinked=rid(3),child=rid(4),sibling=rid(5),other=rid(6),shared=rid(7);
+ const dangling=Array.from({length:100},(_,i)=>rid(i+10));
+ const families=[
+  {id:known,fields:{'Guardian name':' Parent ',Players:[rid(9)]}},
+  {id:missing,fields:{'Guardian name':' ',Players:[sibling,child,child,other,shared,'bad-id',...dangling]}},
+  {id:unlinked,fields:{}}
+ ];
+ const players=[
+  {id:child,fields:{Player:'Casey',Family:[missing]}},{id:sibling,fields:{Player:' Jordan ',Family:[missing]}},
+  {id:other,fields:{Player:'Private',Family:[known]}},{id:shared,fields:{Player:'Ambiguous',Family:[missing,known]}},
+  {id:rid(9),fields:{Player:'Known child',Family:[known]}},
+  {id:rid(110),fields:{Player:' Solo ',Family:[]}},
+  {id:rid(111),fields:{Player:'Inactive child','Player status':'Inactive'}},
+  {id:rid(112),fields:{Player:'Unknown (name pending)'}},
+  {id:rid(114),fields:{Player:'  '}},
+  {id:rid(113),fields:{Player:'Wrong field shape',Family:''}},
+  {id:rid(14),fields:{Player:'Inconsistent reverse link'}},
+  {id:'bad-id',fields:{Player:'Malformed ID'}}
+ ];
+ const lookup=[];
+ const ledger=createFamilyLedger(async(table,fields,ids,formula)=>{
+  if(table==='families')return families;
+  if(formula){
+   assert.match(formula,/NOT\(\{Family\}\)/);
+   ids=Array.from(formula.matchAll(/RECORD_ID\(\)='(rec[a-zA-Z0-9]{14})'/g),match=>match[1]);
+   lookup.push(ids);
+   return players.filter(row=>!row.fields.Family?.length || ids.includes(row.id));
+  }
+  lookup.push(ids);
+  return players.filter(row=>!ids || ids.includes(row.id));
+ });
+ const names={includePlayerLinks:false,reuseRecent:true};
+ const expected=[
+  {id:missing,name:'Jordan, Casey',needsParentName:true},
+  {id:known,name:'Parent'},
+  {id:unlinked,name:'Parent name unavailable',needsParentName:true},
+  {id:rid(110),name:'Solo',unlinkedPlayer:true,needsParentName:true},
+  {id:rid(112),name:'Unknown (name pending)',unlinkedPlayer:true,needsParentName:true}
+ ];
+ assert.deepEqual(await ledger.directory(names),expected);
+ assert.deepEqual(lookup.map(batch=>batch.length),[100,4]);
+ assert.deepEqual(lookup.flat(),[sibling,child,other,shared,...dangling]);
+ assert.deepEqual(await ledger.directory({...names,includePlayerLinks:true}),[
+  {...expected[0],playerIds:[sibling,child]}, {...expected[1],playerIds:[rid(9)]}, {...expected[2],playerIds:[]},
+  {...expected[3],playerIds:[rid(110)]}, {...expected[4],playerIds:[rid(112)]}
+ ]);
+ assert.equal(lookup.length,3);
+ assert.deepEqual(await ledger.directory(names),expected);
+ assert.equal(lookup.length,3);
+ assert(!(await ledger.registeredPlayers()).some(player=>player.id===rid(112)));
+});
+test('the family directory hides deleted unlinked players and shows them again after restoration',async t=>{
+ const player=rid(31),registered=rid(32),family=rid(33);
+ const rows=[{id:player,name:'Removed child',needsParentName:true,unlinkedPlayer:true},
+  {id:registered,name:'Current child',needsParentName:true,unlinkedPlayer:true},{id:family,name:'Parent'}];
+ const {coaches,owner,request}=await setup(t,{ledger:{directory:async()=>rows}});
+ coaches.removePlayerProfile(owner,player,{name:'Removed child'});
+ assert.deepEqual((await (await request(owner,'families')).json()).families,rows.slice(1));
+ const [{removalKey}]=coaches.deletedPlayerProfiles(owner);
+ coaches.restorePlayerProfile(owner,player,removalKey);
+ assert.deepEqual((await (await request(owner,'families')).json()).families,rows);
 });
 test('family detail batches linked history at the Airtable page limit and rechecks payments on each visit',async()=>{
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
@@ -449,7 +514,7 @@ test('family ledger keeps sibling bookings and a shared transfer separate and pr
  tables.families[0].fields.Players.unshift(rid(10));
  tables.players.push(row(10,{Player:'Different family child',Family:[rid(8)]}));
  tables.families[0].fields['Guardian name']=' ';
- assert.deepEqual(await ledger.directory(),[{id,name:'Parent name unavailable',playerIds:[rid(2),rid(3)]}]);
+ assert.deepEqual(await ledger.directory(),[{id,name:'Child A, Child B',needsParentName:true,playerIds:[rid(2),rid(3)]}]);
  await assert.rejects(()=>ledger.detail(id),/INCONSISTENT_FAMILY_LINK/);
  tables.families[0].fields.Players.shift();
  tables.payments[0].fields.Family=[rid(9)];

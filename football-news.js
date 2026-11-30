@@ -197,7 +197,7 @@
       competition: key === 'whitecaps' ? 'MLS' : game.competition.split(' · ')[0],
       title: known?.title ?? matchHeadline(game),
       summary: known?.summary,
-      report: known?.report ?? game.url,
+      report: known?.report,
       media: videoOptions(key, game, known),
       interest
     };
@@ -238,8 +238,12 @@
     const time = card.querySelector('time');
     const summary = card.querySelector('.football-story-summary');
     const video = card.querySelector('.football-story-video');
-    heading.textContent = story.title;
-    heading.href = story.report;
+    if (story.report) {
+      heading.textContent = story.title;
+      heading.href = story.report;
+    } else {
+      heading.replaceWith(story.title);
+    }
     card.querySelector('[data-story-competition]').textContent = story.competition;
     time.dateTime = story.date;
     time.textContent = dayFormat.format(new Date(story.date + 'T00:00:00Z'));

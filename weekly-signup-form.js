@@ -8,7 +8,13 @@
   let choice,busy=false,retryAllowedAt=0;
   function waitingToRetry(){const seconds=Math.ceil((retryAllowedAt-Date.now())/1000);if(seconds<=0)return false;status('The form service asked us to wait. Try again in '+seconds+' seconds.',true);return true;}
   try{choice=T.choice(params.get('sessionId'),params.get('type')||'dropin');}
-  catch(error){form.hidden=true;document.querySelector('#booking-summary').hidden=true;status(error.message,true);return;}
+  catch(error){
+    form.hidden=true;
+    document.querySelector('#booking-summary .quick-context').hidden=true;
+    document.querySelector('.quick-back a').textContent='View weekly training sessions';
+    if(params.has('sessionId')||params.has('type'))status(error.message,true);
+    return;
+  }
   const s=choice.session,info=document.querySelector('[data-training-info]'),datesList=document.querySelector('#booking-dates');
   const women=s.audience==='women';
   if(women){

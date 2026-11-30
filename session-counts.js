@@ -40,7 +40,7 @@
   const api={parse,describe,feed};
   if(typeof module!=='undefined' && module.exports) {module.exports=api;return;}
   root.StarSessionCounts=api;
-  // Only youth groups use the public youth booking feed. The adult estimate remains coach-reported.
+  // Only youth groups use the public youth booking feed.
   const rows=[...document.querySelectorAll('.schedule-entry[data-session-day]:not([data-audience="adult"])')],preview=document.querySelector('#booking-dates');
   if(!T || (!rows.length && !preview))return;
   // Women's drop-ins use the same registration form, but this published feed

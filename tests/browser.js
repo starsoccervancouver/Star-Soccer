@@ -119,14 +119,20 @@
           const adultCard=doc.querySelector('#sessions #adult-women.schedule-entry[data-audience="adult"][data-session-day="tuesday"][data-session-location="fen-burdett"]');
           const adultLinks=adultCard?[...adultCard.querySelectorAll('.schedule-direct-actions a')]:[];
           const adultUrl=adultLinks.length===1?new URL(adultLinks[0].href):null;
-          check(!!adultCard && adultCard.textContent.includes('9:30–11:00 AM') && adultCard.textContent.includes('Fen Burdett Stadium') && adultCard.textContent.includes('$20 drop-in') && adultCard.textContent.includes('Up to 8 players expected this week') && !/18\+|\$0|4 consecutive sessions/.test(adultCard.textContent) && adultUrl?.pathname.endsWith('/registration.html') && adultUrl.searchParams.get('sessionId')==='tuesday' && adultUrl.searchParams.get('type')==='dropin' && adultLinks[0].getClientRects().length && adultLinks[0].getBoundingClientRect().height>=48 && !adultCard.querySelector('.session-capacity,a[href*="type=pass4"]'),`Training at ${width}px gives Tuesday women direct $20 drop-in registration without an 18+ restriction or an invented pass`);
+          const capacity=frame.contentWindow.StarTraining.getSession('tuesday').capacity;
+          const capacityLabel=capacity+' '+(capacity===1?'player':'players');
+          check(adultCard?.querySelector('.schedule-price > span')?.textContent===capacityLabel+' maximum' && doc.querySelector('[data-tuesday-capacity]')?.textContent===capacityLabel,`Training at ${width}px gives the catalog capacity on the Tuesday card and in the booking information`);
+          check(!!adultCard && adultCard.textContent.includes('9:30–11:00 AM') && adultCard.textContent.includes('Fen Burdett Stadium') && adultCard.textContent.includes('$20 drop-in') && !/18\+|\$0|4 consecutive sessions/.test(adultCard.textContent) && adultUrl?.pathname.endsWith('/registration.html') && adultUrl.searchParams.get('sessionId')==='tuesday' && adultUrl.searchParams.get('type')==='dropin' && adultLinks[0].getClientRects().length && adultLinks[0].getBoundingClientRect().height>=48 && !adultCard.querySelector('.session-capacity,a[href*="type=pass4"]'),`Training at ${width}px gives Tuesday women direct $20 drop-in registration without an 18+ restriction or an invented pass`);
           check([...doc.querySelectorAll('#sessions .schedule-entry')].length===5 && doc.querySelector('#sessions .schedule-entry:last-child')===adultCard && !doc.querySelector('[data-filter-panel],#schedule-results,#schedule-empty'),`Training at ${width}px shows all five sessions with women’s training last`);
           const cards=[...doc.querySelectorAll('#sessions .schedule-list > article')].map(el=>el.getBoundingClientRect());
           check(width>700 ? Math.abs(cards[0].top-cards[1].top)<2 && cards[1].left>cards[0].right && cards[2].top>=cards[0].bottom : cards[1].top>=cards[0].bottom,`Training at ${width}px uses two cards per desktop row and readable single cards on phones`);
           check(!doc.querySelector('details.schedule-entry,.session-share'),`Training at ${width}px has no registration disclosure or copy-link step`);
           check(!doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Training at ${width}px omits the expired Pro-D signup`);
         }
-        if(doc.body.classList.contains('quick-flow') && width<=430){
+        if(page==='pro-d-camp-registration.html' && !doc.getElementById('day-camp-closed').hidden){
+          const currentCamps=doc.querySelector('#day-camp-closed a[href="camps.html"]').getBoundingClientRect();
+          check(doc.querySelector('form').hidden && currentCamps.height>=44 && currentCamps.bottom<=740,`Archived Pro-D camp at ${width}px has a prominent link to current options and hides the expired form`);
+        }else if(doc.body.classList.contains('quick-flow') && width<=430){
           const form=doc.querySelector('form'),submit=form.querySelector('[type="submit"]');
           const privateForm=doc.body.classList.contains('private-registration');
           let priceLineOffset=0;
@@ -388,6 +394,11 @@
     check(doc.querySelector('select[name="Topic"]')?.value==="Tuesday women's soccer" && doc.querySelector('select[name="Topic"]').closest('details')?.open,'Adult Tuesday enquiry preselects the correct contact topic');
     doc=await load('registration.html?sessionId=camp-u4-u6&type=dropin');
     check(doc.querySelector('#training-registration').hidden && doc.querySelector('#registration-status').textContent.includes('no longer available'),'Retired camp registration is rejected');
+    for(const url of ['registration.html','registration.html?sessionId=retired','registration.html?sessionId=wednesday&type=retired']){
+      doc=await load(url,320);
+      const recovery=doc.querySelector('.quick-back a');
+      check(doc.querySelector('h1').getClientRects().length && doc.querySelector('h1').textContent==='Choose a current session' && doc.querySelector('form').hidden && recovery.getClientRects().length && recovery.getAttribute('href')==='programs.html#sessions','A missing or invalid weekly session keeps its heading and link to current options: '+url);
+    }
     frame.contentWindow.sessionStorage.removeItem('star-soccer-landing-v1');
     doc=await load('index.html?utm_source=local-guide&utm_medium=directory&utm_campaign=winter2026&email=private%40example.invalid');
     const campaignPreview=new frame.contentWindow.FormData();

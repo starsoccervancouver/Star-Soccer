@@ -1,7 +1,7 @@
 """Dependency-free release checks: local links, IDs, closed camps and catalog/UI parity."""
 from pathlib import Path
 from html.parser import HTMLParser
-from urllib.parse import urlparse, unquote, parse_qs
+from urllib.parse import urljoin, urlparse, unquote, parse_qs
 import collections, json, math, subprocess
 ROOT=Path(__file__).resolve().parents[1]
 class Page(HTMLParser):
@@ -33,7 +33,15 @@ for name,p in PAGES.items():
     if Path(name).name.startswith('camp-'):
         if any('registration.html' in link for _,link in p.links):errors.append(f'{name}: old camp still links to registration')
         if any(tag=='form' for tag,a in p.tags):errors.append(f'{name}: retired camp form still present')
-    if 'data-redirect' not in p.path.read_text(encoding='utf-8'):
+    redirect=next((a['data-redirect'] for tag,a in p.tags if tag=='body' and 'data-redirect' in a),None)
+    if redirect:
+        destination=urljoin('https://starsoccer.ca/'+name,redirect)
+        target=PAGES.get(unquote(urlparse(destination).path).lstrip('/') or 'index.html')
+        if not target or any('data-redirect' in a for tag,a in target.tags):
+            errors.append(f'{name}: redirect must lead directly to a current page')
+        if not any(tag=='link' and a.get('rel')=='canonical' and a.get('href')==destination for tag,a in p.tags):
+            errors.append(f'{name}: canonical must match redirect destination')
+    else:
         for asset in ['site-ux.js','site.min.css']:
             if not any(asset in link for _,link in p.links):errors.append(f'{name}: missing shared {asset}')
 catalog=json.loads(subprocess.check_output(['node','-e',"console.log(JSON.stringify(require('./training.js').catalog))"],cwd=ROOT,text=True))

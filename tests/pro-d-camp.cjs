@@ -59,7 +59,18 @@ async function run(){
       assert.match(await uncertain.getByRole('link',{name:'Email these details'}).getAttribute('href'),/^mailto:starsoccervancouver@gmail\.com/);await uncertain.close();
     }
     const late=await setup();await late.evaluate(()=>Date.now=()=>Date.parse('2026-11-20T19:00:00Z'));await send(late);
-    assert.equal(await late.evaluate(()=>requests.length),0);assert.equal(await late.locator('button[type=submit]').innerText(),'Registration closed');await late.close();
+    assert.equal(await late.evaluate(()=>requests.length),0);
+    assert.equal(await late.locator('form').isVisible(),false);
+    assert.equal(await late.getByRole('heading',{name:'Registration is closed'}).isVisible(),true);
+    assert.equal(await late.getByRole('link',{name:'Explore current soccer camps'}).getAttribute('href'),'camps.html');
+    await late.close();
+    const archive=await browser.newPage({javaScriptEnabled:false});
+    await archive.route('**/*',route=>new URL(route.request().url()).hostname==='127.0.0.1'?route.continue():route.abort());
+    await archive.goto(`http://127.0.0.1:${server.address().port}/pro-d-camp-registration.html`);
+    assert.equal(await archive.locator('form').isVisible(),false);
+    await archive.getByRole('link',{name:'Explore current soccer camps'}).click();
+    assert.equal(new URL(archive.url()).pathname,'/camps.html');
+    await archive.close();
   }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 }
 module.exports=run;

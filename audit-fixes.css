@@ -24,6 +24,9 @@ body .flow-surface h3 {font-size:1.1rem;line-height:1.4;}
 body .flow-surface p {line-height:1.65;margin:0 0 16px;max-width:75ch;}
 body .flow-surface .eyebrow,body .flow-surface .form-privacy {color:var(--flow-muted);}
 body .flow-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0;}
+@media (pointer:coarse) {
+  body .flow-actions > .flow-text-link {display:inline-flex;align-items:center;min-height:44px;}
+}
 body .share-feedback {padding:10px 0;line-height:1.6;}
 body .session-share-manual {display:grid;gap:8px;max-width:100%;margin:12px 0;}
 body .session-share-manual input {width:100%;min-width:0;box-sizing:border-box;font-size:16px;}

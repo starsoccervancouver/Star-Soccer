@@ -25,9 +25,9 @@ body .method-restored-nav{max-width:1040px;margin:0 auto 24px;display:flex;gap:1
 body .method-restored-nav a{color:#bad4ed;text-decoration:underline;text-underline-offset:5px;min-height:36px;display:flex;align-items:center;}
 body .method-principles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;}
 body .method-principles article{border-left:2px solid #7196b8;padding-left:18px;min-width:0;}
-body .method-details details{border-top:1px solid #45617b;padding:16px 0;}
-body .method-details summary{cursor:pointer;font-weight:700;line-height:1.5;}
-body .method-details p{padding-top:14px;margin-bottom:0;}
+body .method-details details{border-top:1px solid #45617b;}
+body .method-details summary{cursor:pointer;font-weight:700;line-height:1.5;padding:16px 0;}
+body .method-details p{padding-bottom:16px;margin-bottom:0;}
 body :is(#training-day,#tpd-method,#player-development,#contact-form){scroll-margin-top:130px;}
 @media(max-width:900px){body .contact-restored,body .local-story{grid-template-columns:1fr;gap:24px;}body .contact-restored-info{padding:0;}body .local-story{margin-inline:16px;}body .local-story h2{max-width:none;}}
 @media(max-width:650px){body .session-steps,body .method-principles{grid-template-columns:1fr;gap:18px;}body .contact-restored{padding:20px 16px;}body .contact-inset{padding:22px 18px;}}

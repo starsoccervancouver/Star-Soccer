@@ -172,6 +172,10 @@ async function checkFootballNews(page, base) {
     'Atalanta rescue a 4–4 draw against Inter',
     'Liverpool put four past Manchester United',
   ],'Whitecaps, Barcelona, Champions League and two other big matches have no repeated team');
+  assert.deepEqual(await cards.locator('h3 a').evaluateAll(links=>links.map(link=>link.href)),[
+    'https://www.mlssoccer.com/playoffs/2026/news/vancouver-whitecaps-open-playoffs-in-style-with-victory-over-real-salt-lake',
+    'https://en.atalanta.it/news/never-say-die-atalanta-fight-back-to-draw-4-4-with-inter',
+  ],'Only headlines with a match-specific report become links');
   assert.equal(await cards.nth(1).getByRole('link',{name:/Watch highlights on UEFA/}).getAttribute('href'),barcaHighlight);
   assert.equal(await cards.nth(1).locator('img').getAttribute('src'),barcaThumbnail);
   assert.equal(await cards.nth(2).getByRole('link',{name:/Watch highlights on UEFA/}).getAttribute('href'),uefaHighlight);

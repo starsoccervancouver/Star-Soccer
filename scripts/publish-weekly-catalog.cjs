@@ -37,8 +37,7 @@ function artifacts(value,read=name=>fs.readFileSync(name,'utf8')) {
      JSON.stringify(value.sessions)!==JSON.stringify(normalized.sessions))throw Error('The released catalog and the validated source must agree');
   const source=read('training.js'),start=source.indexOf('  const catalog = '),end=source.indexOf('  function freeze(',start);
   if(start<0||end<start)throw Error('Training module changed');
-  const tuesday=catalog.sessions.find(s=>s.id==='tuesday');
-  const weekly=programPage(catalog,read('programs.html')).replace(/currently has (\d+) of \d+ players \(coach-reported\)/,(text,count)=>Number(count)<=tuesday.capacity?'currently has '+count+' of '+tuesday.capacity+' players (coach-reported)':'has a capacity of '+tuesday.capacity+' players');
+  const weekly=programPage(catalog,read('programs.html'));
   const venues=new Set();
   const locations=read('locations.html').replace(/<section\b[^>]*\bid="(connaught|kits|fen-burdett)"[^>]*>[\s\S]*?<\/section>/g,(section,key)=>{
     venues.add(key);

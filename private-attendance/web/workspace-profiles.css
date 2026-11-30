@@ -150,6 +150,7 @@ body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;tra
 .parent-report-wording h3 { margin:.55rem 0 0; }
 .parent-report :is(form, article) + .match-log-actions { margin-top:.75rem; }
 .parent-report button { min-height:44px; white-space:normal; }
+.parent-report .pdf-download-status { flex-basis:100%; order:1; }
 .parent-report-form > fieldset > button { justify-self:start; }
 .parent-report .family-report-paper {
   color:#182c38; background:#f8fafb; border-radius:16px; border:1px solid #d1dce2;

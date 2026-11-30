@@ -580,20 +580,68 @@
     status.setAttribute('role','status'); section.append(summary,status,content);
     const labels = {observationSummary:'Match observations',strengths:'Strengths',trainingFocus:'Training priority',progress:'Next-game progress'};
     const pendingCheck = 'Next-game progress is pending for this report.';
+    const pdfModule = '/workspace/assets/parent-report-pdf.js';
+    let moduleUrl = pdfModule;
     let records, active = null, selectedReport = '';
     function labeled(parent, title, control) {
       const label = node('label'); label.append(node('span',title),control); parent.append(label); return control;
     }
-    function paper(report) {
+    function familyCopy(report) {
+      return {playerName:entry.name, sections:Object.entries(labels).map(([key,heading]) => ({
+        heading, text:key === 'progress' && !report.checkId ? pendingCheck : report[key]
+      }))};
+    }
+    function paper(copy) {
       const article = node('article', '', 'family-report-paper'); article.id = 'parent-report-preview';
-      article.setAttribute('aria-label','Parent report for ' + entry.name);
-      const heading = node('h3',entry.name); heading.tabIndex = -1;
+      article.setAttribute('aria-label','Parent report for ' + copy.playerName);
+      const heading = node('h3',copy.playerName); heading.tabIndex = -1;
       const header = node('header'); header.append(node('p', 'Star Soccer · Player development'),heading); article.append(header);
-      for (const [key,title] of Object.entries(labels)) {
-        const part = node('section'); part.append(node('h4',title),node('p',key === 'progress' && !report.checkId ? pendingCheck : report[key]));
+      for (const {heading,text} of copy.sections) {
+        const part = node('section'); part.append(node('h4',heading),node('p',text));
         article.append(part);
       }
       return article;
+    }
+    function downloadAction(copy) {
+      const feedback = node('span','','small pdf-download-status');
+      feedback.setAttribute('role','status');
+      const control = button('Download PDF', async () => {
+        if (control.disabled || control.hasAttribute('aria-busy')) return;
+        const account = identity;
+        const stillVisible = () => identity === account && currentPlayer() === entry.id && control.isConnected
+          && !control.closest('[hidden], details:not([open])') && !active?.saving;
+        control.disabled = true; control.setAttribute('aria-busy','true');
+        feedback.textContent = 'Preparing PDF…';
+        try {
+          const {createParentReportPdf} = await import(moduleUrl).catch(error => {
+            // Browsers retain failed module imports for the lifetime of this page.
+            moduleUrl = pdfModule + '#retry-' + Date.now();
+            throw error;
+          });
+          if (!stillVisible()) return;
+          const pdf = await createParentReportPdf(copy);
+          if (!stillVisible()) return;
+          const name = Array.from(copy.playerName.normalize('NFC')
+            .replace(/[<>:"/\\|?*\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu,' ').replace(/\s+/gu,' ').trim())
+            .slice(0,80).join('').replace(/[. ]+$/u,'') || 'Player';
+          const link = node('a'); link.hidden = true;
+          const url = URL.createObjectURL(pdf);
+          try {
+            link.href = url; link.download = name + ' - Parent match report.pdf';
+            document.body.append(link); link.click();
+          } finally {
+            link.remove(); setTimeout(()=>URL.revokeObjectURL(url),10_000);
+          }
+          feedback.textContent = 'PDF download started.';
+        } catch {
+          if (stillVisible()) feedback.textContent = 'Could not download the PDF. Select Download PDF to try again.';
+        } finally {
+          control.removeAttribute('aria-busy');
+          if (!active?.saving) control.disabled = false;
+          if (!stillVisible()) feedback.textContent = '';
+        }
+      });
+      const action = document.createDocumentFragment(); action.append(control,feedback); return action;
     }
     function landing() {
       content.replaceChildren(); status.textContent = '';
@@ -612,7 +660,9 @@
           }
           select.value = current.id; select.onchange = () => {selectedReport = select.value; landing();};
         }
-        content.append(node('p','Private draft · Parent preview','small'),paper(current));
+        const copy = familyCopy(current);
+        content.append(node('p','Private draft · Parent preview','small'),paper(copy));
+        actions.append(downloadAction(copy));
         if (current.canEdit) actions.append(button('Edit report',()=>edit(current)));
       }
       actions.append(button('Prepare report',()=>edit(null),current?'secondary':'button')); content.append(actions);
@@ -714,11 +764,13 @@
         return {id,version,playerId:entry.id,priorityId:source.value,observationIds,checkId:check.value || null,...values};
       }
       let payload;
-      const preview = node('div'), previewActions = node('div','','match-log-actions');
+      const preview = node('div');
       const back = button('Back to editor',()=>{preview.hidden=true;form.hidden=false;text.observationSummary.focus();});
       function displayPreview() {
         payload=read(); if (!payload) return;
-        feedback.textContent=''; preview.replaceChildren(paper(payload),previewActions); preview.hidden=false; form.hidden=true;
+        const copy = familyCopy(payload), previewActions = node('div','','match-log-actions');
+        previewActions.append(back,button('Save draft',()=>save(payload),'button'),downloadAction(copy));
+        feedback.textContent=''; preview.replaceChildren(paper(copy),previewActions); preview.hidden=false; form.hidden=true;
         preview.querySelector('h3').focus();
       }
       async function save(input) {
@@ -746,7 +798,6 @@
       form.oninput = ()=>{draft.dirty=true;feedback.textContent='';};
       const submit = node('button','Save draft','secondary'); submit.type='submit';
       actions.append(button('Preview report',displayPreview,'button'),submit,button('Cancel',()=>{if(leaveDraft())summary.focus();}));
-      previewActions.append(back,button('Save draft',()=>save(payload),'button'));
       form.append(fields,feedback,actions); preview.hidden=true;
       content.replaceChildren(node('p','Private draft in Coach Desk','small'),form,preview);
       status.textContent=''; source.focus();

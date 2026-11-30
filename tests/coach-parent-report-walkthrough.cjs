@@ -12,19 +12,33 @@ const familyCopy = {
   'Next-game progress': 'Against Cedar Rovers, Maya checked her shoulder before receiving 2 of the first 5 passes we counted. We counted only passes where a defender was within one stride of her. Against Northside United on Dec 13, she checked on 4 of 5 using the same rule. We’ll practise looking over either shoulder and repeat the count next match.'
 };
 
-async function runParentReport({page, card, maya, milo, openOtherCard, output}) {
-  await fs.mkdir(output, {recursive:true});
+async function runParentReport({page, card, maya, milo, openOtherCard, output, pdfOutput, fixtureNetwork}) {
+  await Promise.all([output, pdfOutput].map(folder => fs.mkdir(folder, { recursive: true })));
   const panel = card.locator('#profile-parent-report');
   const preview = panel.locator('#parent-report-preview');
   const headings = Object.keys(familyCopy);
+  const desk = new URL(page.url());
+  const assetDirectory = desk.pathname.replace(/\/$/, '') + '/assets/';
   const requests = [];
-  const logRequest = req => requests.push({method:req.method(),path:new URL(req.url()).pathname});
+  const downloads = [];
+  const logDownload = download => downloads.push(download.suggestedFilename());
+  const logRequest = req => requests.push({
+    method: req.method(), path: new URL(req.url()).pathname, url: req.url(), body: req.postData()
+  });
   page.on('request',logRequest);
+  page.on('download',logDownload);
   const openPanel = async () => {
     if (!await panel.evaluate(el => el.open)) await panel.locator('summary').first().click();
   };
   const button = name => panel.getByRole('button',{name,exact:true});
   const input = name => panel.getByRole('textbox',{name,exact:true});
+  async function reopenMayaReport() {
+    await page.reload();
+    await openDestination(page,'profiles');
+    if (!await card.getByRole('heading',{name:maya.name,exact:true}).isVisible())
+      await page.locator('[data-profile-id="'+maya.id+'"]').click();
+    await openPanel();
+  }
   const containsPrivateData = /First-half sideline video|pilot inquiry|https?:\/\/|mailto:|[\w.+-]+@[\w.-]+|rec\d{14}|a10000000000000[12]|Source training priority|Supporting observations|Save draft|Milo Rowan/i;
   async function checkSize(label) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + ' fits without sideways scrolling');
@@ -37,6 +51,40 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output}) 
     await page.setViewportSize({width,height:Math.ceil(bounds.height)+360});
     await preview.evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
     await preview.screenshot({path:path.join(output,name+'.png'),animations:'disabled'});
+  }
+  async function downloadReport(pdfFile, expectedFile, expectedWording) {
+    const expected = {
+      brand: await preview.locator('header p').innerText(),
+      title: await preview.getByRole('heading', { level: 3 }).innerText(),
+      sections: []
+    };
+    assert.equal(expected.title, maya.name);
+    assert.equal(expected.brand, 'Star Soccer · Player development');
+    for (const section of await preview.locator('section').all()) {
+      expected.sections.push({
+        heading: await section.getByRole('heading', { level: 4 }).innerText(),
+        text: await section.locator('p').innerText()
+      });
+    }
+    assert.deepEqual(expected.sections, headings.map(heading => ({ heading, text: expectedWording[heading] })));
+    const start = requests.length;
+    const [download] = await Promise.all([
+      page.waitForEvent('download'), button('Download PDF').click()
+    ]);
+    assert.equal(download.suggestedFilename(), 'Maya Rowan - Parent match report.pdf');
+    assert.equal(new URL(download.url()).protocol, 'blob:', 'Report bytes are generated on this device');
+    await download.saveAs(pdfFile);
+    assert.equal(await download.failure(), null);
+    const bytes = await fs.readFile(pdfFile);
+    assert.ok(bytes.subarray(0, 5).equals(Buffer.from('%PDF-')), 'Downloaded file has a PDF signature');
+    assert.match(bytes.subarray(-128).toString('latin1'), /%%EOF\s*$/);
+    for (const req of requests.slice(start)) {
+      const url = new URL(req.url);
+      assert.ok(req.method === 'GET' && !req.body && url.origin === desk.origin
+        && url.pathname.startsWith(assetDirectory) && !url.search,
+        'Downloading may load static assets only. Unexpected request: ' + req.method + ' ' + req.path);
+    }
+    await fs.writeFile(expectedFile, JSON.stringify(expected, null, 2) + '\n', 'utf8');
   }
   try {
     await openOtherCard(maya);
@@ -60,6 +108,13 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output}) 
     await button('Preview report').click();
     await preview.getByText('Next-game progress is pending for this report.',{exact:true}).waitFor();
     assert.ok(!(await preview.innerText()).includes('4 of 5'),'Unmeasured progress has no invented result');
+    await page.setViewportSize({width:390,height:844});
+    await checkSize('Download from the pending preview at 390px');
+    await downloadReport(path.join(output,'pending-preview.pdf'),path.join(output,'pending-preview.expected.json'),{
+      ...familyCopy,
+      Strengths:pendingStrength,
+      'Next-game progress':'Next-game progress is pending for this report.'
+    });
     await button('Back to editor').click();
     const later = await check.locator('option').filter({hasText:'Northside United'}).getAttribute('value');
     page.once('dialog',dialog=>dialog.dismiss());
@@ -93,11 +148,7 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output}) 
     assert.equal(report.observationIds.length,2);
     assert.equal(report.checkId,later);
 
-    await page.reload();
-    await openDestination(page,'profiles');
-    if (!await card.getByRole('heading',{name:maya.name,exact:true}).isVisible())
-      await page.locator('[data-profile-id="'+maya.id+'"]').click();
-    await openPanel();
+    await reopenMayaReport();
     const title = await preview.getByRole('heading',{name:maya.name,exact:true}).innerText();
     const sections = [];
     for (const heading of headings) {
@@ -112,16 +163,34 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output}) 
     await screenshot(390,'maya-parent-report-mobile');
     await page.setViewportSize({width:320,height:844});
     await checkSize('Saved report at 320');
-    await openOtherCard(milo);
+    await downloadReport(path.join(pdfOutput,'Maya Rowan - Parent match report.pdf'),
+      path.join(pdfOutput,'maya-parent-report.expected.json'),familyCopy);
+    // A coach may switch siblings while a slow connection is loading the exporter.
+    await reopenMayaReport();
+    const modulePath = '**' + assetDirectory + 'parent-report-pdf.js';
+    const release = Promise.withResolvers();
+    fixtureNetwork.pdfModuleDelay = release.promise;
+    const previousControl = await button('Download PDF').elementHandle();
+    try {
+      await Promise.all([page.waitForRequest(modulePath), button('Download PDF').click()]);
+      await openOtherCard(milo);
+    } finally {
+      release.resolve();
+      fixtureNetwork.pdfModuleDelay = null;
+    }
+    await page.waitForFunction(el => !el.hasAttribute('aria-busy'), previousControl);
     await openPanel();
     await panel.getByText(/no .*priorit|record .*priorit|add .*priority|create .*priority|needs .*priority|save .*priority/i).first().waitFor();
     assert.equal(await panel.getByRole('button',{name:'Edit report'}).count(),0);
+    assert.equal(await button('Download PDF').count(),0,'A sibling with no report cannot download Maya’s file');
     assert.ok(!(await panel.innerText()).includes('Maya'));
     assert.equal(requests.filter(r=>r.path.endsWith('/match-analysis/report')).length,1);
+    assert.deepEqual(downloads, Array(2).fill('Maya Rowan - Parent match report.pdf'));
     assert.ok(!requests.some(r=>/\/(?:send|mail|reply|confirm|outbox)(?:\/|$)/i.test(r.path)),'No delivery operation was called');
-    console.log('Maya’s family report saved and reopened with two observations, a coach-written strength, one priority and the later game check. No report on Milo’s card; no send action. See '+output);
+    console.log('Downloaded PDFs from Maya’s pending preview and reopened measured report. No save, message or external request from either download; Milo has no download. See '+pdfOutput);
   } finally {
     page.off('request',logRequest);
+    page.off('download',logDownload);
   }
 }
 

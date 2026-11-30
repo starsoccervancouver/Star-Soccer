@@ -6,6 +6,7 @@ const { chromium } = require('playwright');
 const { openDestination } = require('./coach-fixture-navigation.cjs');
 const { runObservationLog } = require('./coach-observation-log-walkthrough.cjs');
 const { runParentReport } = require('./coach-parent-report-walkthrough.cjs');
+const { reportEmailFixture } = require('./parent-report-email-fixture.cjs');
 
 const origin = 'https://starsoccer.ca';
 const basePath = '/coachdesk';
@@ -87,6 +88,7 @@ async function walkthrough() {
     import('../private-attendance/cloudflare/coach-assets.mjs'), import('../private-attendance/attention-inbox.mjs')
   ]);
   const mailbox = await fictionalMailbox();
+  const email = await reportEmailFixture({maya,milo,familyId,recordId,now:mailbox.now});
   assert.deepEqual((await inbox.attentionPage(mailbox, 'inquiries')).items.map(item => item.messageId),
     cases.map(item => item.messageId), 'Both parent emails enter the inquiry queue');
   const store = openStore();
@@ -97,7 +99,7 @@ async function walkthrough() {
   const handler = createCoachHandler({
     coaches, auth, origin, basePath, assets: {}, cookieKey: 'x'.repeat(43),
     overview: async () => ({ sessions: [], observedAt: new Date(mailbox.now).toISOString() }),
-    familyLedger: { registeredPlayers: async () => [maya, milo] },
+    familyLedger: email.familyLedger, parentReportEmail:email.parentReportEmail,
     attention: async input => {
       if (input.action === 'match-analysis-source') {
         const original = await inbox.matchAnalysisSource(mailbox, input.id, input.mailbox);
@@ -265,9 +267,10 @@ async function walkthrough() {
         output: process.argv[3] || path.resolve('outputs/match-observation-log')
       });
       await runParentReport({
-        page, card, maya, milo, openOtherCard, fixtureNetwork,
+        page, card, maya, milo, openOtherCard, fixtureNetwork, email,
         output: process.argv[4] || path.resolve('outputs/maya-parent-report'),
-        pdfOutput: process.argv[5] || path.resolve('outputs/maya-parent-pdf')
+        pdfOutput: process.argv[5] || path.resolve('outputs/maya-parent-pdf'),
+        emailOutput: process.argv[6] || path.resolve('outputs/maya-parent-email')
       });
       assert.deepEqual(errors, []);
       console.log('Maya Rowan: one Video Analysis and one Match Observation after reload and replay. Cancelled correction made no request. Confirmed correction produced one inquiry on each card, then restoring the original link left Milo with zero. Fictional walkthrough images in ' + output);

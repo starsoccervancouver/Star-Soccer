@@ -158,6 +158,20 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
       if (family?.id !== links[0]) return null;
       return {phone:family.fields.Phone || null, ...(includeEmail ? {email:family.fields.Email || null} : {})};
     },
+    async reportRecipient(playerId) {
+      if (!recordId.test(playerId)) throw Error('INVALID_PLAYER');
+      const players = await read('players', ['Player','Player status','Family'], [playerId]);
+      const player = players[0], links = player?.fields?.Family;
+      if (players.length !== 1 || player.id !== playerId || !activeNamedPlayer(player.fields) ||
+          /\(name pending\)/i.test(player.fields.Player) || !Array.isArray(links) || links.length !== 1 || !recordId.test(links[0])) return null;
+      const families = await read('families', ['Players','Guardian name','Email'], links);
+      const family = families[0];
+      if (families.length !== 1 || family.id !== links[0] || !playerLinks(family.fields).includes(playerId)) return null;
+      const recipient = typeof family.fields.Email === 'string' ? family.fields.Email.trim().toLowerCase() : '';
+      if (recipient.length > 254 || !/^[\w.!#$%&'*+\/=?^`{|}~-]+@[\w.-]+\.[a-z]{2,63}$/i.test(recipient)) return null;
+      return {familyId:family.id, playerName:player.fields.Player.trim(), recipient,
+        guardianName:typeof family.fields['Guardian name'] === 'string' ? family.fields['Guardian name'].trim() : ''};
+    },
     invalidateDirectory() {
       recentDirectory = undefined;
     },

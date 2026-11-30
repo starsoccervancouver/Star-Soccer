@@ -12,8 +12,8 @@ const familyCopy = {
   'Next-game progress': 'Against Cedar Rovers, Maya checked her shoulder before receiving 2 of the first 5 passes we counted. We counted only passes where a defender was within one stride of her. Against Northside United on Dec 13, she checked on 4 of 5 using the same rule. We’ll practise looking over either shoulder and repeat the count next match.'
 };
 
-async function runParentReport({page, card, maya, milo, openOtherCard, output, pdfOutput, fixtureNetwork}) {
-  await Promise.all([output, pdfOutput].map(folder => fs.mkdir(folder, { recursive: true })));
+async function runParentReport({page, card, maya, milo, openOtherCard, output, pdfOutput, emailOutput, fixtureNetwork, email}) {
+  await Promise.all([output, pdfOutput, emailOutput].map(folder => fs.mkdir(folder, { recursive: true })));
   const panel = card.locator('#profile-parent-report');
   const preview = panel.locator('#parent-report-preview');
   const headings = Object.keys(familyCopy);
@@ -31,6 +31,8 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     if (!await panel.evaluate(el => el.open)) await panel.locator('summary').first().click();
   };
   const button = name => panel.getByRole('button',{name,exact:true});
+  const draftButton = button('Draft parent email');
+  const draftRequests = () => requests.filter(r => r.path.endsWith('/match-analysis/report-email-draft'));
   const input = name => panel.getByRole('textbox',{name,exact:true});
   async function reopenMayaReport() {
     await page.reload();
@@ -110,6 +112,9 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     assert.ok(!(await preview.innerText()).includes('4 of 5'),'Unmeasured progress has no invented result');
     await page.setViewportSize({width:390,height:844});
     await checkSize('Download from the pending preview at 390px');
+    await draftButton.click();
+    await panel.getByText('Save this report in Coach Desk before drafting the parent email.',{exact:true}).waitFor();
+    assert.equal(draftRequests().length,0,'An unsaved preview cannot create a draft or fall back to an older saved report');
     await downloadReport(path.join(output,'pending-preview.pdf'),path.join(output,'pending-preview.expected.json'),{
       ...familyCopy,
       Strengths:pendingStrength,
@@ -135,7 +140,7 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     }
     await button('Preview report').click();
     for (const text of Object.values(familyCopy)) await preview.getByText(text,{exact:true}).waitFor();
-    assert.equal(await panel.getByRole('button',{name:/\b(?:send|email|share)\b/i}).count(),0);
+    assert.equal(await panel.getByRole('button',{name:/\b(?:send|share)\b/i}).count(),0);
     assert.equal(await panel.locator('a[href^="mailto:"],a[href*="mail.google.com"]').count(),0);
     const saves = requests.filter(r=>r.path.endsWith('/match-analysis/report'));
     assert.equal(saves.length,0,'Opening, prefilling and previewing do not save a draft');
@@ -165,6 +170,42 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     await checkSize('Saved report at 320');
     await downloadReport(path.join(pdfOutput,'Maya Rowan - Parent match report.pdf'),
       path.join(pdfOutput,'maya-parent-report.expected.json'),familyCopy);
+    for (const width of [320,390]) {
+      await page.setViewportSize({width,height:844});
+      await checkSize('Parent email controls at '+width);
+      const [download,draft] = await Promise.all([button('Download PDF').boundingBox(),draftButton.boundingBox()]);
+      assert.ok(Math.abs(download.y-draft.y)<2 && draft.x>=download.x+download.width-1,'The two report actions sit beside each other');
+    }
+    const draftResponse = () => page.waitForResponse(res=>res.url().endsWith('/match-analysis/report-email-draft'));
+    const [created] = await Promise.all([draftResponse(),draftButton.evaluate(el=>{el.click();el.click();})]);
+    assert.equal(created.status(),200);
+    const {recipient,draftId} = await created.json();
+    const success = 'Unsent Gmail draft for alex@example.test. Maya Rowan’s report is attached.';
+    await panel.getByText(success,{exact:true}).waitFor();
+    assert.equal(recipient,'alex@example.test');
+    assert.equal(email.drafts.length,1);
+    const captured = email.drafts[0];
+    assert.equal(captured.id,draftId);
+    assert.deepEqual(captured.message.labelIds,['DRAFT']);
+    assert.deepEqual(draftRequests().map(r=>JSON.parse(r.body)),[
+      {playerId:maya.id,reportId:report.id,version:report.version}
+    ],'Double-click makes a single versioned request with no client-provided recipient, note or attachment');
+    const attachments = captured.message.payload.parts.filter(part=>part.filename);
+    assert.equal(attachments.length,1);
+    assert.equal(attachments[0].filename,'Maya Rowan - Parent match report.pdf');
+    assert.equal(attachments[0].mimeType,'application/pdf');
+    const attachedPDF = Buffer.from(attachments[0].body.data,'base64url');
+    const downloadedPDF = await fs.readFile(path.join(pdfOutput,'Maya Rowan - Parent match report.pdf'));
+    assert.ok(attachedPDF.equals(downloadedPDF),'Maya’s attached PDF is the same file as Download PDF');
+    await fs.writeFile(path.join(emailOutput,'Maya Rowan - fictional unsent draft.eml'),captured.raw);
+    await fs.copyFile(path.join(pdfOutput,'maya-parent-report.expected.json'),path.join(emailOutput,'family-preview.json'));
+    await reopenMayaReport();
+    const [reopened] = await Promise.all([draftResponse(),draftButton.click()]);
+    assert.equal(reopened.status(),200);
+    assert.equal((await reopened.json()).draftId,draftId);
+    assert.equal(email.drafts.length,1,'Reopening the saved report reuses the same unsent draft');
+    assert.deepEqual(email.gmailCalls.filter(call=>call.method!=='GET'),[{method:'POST',resource:'drafts'}]);
+    assert.ok(!email.gmailCalls.some(call=>/send/i.test(call.resource)));
     // A coach may switch siblings while a slow connection is loading the exporter.
     await reopenMayaReport();
     const modulePath = '**' + assetDirectory + 'parent-report-pdf.js';
@@ -183,11 +224,13 @@ async function runParentReport({page, card, maya, milo, openOtherCard, output, p
     await panel.getByText(/no .*priorit|record .*priorit|add .*priority|create .*priority|needs .*priority|save .*priority/i).first().waitFor();
     assert.equal(await panel.getByRole('button',{name:'Edit report'}).count(),0);
     assert.equal(await button('Download PDF').count(),0,'A sibling with no report cannot download Maya’s file');
+    assert.equal(await draftButton.count(),0,'A sibling with no report cannot draft an email about Maya');
     assert.ok(!(await panel.innerText()).includes('Maya'));
     assert.equal(requests.filter(r=>r.path.endsWith('/match-analysis/report')).length,1);
     assert.deepEqual(downloads, Array(2).fill('Maya Rowan - Parent match report.pdf'));
     assert.ok(!requests.some(r=>/\/(?:send|mail|reply|confirm|outbox)(?:\/|$)/i.test(r.path)),'No delivery operation was called');
     console.log('Downloaded PDFs from Maya’s pending preview and reopened measured report. No save, message or external request from either download; Milo has no download. See '+pdfOutput);
+    console.log('One fictional unsent Gmail draft for Alex Rowan <alex@example.test>, with Maya’s PDF. A second click after reopening returned the same draft. See '+emailOutput);
   } finally {
     page.off('request',logRequest);
     page.off('download',logDownload);

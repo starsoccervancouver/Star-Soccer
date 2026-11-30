@@ -7,6 +7,7 @@ import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.m
 import {auditFinancialWrites} from './financial-journal.mjs';
 import {runDraftJob,observeDraftSend} from './draft-job.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
+import {draftParentReportEmail} from './parent-report-email.mjs';
 import {outcomeFiling} from './gmail-outcome-labels.mjs';
 import {reportCompletions} from './report-completions.mjs';
 import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource} from './attention-inbox.mjs';
@@ -261,6 +262,13 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
   }
   const completions=reportCompletions(storage,env.COOKIE_KEY);
   async function handle(op,payload){
+    if(op==='parent-report-email-draft'){
+      if(config.baseId!=='appnaG94HQpEaRios')throw Error('REPORT_MAIL_UNAVAILABLE');
+      const {access}=await reportContext(),owner=await storage.get('ownerAddress');
+      if(!owner)throw Error('REPORT_MAIL_UNAVAILABLE');
+      const mail=draftMailbox({read:(path,params)=>gmail(access,path,params),fetchFn,access,owner});
+      return draftParentReportEmail({storage,mail,payload,owner});
+    }
     if(op==='weekly-rsvp-draft'){
       if(config.baseId!=='appnaG94HQpEaRios'||!await storage.get('filing:enabled'))throw Error('GMAIL_DRAFT_UNAVAILABLE');
       const c=payload;

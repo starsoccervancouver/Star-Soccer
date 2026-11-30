@@ -14,6 +14,33 @@ async function setup(t,contactFixture){
  const request=(actor,path,payload)=>{const session=auth.createVerifiedSession(actor.email),origin='https://attendance.starsoccer.ca';return handler(new Request(origin+'/workspace/api/'+path,{method:payload===undefined?'GET':'POST',headers:{origin,'content-type':'application/json',cookie:'__Host-ss_staff='+session.token,'x-csrf-token':session.csrf},...(payload===undefined?{}:{body:JSON.stringify(payload)})}));};
  return {store,coaches,owner,one,two,admin,request,auth,handler,ledgerCalls};
 }
+test('the fast roster uses current staff assignments, ignores unsigned requests and keeps legacy reads compatible',async t=>{
+ const modes=[];
+ const overview=async options=>{
+  modes.push(options);
+  return {observedAt:'2026-11-20T12:00:00Z',sessions:[1,2].map(i=>({
+   id:rid(i),issues:[],players:[{attendanceId:rid(i+10),playerId:rid(i+20),name:'Fixture '+i,guardianName:'Private guardian',actualAttendance:'Absent'}]
+  })),...(options.lastChecked?{rosterLastChecked:true}:{})};
+ };
+ const {coaches,auth,handler,owner,one}=await setup(t,{overview});
+ const token=auth.createVerifiedSession(one.email).token;
+ const read=async(path,mode,signed=true)=>handler(new Request('https://attendance.starsoccer.ca/workspace/api/'+path,{headers:{
+  'X-Coach-Desk':'full',...(mode?{'X-Coach-Roster':mode}:{}),...(signed?{cookie:'__Host-ss_staff='+token}:{})
+ }}));
+ assert.equal((await (await read('bootstrap','last-checked',false)).json()).desk,undefined);
+ assert.equal((await read('desk','last-checked',false)).status,401);assert.equal(modes.length,0);
+ for(const path of ['bootstrap','desk']){
+  const response=await (await read(path,'last-checked')).json(),desk=path==='bootstrap'?response.desk:response;
+  assert.equal(desk.rosterLastChecked,true);assert.deepEqual(desk.sessions.map(row=>row.id),[rid(1)]);
+  assert.equal(desk.sessions[0].players[0].guardianName,undefined);
+  assert.equal(desk.sessions[0].players[0].actualAttendance,'Absent');assert.deepEqual(desk.notes,[]);assert.deepEqual(desk.tasks,[]);
+ }
+ coaches.assign(owner,{email:one.email,sessionId:rid(1),assigned:false});
+ assert.deepEqual((await (await read('desk','last-checked')).json()).sessions,[]);
+ assert.equal((await (await read('desk','refresh')).json()).rosterLastChecked,undefined);
+ assert.deepEqual(modes.at(-1),{refresh:true});
+ await read('desk');assert.deepEqual(modes.at(-1),{refresh:false});
+});
 test('owners and admins get minimal team fields while account management stays owner-only',async t=>{
  const {coaches,owner,one,admin,request}=await setup(t);
  for(const actor of [owner,admin]){

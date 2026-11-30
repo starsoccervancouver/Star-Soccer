@@ -12,7 +12,7 @@ import {createAirtableAdapter,projectOutbox} from '../airtable-adapter.mjs';
 import {createPreferenceAdapter} from '../preference-adapter.mjs';
 import {createAirtableTransport} from '../airtable-transport.mjs';
 import {createOwnerAuth} from '../owner-auth.mjs';
-import {createOverviewCache} from '../owner-overview.mjs';
+import {createOverviewCache,createRosterSnapshotStore} from '../owner-overview.mjs';
 import {createCoachStore} from '../coach-store.mjs';
 import {createCoachAuth} from '../coach-auth.mjs';
 import {prepareAttendedVisit} from '../attendance-billing.mjs';
@@ -76,7 +76,11 @@ export class AttendanceCoordinator{
   const payment=base!==null&&url.pathname===base+'/api/booking-payment'&&request.method==='POST';
   const opening=displayRead&&url.pathname===base+'/api/bootstrap'&&request.headers.get('X-Coach-Overview')==='unpaid'&&request.headers.get('X-Coach-Desk')==='full';
   let run;
-  if(payment){
+  if(displayRead&&request.method==='GET'&&url.pathname===base+'/api/desk'&&request.headers.get('X-Coach-Roster')==='refresh'){
+   // This read rechecks the signed-in account after loading. Let coaches keep marking
+   // attendance while it runs. Regular writes still share the same ordered queue.
+   run=(this.displayStart||this.tail).then(()=>this.handle(request));
+  }else if(payment){
    // The cached opening can read the durable marker as soon as it exists.
    // Other operations still wait for the complete payment in the normal queue.
    const gate=Promise.withResolvers(),beforeWrite=this.tail;
@@ -216,10 +220,11 @@ export class AttendanceCoordinator{
    const preference=createPreferenceAdapter({baseId:config.baseId,tableId:config.tables.enrollments,fields:config.preferenceFields,token:env.AIRTABLE_TOKEN,fetchFn:airtableFetch,enabled:env.LIVE_AIRTABLE_WRITES==='true'&&config.approval?.ownerApproved===true&&config.approval?.scope==='attendance-rsvp-only'&&config.approval?.baseId===config.baseId&&config.approval?.tableId===config.tables.attendance&&Date.parse(config.approval?.approvedAt)<=Date.now()&&Date.parse(config.approval?.expiresAt)>Date.now()});
    const refreshRoster=async(sessionId)=>{const revision=Number(this.store.get("SELECT value FROM runtime_state WHERE key='revision'")?.value||0)+1;const data=await reader.read(revision,sessionId);this.service.importRoster(data.snapshot);this.service.seedHistory(data.history);this.store.run("INSERT INTO runtime_state VALUES('revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",String(revision));this.store.run("INSERT INTO runtime_state VALUES('preferenceTargets',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify([...new Map([...JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]'),...data.preferences].map(t=>[t.enrollmentId,t])).values()]));return data.snapshot;};
    const flush=async()=>{await projectOutbox({service:this.service,adapter});const targets=JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]');for(const event of this.service.listPreferences()){try{if((await preference.deliver(event,targets)).delivered)this.service.markPreferenceDelivered(event.event_id);}catch{/* Durable preference remains pending for manual recovery. */}}return {pending:this.service.listOutbox().length+this.service.listPreferences().length};};
-   const ownerAuth=createOwnerAuth({store:this.store});const overviewCache=createOverviewCache(()=>reader.overview());
-   this.invalidateRoster=options=>{overviewCache.invalidate();reader.sessionBooks.invalidate(options);reader.familyLedger.invalidateDirectory();};
-   const ownerData=async({refresh=false}={})=>{
-    const snapshot=await overviewCache.read({refresh});
+   const ownerAuth=createOwnerAuth({store:this.store});
+   const overviewCache=createOverviewCache(()=>reader.overview(),Date.now,createRosterSnapshotStore(this.store,config));
+   this.invalidateRoster=options=>{overviewCache.invalidate(options);reader.sessionBooks.invalidate(options);reader.familyLedger.invalidateDirectory();};
+   const ownerData=async({refresh=false,lastChecked=false}={})=>{
+    const snapshot=await overviewCache.read({refresh,lastChecked});
     const issues=JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='coach-roster-issues'")?.value||'[]');
     const sessions=snapshot.sessions.map(session=>({...session,issues:[...session.issues,...issues.filter(issue=>issue.sessionId===session.id)]}));
     const pendingAttendanceSync=env.COACH_DASHBOARD_ENABLED==='true'?Number(this.store.get("SELECT COUNT(*) AS total FROM coach_attendance_commands WHERE state='pending'")?.total||0):0;

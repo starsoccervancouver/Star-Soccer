@@ -1,6 +1,28 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const origin='https://attendance.starsoccer.ca',actor={email:'fictional@example.test',role:'owner'},sessionId='rec00000000000001';
 
+test('cached roster marks check the live seat and report a competing mark without writing it',async()=>{
+ const [{createCoachAttendance},{createCoachHandler}]=await Promise.all([import('../private-attendance/coach-attendance.mjs'),import('../private-attendance/coach-http.mjs')]);
+ const attendanceId='rec00000000000002',playerId='rec00000000000003',day='2026-10-29',seat={attendanceId,playerId};
+ const session={id:sessionId,date:day,status:'Planned',players:[seat]},reads=[],updates=[];
+ const coaches={requireSession(){}},auth={session:()=>({actor,csrf:'csrf'})};
+ const attendance=createCoachAttendance({coaches,store:{get(){}},baseId:'app00000000000000',tableId:'tbl00000000000000',writesEnabled:true,
+  clock:()=>new Date(day+'T18:00:00Z'),fetchFn:async(_,options)=>{
+   assert.equal(options.method,'GET');
+   return Response.json({id:attendanceId,fields:{Player:[playerId],Session:[sessionId],'Coverage state':'Active','Session date':day,
+    'Web session date':[day],'Web session status':['Planned'],'Attendance status':'Absent'}});
+  }});
+ let missingInSnapshot=false;
+ const handler=createCoachHandler({coaches,attendance,auth,cookieKey:'fictional-key',assets:{},updateAttendance:row=>updates.push(row),overview:async options=>{
+  reads.push(options);return {rosterLastChecked:!!options.lastChecked,sessions:options.lastChecked&&missingInSnapshot?[]:[session]};
+ }});
+ const post=()=>handler(new Request(origin+'/workspace/api/attendance',{method:'POST',headers:{origin,'content-type':'application/json','x-csrf-token':'csrf'},
+  body:JSON.stringify({commandId:'fictional_command_0004',sessionId,...seat,status:'Present',expectedStatus:'Not marked'})}));
+ const response=await post();assert.equal(response.status,409);assert.equal((await response.json()).currentStatus,'Absent');
+ assert.deepEqual(reads,[{lastChecked:true}]);assert.deepEqual(updates,[{sessionId,...seat,status:'Absent'}]);
+ missingInSnapshot=true;assert.equal((await post()).status,409);
+ assert.deepEqual(reads.slice(1),[{lastChecked:true},{refresh:true}]);
+});
 test('disabled physical attendance stops before network, roster reads or command storage; reads and sign-in remain available',async t=>{
  const {createCoachAttendance}=await import('../private-attendance/coach-attendance.mjs'),{createCoachHandler}=await import('../private-attendance/coach-http.mjs');
  let reads=0,net=0,writes=0;

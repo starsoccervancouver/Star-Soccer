@@ -13,7 +13,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
-from uefa_highlights import UEFA_IMAGE, UEFA_URL, discover_highlights, match_key
+from uefa_highlights import MATCH_ID, UEFA_IMAGE, UEFA_URL, discover_highlights, match_key
 from youtube_highlights import discover_highlights as discover_youtube_highlights
 from espn_highlights import VIDEO_URL as ESPN_VIDEO_URL, safe_image as safe_espn_image
 from espn_highlights import discover_highlights as discover_espn_highlights
@@ -219,16 +219,17 @@ def read_cache(get_text):
 def add_champions_league_highlights(source, previous_items=()):
     # Keep known links for unchanged scores if UEFA's catalogue is unavailable.
     manifest = Path(__file__).with_name("uefa-highlight-links.json")
-    links = {match_key(row): {"url": row["highlightUrl"]}
-             for row in json.loads(manifest.read_text(encoding="utf-8"))}
-    for row in previous_items:
+    links = {}
+    for row in [*json.loads(manifest.read_text(encoding="utf-8")), *previous_items]:
         url = row.get("highlightUrl", "")
         if isinstance(url, str) and UEFA_URL.fullmatch(url):
+            media = links.setdefault(match_key(row), {})
+            media["url"] = url
             thumbnail = row.get("highlightThumbnail", "")
-            links[match_key(row)] = {
-                "url": url,
-                "thumbnail": thumbnail if isinstance(thumbnail, str) and UEFA_IMAGE.fullmatch(thumbnail) else None,
-            }
+            media["thumbnail"] = thumbnail if isinstance(thumbnail, str) and UEFA_IMAGE.fullmatch(thumbnail) else None
+            match_id = row.get("uefaMatchId", "")
+            if isinstance(match_id, str) and MATCH_ID.fullmatch(match_id):
+                media.setdefault("matchId", match_id)
     try:
         found = discover_highlights(source["items"], download)
         links.update(found)
@@ -237,6 +238,10 @@ def add_champions_league_highlights(source, previous_items=()):
         print(f"UEFA highlights unavailable: {error}. Keeping known links.")
     for match in source["items"]:
         media = links.get(match_key(match))
+        if media and media.get("matchId"):
+            match["uefaMatchId"] = media["matchId"]
+        else:
+            match.pop("uefaMatchId", None)
         if media:
             match["highlightUrl"] = media["url"]
             if media.get("thumbnail"):

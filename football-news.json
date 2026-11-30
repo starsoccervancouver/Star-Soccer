@@ -211,7 +211,8 @@
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
           "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2228984630a6-db8bc83542cb-1000/",
           "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2228984630a5-647331bf682b-1000/format/wide1/paris_roma.jpeg",
-          "officialYoutubeId": "e7ti0nKKGS8"
+          "officialYoutubeId": "e7ti0nKKGS8",
+          "uefaMatchId": "2049634"
         },
         {
           "home": "FC Brügge",
@@ -330,7 +331,8 @@
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
           "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226ac39f420-1c5c72baa84c-1000/",
           "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226ac39f41e-3af7543aa109-1000/format/wide1/hls_mci_nap.jpeg",
-          "officialYoutubeId": "2cevkeqlqac"
+          "officialYoutubeId": "2cevkeqlqac",
+          "uefaMatchId": "2049626"
         },
         {
           "home": "FC Arsenal",
@@ -345,7 +347,8 @@
           "url": "https://www.uefa.com/uefachampionsleague/fixtures-results/",
           "highlightUrl": "https://www.uefa.com/uefachampionsleague/video/02ab-2226a60bc31f-92b86a092c72-1000/",
           "highlightThumbnail": "https://editorial.uefa.com/resources/02ab-2226a60bc31e-e70ca39221cb-1000/format/wide1/hls_ars_dor.jpeg",
-          "officialYoutubeId": "rvObzYt2dVA"
+          "officialYoutubeId": "rvObzYt2dVA",
+          "uefaMatchId": "2049627"
         },
         {
           "home": "Feyenoord Rotterdam",

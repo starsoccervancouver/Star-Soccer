@@ -113,7 +113,7 @@ class AutomaticHighlights(unittest.TestCase):
     def test_future_match_is_discovered_with_official_team_names(self):
         match = feed_match()
         links, requests = lookup([match])
-        self.assertEqual(links, {uefa.match_key(match): {"url": VIDEO_URL, "thumbnail": THUMBNAIL}})
+        self.assertEqual(links, {uefa.match_key(match): {"url": VIDEO_URL, "thumbnail": THUMBNAIL, "matchId": "12345"}})
         self.assertEqual(len(requests), 2)
 
     def test_changed_score_date_team_or_identity_never_matches(self):
@@ -139,7 +139,7 @@ class AutomaticHighlights(unittest.TestCase):
     def test_an_incorrect_video_does_not_hide_a_correct_one(self):
         wrong_score = editorial_node(title="Champions League highlights: Arsenal 2-1 B. Dortmund")
         links, _ = lookup([feed_match()], nodes=[wrong_score, editorial_node()])
-        self.assertEqual(links, {uefa.match_key(feed_match()): {"url": VIDEO_URL, "thumbnail": THUMBNAIL}})
+        self.assertEqual(links, {uefa.match_key(feed_match()): {"url": VIDEO_URL, "thumbnail": THUMBNAIL, "matchId": "12345"}})
 
     def test_catalogue_pagination_finds_an_older_fixture(self):
         older = editorial_node()
@@ -155,7 +155,7 @@ class AutomaticHighlights(unittest.TestCase):
             return json.dumps({"result": [{"nodeData": node} for node in nodes]})
 
         links = uefa.discover_highlights([feed_match()], download, now=NOW)
-        self.assertEqual(links, {uefa.match_key(feed_match()): {"url": VIDEO_URL, "thumbnail": THUMBNAIL}})
+        self.assertEqual(links, {uefa.match_key(feed_match()): {"url": VIDEO_URL, "thumbnail": THUMBNAIL, "matchId": "12345"}})
         self.assertEqual(len(urls), 3)
 
     def test_a_different_picture_is_not_used_as_the_video_thumbnail(self):
@@ -169,23 +169,39 @@ class AutomaticHighlights(unittest.TestCase):
         self.assertEqual(lookup(matches)[0], {})
 
     def test_previous_link_survives_outage_only_for_the_same_score(self):
-        old = feed_match(highlightUrl=OLD_URL)
+        old = feed_match(highlightUrl=OLD_URL, uefaMatchId="12345")
         same = feed_match()
-        changed = feed_match(goals=[2, 1], highlightUrl=OLD_URL)
+        changed = feed_match(goals=[2, 1], highlightUrl=OLD_URL, uefaMatchId="12345")
         source = {"items": [same, changed]}
         with patch.object(refresh, "discover_highlights", side_effect=OSError("offline")):
             refresh.add_champions_league_highlights(source, [old])
         self.assertEqual(same["highlightUrl"], OLD_URL)
+        self.assertEqual(same["uefaMatchId"], "12345")
         self.assertNotIn("highlightUrl", changed)
+        self.assertNotIn("uefaMatchId", changed)
+
+    def test_verified_seeds_enrich_a_legacy_cache_without_guessing_other_match_ids(self):
+        rows = [
+            {"date": "2026-11-25", "home": "Paris St. Germain", "away": "AS Rom", "goals": [2, 2]},
+            {"date": "2026-11-24", "home": "Manchester City", "away": "SSC Napoli ", "goals": [2, 2]},
+            {"date": "2026-11-24", "home": "FC Arsenal", "away": "Borussia Dortmund", "goals": [1, 1]},
+            feed_match(uefaMatchId="../other"),
+        ]
+        legacy = [dict(row, highlightUrl=OLD_URL) for row in rows]
+        with patch.object(refresh, "discover_highlights", return_value={}):
+            refresh.add_champions_league_highlights({"items": rows}, legacy)
+        self.assertEqual([row.get("uefaMatchId") for row in rows], ["2049634", "2049626", "2049627", None])
+        self.assertEqual([row["highlightUrl"] for row in rows], [OLD_URL] * 4)
 
     def test_new_automatic_link_replaces_old_link(self):
         old = feed_match(highlightUrl=OLD_URL)
         match = feed_match()
         source = {"items": [match]}
-        with patch.object(refresh, "discover_highlights", return_value={uefa.match_key(match): {"url": VIDEO_URL, "thumbnail": THUMBNAIL}}):
+        with patch.object(refresh, "discover_highlights", return_value={uefa.match_key(match): {"url": VIDEO_URL, "thumbnail": THUMBNAIL, "matchId": "12345"}}):
             refresh.add_champions_league_highlights(source, [old])
         self.assertEqual(match["highlightUrl"], VIDEO_URL)
         self.assertEqual(match["highlightThumbnail"], THUMBNAIL)
+        self.assertEqual(match["uefaMatchId"], "12345")
 
 
 if __name__ == "__main__":

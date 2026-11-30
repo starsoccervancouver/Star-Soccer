@@ -71,6 +71,7 @@ const initial = { profile, session: current, sessions: [current, past, other], g
     const recommendations = page.locator('#library-recommendations');
     assert.deepEqual(errors, []);
     await page.locator('#library-disclosure > summary').click();
+    await recommendations.getByRole('button', { name: /Add suggestion/ }).first().waitFor();
     assert.match(await recommendations.innerText(), /Passing keyword match in 2 accessible notes/);
     assert.doesNotMatch(await recommendations.innerText(), /Finishing|PRIVATE_/);
     await page.locator('#library-note-scope').selectOption(sam.playerId);

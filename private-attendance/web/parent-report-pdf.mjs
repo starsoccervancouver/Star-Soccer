@@ -1,5 +1,5 @@
 import {PDFDocument, StandardFonts, rgb} from 'pdf-lib';
-import {drawSystemText, systemTextWidth} from './parent-report-system-text.mjs';
+import {systemTextPainter, systemTextWidth} from './parent-report-system-text.mjs';
 
 const letter = [612, 792];
 const margin = 48;
@@ -58,6 +58,7 @@ export async function createParentReportPdf({playerName, sections}) {
     bold: await doc.embedFont(StandardFonts.HelveticaBold)
   };
   const westernCharacters = new Set(fonts.regular.getCharacterSet());
+  const drawSystemText = systemTextPainter(doc);
   const native = text => Array.from(text).every(char => westernCharacters.has(char.codePointAt(0)));
   const fontFor = style => style.bold ? fonts.bold : fonts.regular;
   const linesFor = (text, style) => wrapLines(text, value => native(value)
@@ -71,13 +72,13 @@ export async function createParentReportPdf({playerName, sections}) {
     page = doc.addPage(letter);
     y = letter[1] - margin;
   }
-  async function draw(line, style) {
+  function draw(line, style) {
     makeRoom(style.leading);
     if (line) {
       if (native(line)) {
         page.drawText(line, {x: margin, y: y - style.size, size: style.size, color: style.color, font: fontFor(style)});
       } else {
-        await drawSystemText(doc, page, line, style, margin, y - style.size);
+        drawSystemText(page, line, style, margin, y - style.size);
       }
     }
     y -= style.leading;
@@ -85,16 +86,16 @@ export async function createParentReportPdf({playerName, sections}) {
 
   page.drawRectangle({x: 0, y: letter[1] - 64, width: letter[0], height: 64, color: rgb(0.05, 0.12, 0.23)});
   y = letter[1] - 23;
-  await draw('Star Soccer · Player development', brand);
+  draw('Star Soccer · Player development', brand);
   y = letter[1] - 92;
-  for (const line of linesFor(playerName, name)) await draw(line, name);
+  for (const line of linesFor(playerName, name)) draw(line, name);
   y -= 13;
   for (const section of sections) {
     const body = linesFor(section.text, regular);
     makeRoom(label.leading + 5 + regular.leading * Math.min(2, body.length));
-    await draw(section.heading, label);
+    draw(section.heading, label);
     y -= 5;
-    for (const line of body) await draw(line, regular);
+    for (const line of body) draw(line, regular);
     y -= 22;
   }
   return new Blob([await doc.save()], {type: 'application/pdf'});

@@ -44,7 +44,7 @@ function unicodeMap(spans) {
 
 const compact = number => Number(number.toFixed(4));
 
-export async function drawSystemText(doc, page, text, style, x, y) {
+function makeTypeface(doc, text, style) {
   const width = systemTextWidth(text, style);
   const metrics = measuringCanvas.measureText(text);
   const left = Math.min(-2, -metrics.actualBoundingBoxLeft - 2);
@@ -59,12 +59,21 @@ export async function drawSystemText(doc, page, text, style, x, y) {
   ctx.scale(scale, scale);
   ctx.font = fontString(style);
   ctx.textAlign = 'left';
-  ctx.fillStyle = 'rgb(' + [style.color.red, style.color.green, style.color.blue]
-    .map(value => Math.round(value * 255)).join(',') + ')';
   ctx.fillText(text, -left, ascent);
-  const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-  if (!png) throw new Error('Unable to render the report text.');
-  const image = await doc.embedPng(await png.arrayBuffer());
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const coverage = new Uint8Array(canvas.width * canvas.height);
+  for (let i = 0; i < coverage.length; ++i) coverage[i] = pixels[i * 4 + 3];
+  // Map coverage to the report's ink on white paper. Zero coverage is transparent.
+  const palette = new Uint8Array(256 * 3);
+  const color = [style.color.red, style.color.green, style.color.blue];
+  for (let level = 0; level < 256; ++level) {
+    for (let c = 0; c < 3; ++c) palette[level * 3 + c] = Math.round(255 - level * (1 - color[c]));
+  }
+  const image = doc.context.register(doc.context.flateStream(coverage, {
+    Type: 'XObject', Subtype: 'Image', Width: canvas.width, Height: canvas.height,
+    BitsPerComponent: 8, ColorSpace: ['Indexed', 'DeviceRGB', 255,
+      PDFHexString.of(Array.from(palette, byte => codeHex(byte)).join(''))], Mask: [0, 0]
+  }));
 
   const em = 1000 / style.size;
   const imageWidth = compact(canvas.width / scale * em);
@@ -89,12 +98,12 @@ export async function drawSystemText(doc, page, text, style, x, y) {
     const glyph = 'g' + (i + 1);
     names.push(glyph);
     widths.push(advance);
-    procs[glyph] = stream([
+    procs[glyph] = doc.context.register(doc.context.stream([
       advance + ' 0 d0', 'q',
       [start, imageBottom, compact(clipEnd - start), imageHeight, 're W n'].join(' '),
       [imageWidth, 0, 0, imageHeight, compact(imageLeft - pos), imageBottom, 'cm /Ink Do'].join(' '),
       'Q'
-    ].join('\n'));
+    ].join('\n')));
     pos = end;
   }
   const typeface = doc.context.register(doc.context.obj({
@@ -102,10 +111,19 @@ export async function drawSystemText(doc, page, text, style, x, y) {
     FontBBox: [imageLeft, imageBottom, imageLeft + imageWidth, imageBottom + imageHeight],
     Encoding: {Type: 'Encoding', Differences: [1, ...names]},
     FirstChar: 1, LastChar: spans.length, Widths: widths, CharProcs: procs,
-    Resources: {XObject: {Ink: image.ref}}, ToUnicode: stream(unicodeMap(spans))
+    Resources: {XObject: {Ink: image}}, ToUnicode: stream(unicodeMap(spans))
   }));
-  const resource = page.node.newFontDictionary('SystemText', typeface);
-  const encoded = spans.map((_, i) => codeHex(i + 1)).join('');
-  page.pushOperators(pushGraphicsState(), beginText(), setFontAndSize(resource, style.size),
-    setTextMatrix(1, 0, 0, 1, x, y), showText(PDFHexString.of(encoded)), endText(), popGraphicsState());
+  return {typeface, text: PDFHexString.of(spans.map((_, i) => codeHex(i + 1)).join(''))};
+}
+
+export function systemTextPainter(doc) {
+  const cache = new Map();
+  return (page, text, style, x, y) => {
+    const key = fontString(style) + '\n' + text;
+    if (!cache.has(key)) cache.set(key, makeTypeface(doc, text, style));
+    const run = cache.get(key);
+    const resource = page.node.newFontDictionary('SystemText', run.typeface);
+    page.pushOperators(pushGraphicsState(), beginText(), setFontAndSize(resource, style.size),
+      setTextMatrix(1, 0, 0, 1, x, y), showText(run.text), endText(), popGraphicsState());
+  };
 }

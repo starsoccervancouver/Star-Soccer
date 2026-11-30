@@ -146,6 +146,9 @@
     try {
       const result = await api('save', payload);
       if (epoch !== run) return;
+      if (result.id === current.id && !result.bookedSessions && current.bookedSessions) {
+        result.bookedSessions = current.bookedSessions;
+      }
       current = result; draft = clone(result); dirty = false;
       if (offered && result.packet.evidence.some(e=>e.logId===offered.id)) offered = null;
       const marked = quick.pending;
@@ -174,9 +177,12 @@
     for (const p of playerOptions) counts.set(p.name,(counts.get(p.name) || 0) + 1);
     return playerOptions.map(p => [p.id, counts.get(p.name) > 1 ? p.name + ' · ' + p.id : p.name]);
   }
+  function ownSessionsFor(playerId) {
+    return context.sessions.filter(s => s.status !== 'Cancelled' && s.players?.some(p => p.playerId === playerId && !p.profileRemoved));
+  }
   function sessionOptions() {
-    return (context.sessions || []).filter(s => s.players?.some(p => p.playerId === draft.playerId && !p.profileRemoved))
-      .map(s => [s.id, [s.date,s.time,s.label || s.location].filter(Boolean).join(' · ')]);
+    const sessions = current.bookedSessions ?? ownSessionsFor(draft.playerId);
+    return sessions.map(s => [s.id, [s.date,s.time,s.label || s.location].filter(Boolean).join(' · ')]);
   }
   function options(spec, data) {
     const p = draft.packet;
@@ -275,7 +281,7 @@
         if (card.open) expanded.add(row.id); else expanded.delete(row.id);
       });
       card.append(title, renderFields(s,row), button('Remove '+s.singular, () => removeRow(s,row)));
-      if (s.key === 'training' && row.sessionId && sessionOptions().some(([id]) => id === row.sessionId)) {
+      if (s.key === 'training' && row.sessionId && ownSessionsFor(draft.playerId).some(s => s.id === row.sessionId)) {
         card.append(button('Open booked session plan',() => {
           window.dispatchEvent(new CustomEvent('coach:open-session',{detail:{sessionId:row.sessionId,tab:'plan',workspaceView:'plan'}}));
         }));
@@ -475,6 +481,9 @@
     const wrapper = node('div','','assessment-editor');
     const top = node('div','','assessment-toolbar');
     top.append(button('All assessments',back),node('h2',draft.playerName || 'New assessment'));
+    if (draft.playerId && (context.profile.familyAccess || context.sessions.some(s => s.players?.some(p => p.playerId === draft.playerId && !p.profileRemoved)))) {
+      top.append(playerCardButton(draft.playerId));
+    }
     wrapper.append(top);
     const tabs = node('div','','assessment-tabs'); tabs.setAttribute('aria-label','Assessment sections'); tabs.setAttribute('role','group');
     pages.forEach(([label],i) => {
@@ -486,10 +495,14 @@
     body.disabled = saving; body.setAttribute('aria-label',pages[page][0]);
     if (page === 0) {
       const identity = node('div','','assessment-fields');
-      if (!draft.id) identity.append(selectInput('Player record',labelledPlayers(),draft.playerId,id => {
-        draft.playerId = id; draft.playerName = playerOptions.find(p => p.id === id)?.name || '';
-        changed(); render();
-      },'Choose a player'));
+      if (!draft.id) {
+        const player = selectInput('Player record',labelledPlayers(),draft.playerId,id => {
+          draft.playerId = id; draft.playerName = playerOptions.find(p => p.id === id)?.name || '';
+          changed(); render();
+        },'Choose a player');
+        if (focusPlayer) player.querySelector('select').disabled = true;
+        identity.append(player);
+      }
       const lead = selectInput('Assigned coach',desk.leads.map(u => [u.email,u.name]),draft.lead,email => { draft.lead = email; changed(); });
       if (context.profile.role === 'coach') lead.querySelector('select').disabled = true;
       identity.append(lead); body.append(identity, node('p','The assigned coach and staff with full coaching access can open this assessment.','small'));
@@ -558,10 +571,17 @@
     ]) messages.append(node('h4',title),node('p',body));
     box.append(messages); return box;
   }
+  function playerCardButton(playerId) {
+    const action = button('Open player card',() => window.CoachNavigation?.openAssessmentPlayer(playerId));
+    action.disabled = saving;
+    return action;
+  }
   function directory() {
     const wrapper = node('div','','assessment-directory'), top = node('div','','assessment-toolbar');
     top.append(node('h2',focusPlayer ? focusPlayer.name : 'Assessment cases'),button('New assessment',newCase,'button'));
-    if (focusPlayer) top.append(button('Show all players',() => {focusPlayer = null; render();}));
+    if (focusPlayer) top.append(playerCardButton(focusPlayer.id),button('Show all players',() => {
+      focusPlayer = null; offered = null; requestedMoment = null; render();
+    }));
     const filters = node('div','','assessment-fields'), list = node('div','','assessment-case-list');
     const label = node('label','Find an assessment'), search = node('input');
     search.type = 'search'; search.value = query; search.placeholder = 'Player, priority or coach';
@@ -637,7 +657,7 @@
     showSessionCues(next);
     if (next?.tab !== 'assessments' || !next.profile) { if (context) clear(); return; }
     const same = context && context.profile.email === next.profile.email && context.profile.sessionVersion === next.profile.sessionVersion &&
-      context.profile.role === next.profile.role && context.sessions === next.sessions;
+      context.profile.role === next.profile.role && context.profile.familyAccess === next.profile.familyAccess && context.sessions === next.sessions;
     if (same) { context = next; return; }
     clear(); context = next; loadList();
   });

@@ -148,16 +148,25 @@ test('a profile observation can support a case without copying its text or expan
   assert.equal(differentPlayer.data.error,'ASSESSMENT_OBSERVATION');
 });
 
-test('booked coaches see the approved cue and can record only the practice result for their session', async t => {
+test('case coach can hand off to a separately staffed booking without opening its roster or plan', async t => {
   const {one,owner,two,request,post,create,coaches,roster}=await setup(t);
-  const p=baseline();p.training=[{id:'T1',priorityId:'P1',sessionId:rid(10)}];
+  const sessionId=rid(12), booking={id:sessionId,label:'Skill practice',date:'2026-12-08',time:'15:30',location:'Test field'};
+  const player={playerId:rid(1),name:'Fictional Robin'};
+  roster.sessions.push({...booking,players:[player,{playerId:rid(3),name:'Second roster player'}],issues:['Unrelated staff note']},
+    {id:rid(13),status:'Cancelled',players:[player]},
+    {id:rid(14),players:[{...player,status:'Unavailable',response:'no'}]});
+  coaches.assign(coaches.actor(owner),{email:two,sessionId,assigned:true});
+  const p=baseline();p.training=[{id:'T1',priorityId:'P1',sessionId}];
   const draft=await post(one,'save',create({packet:p}));assert.equal(draft.status,200);
-  assert.equal((await request(one,'session',{sessionId:rid(10)})).data.assessmentCues,undefined);
+  const picked=(await post(one,'get',{id:draft.data.id})).data.bookedSessions;
+  assert.deepEqual(picked.map(s=>s.id),[rid(10),sessionId]);
+  assert.deepEqual(picked[1],booking);
+  assert.equal((await request(one,'session',{sessionId})).status,403);
+  assert.equal((await request(two,'session',{sessionId})).data.assessmentCues,undefined);
   const approved=(await post(one,'save',update(draft.data,{approve:true}))).data;
-  const input={sessionId:rid(10),caseId:approved.id,trainingId:'T1',expectedVersion:approved.version,practiceSuccess:5,practiceTotal:8,delivered:'Fictional directional game'};
-  assert.equal((await post(two,'practice',input)).status,403);
-  coaches.assign(coaches.actor(owner),{email:two,sessionId:rid(10),assigned:true});
-  const detail=(await request(two,'session',{sessionId:rid(10)})).data;
+  const input={sessionId,caseId:approved.id,trainingId:'T1',expectedVersion:approved.version,practiceSuccess:5,practiceTotal:8,delivered:'Fictional directional game'};
+  assert.equal((await post(one,'practice',input)).status,403);
+  const detail=(await request(two,'session',{sessionId})).data;
   assert.equal(detail.assessmentCues[0].cue,'Leave the pass');
   assert.ok(!JSON.stringify(detail).includes('Simulated guardian confirmation'));
   assert.equal((await post(two,'get',{id:approved.id})).status,404);
@@ -169,9 +178,16 @@ test('booked coaches see the approved cue and can record only the practice resul
   const record=(await post(one,'get',{id:approved.id})).data;
   assert.equal(record.packet.training[0].delivered,input.delivered);
   assert.equal(record.approval.version,approved.version);assert.equal(record.packet.evidence.length,3);
-  roster.sessions[0].players=[];
-  assert.deepEqual((await request(two,'session',{sessionId:rid(10)})).data.assessmentCues,[]);
+  roster.sessions.find(s=>s.id===sessionId).players=[];
+  assert.deepEqual((await request(two,'session',{sessionId})).data.assessmentCues,[]);
   assert.equal((await post(two,'practice',input)).status,404);
+  const staleBooking=update(record);
+  staleBooking.packet.training.push({id:'T2',priorityId:'P1',sessionId});
+  assert.equal((await post(one,'save',staleBooking)).data.error,'ASSESSMENT_SESSION');
+  for (const unavailable of [rid(11),rid(13),rid(14)]) {
+    staleBooking.packet.training[1].sessionId=unavailable;
+    assert.equal((await post(one,'save',staleBooking)).data.error,'ASSESSMENT_SESSION');
+  }
 });
 
 test('fixture results separate two follow-ups, combined sources, uncoded moments and excluded views', async () => {

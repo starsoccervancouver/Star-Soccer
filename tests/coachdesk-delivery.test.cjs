@@ -25,6 +25,37 @@ test('the public entry document is compressed without transforming or caching pr
   assert.equal(serveCoachAssets(new Request(url+'/api/bootstrap',{headers:{'Accept-Encoding':'br'}})),null);
  }
 });
+test('script and stylesheet downloads serve precompressed variants on both Coach Desk entries',async()=>{
+ const {serveCoachAssets}=await import('../private-attendance/cloudflare/coach-assets.mjs');
+ const {publicCoachBuilds}=await import('../private-attendance/cloudflare/assets.generated.mjs');
+ const {brotliDecompressSync,gunzipSync}=require('node:zlib');
+ for(const [base,build] of Object.entries(publicCoachBuilds)){
+  const origin=base==='/workspace'?'https://attendance.starsoccer.ca':'https://starsoccer.ca';
+  for(const type of ['js','css']){
+   const url=origin+build[type+'Path'];
+   const uncompressed=serveCoachAssets(new Request(url));
+   assert.equal(await uncompressed.text(),build[type]);
+   for(const [encoding,unpack] of [['br',brotliDecompressSync],['gzip',gunzipSync]]){
+    const headers={'Accept-Encoding':encoding};
+    const compressed=serveCoachAssets(new Request(url,{headers}));
+    assert.equal(compressed.headers.get('Content-Encoding'),encoding);
+    assert.equal(compressed.headers.get('Vary'),'Accept-Encoding');
+    assert.match(compressed.headers.get('Cache-Control'),/immutable, no-transform/);
+    assert.notEqual(compressed.headers.get('ETag'),uncompressed.headers.get('ETag'));
+    const bytes=Buffer.from(await compressed.arrayBuffer());
+    assert.equal(bytes.length,Number(compressed.headers.get('Content-Length')));
+    assert.equal(unpack(bytes).toString(),build[type]);
+    const head=serveCoachAssets(new Request(url,{headers,method:'HEAD'}));
+    assert.equal(head.headers.get('Content-Length'),String(bytes.length));
+    assert.equal((await head.arrayBuffer()).byteLength,0);
+    headers['If-None-Match']=compressed.headers.get('ETag');
+    assert.equal(serveCoachAssets(new Request(url,{headers})).status,304);
+    headers['Accept-Encoding']='identity';
+    assert.equal(serveCoachAssets(new Request(url,{headers})).status,200);
+   }
+  }
+ }
+});
 test('public bundles bypass the coordinator; private APIs and parent routes retain their writer',async()=>{
  const [{default:worker},{publicCoachBuilds:builds,coachBuildMetrics:metrics}]=await Promise.all([import('../private-attendance/cloudflare/production-worker.mjs'),import('../private-attendance/cloudflare/assets.generated.mjs')]);
  let calls=0;const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',ADMIN_KEY:'preview',COOKIE_KEY:'preview',AIRTABLE_TOKEN:'preview',AIRTABLE_CONFIG:'{}',COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true',ATTENDANCE_COORDINATOR:{idFromName:()=>1,get:()=>({fetch:()=>{calls++;return new Response('private',{headers:{'Cache-Control':'no-store'}});}})}};
@@ -32,7 +63,9 @@ test('public bundles bypass the coordinator; private APIs and parent routes reta
  for(const [origin,base]of [['https://starsoccer.ca','/coachdesk'],['https://attendance.starsoccer.ca','/workspace']]){
   const page=await worker.fetch(new Request(origin+base),env);assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store, no-transform');const html=await page.text();assert.equal((html.match(/<script[^>]+src=/g)||[]).length,1);assert.equal((html.match(/rel="stylesheet"/g)||[]).length,1);assert(html.includes(builds[base].jsPath));
   const logos = [...html.matchAll(/<img data-club-logo src="([^"]+)"/g)].map(match => match[1]);
-  assert.equal(logos.length, 2); assert.equal(logos[0], logos[1]); assert(logos[0].startsWith(base+'/assets/logo.'));
+  assert.equal(logos.length, 3,'Sign-in, opening Overview and workspace use the club logo');
+  assert.equal(new Set(logos).size, 1,'All three views reuse a single cached image');
+  assert(logos[0].startsWith(base+'/assets/logo.'));
   const displayLogo = await worker.fetch(new Request(origin+logos[0]),env);
   assert.equal(displayLogo.headers.get('content-type'),'image/webp'); assert.match(displayLogo.headers.get('cache-control'),/immutable/);
   const logoBytes = Buffer.from(await displayLogo.arrayBuffer()); assert.equal(logoBytes.toString('ascii',8,12),'WEBP');

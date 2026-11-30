@@ -1,7 +1,7 @@
 import {rosterReviewKey} from './owner-overview.mjs';
 import {inquiryHtml} from './coach-inquiry-view.mjs';
 import {coachMailbox} from './coach-mailboxes.mjs';
-import {assessmentMessages} from './coach-assessments.mjs';
+import {assessmentMessages,changedAssessmentBookings} from './coach-assessments.mjs';
 import {matchLogFields,matchLogMessages} from './coach-match-log.mjs';
 import {isUnpaidSession,unpaidSessionRows} from './session-books.mjs';
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
@@ -37,7 +37,7 @@ const random=()=>randomBytes(32).toString('base64url');
 const same=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",'Permissions-Policy':'publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(self), geolocation=()'};
-export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyPlayerLink=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,gmailSync=null,parentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
+export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyPlayerLink=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,gmailSync=null,parentReportEmail=null,findParentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
  origin=validateWorkspaceOrigin(origin);basePath=validateCoachPath(basePath);
  const preview = origin==='https://starsoccer.ca' && basePath==='/coachdesk' && googleAuth
    ? createOperationsPreview({cookieKey,origin,coaches,overview,familyLedger,clock}) : null;
@@ -471,18 +471,29 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const {cursor=''}=input;
    if(typeof cursor!=='string'||cursor.length>512||!/^[a-zA-Z0-9_=-]*$/.test(cursor))deny('INVALID_REQUEST',400);
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
-   return json(200,await attention({kind,cursor,history:input.history,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})}));
+   const scope={kind,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})};
+   const page=await attention({...scope,cursor,history:input.history});
+   if(input.history||request.headers.get('X-Coach-Report-History')!=='first-page'||page.next)return json(200,page);
+   // The live pages can record completions. Start history only after the last live page.
+   currentSession(raw,signed);
+   let firstHistory=null;
+   try{firstHistory=await attention({...scope,cursor:'',history:true});}
+   catch(error){if(error.status===401||error.status===403)throw error;}
+   currentSession(raw,signed);
+   return json(200,{...page,firstHistory});
   }
   if(path.startsWith('/workspace/api/match-analysis/')){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    const sessionActor=()=>currentSession(raw,signed).actor;
    const action=path.slice('/workspace/api/match-analysis/'.length);
-   if(action==='report-email-draft'){
+   const checkingDraft=action==='report-email-draft-status';
+   if(checkingDraft||action==='report-email-draft'){
     coaches.requireFamilyAccess(sessionActor());
     const {playerId,reportId,version}=await body(request,['playerId','reportId','version']);
     if(typeof playerId!=='string'||!/^rec[A-Za-z0-9]{14}$/.test(playerId)||typeof reportId!=='string'||
        !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(reportId)||!Number.isSafeInteger(version)||version<1)deny('INVALID_PARENT_REPORT',400);
-    if(!parentReportEmail||!familyLedger?.reportRecipient)deny('REPORT_MAIL_UNAVAILABLE',503);
+    const accessDraft=checkingDraft?findParentReportEmail:parentReportEmail;
+    if(!accessDraft||!familyLedger?.reportRecipient)deny('REPORT_MAIL_UNAVAILABLE',503);
     function savedReport(){
      const fresh=sessionActor();coaches.requireFamilyAccess(fresh);
      const report=coaches.playerMatchLog(fresh,playerId,null).reports.find(item=>item.id===reportId);
@@ -495,10 +506,18 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     const {observationSummary,strengths,trainingFocus,progress,checkId}=savedReport();
     if(!contact)deny('REPORT_PARENT_UNVERIFIED',409);
     try{
-     const result=await parentReportEmail({playerId,reportId,version,...contact,
+     const result=await accessDraft({playerId,reportId,version,...contact,
       report:{observationSummary,strengths,trainingFocus,progress,checkId:!!checkId}});
-     coaches.requireFamilyAccess(sessionActor());
-     return json(200,{recipient:contact.recipient,draftId:result.draftId,draftUrl:result.draftUrl});
+     savedReport();
+     if(checkingDraft&&!result)return json(200,{draft:null});
+     if(checkingDraft){
+      const latest=await familyLedger.reportRecipient(playerId);
+      savedReport();
+      if(!latest||latest.familyId!==contact.familyId||latest.playerName!==contact.playerName||latest.recipient!==contact.recipient)
+       deny('REPORT_DRAFT_REVIEW',409);
+     }
+     const draft={recipient:contact.recipient,draftId:result.draftId,draftUrl:result.draftUrl};
+     return json(200,checkingDraft?{draft}:draft);
     }catch(error){
      if(error.message==='REPORT_DRAFT_REVIEW')deny('REPORT_DRAFT_REVIEW',409);
      if(error.message==='REPORT_FONT_UNAVAILABLE')deny('REPORT_FONT_UNAVAILABLE',503);
@@ -666,18 +685,26 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/family'&&request.method==='POST'){
    coaches.requireFamilyAccess(actor);
-   const {familyId}=await body(request,['familyId']);
+   const {familyId,view}=await body(request,['familyId','view']);
    if(typeof familyId!=='string'||!/^rec[A-Za-z0-9]{14}$/.test(familyId))deny('INVALID_FAMILY',400);
-   const family=await familyLedger.detail(familyId);
+   if(view!==undefined&&view!=='profile')deny('INVALID_REQUEST',400);
+   const history=view!=='profile';
+   const family=await familyLedger.detail(familyId,{history});
+   const profileActor=currentSession(raw,signed).actor;
+   coaches.requireFamilyAccess(profileActor);
    if(!family)deny('FAMILY_NOT_FOUND',404);
+   for(const player of family.playerProfiles||[]){
+    player.notes=coaches.notes(profileActor,{playerId:player.id}).map(note=>({category:note.category,body:note.body,updatedAt:note.updated_at}));
+   }
+   if(!history)return json(200,{family,historyDeferred:true});
    if(family.playerProfiles?.length){
     const today=new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'}).format(clock());
-    const {sessions}=coaches.scope(actor,await overview({}));
+    const roster=await overview({});
+    const current=currentSession(raw,signed).actor;
+    coaches.requireFamilyAccess(current);
+    const {sessions}=coaches.scope(current,roster);
     const profiles=new Map(family.playerProfiles.map(player=>[player.id,player]));
-    for(const player of profiles.values()){
-     player.notes=coaches.notes(actor,{playerId:player.id}).map(note=>({category:note.category,body:note.body,updatedAt:note.updated_at}));
-     player.attendance=[];
-    }
+    for(const player of profiles.values())player.attendance=[];
     for(const session of sessions){
      if(!session.date||session.date>today||session.status==='Cancelled')continue;
      for(const entry of session.players){
@@ -727,11 +754,9 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/assessments/get'){
    const {id}=await body(request,['id']),fresh=()=>currentSession(raw,signed).actor;
-   const record=coaches.assessment(fresh(),id);
-   if(!fresh().familyAccess && record.packet.evidence.some(e=>e.logId)){
-    const roster=await overview({});return json(200,coaches.assessment(fresh(),id,roster));
-   }
-   return json(200,record);
+   coaches.requireAssessment(fresh(),id);
+   const roster=await overview({});
+   return json(200,coaches.assessment(fresh(),id,roster));
   }
   if(path==='/workspace/api/assessments/practice'){
    const v=await body(request,['sessionId','caseId','trainingId','expectedVersion','practiceSuccess','practiceTotal','delivered']);
@@ -744,7 +769,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const fresh=()=>currentSession(raw,signed).actor;
    const old=input.id?coaches.assessment(fresh(),input.id):null;
    let roster,registered;
-   const needsSession=Array.isArray(input.packet?.training)&&input.packet.training.some(row=>row?.sessionId&&!old?.packet.training.some(t=>t.sessionId===row.sessionId));
+   const needsSession=changedAssessmentBookings(input.packet?.training,old?.packet.training).length>0;
    const needsProfile=!fresh().familyAccess && Array.isArray(input.packet?.evidence) && input.packet.evidence.some(e=>e?.logId);
    if(!old||needsSession||needsProfile){
     roster=await overview({});

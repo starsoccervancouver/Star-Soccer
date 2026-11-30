@@ -17,6 +17,12 @@ export const assessmentMessages = {
   ASSESSMENT_REVIEW_INCOMPLETE:'Record delivered training, comparable match opportunities, context and the next coaching decision before marking this case reviewed.'
 };
 
+export function changedAssessmentBookings(training, previous = []) {
+  if (!Array.isArray(training)) return [];
+  return training.filter(t => t?.sessionId && !previous.some(
+    prior => prior.id === t.id && prior.sessionId === t.sessionId && prior.priorityId === t.priorityId));
+}
+
 export function createCoachAssessments({store, coaches, deny, audit, clock}) {
   store.run(`CREATE TABLE IF NOT EXISTS coach_assessments (
     id TEXT PRIMARY KEY, player_id TEXT NOT NULL, player_name TEXT NOT NULL,
@@ -52,14 +58,25 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
     return {...packet, evidence:packet.evidence.map(e => e.logId ?
       {...e, time:links[e.logId]?.moment || '', action:links[e.logId]?.observed || ''} : e)};
   }
+  function bookedPlayers(session) {
+    if (session.status === 'Cancelled') return [];
+    return (session.players || []).filter(p => !p.profileRemoved &&
+      (p.actualAttendance === 'Present' || p.response !== 'no' && p.status !== 'Unavailable'));
+  }
+  // A case coach can hand this player's cue to a different session coach.
+  // Only the booking identity and display fields cross that roster boundary.
+  function playerBookings(playerId, roster) {
+    return roster.sessions.filter(s => bookedPlayers(s).some(p => p.playerId === playerId))
+      .map(({id,date,time,label,location}) => ({id,date,time,label,location}));
+  }
   const booked = `FROM coach_assessments a WHERE json_type(a.approval)='object'
     AND NOT EXISTS (SELECT 1 FROM removed_player_profiles r WHERE r.player_id=a.player_id)
     AND EXISTS (SELECT 1 FROM json_each(a.packet,'$.training') t WHERE json_extract(t.value,'$.sessionId')=?)`;
   function sessionCues(actor, sessionId, roster) {
     coaches.requireSession(actor, sessionId);
     const session = coaches.scope(actor, roster).sessions.find(s => s.id === sessionId);
-    if (!session || session.status === 'Cancelled') return [];
-    const players = new Set(session.players.filter(p => !p.profileRemoved).map(p => p.playerId));
+    if (!session) return [];
+    const players = new Set(bookedPlayers(session).map(p => p.playerId));
     const output = [];
     for (const row of store.all('SELECT a.id,a.player_name,a.player_id,a.version,a.packet '+booked+' ORDER BY a.player_name,a.id', sessionId)) {
       if (!players.has(row.player_id)) continue;
@@ -79,7 +96,8 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
       .map(({detail,...event}) => ({...event, ...JSON.parse(detail)}));
     return {id, playerId:row.player_id, playerName:row.player_name, lead:row.lead, version:row.version,
       packet, approval:JSON.parse(row.approval), counts:matchCounts(packet), fixtures:fixtureCounts(packet),
-      linkedObservations:linkedObservations(actor,row.player_id,packet,roster), history};
+      linkedObservations:linkedObservations(actor,row.player_id,packet,roster), history,
+      ...(roster ? {bookedSessions:playerBookings(row.player_id,roster)} : {})};
   }
   return {
     assessmentDesk(actor) {
@@ -92,6 +110,7 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
       return {cases, form:assessmentForm, leads:leads.map(({email,name}) => ({email,name})),
         drills:store.all('SELECT id,title FROM coach_drills WHERE archived=0 AND (author_email=? OR ?=1) ORDER BY title,id', ...access(fresh))};
     },
+    requireAssessment(actor, id) { rowFor(coaches.actor(actor.email), id); },
     assessment(actor, id, roster) { return read(coaches.actor(actor.email), id, roster); },
     playerAssessmentMoments(actor, playerId) {
       const rows = store.all('SELECT a.id,a.packet FROM coach_assessments a WHERE a.player_id=? AND '+visible+' ORDER BY a.updated_at DESC',playerId,...access(actor));
@@ -157,17 +176,18 @@ export function createCoachAssessments({store, coaches, deny, audit, clock}) {
             !before || JSON.stringify(before)!==JSON.stringify(e) || JSON.stringify(source)!==JSON.stringify(oldSource)) deny('ASSESSMENT_OBSERVATION',403);
         }
         checkCollection(packet, previous, deny);
-        const newSessions = packet.training.map(t => t.sessionId).filter(s => s && !previous?.training.some(t => t.sessionId === s));
+        const newSessions = changedAssessmentBookings(packet.training,previous?.training);
         let playerName = old?.player_name;
-        if (!old || newSessions.length) {
+        if (!old) {
           const scoped = coaches.scope(fresh, roster).sessions;
           const player = scoped.flatMap(s => s.players || []).find(p => p.playerId === playerId && !p.profileRemoved);
-          if (!old) {
-            if (store.get('SELECT 1 AS found FROM removed_player_profiles WHERE player_id=?', playerId)) deny('ASSESSMENT_UNAVAILABLE', 404);
-            playerName = player?.name || (fresh.familyAccess && registered.find(p => p.id === playerId)?.name);
-            if (!playerName) deny('ASSESSMENT_UNAVAILABLE', 404);
-          }
-          if (newSessions.some(s => !scoped.some(row => row.id === s && row.players?.some(p => p.playerId === playerId && !p.profileRemoved)))) deny('ASSESSMENT_SESSION', 400);
+          if (store.get('SELECT 1 AS found FROM removed_player_profiles WHERE player_id=?', playerId)) deny('ASSESSMENT_UNAVAILABLE', 404);
+          playerName = player?.name || (fresh.familyAccess && registered.find(p => p.id === playerId)?.name);
+          if (!playerName) deny('ASSESSMENT_UNAVAILABLE', 404);
+        }
+        if (newSessions.length) {
+          const bookedIds = new Set(playerBookings(playerId,roster).map(s => s.id));
+          if (newSessions.some(t => !bookedIds.has(t.sessionId))) deny('ASSESSMENT_SESSION',400);
         }
         const linkedDrills = packet.training.map(t => t.drillId).filter(d => d && !previous?.training.some(t => t.drillId === d));
         if (linkedDrills.length) {

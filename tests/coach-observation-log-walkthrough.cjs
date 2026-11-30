@@ -1,29 +1,29 @@
-/* Runs inside the Coach Desk browser fixture after Maya's two inquiries have been linked. */
+/* Runs inside the Coach Desk browser fixture after the player’s two inquiries have been linked. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { openDestination } = require('./coach-fixture-navigation.cjs');
 
 const clip = {
-  matchDate: '2026-11-29', matchLabel: 'Harbour Juniors', clipReference: 'First-half sideline video',
-  moment: '08:40', observed: 'At 0–0, Maya watched the pass arrive without looking over her right shoulder. Her first touch went toward the defender, who won the ball.'
+  matchDate: '2027-01-03', matchLabel: 'Video fixture', clipReference: 'Corner practice recording',
+  moment: '03:15', observed: 'A corner from the left landed beyond the six-yard area.'
 };
 const live = {
-  matchDate: '2026-12-06', matchLabel: 'Cedar Rovers',
-  moment: '24th minute, 1–1', observed: 'Near the right touchline, Maya turned into the defender on her inside shoulder. Across the first five pressured receptions, she looked over her shoulder before the ball arrived on 2 of 5.'
+  matchDate: '2027-01-10', matchLabel: 'Practice match A',
+  moment: '18th minute, left corner', observed: 'Of the first three corners, one landed in the six-yard area and two carried beyond it.'
 };
 const priority = {
-  title: 'Check the far shoulder before receiving under pressure',
-  practice: 'Use a passer, a receiver, a defender and two gates. As the pass travels, the defender closes one gate. Maya checks her shoulder and takes her first touch through the open gate. Rotate after five passes.',
-  measure: 'On the first five receptions with a defender within one stride, count how often Maya looks over her shoulder before the ball arrives.'
+  title: 'Deliver corners into the six-yard area',
+  practice: 'Place a target in the six-yard area. Take three corners from each side and adjust the weight of the kick after each attempt.',
+  measure: 'Count how many of the first three corner kicks land in the six-yard area.'
 };
 const nextGame = {
-  matchDate: '2026-12-13', matchLabel: 'Northside United', moment: 'First half, minutes 6–29',
-  result: 'Maya checked before the ball arrived on 4 of 5 pressured receptions. On the fifth she watched the pass and missed the defender coming from her right.',
-  nextStep: 'Repeat the same count in the next match and keep the drill on both shoulders.'
+  matchDate: '2027-01-17', matchLabel: 'Practice match B', moment: 'First three corners',
+  result: 'Two of the first three corners landed in the six-yard area. The third went beyond the target.',
+  nextStep: 'Compare the landing spots from the left and right in the next practice match.'
 };
 
-async function runObservationLog({page, card, maya, milo, cases, openOtherCard, output}) {
+async function runObservationLog({page, card, testPlayer, sibling, cases, openOtherCard, output}) {
   await fs.mkdir(output, { recursive: true });
   const log = card.locator('#profile-observation-log');
   async function openLog() {
@@ -85,7 +85,7 @@ async function runObservationLog({page, card, maya, milo, cases, openOtherCard, 
     return observation.id;
   }
 
-  await openOtherCard(maya);
+  await openOtherCard(testPlayer);
   await openLog();
   const clipId = await addObservation(clip, cases[0].messageId, 'Clip timestamp', 'clip-timestamp');
   const liveId = await addObservation(live, null, 'Live-game moment', 'live-game-moment');
@@ -114,22 +114,22 @@ async function runObservationLog({page, card, maya, milo, cases, openOtherCard, 
 
   await page.reload();
   await openDestination(page, 'profiles');
-  if (!await card.getByRole('heading', { name: maya.name, exact: true }).isVisible())
-    await page.locator('[data-profile-id="' + maya.id + '"]').click();
+  if (!await card.getByRole('heading', { name: testPlayer.name, exact: true }).isVisible())
+    await page.locator('[data-profile-id="' + testPlayer.id + '"]').click();
   await openLog();
   await log.getByText(nextGame.result, {exact:true}).first().waitFor();
   const screen = await log.innerText();
   for (const id of [clipId,liveId,savedPriority.id,check.id])
     assert.equal(await log.locator('[data-record-id="' + id + '"]').count(),1, 'Each saved entry appears once');
   for (const text of [clip.moment,clip.clipReference,live.moment,priority.title,priority.measure,nextGame.matchLabel,nextGame.nextStep])
-    assert.ok(screen.includes(text), 'Maya’s saved log should include ' + text);
+    assert.ok(screen.includes(text), 'The player’s saved log should include ' + text);
   await checkWidths('Saved log');
-  await capture('maya-match-log',card);
-  await openOtherCard(milo);
+  await capture('test-player-match-log',card);
+  await openOtherCard(sibling);
   await openLog();
   await log.getByRole('button', {name:'Add observation'}).waitFor();
-  assert.equal(await log.locator('[data-record-id]').count(),0,'Milo’s loaded card has no match evidence, priorities or checks');
-  console.log('Maya’s two observations support one training priority. The next-game check kept the same measure (2 of 5 to 4 of 5). Saved log survived reload; Milo has no entries. See ' + output);
+  assert.equal(await log.locator('[data-record-id]').count(),0,'The sibling’s loaded card has no match evidence, priorities or checks');
+  console.log('The player’s two observations support one training priority. The next-game check kept the same measure (1 of 3 to 2 of 3). Saved log survived reload; the sibling has no entries. See ' + output);
 }
 
 module.exports = { runObservationLog };

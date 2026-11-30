@@ -166,7 +166,11 @@ export function draftMailbox({read,fetchFn,access,owner}){
    }
    const path='drafts/'+encodeURIComponent(draftId);
    let draft;
-   try{draft=await read(path,[['format','full']]);}catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+   try{
+    draft=await read(path,[['format','full']]);
+    if(!draft.message?.id||!draft.message.labelIds?.includes('DRAFT')||draft.message.labelIds.includes('SENT'))return null;
+    draft=await currentLabels(draft);
+   }catch(error){if(error.message==='GMAIL_404')return null;throw error;}
    const m=draft.message, headers=m?.payload?.headers||[];
    if(draft.id!==draftId||!m?.labelIds?.includes('DRAFT')||m.labelIds.some(v=>v==='TRASH'||v==='SENT')||
       headers.filter(h=>h.name.toLowerCase()==='to').length!==1||

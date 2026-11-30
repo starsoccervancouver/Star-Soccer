@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
 
-async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
+async function reportEmailFixture({testPlayer, sibling, familyId, recordId, now}) {
   const [{createFamilyLedger}, {createCloudMail}, {STAR_SOCCER_OWNER}, {depositLabel}] = await Promise.all([
     import('../private-attendance/family-ledger.mjs'), import('../private-attendance/gmail-cloud.mjs'),
     import('../private-attendance/deployment-config.mjs'), import('../private-attendance/gmail-message.mjs')
@@ -13,11 +13,11 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
   const tables = {
     families: [
       row(otherFamily, {'Guardian name':'Jordan Reed', Email:'jordan@example.test', Players:[otherPlayer]}),
-      row(familyId, {'Guardian name':'Alex Rowan', Email:'alex@example.test', Players:[maya.id,milo.id]})
+      row(familyId, {'Guardian name':'Test Guardian', Email:'guardian@example.test', Players:[testPlayer.id,sibling.id]})
     ],
     players: [
       row(otherPlayer, {Player:'Quinn Reed', Family:[otherFamily]}),
-      ...[maya,milo].map(player => row(player.id, {Player:player.name, Family:[familyId]}))
+      ...[testPlayer,sibling].map(player => row(player.id, {Player:player.name, Family:[familyId]}))
     ]
   };
   const familyLedger = createFamilyLedger(async (table, fields, ids) => {
@@ -64,12 +64,20 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
       const draft = drafts.find(d=>resource === 'drafts/'+d.id);
       return draft ? Response.json({id:draft.id,message:draft.message}) : new Response(null,{status:404});
     }
+    if (method === 'GET' && resource.startsWith('messages/')) {
+      assert.equal(url.searchParams.get('format'),'minimal');
+      const found = drafts.find(d=>resource === 'messages/'+d.message.id);
+      if (!found) return new Response(null,{status:404});
+      const {id,threadId,labelIds} = found.message;
+      return Response.json({id,threadId,labelIds});
+    }
     throw Error('Unexpected operation in isolated Gmail: ' + method + ' ' + resource);
   }});
   // Runs the real connection permission checks with a fake token and in-memory mailbox.
   const start = await mail.handle('start',{labelFiling:true});
   await mail.handle('finish',{state:new URL(start.url).searchParams.get('state'),browser:start.browser,code:'fixture-code'});
   const parentReportEmail = payload => mail.handle('parent-report-email-draft',payload);
+  const findParentReportEmail = payload => mail.handle('parent-report-email-draft-status',payload);
   // Seed a genuine second candidate, with a different family and a different PDF.
   const other = await parentReportEmail({
     ...await familyLedger.reportRecipient(otherPlayer), playerId:otherPlayer,
@@ -77,7 +85,7 @@ async function reportEmailFixture({maya, milo, familyId, recordId, now}) {
     report:{observationSummary:'Quinn played a pass to the far wing.',strengths:'Passing across the pitch.',
       trainingFocus:'Look for the wide teammate.',checkId:false,progress:''}
   });
-  return {familyLedger,drafts,gmailCalls,parentReportEmail,otherDraftId:other.draftId,mailbox:STAR_SOCCER_OWNER};
+  return {familyLedger,drafts,gmailCalls,parentReportEmail,findParentReportEmail,otherDraftId:other.draftId,mailbox:STAR_SOCCER_OWNER};
 }
 
 module.exports = {reportEmailFixture};

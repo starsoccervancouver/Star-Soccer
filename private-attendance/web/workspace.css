@@ -56,6 +56,7 @@
 }
 
 html {
+  scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--desk-header-height) + 20px);
 }
 
@@ -1127,6 +1128,7 @@ input:disabled, select:disabled, textarea:disabled {
 .signin-story img {
   width: 230px;
   max-width: 100%;
+  height: auto;
 }
 
 .signin-intro {
@@ -1214,15 +1216,14 @@ input:disabled, select:disabled, textarea:disabled {
   margin-bottom: 10px;
 }
 
-:is(.boot-message, .desk-loading, #opening-roster-status):not([hidden]) {
+.desk-loading:not([hidden]) {
   display: flex;
   align-items: center;
   gap: .55em;
   font-weight: 600;
   line-height: 1.45;
 }
-.boot-message { justify-content: center; }
-:is(.boot-message, .desk-loading, #opening-roster-status)::before {
+.desk-loading::before {
   content: "";
   flex: 0 0 .85em;
   height: .85em;
@@ -1232,17 +1233,25 @@ input:disabled, select:disabled, textarea:disabled {
   border-radius: 50%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(.boot-message, .desk-loading, #opening-roster-status)::before { animation: desk-status-turn 1s linear infinite; }
+  .desk-loading::before { animation: desk-status-turn 1s linear infinite; }
 }
 @keyframes desk-status-turn { to { transform: rotate(1turn); } }
 
-.boot-message {
+.boot-message:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 100vh;
+  min-height: 100svh;
   margin: 0;
-  padding: 36px 20px;
-  color: #d4e6f2;
-  font-size: 15px;
-  text-align: center;
+  padding: 24px;
+  color: var(--desk-muted);
+  background: var(--desk-canvas);
+  font-weight: 600;
+  font-size: 14px;
 }
+.boot-message img { width:48px; height:48px; padding:10px; border:1px solid var(--desk-line); border-radius:14px; background:var(--desk-surface); }
 
 .global-error, .desk-notice {
   position: fixed;

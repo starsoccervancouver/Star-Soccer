@@ -1,7 +1,10 @@
 /* Public, paraphrased research presets. Only the existing private editor can save a coach's adaptation. */
-(() => {
+(function registerPresets() {
   'use strict';
-  if (!window.CoachLibrary) return;
+  if (!window.CoachLibrary) {
+    window.addEventListener('coach:library-ready', registerPresets, { once: true });
+    return;
+  }
   const fifa = 'https://www.fifatrainingcentre.com/en/practice/grassroots/';
   const essentials = fifa + 'grassroots-and-youth-football-essentials/grassroots-coaching-essentials/';
   const sources = {

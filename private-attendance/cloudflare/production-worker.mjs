@@ -11,7 +11,7 @@ import {createRosterReader} from '../airtable-roster.mjs';
 import {createAirtableAdapter,projectOutbox} from '../airtable-adapter.mjs';
 import {createPreferenceAdapter} from '../preference-adapter.mjs';
 import {createAirtableTransport} from '../airtable-transport.mjs';
-import {handleStudioLedger,studioLedgerPath} from '../studio-ledger.mjs';
+import {deferStudioInquiry,handleStudioLedger,studioLedgerPath} from '../studio-ledger.mjs';
 import {createOwnerAuth} from '../owner-auth.mjs';
 import {createOverviewCache,createRosterSnapshotStore} from '../owner-overview.mjs';
 import {createCoachStore} from '../coach-store.mjs';
@@ -172,7 +172,8 @@ export class AttendanceCoordinator{
   if(!active(this.env))return disabled();
   const url=new URL(request.url);
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
-   return handleStudioLedger(request,this.env,undefined,(config,token)=>airtableClient(config,token,createAirtableTransport()));
+   return handleStudioLedger(request,this.env,undefined,(config,token)=>airtableClient(config,token,createAirtableTransport()),
+    body=>deferStudioInquiry(this.ctx.storage,body));
   }
   if(url.hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();

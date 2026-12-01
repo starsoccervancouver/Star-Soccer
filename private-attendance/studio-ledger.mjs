@@ -14,6 +14,8 @@ const only=links=>Array.isArray(links)&&links.length===1&&recordId.test(links[0]
 const sameFamily=(a,b)=>!!only(a?.Family)&&only(a.Family)===only(b?.Family);
 const safeFields={parentName:'Parent name',playerName:'Player name',requestedTraining:'Requested training'};
 const notePrefix='Studio inquiry note (review): ';
+const pendingPrefix='studio:inquiry:';
+const pendingLimit=64, pendingLifetime=86400000, retryInterval=120000;
 const intakeFields=['Message ID','Kind','Review','Lead stage','Reply workflow','Source','Family','Bookings',
  'Body excerpt','Next action',...Object.values(safeFields)];
 const bookingFields=['Booking reference','Booking status','Booking type','Source booking ID','Owner approved confirmation',
@@ -85,19 +87,30 @@ const evidenced=(source,value)=>(' '+normalized(source).replace(/[^\p{L}\p{N}]+/
  .includes(' '+normalized(value).replace(/[^\p{L}\p{N}]+/gu,' ').trim()+' ');
 const privateContent=/(?:https?:|www\.|@|\b(?:passwor[dt]|passcode|security answer|bank account|credit card|routing number|sin number|medical|diagnos|prescription)\w*\b|(?:\d[(). +\-]*){7})/i;
 
+function scrubInquiryDetails(details={}){
+ const safe={};
+ for(const key of Object.keys(safeFields)){
+  const value=clean(details[key],120);
+  if(value&&/\p{L}/u.test(value)&&!privateContent.test(value))safe[key]=value;
+ }
+ const notes=clean(details.notes,400);
+ if(notes&&!privateContent.test(notes))safe.notes=notes;
+ return safe;
+}
+
 function inquiryChanges(intake,details){
  const f=intake?.fields;
  if(f?.Kind!=='Question'||f.Source!=='Star Soccer Gmail'||!['New','Needs clarification'].includes(f.Review)||
     ['Registered','Closed','Contacted','Trial booked','Trial completed'].includes(f['Lead stage'])||
     ['No reply needed','Sent - confirmed'].includes(f['Reply workflow']))return {};
- const updates={},excerpt=f['Body excerpt']||'';
+ const updates={},excerpt=f['Body excerpt']||'',safe=scrubInquiryDetails(details);
  for(const [key,name] of Object.entries(safeFields)){
-  const value=clean(details[key],120);
-  if(!f[name]&&value&&/\p{L}/u.test(value)&&!privateContent.test(value)&&evidenced(excerpt,value))updates[name]=value;
+  const value=safe[key];
+  if(!f[name]&&value&&evidenced(excerpt,value))updates[name]=value;
  }
  const sourceAction=f['Next action']||'';
- const note=clean(details.notes,400);
- if(note&&excerpt&&!sourceAction.includes(notePrefix)&&!privateContent.test(note)){
+ const note=safe.notes;
+ if(note&&excerpt&&!sourceAction.includes(notePrefix)){
   updates['Next action']=[sourceAction,notePrefix+note].filter(Boolean).join('\n\n');
  }
  return updates;
@@ -117,7 +130,42 @@ export async function runStudioLedger(db,{messageId,operation,details={}}){
  return {status:'saved',fields};
 }
 
-export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient){
+async function pendingInquiries(storage,now){
+ const pending=await storage.list({prefix:pendingPrefix,limit:pendingLimit});
+ const expired=[...pending].filter(([,entry])=>entry.expiresAt<=now).map(([key])=>key);
+ if(expired.length){
+  await storage.delete(expired);
+  for(const key of expired)pending.delete(key);
+ }
+ return pending;
+}
+
+export async function deferStudioInquiry(storage,{messageId,details},now=Date.now()){
+ const safe=scrubInquiryDetails(details);
+ if(!Object.keys(safe).length)return {status:'unchanged',fields:[]};
+ const key=pendingPrefix+messageId, pending=await pendingInquiries(storage,now), existing=pending.get(key);
+ if(!existing&&pending.size>=pendingLimit)throw Error('STUDIO_INQUIRY_QUEUE_FULL');
+ // Retried runs can supply a previously blank field. Preserve the first eligible value.
+ const merged=existing?{...safe,...existing.details}:safe;
+ await storage.put(key,existing?{...existing,details:merged}:{details:merged,attempts:0,nextAt:now,expiresAt:now+pendingLifetime});
+ return {status:'pending'};
+}
+
+export async function replayStudioInquiries(storage,db,now=Date.now()){
+ const pending=await pendingInquiries(storage,now);
+ const due=[...pending].filter(([,entry])=>entry.nextAt<=now)
+  .sort(([,a],[,b])=>a.nextAt-b.nextAt).slice(0,3);
+ for(const [key,entry] of due){
+  let result;
+  try{
+   result=await runStudioLedger(db,{messageId:key.slice(pendingPrefix.length),operation:'enrich',details:entry.details});
+  }catch{/* Keep this entry for a later cycle if the ledger is temporarily unavailable. */}
+  if(result&&result.status!=='pending')await storage.delete(key);
+  else await storage.put(key,{...entry,attempts:entry.attempts+1,nextAt:now+retryInterval*2**Math.min(entry.attempts,4)});
+ }
+}
+
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry){
  const audience=env.STUDIO_LEDGER_AUDIENCE;
  if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
  if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
@@ -138,6 +186,12 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
  if(body.operation==='enrich'&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
  try{
   const config=JSON.parse(env.AIRTABLE_CONFIG);if(config.baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
-  return json(await runStudioLedger(openLedger(config,env.AIRTABLE_TOKEN),body));
+  const defer=body.operation==='enrich'&&deferInquiry;
+  const result=await runStudioLedger(openLedger(config,env.AIRTABLE_TOKEN),body).catch(error=>{
+   if(!defer)throw error;
+   return {status:'pending'};
+  });
+  if(result.status==='pending'&&defer)return json(await defer(body));
+  return json(result);
  }catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
 }

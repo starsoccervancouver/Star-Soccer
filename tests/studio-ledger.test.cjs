@@ -30,6 +30,15 @@ function ledger(tables){
  };
 }
 
+function durableStorage(){
+ const entries=new Map();
+ return {entries,
+  async list({prefix,limit}){return new Map([...entries].filter(([key])=>key.startsWith(prefix)).slice(0,limit));},
+  async put(key,value){entries.set(key,structuredClone(value));},
+  async delete(keys){for(const key of [keys].flat())entries.delete(key);}
+ };
+}
+
 test('verified linked booking and sibling allocations stay separate from the transfer total',async()=>{
  const {runStudioLedger}=await modulePromise;
  const second=row(9,{...booking.fields,'Booking reference':'SS-SIBLING',Player:[id(10)],'Payment Allocations':[id(8)]});
@@ -78,8 +87,59 @@ test('inquiry preview writes nothing and repeated enrichment cannot overwrite kn
   'Next action':'Review the parent inquiry.\n\nStudio inquiry note (review): Asks about Friday training.'}}]);
 });
 
+test('pending Studio enrichment survives the Gmail intake race and writes one scrubbed exact-ID note on replay',async()=>{
+ const {deferStudioInquiry,replayStudioInquiries,runStudioLedger}=await modulePromise;
+ const storage=durableStorage(), rows=[],db=ledger({intake:rows});
+ const operation={messageId:gmailId,operation:'enrich',details:{parentName:'Parent Example',notes:'Asks about Friday training.',other:'ignore me','requestedTraining':'parent@example.test'}};
+ assert.deepEqual(await runStudioLedger(db,operation),{status:'pending'});
+ await deferStudioInquiry(storage,operation,0);
+ await deferStudioInquiry(storage,{...operation,details:{notes:'A repeated Gemini run',playerName:'Avery Example'}},1);
+ assert.equal(storage.entries.size,1);
+ assert.deepEqual([...storage.entries.values()][0].details,{parentName:'Parent Example',notes:'Asks about Friday training.',playerName:'Avery Example'});
+ await replayStudioInquiries(storage,db,0);
+ assert.equal(storage.entries.size,1);
+ assert.equal(db.writes.length,0);
+ rows.push(row(2,{...intake.fields,'Message ID':'aabb778877665545'}),structuredClone(intake));
+ await replayStudioInquiries(storage,db,119999);
+ assert.equal(db.writes.length,0);
+ await replayStudioInquiries(storage,db,120000);
+ await replayStudioInquiries(storage,db,86400000);
+ assert.equal(storage.entries.size,0);
+ assert.equal(db.writes.length,1);
+ assert.equal(db.writes[0].id,intake.id);
+ assert.equal(db.writes[0].fields['Player name'],'Avery Example');
+ assert.equal(db.writes[0].fields['Next action'],'Review the parent inquiry.\n\nStudio inquiry note (review): Asks about Friday training.');
+ assert.equal(rows[0].fields['Next action'],'Review the parent inquiry.');
+});
+
+test('Studio pending replays are bounded, expiry prevents stale writes, and errors retain only the failed inquiry',async()=>{
+ const {deferStudioInquiry,replayStudioInquiries}=await modulePromise;
+ const storage=durableStorage(), dates=[0,1,2,3,4], messageIds=dates.map(n=>'abcdef12345'+n);
+ for(const [index,messageId] of messageIds.entries())await deferStudioInquiry(storage,{messageId,details:{notes:'A note.'}},index);
+ const rows=messageIds.flatMap((messageId,index)=>index===1?[]:[row(21+index,{...intake.fields,'Message ID':messageId,Kind:'Registration candidate'})]);
+ rows.push(row(28,{...intake.fields,'Message ID':messageIds[2]}));
+ const db=ledger({intake:rows});let reads=0;
+ const list=db.list;
+ db.list=async(table,fields,query)=>{
+  reads++;
+  if(query.includes(messageIds[1]))throw Error('AIRTABLE_503');
+  return list(table,fields,query);
+ };
+ await replayStudioInquiries(storage,db,4);
+ assert.equal(reads,3);
+ assert.equal(storage.entries.size,3);
+ assert.ok([...storage.entries.keys()].some(key=>key.endsWith(messageIds[1])));
+ await replayStudioInquiries(storage,db,5);
+ assert.equal(reads,5);
+ assert.equal(storage.entries.size,1);
+ await replayStudioInquiries(storage,db,86400001);
+ assert.equal(storage.entries.size,0);
+ assert.equal(reads,5);
+ assert.deepEqual(db.writes,[]);
+});
+
 test('bridge requires pinned Google identity, denies writes by default, and refuses a test base',async()=>{
- const {handleStudioLedger}=await modulePromise;
+ const {handleStudioLedger,deferStudioInquiry}=await modulePromise;
  const request=payload=>new Request('https://attendance.starsoccer.ca/workspace/api/studio-ledger',{method:'POST',
   headers:{'Content-Type':'application/json',Authorization:'Bearer header.payload.signature'},body:JSON.stringify(payload)});
  const env={STUDIO_LEDGER_AUDIENCE:'test-client',STUDIO_LEDGER_SUBJECT:'test-owner',AIRTABLE_TOKEN:'test-only',AIRTABLE_CONFIG:JSON.stringify({baseId:'appnaG94HQpEaRios'})};
@@ -96,4 +156,14 @@ test('bridge requires pinned Google identity, denies writes by default, and refu
  assert.equal((await handleStudioLedger(request({...source,operation:'enrich'}),env,valid,unopened)).status,403);
  assert.equal((await handleStudioLedger(request(source),{...env,AIRTABLE_CONFIG:'{"baseId":"test"}'},valid,unopened)).status,503);
  assert.equal((await handleStudioLedger(request(source),env,valid,()=>ledger({}))).status,200);
+ const storage=durableStorage(), defer=payload=>deferStudioInquiry(storage,payload,0);
+ const writeEnv={...env,STUDIO_LEDGER_NOTES:'true',LIVE_AIRTABLE_WRITES:'true'};
+ for(const operation of ['lookup','preview']){
+  assert.equal((await handleStudioLedger(request({...source,operation,details:{notes:'Question about camp.'}}),writeEnv,valid,()=>ledger({}),defer)).status,200);
+ }
+ assert.equal(storage.entries.size,0);
+ const result=await handleStudioLedger(request({...source,operation:'enrich',details:{notes:'Question about camp.'}}),writeEnv,valid,
+  ()=>({list:async()=>{throw Error('AIRTABLE_503');}}),defer);
+ assert.deepEqual(await result.json(),{status:'pending'});
+ assert.equal(storage.entries.size,1);
 });

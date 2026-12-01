@@ -18,6 +18,7 @@ import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
 import {createAirtableTransport} from './airtable-transport.mjs';
 import {publishedReader} from './weekly-publication.mjs';
 import {STAR_SOCCER_OWNER} from './deployment-config.mjs';
+import {replayStudioInquiries} from './studio-ledger.mjs';
 
 const scope='https://www.googleapis.com/auth/gmail.readonly';
 const calendarScope='https://www.googleapis.com/auth/calendar.events.readonly';
@@ -234,6 +235,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         }
       }
       if(filingPending||pending.size||state?.phase!=='history'||state.page||follow?.state==='checking')await storage.setAlarm(clock()+3000);
+      if(env.STUDIO_LEDGER_NOTES==='true'&&config.baseId==='appnaG94HQpEaRios')await replayStudioInquiries(storage,ledger,clock()).catch(()=>{});
     }catch(err){
       const allowed=/^(AIRTABLE_\d{3}|GMAIL_\d{3}|GMAIL_API_DISABLED|PAYMENT_LABELS_MISSING|GOOGLE_RECONNECT|GOOGLE_TOKEN_FAILED)$/;
       const report=await storage.get('report')||{};

@@ -1561,7 +1561,9 @@
     await readPages(kind,true,page=>{
      for(const record of page.items){
       const live=rows.get(record.completionToken);
-      rows.set(record.completionToken,live?{...live,completed:record.completed,reopened:record.reopened,completedAt:record.completedAt}:record);
+      const note=record.messageId&&record.messageId===live?.messageId&&record.inquiryNote;
+      rows.set(record.completionToken,live?{...live,completed:record.completed,reopened:record.reopened,completedAt:record.completedAt,
+       ...(!live.inquiryNote&&note?{inquiryNote:note}:{})}:record);
      }
     },firstHistory);
     historyOK=true;

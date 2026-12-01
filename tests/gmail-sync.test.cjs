@@ -506,6 +506,52 @@ test('saved Reports apply current Gmail labels to completed and reopened rows wi
  assert.equal(second.items[0].reopened,true);assert.equal(second.next,null);
  for(const [key,json] of rows)assert.equal(JSON.stringify(records.get(key)),json);
 });
+test('completed inquiry Reports attach only authorized exact ledger notes without storing or signing them',async()=>{
+ const {createCloudMail}=await import('../private-attendance/gmail-cloud.mjs');
+ const {STAR_SOCCER_OWNER}=await import('../private-attendance/deployment-config.mjs');
+ const records=new Map(),source=n=>String(n).padStart(16,'0'),note='Asks when February training opens.';
+ const storage={
+  get:async k=>Array.isArray(k)?new Map(k.filter(key=>records.has(key)).map(key=>[key,records.get(key)])):records.get(k),
+  put:async(k,v)=>records.set(k,v),delete:async k=>records.delete(k),transaction:async fn=>fn(storage),setAlarm:async()=>{},
+  list:async({prefix})=>new Map([...records].filter(([k])=>k.startsWith(prefix)))
+ };
+ const inquiry=(n,extra={})=>({fields:{Kind:'Question','Message ID':source(n),'Gmail thread ID':source(2),
+  'Next action':'Review the inquiry.\n\nStudio inquiry note (review): '+note,...extra}});
+ const ledgerRows=[inquiry(1),inquiry(3),inquiry(3,{'Next action':''}),inquiry(4,{Review:'Ignore'}),
+  inquiry(5,{Kind:'Registration candidate'}),inquiry(6),inquiry(7),inquiry(8)];
+ let ledgerReads=0,unavailable=false,now=Date.UTC(2026,10,20);
+ const mock=async u=>{
+  const url=new URL(u),last=decodeURIComponent(url.pathname.split('/').pop());
+  if(url.hostname==='oauth2.googleapis.com')return Response.json({access_token:'access',refresh_token:'example-refresh',scope:'https://www.googleapis.com/auth/gmail.readonly'});
+  if(url.hostname==='api.airtable.com'){
+   assert.equal(last,'Email Intake');ledgerReads++;
+   return unavailable?new Response(null,{status:503}):Response.json({records:ledgerRows});
+  }
+  if(last==='profile')return Response.json({emailAddress:STAR_SOCCER_OWNER,historyId:'1'});
+  if(last==='labels')return Response.json({labels:Object.entries(ids).map(([name,id])=>({name,id}))});
+  if(url.pathname.includes('/threads/'))return new Response(null,{status:404});
+  if(url.pathname.includes('/messages/'))return Response.json({...msg('sender@example.test','Winter training question',''),id:last});
+  throw Error('Unexpected inquiry fixture request');
+ };
+ const mail=createCloudMail(storage,{COOKIE_KEY:'example-key',AIRTABLE_CONFIG:'{"baseId":"example","tables":{}}'},{fetchFn:mock,clock:()=>now});
+ const consent=await mail.handle('start',{});
+ await mail.handle('finish',{state:new URL(consent.url).searchParams.get('state'),browser:consent.browser,code:'example'});
+ const history=allowStudioInquiryNotes=>mail.handle('attention',{kind:'inquiries',history:true,allowStudioInquiryNotes});
+ const archived=(n,completed,extra={})=>records.set('report:history:inquiries:'+String(n).padStart(43,'0'),{
+  item:{key:source(2),messageId:source(n),title:'Winter training question',status:'Awaiting reply',...extra},completed,completedAt:null});
+ archived(7,false);archived(8,true,{automaticCompletion:'Acknowledged'});
+ await history(true);assert.equal(ledgerReads,0,'Rows without an eligible completed inquiry do not load Airtable');
+ for(let n=1;n<=6;n++)archived(n,true,n===6?{category:'advertising'}:{});
+ const snapshot=JSON.stringify([...records].filter(([key])=>key.startsWith('report:history:')));
+ const ordinary=await history(false);assert.equal(ledgerReads,0,'Ordinary history does not load Airtable');
+ const enriched=await history(true);assert.equal(ledgerReads,1);
+ assert.deepEqual(enriched.items.filter(item=>item.inquiryNote).map(item=>[item.messageId,item.inquiryNote]),[[source(1),note]]);
+ assert.deepEqual(enriched.items.map(({inquiryNote,...item})=>item),ordinary.items,'Preserve report state and receipts');
+ assert.equal(JSON.stringify([...records].filter(([key])=>key.startsWith('report:history:'))),snapshot,'History storage stays untouched');
+ await mail.handle('attention',{kind:'inquiries'});assert.equal(ledgerReads,1,'Live and archived inquiries share the same cached intake list');
+ now+=30001;unavailable=true;
+ assert.deepEqual(await history(true),ordinary,'An optional note read failure leaves the archive accessible');
+});
 test('report categories share a short ledger snapshot with fresh filing, receipts and connection checks',async()=>{
  const {createCloudMail}=await import('../private-attendance/gmail-cloud.mjs');
  const {STAR_SOCCER_OWNER}=await import('../private-attendance/deployment-config.mjs');

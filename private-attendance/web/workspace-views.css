@@ -399,3 +399,8 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 .family-player-matches small { color:var(--desk-muted); }
 .directory-create .family-player-confirm:not([hidden]) { display:flex; align-items:baseline; }
 .directory-create .family-player-confirm input { width:auto; }
+
+.new-family-player { min-width:0; padding:.4rem .65rem; border:1px solid var(--desk-line); border-radius:8px; }
+.new-family-player[open] { display:grid; gap:.55rem; }
+.new-family-player > summary { min-height:44px; }
+.new-family-player > button { justify-self:start; margin-top:.25rem; }

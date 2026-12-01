@@ -52,3 +52,41 @@ test('Coach Desk creates standalone records once and checks guardian names befor
  assert.notEqual(namesake.record.id,linkedResult.record.id);
  assert.deepEqual(writes,['players','families','families','players','players']);
 });
+
+test('new families link the existing player or resume a partially completed new-player save', async () => {
+ const {createDirectoryRecord} = await import('../private-attendance/directory-create.mjs');
+ const existingId='rec00000000000101';
+ const tables={players:[{id:existingId,fields:{Player:'Existing Player','Player status':'Active'}}],families:[]};
+ const writes=[];
+ let failFamily=false;
+ const db={
+  async list(table,fields,filter){
+   return tables[table].filter(row=>!filter||filter==="RECORD_ID()='"+row.id+"'"||
+    filter==="{Source player ID}='"+row.fields['Source player ID']+"'");
+  },
+  async save(table,fields){
+   if(table==='families'&&failFamily){failFamily=false;throw Error('family write unavailable');}
+   const row={id:'rec'+String(writes.length+201).padStart(14,'0'),fields};
+   tables[table].push(row);writes.push(table);
+   for(const id of fields.Players||[])tables.players.find(player=>player.id===id).fields.Family=[row.id];
+   return row;
+  }
+ };
+ const existing={id:randomUUID(),kind:'family',name:'First Guardian',playerId:existingId};
+ const linked=await createDirectoryRecord(db,existing);
+ assert.deepEqual(tables.families[0].fields.Players,[existingId]);
+ assert.deepEqual(tables.players[0].fields.Family,[linked.record.id]);
+ assert.equal((await createDirectoryRecord(db,existing)).changed,false);
+ await assert.rejects(createDirectoryRecord(db,{...existing,id:randomUUID(),name:'Different guardian'}),{code:'DIRECTORY_PLAYER_LINKED'});
+ const fresh={id:randomUUID(),kind:'family',name:'Second Guardian',newPlayerName:'New Player'};
+ await assert.rejects(createDirectoryRecord(db,{...fresh,newPlayerName:' existing   player '}),{code:'DIRECTORY_PLAYER_EXISTS'});
+ failFamily=true;
+ await assert.rejects(createDirectoryRecord(db,fresh),/family write unavailable/);
+ const pending=tables.players[1];
+ assert.deepEqual(writes,['families','players']);
+ const created=await createDirectoryRecord(db,fresh);
+ assert.deepEqual(tables.families[1].fields.Players,[pending.id]);
+ assert.deepEqual(pending.fields.Family,[created.record.id]);
+ assert.equal((await createDirectoryRecord(db,fresh)).changed,false);
+ assert.deepEqual(writes,['families','players','families']);
+});

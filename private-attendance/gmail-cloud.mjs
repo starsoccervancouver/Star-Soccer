@@ -381,13 +381,21 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
           read:(path,params)=>gmail(context.access,path,params)},payload.mailbox,payload.cursor);
       }
       const allowOwnerApprovals=payload.kind==='registrations'&&payload.allowOwnerApprovals===true;
+      const allowStudioInquiryNotes=payload.kind==='inquiries'&&payload.allowStudioInquiryNotes===true;
       if(!payload.history&&payload.completionToken!==undefined)return completions.set(payload.kind,payload.completionToken,payload.completed,payload.receipt,allowOwnerApprovals);
       // Cap archived metadata reads per request and advance by the underlying storage cursor.
       const history=payload.history?await completions.history(payload.kind,payload.cursor,12,allowOwnerApprovals):null;
       if(history&&!history.items.length)return history;
-      const key=payload.kind+'|'+allowOwnerApprovals+'|'+(payload.cursor||'');
+      async function includePage(value){
+        if(!allowStudioInquiryNotes)return completions.include(payload.kind,value);
+        const notes=new Map(value.items.filter(item=>item.inquiryNote).map(item=>[item.key,item.inquiryNote]));
+        const items=value.items.map(({inquiryNote,...item})=>item);
+        const result=await completions.include(payload.kind,{...value,items});
+        return {...result,items:result.items.map(item=>notes.has(item.key)?{...item,inquiryNote:notes.get(item.key)}:item)};
+      }
+      const key=payload.kind+'|'+allowOwnerApprovals+'|'+allowStudioInquiryNotes+'|'+(payload.cursor||'');
       const context=await reportContext();
-      if(!history&&context.pages.has(key))return completions.include(payload.kind,context.pages.get(key));
+      if(!history&&context.pages.has(key))return includePage(context.pages.get(key));
       const read=(path,params)=>gmail(context.access,path,params);
       try{
         // A mailbox label can be added, removed or renamed between categories.
@@ -401,9 +409,9 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         const receipts=[...decisions.values()].some(d=>d.value==='link')?await context.ledger.list('payments',['Verification','Direction','Method']):[];
         const verified=new Set(receipts.filter(r=>receiptEligible(r.fields)).map(r=>r.id));
         const handledNotices=new Set([...decisions].filter(([,d])=>d.value==='link'&&verified.has(d.receiptId)||d.value==='accounted').map(([key])=>key.slice((reviewPrefix+'payment:').length)));
-        const value=await attentionPage({handledNotices,ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals},payload.kind,payload.cursor);
+        const value=await attentionPage({handledNotices,ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals,allowStudioInquiryNotes},payload.kind,payload.cursor);
         if(context.pages.size<128)context.pages.set(key,value);
-        return completions.include(payload.kind,value);
+        return includePage(value);
       }catch(error){
         if(error.message==='GMAIL_401')reportWindow=null;
         throw error;

@@ -27,6 +27,26 @@ test('separates provider registrations, direct parent inquiries and unrelated ma
  assert.equal(classifyMessage({...m,labelIds:['SENT']},ids,owner),null);
 });
 
+test('authenticated website inquiries use the optional contact form name and topic in Email Intake',async()=>{
+ const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const sample='Message:\nWhich day would suit my child?\nName:\nExample Guardian\nTopic:\nChoosing weekly training\n'+
+  'Client reference:\nSS-INQUIRY-12345678-1234-4123-8abc-123456789012\nemail:\nparent@example.test';
+ const form=msg('noreply@formspree.io','Star Soccer inquiry',sample,['INBOX']);
+ const db=ledger();
+ const event=classifyMessage(form,ids,owner);
+ await syncLedgerEvent(db,event);
+ await syncLedgerEvent(db,event);
+ assert.equal(db.tables.intake.length,1);
+ assert.equal(db.tables.intake[0].fields['Parent name'],'Example Guardian');
+ assert.equal(db.tables.intake[0].fields['Requested training'],'Choosing weekly training');
+ assert.equal(db.tables.intake[0].fields.Kind,'Question');
+ assert.equal(db.tables.registrations.length,0);
+ const spoof=msg('noreply@formspree.io','Star Soccer inquiry',sample,['INBOX','leads'],'example.test');
+ assert.equal(classifyMessage(spoof,ids,owner).guardian,undefined);
+ assert.equal(classifyMessage(spoof,ids,owner).option,undefined);
+});
+
 test('siblings from one form retain their shared visit ID on separate registration rows',async()=>{
  const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
  const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');

@@ -11,6 +11,7 @@ import {createRosterReader} from '../airtable-roster.mjs';
 import {createAirtableAdapter,projectOutbox} from '../airtable-adapter.mjs';
 import {createPreferenceAdapter} from '../preference-adapter.mjs';
 import {createAirtableTransport} from '../airtable-transport.mjs';
+import {handleStudioLedger,studioLedgerPath} from '../studio-ledger.mjs';
 import {createOwnerAuth} from '../owner-auth.mjs';
 import {createOverviewCache,createRosterSnapshotStore} from '../owner-overview.mjs';
 import {createCoachStore} from '../coach-store.mjs';
@@ -50,6 +51,10 @@ export default {async fetch(request,env){
  if(url.origin!==legacyOrigin&&(!main||url.origin!==env.COACH_MAIN_ORIGIN))return new Response(null,{status:404});
  if(url.origin===env.COACH_MAIN_ORIGIN&&url.pathname!=='/coachdesk'&&!url.pathname.startsWith('/coachdesk/'))return new Response(null,{status:404});
  if(url.origin===legacyOrigin&&(url.pathname==='/coachdesk'||url.pathname.startsWith('/coachdesk/')))return new Response(null,{status:404});
+ if(url.origin===legacyOrigin&&url.pathname===studioLedgerPath){
+  const ledger=env.ATTENDANCE_COORDINATOR.get(env.ATTENDANCE_COORDINATOR.idFromName('private-gmail-ledger-v1'));
+  return ledger.fetch(request);
+ }
  if(main&&url.origin===env.COACH_MAIN_ORIGIN&&url.pathname===catalogPath)return preview(request,env);
  // Keep the new entry usable until Google has the exact new callback registered.
  if(url.origin===env.COACH_MAIN_ORIGIN&&env.COACH_MAIN_SIGNIN_READY!=='true'){
@@ -165,7 +170,11 @@ export class AttendanceCoordinator{
  }
  async handle(request,writeAccepted){
   if(!active(this.env))return disabled();
-  if(new URL(request.url).hostname===gmailHost){
+  const url=new URL(request.url);
+  if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
+   return handleStudioLedger(request,this.env,undefined,(config,token)=>airtableClient(config,token,createAirtableTransport()));
+  }
+  if(url.hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();
    const operation=new URL(request.url).pathname.slice(1);
    if(operation==='family-transfer-active'){

@@ -1,0 +1,199 @@
+const LEDGER_BRIDGE_URL = 'https://attendance.starsoccer.ca/workspace/api/studio-ledger';
+const INQUIRY_FIELDS = { parentName: 120, playerName: 120, requestedTraining: 120, notes: 400 };
+const LEDGER_FIELD_NAMES = {
+  'Parent name': 'parentName',
+  'Player name': 'playerName',
+  'Requested training': 'requestedTraining',
+  'Next action': 'notes'
+};
+
+function configureLedgerStep() {
+  const operation = CardService.newSelectionInput()
+    .setTitle('Ledger action')
+    .setFieldName('operation')
+    .setType(CardService.SelectionInputType.DROPDOWN)
+    .addItem('Read verified booking and payment details', 'lookup', true)
+    .addItem('Preview inquiry fields', 'preview', false)
+    .addItem('Save inquiry fields to an existing record', 'enrich', false);
+  const fields = CardService.newCardSection().addWidget(operation);
+  fields.addWidget(studioVariableInput('messageId', 'Gmail message ID'));
+  fields.addWidget(studioVariableInput('parentName', 'Parent or guardian name'));
+  fields.addWidget(studioVariableInput('playerName', 'Player name'));
+  fields.addWidget(studioVariableInput('requestedTraining', 'Requested training'));
+  fields.addWidget(studioVariableInput('notes', 'Relevant inquiry notes'));
+  return CardService.newCardBuilder().addSection(fields).build();
+}
+
+function studioVariableInput(name, title) {
+  return CardService.newTextInput()
+    .setFieldName(name)
+    .setTitle(title)
+    .setHostAppDataSource(CardService.newHostAppDataSource()
+      .setWorkflowDataSource(CardService.newWorkflowDataSource().setIncludeVariables(true)));
+}
+
+function runLedgerStep(event) {
+  try {
+    const inputs = event?.workflow?.actionInvocation?.inputs || {};
+    const result = requestLedgerBridge(buildLedgerRequest(inputs));
+    const action = AddOnsResponseService.newReturnOutputVariablesAction()
+      .setVariableDataMap({
+        status: AddOnsResponseService.newVariableData().addStringValue(result.status),
+        verifiedContext: AddOnsResponseService.newVariableData().addStringValue(JSON.stringify(result))
+      });
+    return renderLedgerAction(action);
+  } catch (error) {
+    const isBridgeError = error instanceof LedgerStepError;
+    const text = isBridgeError ? error.message : 'Could not complete the Star Soccer ledger step.';
+    const action = AddOnsResponseService.newReturnElementErrorAction()
+      .setErrorLog(AddOnsResponseService.newWorkflowTextFormat().addTextFormatElement(
+        AddOnsResponseService.newTextFormatElement().setText(text)))
+      .setErrorActionability(isBridgeError && !error.retryable ?
+        AddOnsResponseService.ErrorActionability.ACTIONABLE : AddOnsResponseService.ErrorActionability.NOT_ACTIONABLE)
+      .setErrorRetryability(isBridgeError && error.retryable ?
+        AddOnsResponseService.ErrorRetryability.RETRYABLE : AddOnsResponseService.ErrorRetryability.NOT_RETRYABLE);
+    return renderLedgerAction(action);
+  }
+}
+
+function renderLedgerAction(action) {
+  return AddOnsResponseService.newRenderActionBuilder()
+    .setHostAppAction(AddOnsResponseService.newHostAppAction().setWorkflowAction(action))
+    .build();
+}
+
+class LedgerStepError extends Error {
+  constructor(message, retryable = false) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
+function buildLedgerRequest(inputs) {
+  const messageId = studioString(inputs, 'messageId');
+  if (!/^[a-f0-9]{10,32}$/i.test(messageId)) {
+    throw new LedgerStepError('Choose the exact Gmail message ID in the Studio variable picker.');
+  }
+  const operation = studioString(inputs, 'operation') || 'lookup';
+  if (!['lookup', 'preview', 'enrich'].includes(operation)) {
+    throw new LedgerStepError('Choose a supported Star Soccer ledger action.');
+  }
+  if (operation === 'lookup') return { messageId, operation };
+
+  const details = {};
+  for (const [field, limit] of Object.entries(INQUIRY_FIELDS)) {
+    const value = studioString(inputs, field).replace(/\s+/g, ' ');
+    if (value.length > limit || /[\x00-\x1F\x7F]/.test(value)) {
+      throw new LedgerStepError('One inquiry field is too long or contains unsupported text.');
+    }
+    if (value) details[field] = value;
+  }
+  return { messageId, operation, details };
+}
+
+function studioString(inputs, id) {
+  const value = inputs[id]?.stringValues?.[0];
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function requestLedgerBridge(payload) {
+  const token = ScriptApp.getIdentityToken();
+  if (!token) throw new LedgerStepError('Authorize the add-on with your Star Soccer Workspace account.');
+
+  let response;
+  try {
+    response = UrlFetchApp.fetch(LEDGER_BRIDGE_URL, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify(payload),
+      headers: { Authorization: 'Bearer ' + token },
+      followRedirects: false,
+      muteHttpExceptions: true
+    });
+  } catch {
+    throw new LedgerStepError('The Star Soccer ledger bridge could not be reached.', true);
+  }
+
+  const status = response.getResponseCode();
+  if (status !== 200) throw ledgerHttpError(status);
+  const content = response.getContentText();
+  if (content.length > 24000) throw new LedgerStepError('The ledger result is too large for Studio.');
+
+  let data;
+  try {
+    data = JSON.parse(content);
+  } catch {
+    throw new LedgerStepError('The Star Soccer ledger bridge did not return a valid result.');
+  }
+  return projectLedgerResult(data);
+}
+
+function ledgerHttpError(status) {
+  const messages = {
+    400: 'The ledger rejected the message ID or inquiry fields.',
+    401: 'The ledger could not verify this Google identity. Ask the owner to check the private connection.',
+    403: 'This account or ledger action is not authorized.',
+    404: 'The Star Soccer ledger bridge is not available on this deployment.',
+    409: 'This inquiry needs owner review before any details can be saved.',
+    422: 'The inquiry fields could not be verified against the source email.',
+    429: 'The Star Soccer ledger is busy. Retry this step.'
+  };
+  return new LedgerStepError(messages[status] || 'The Star Soccer ledger returned HTTP ' + status + '.',
+    status === 429 || status >= 500);
+}
+
+function projectLedgerResult(data) {
+  const allowedStatuses = ['matched', 'pending', 'ambiguous', 'preview', 'saved', 'unchanged'];
+  if (!allowedStatuses.includes(data?.status)) {
+    throw new LedgerStepError('The Star Soccer ledger returned an unknown status.');
+  }
+  const bookings = ledgerRows(data.bookings).map(row => ({
+    reference: ledgerText(row.reference),
+    status: ledgerText(row.status),
+    type: ledgerText(row.type),
+    date: ledgerText(row.date),
+    chargeCAD: ledgerNumber(row.chargeCAD),
+    paidCAD: ledgerNumber(row.paidCAD),
+    balanceCAD: ledgerNumber(row.balanceCAD),
+    session: row.session ? {
+      name: ledgerText(row.session.name),
+      date: ledgerText(row.session.date),
+      time: ledgerText(row.session.time),
+      venue: ledgerText(row.session.venue)
+    } : null
+  }));
+  const payments = ledgerRows(data.payments).map(row => ({
+    date: ledgerText(row.date),
+    amountCAD: ledgerNumber(row.amountCAD),
+    method: ledgerText(row.method),
+    allocations: ledgerRows(row.allocations).map(allocation => ({
+      bookingReference: ledgerText(allocation.bookingReference),
+      amountCAD: ledgerNumber(allocation.amountCAD)
+    }))
+  }));
+  const fields = Array.isArray(data.fields) ? data.fields.flatMap(field => {
+    if (Object.prototype.hasOwnProperty.call(LEDGER_FIELD_NAMES, field)) return [LEDGER_FIELD_NAMES[field]];
+    return Object.prototype.hasOwnProperty.call(INQUIRY_FIELDS, field) ? [field] : [];
+  }) : [];
+  const result = { status: data.status, intakeRecorded: data.intakeRecorded === true,
+    bookingCount: bookings.length, paymentCount: payments.length,
+    bookings, payments, fields: [...new Set(fields)] };
+  if (JSON.stringify(result).length > 12000) throw new LedgerStepError('The ledger result is too large for Studio.');
+  return result;
+}
+
+function ledgerRows(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 30 || value.some(row => !row || typeof row !== 'object')) {
+    throw new LedgerStepError('The Star Soccer ledger returned an invalid result.');
+  }
+  return value;
+}
+
+function ledgerText(value) {
+  return typeof value === 'string' ? value.slice(0, 180) : null;
+}
+
+function ledgerNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}

@@ -1,0 +1,47 @@
+{
+  "timeZone": "America/Vancouver",
+  "runtimeVersion": "V8",
+  "exceptionLogging": "NONE",
+  "oauthScopes": [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/script.external_request"
+  ],
+  "urlFetchWhitelist": [
+    "https://attendance.starsoccer.ca/workspace/api/studio-ledger"
+  ],
+  "addOns": {
+    "common": {
+      "name": "Star Soccer Operations Ledger",
+      "logoUrl": "https://starsoccer.ca/star-soccer-brand-master.png"
+    },
+    "studio": {
+      "flows": {
+        "workflowElements": [
+          {
+            "id": "starSoccerLedger",
+            "state": "ACTIVE",
+            "name": "Check Star Soccer ledger",
+            "description": "Read verified booking and payment details or preview inquiry details for Coach Desk.",
+            "workflowAction": {
+              "inputs": [
+                { "id": "messageId", "description": "Gmail message ID", "required": true, "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "operation", "description": "Ledger action", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "parentName", "description": "Parent or guardian name explicitly stated", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "playerName", "description": "Player name explicitly stated", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "requestedTraining", "description": "Training requested in the current email", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "notes", "description": "Brief relevant inquiry notes", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "outputs": [
+                { "id": "status", "description": "Ledger result status", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "verifiedContext", "description": "Verified ledger facts and counts (JSON)", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "onConfigFunction": "configureLedgerStep",
+              "onExecuteFunction": "runLedgerStep"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const inbox='romeo@example.test', now=Date.parse('2026-11-20T08:05Z');
 const id=n=>String(1000000000000000+n);
 const wrap=fields=>({fields,id:id(100)});
-function fixture({tables={},messages=[],threads={},labels={Deposited:'label1'}}={}){
+function fixture({tables={},messages=[],threads={},labels={Deposited:'label1'},allowStudioInquiryNotes=false}={}){
  const ledger={list:async name=>(tables[name]||[]).map(wrap)};
  async function read(path,params=[]){
   const headers=params.filter(([name])=>name==='metadataHeaders').map(([,value])=>value.toLowerCase());
@@ -18,7 +18,7 @@ function fixture({tables={},messages=[],threads={},labels={Deposited:'label1'}}=
   const key=path.slice(8);if(threads[key])return {messages:threads[key].map(project)};
   throw Error('GMAIL_404');
  }
- return {ledger,read,labels,mailbox:inbox,now};
+ return {ledger,read,labels,mailbox:inbox,now,allowStudioInquiryNotes};
 }
 const query=async(kind,data,cursor)=>{
  const {attentionPage}=await import('../private-attendance/attention-inbox.mjs');
@@ -60,6 +60,22 @@ test('actual replies close an inquiry, drafts leave it open and a later incoming
   [id(3)]:[message(3,['INBOX'],'Three'),message(10,['SENT'],'Reply'),message(11,['INBOX'],'New question')]}});
  assert.deepEqual(items.map(i=>i.title),['Two','New question']);
  assert(items[1].href.endsWith(id(11)));
+});
+test('Studio notes are projected only for exact current messages in authorized inquiry reports', async()=>{
+ const action='Review the parent inquiry.\n\nStudio inquiry note (review): Requests after-school training.';
+ const inquiry=n=>({Kind:'Question','Message ID':id(n),'Gmail thread ID':id(n),'Next action':action});
+ const fixtures={tables:{intake:[inquiry(1),inquiry(2),inquiry(3),{...inquiry(6),'Next action':'Studio inquiry note (review): Asks about the venue.'}]},threads:{
+  [id(1)]:[message(1,['INBOX'],'Current question')],
+  [id(2)]:[message(2,['INBOX'],'Previous question'),message(4,['INBOX'],'Updated question')],
+  [id(3)]:[message(3,['INBOX'],'Answered question'),message(5,['SENT'],'Answer')],
+  [id(6)]:[message(6,['INBOX'],'New question')]
+ }};
+ const authorized=await query('inquiries',{...fixtures,allowStudioInquiryNotes:true});
+ assert.deepEqual(authorized.items.map(item=>[item.messageId,item.inquiryNote]),[
+  [id(1),'Requests after-school training.'],[id(4),undefined],[id(6),'Asks about the venue.']
+ ]);
+ const unauthorized=await query('inquiries',fixtures);
+ assert.equal(unauthorized.items.some(item=>'inquiryNote' in item),false);
 });
 test('incoming transfers remain pending when read, reminders reconcile by exact reference and verified evidence resolves a transfer',async()=>{
  function transfer(n,ref,labels,subject='Interac e-Transfer: A sent you $50.00.',valid=true){

@@ -3630,7 +3630,7 @@
     }
    }else card.append(node('p',player.notes?'No coaching notes recorded.':'Coaching notes unavailable.','muted'));
   }
-  const contact=familySection('Family contact');
+  const contact=familySection('Contact information');
   familyFields(contact,[['Guardian',family.guardian],['Email',family.email],['Phone',family.phone]]);
   if(contactEditor)contact.append(contactEditor);
   else mountFamilyContact(contact,activeFamilyId,null,family);

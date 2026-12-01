@@ -385,3 +385,12 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 .owner-review-tools label { display:flex; align-items:center; gap:.5rem; }
 .owner-review-tools input[type=checkbox] { width:auto; }
 .owner-review-tools button { justify-self:start; }
+
+.directory-create { margin-block: 0 12px; }
+.directory-create summary { width: fit-content; cursor: pointer; color: var(--desk-accent); font-weight: 700; padding-block: 8px; }
+.directory-create form { display: grid; gap: 10px; max-width: 26rem; padding: 12px; border-radius: 10px; background: var(--desk-accent-soft); }
+.directory-create label { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.directory-create label[hidden], .directory-create [role="status"]:empty { display: none; }
+.directory-create :is(input, select) { width: 100%; min-width: 0; }
+.directory-create button { justify-self: start; }
+.directory-create p { margin: 0; }

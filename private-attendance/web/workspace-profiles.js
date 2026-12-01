@@ -1054,6 +1054,7 @@
     if (currentId) actions.append(link, edit, unlink);
     else actions.append(edit, link);
     section.append(status, actions);
+    if (!currentId) window.dispatchEvent(new CustomEvent('coach:mount-parent-create', {detail:{host:section,playerId:entry.id}}));
     let form, currentLabel = '';
     async function choose(unlinking) {
       if (form || saving || context?.busy || logDraft?.saving) return;
@@ -1275,6 +1276,7 @@
     if (!context?.profile) return;
     const entry = directory.find(row => row.id === selected);
     const focusHeading = detail.querySelector('h2') === document.activeElement;
+    document.getElementById('player-create').hidden = !!selected || !!deletedView || !context.profile.familyAccess;
     views.hidden = !!selected || !context.profile.familyAccess;
     activeTab.setAttribute('aria-pressed', String(!deletedView)); deletedTab.setAttribute('aria-pressed', String(!!deletedView));
     activeTab.disabled = deletedTab.disabled = saving;
@@ -1290,6 +1292,15 @@
     if (focusHeading && selected) detail.querySelector('h2')?.focus({preventScroll:true});
   }
   search.addEventListener('input', renderList); filter.addEventListener('change', renderList);
+  window.addEventListener('coach:player-created', event => {
+    if (context?.tab !== 'profiles' || !context.profile?.familyAccess) return;
+    const record = event.detail;
+    loadVersion++; registryLoading = false;
+    if (!registered.some(player => player.id === record.id)) registered.push(record);
+    buildDirectory();
+    if (openPlayer(record.id)) notifySelection();
+    loadRegisteredPlayers(false);
+  });
   window.addEventListener('coach:family-membership-changed', () => {
     if (context?.tab === 'profiles' && context.profile?.familyAccess) loadRegisteredPlayers();
   });

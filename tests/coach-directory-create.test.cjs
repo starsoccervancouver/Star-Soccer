@@ -1,0 +1,37 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {randomUUID} = require('node:crypto');
+
+test('Coach Desk creates standalone records once and checks guardian names before creating a family', async () => {
+ const {createDirectoryRecord} = await import('../private-attendance/directory-create.mjs');
+ const tables = {players:[],families:[]};
+ const writes = [];
+ const db = {
+  async list(table, fields, filter){
+   return tables[table].filter(row => !filter || filter === "{Source player ID}='" + row.fields['Source player ID'] + "'");
+  },
+  async save(table, fields, {key}){
+   assert.equal(key,table === 'players' ? 'Source player ID' : 'Notes');
+   const row = {id:'rec' + String(writes.length + 1).padStart(14,'0'),fields};
+   tables[table].push(row);writes.push(table);
+   return row;
+  }
+ };
+ const player = {id:randomUUID(),kind:'player',name:' Fictional Player '};
+ const made = await createDirectoryRecord(db,player);
+ assert.equal(made.record.name,'Fictional Player');
+ assert.equal(made.record.familyId,null);
+ assert.equal(tables.players[0].fields['Player status'],'Active');
+ assert.deepEqual(await createDirectoryRecord(db,player),{...made,changed:false});
+ await assert.rejects(createDirectoryRecord(db,{...player,name:'Different player'}),{code:'DIRECTORY_CREATE_CONFLICT'});
+
+ const family = {id:randomUUID(),kind:'family',name:'Fictional Parent'};
+ const created = await createDirectoryRecord(db,family);
+ assert.equal(created.record.name,'Fictional Parent');
+ assert.deepEqual(await createDirectoryRecord(db,family),{...created,changed:false});
+ const other = {...family,id:randomUUID(),name:'fictional  parent'};
+ await assert.rejects(createDirectoryRecord(db,other),{code:'DIRECTORY_FAMILY_EXISTS'});
+ const separate = await createDirectoryRecord(db,{...other,separateFamily:true});
+ assert.notEqual(separate.record.id,created.record.id);
+ assert.deepEqual(writes,['players','families','families']);
+});

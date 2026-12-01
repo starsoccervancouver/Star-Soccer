@@ -4006,7 +4006,16 @@
   name.required=true;name.maxLength=120;
   name.autocomplete='off';choices.required=true;choices.disabled=true;choiceLabel.hidden=true;
   status.setAttribute('role','status');nameLabel.append(name);choiceLabel.append(choices);
-  submit.type='submit';form.append(nameLabel,choiceLabel,submit,status);
+  const contactFields={};
+  submit.type='submit';form.append(nameLabel);
+  if(parent){
+   for(const [key,label,type,maxLength] of [['email','Email (optional)','email',254],['phone','Phone (optional)','tel',48]]){
+    const caption=node('label',label), input=node('input');
+    input.type=type;input.autocomplete=type;input.maxLength=maxLength;
+    contactFields[key]=input;caption.append(input);form.append(caption);
+   }
+  }
+  form.append(choiceLabel,submit,status);
   editor.append(node('summary',label),form);host.append(editor);
   const search=familyId?familyPlayerSearch(editor,form,name,submit,status,familyId):null;
   function resetChoice(){
@@ -4029,11 +4038,13 @@
    if(!value){status.textContent='Enter a name.';return;}
    if(!parent&&command?.name!==value)command={id:crypto.randomUUID(),kind,name:value,...(familyId&&{familyId})};
    const payload=parent?{playerId,guardianName:value}:{...command};
+   for(const [key,input] of Object.entries(contactFields))if(input.value.trim())payload[key]=input.value.trim();
    if(search?.distinct())payload.distinctPlayer=true;
    if(parent&&choices.value&&choices.value!=='separate')payload.existingFamilyId=choices.value;
    if(separateFamily||choices.value==='separate')payload.separateFamily=true;
    const flow=generation;
    busy=true;name.disabled=choices.disabled=submit.disabled=true;status.textContent='Saving…';
+   for(const input of Object.values(contactFields))input.disabled=true;
    search?.setSaving(true);
    try{
     const result=await api(parent?'family-parent-name':'directory/create',payload);
@@ -4060,6 +4071,7 @@
     }else status.textContent=error.message;
    }finally{
     busy=false;name.disabled=submit.disabled=false;choices.disabled=choiceLabel.hidden;
+    for(const input of Object.values(contactFields))input.disabled=false;
     search?.setSaving(false);
     if(flow===generation&&!choiceLabel.hidden&&editor.isConnected)choices.focus();
    }

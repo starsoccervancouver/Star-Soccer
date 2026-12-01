@@ -2,7 +2,7 @@ import {CoachError,deny} from './coach-store.mjs';
 import {validateParentNameInput} from './family-parent-name.mjs';
 
 const recordId = /^rec[A-Za-z0-9]{14}$/;
-const familyFields = ['Guardian name','Players','Notes'];
+const familyFields = ['Guardian name','Players','Notes','Email','Phone'];
 const playerFields = ['Player','Player status','Family'];
 const idFilter = id => "RECORD_ID()='" + id + "'";
 const nameKey = value => (value ?? '').trim().normalize('NFC').replace(/\s+/gu,' ').toLocaleLowerCase('en-CA');
@@ -93,7 +93,7 @@ async function describeMatches(db, matches) {
 // The coordinator serializes parent changes. A new family, its ordinary display label
 // and its reciprocal player link are saved in one request, including a stable source note.
 export async function addParentForUnlinkedPlayer(db, input) {
-  const {playerId, guardianName, existingFamilyId, separateFamily} = validateParentNameInput(input);
+  const {playerId, guardianName, existingFamilyId, separateFamily, email, phone} = validateParentNameInput(input);
   if (!playerId) deny('INVALID_REQUEST',400);
   const sourceNote = 'Family created in Coach Desk for player record ' + playerId + '.';
   const createdForPlayer = row => (row.fields.Notes || '').split(/\r?\n/).includes(sourceNote);
@@ -102,7 +102,25 @@ export async function addParentForUnlinkedPlayer(db, input) {
   const claiming = families.filter(row => row.fields.Players?.includes(playerId));
   const links = player.Family || [];
   const exactName = nameKey(guardianName);
-  let family;
+  const contact = {...(email && {Email:email}), ...(phone && {Phone:phone})};
+  const confirmContact = row => Object.entries(contact).every(([field,value]) => row.fields?.[field] === value);
+  async function fillContact(family){
+    const changes = {};
+    for(const [field,value] of Object.entries(contact)){
+      const existing=family.fields[field]?.trim();
+      if(!existing){
+        changes[field]=value;
+        continue;
+      }
+      const key=text=>field==='Email'?text.toLowerCase():text.replace(/\D/g,'');
+      if(key(existing)!==key(value))deny('PARENT_CONTACT_CONFLICT',409);
+    }
+    if(!Object.keys(changes).length)return false;
+    const saved=await db.save('families',changes,{id:family.id});
+    if(saved?.id!==family.id||Object.entries(changes).some(([field,value])=>saved.fields?.[field]!==value))deny('FAMILY_NAME_UNAVAILABLE',503);
+    return true;
+  }
+  let family, contactChanged=false;
 
   if (links.length || claiming.length) {
     if (links.length !== 1 || claiming.length !== 1 || claiming[0].id !== links[0]) deny('INCONSISTENT_FAMILY_LINK',409);
@@ -115,6 +133,7 @@ export async function addParentForUnlinkedPlayer(db, input) {
     if (separateFamily && !createdForPlayer(family)) {
       deny('FAMILY_PARENT_NAME_CHANGED',409);
     }
+    contactChanged=await fillContact(family);
   } else {
     const matches = families.filter(row => nameKey(row.fields['Guardian name']) === exactName);
     if (existingFamilyId) {
@@ -128,15 +147,16 @@ export async function addParentForUnlinkedPlayer(db, input) {
     // Catch a manual link made while the family directory was being read.
     if ((await currentPlayer(db,playerId)).Family?.length) deny('FAMILY_PARENT_NAME_CHANGED',409);
     if (family) {
+      contactChanged=await fillContact(family);
       const saved = await db.save('players',{Family:[family.id]},{id:playerId});
       if (saved?.id !== playerId || saved.fields?.Family?.length !== 1 || saved.fields.Family[0] !== family.id) deny('FAMILY_NAME_UNAVAILABLE',503);
     } else {
       if (families.some(createdForPlayer)) deny('INCONSISTENT_FAMILY_LINK',409);
-      family = await db.save('families',{Family:guardianName + ' family','Guardian name':guardianName,Players:[playerId],Notes:sourceNote},{key:'Notes'});
+      family = await db.save('families',{Family:guardianName + ' family','Guardian name':guardianName,Players:[playerId],Notes:sourceNote,...contact},{key:'Notes'});
       if (!recordId.test(family?.id) || family.fields?.['Guardian name'] !== guardianName ||
-          !createdForPlayer(family) || !family.fields.Players?.includes(playerId)) deny('FAMILY_NAME_UNAVAILABLE',503);
+          !createdForPlayer(family) || !family.fields.Players?.includes(playerId) || !confirmContact(family)) deny('FAMILY_NAME_UNAVAILABLE',503);
     }
   }
 
-  return {id:family.id,name:family.fields['Guardian name'].trim(),changed:!links.length};
+  return {id:family.id,name:family.fields['Guardian name'].trim(),changed:!links.length||contactChanged};
 }

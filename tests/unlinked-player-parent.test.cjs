@@ -40,16 +40,16 @@ function ledger({existing = false, failAfter, initialLinks = []} = {}) {
   };
 }
 
-test('creating a family saves the name and player link atomically and recovers a lost response', async () => {
+test('creating a family saves the contact and player link atomically and recovers a lost response', async () => {
   const {addParentForUnlinkedPlayer:save} = await import('../private-attendance/unlinked-player-parent.mjs');
   for (const failAfter of [undefined,1]) {
     const db = ledger({failAfter});
-    const input = {playerId,guardianName:parent};
+    const input = {playerId,guardianName:parent,email:' parent@example.test ',phone:'604-555-0125'};
     if (failAfter) await assert.rejects(save(db,input),/response lost/);
     const result = await save(db,input);
     assert.equal(result.id,newId);
     assert.equal(result.name,parent);
-    assert.deepEqual(db.families.get(newId),{Family:'Ana Díaz family','Guardian name':parent,Players:[playerId],Notes:'Family created in Coach Desk for player record ' + playerId + '.'});
+    assert.deepEqual(db.families.get(newId),{Family:'Ana Díaz family','Guardian name':parent,Players:[playerId],Email:'parent@example.test',Phone:'604-555-0125',Notes:'Family created in Coach Desk for player record ' + playerId + '.'});
     assert.deepEqual(db.players.get(playerId).Family,[newId]);
     assert.equal(db.writes.length,1);
     assert.equal((await save(db,input)).changed,false);
@@ -97,4 +97,23 @@ test('refuses to relink changed or inconsistent records and ignores inactive or 
   await assert.rejects(save(db,input),{code:'PLAYER_NOT_FOUND'});
   await assert.rejects(save(db,{...input,playerId:id(91)}),{code:'PLAYER_NOT_FOUND'});
   assert.equal(db.writes.length,0);
+});
+
+test('choosing a matching family fills missing contacts and preserves existing ones', async () => {
+  const {addParentForUnlinkedPlayer:save} = await import('../private-attendance/unlinked-player-parent.mjs');
+  const db = ledger({existing:true});
+  db.families.get(existingId).Email='Parent@example.test';
+  const input={playerId,guardianName:parent,existingFamilyId:existingId,phone:'604-555-0125'};
+  await assert.rejects(save(db,{...input,email:'other@example.test'}),{code:'PARENT_CONTACT_CONFLICT'});
+  await assert.rejects(save(db,{...input,phone:'123'}),{code:'INVALID_FAMILY_PHONE'});
+  assert.equal(db.writes.length,0);
+  const contact={...input,email:'parent@example.test'};
+  const linked=await save(db,contact);
+  assert.equal(linked.id,existingId);
+  assert.deepEqual(db.writes,[
+    {table:'families',fields:{Phone:input.phone},key:existingId},
+    {table:'players',fields:{Family:[existingId]},key:playerId}
+  ]);
+  assert.equal(db.families.get(existingId).Email,'Parent@example.test');
+  assert.equal((await save(db,contact)).changed,false);
 });

@@ -41,7 +41,7 @@ export async function addFamilyParentName(db,{familyId,guardianName:name}){
 const contactFields={name:'Guardian name',email:'Email',phone:'Phone'};
 const isRecordId=id=>typeof id==='string'&&/^rec[A-Za-z0-9]{14}$/.test(id);
 
-function normalizeContactField(key,input){
+export function normalizeContactField(key,input){
  if(typeof input!=='string'||input.length>254)deny('INVALID_REQUEST',400);
  const value=input.trim();
  if(key==='email'&&value&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))deny('INVALID_FAMILY_EMAIL',400);

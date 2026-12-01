@@ -26,9 +26,15 @@ test('Coach Desk creates standalone records once and checks guardian names befor
  await assert.rejects(createDirectoryRecord(db,{...player,name:'Different player'}),{code:'DIRECTORY_CREATE_CONFLICT'});
 
  const family = {id:randomUUID(),kind:'family',name:'Fictional Parent'};
- const created = await createDirectoryRecord(db,family);
+ const contact={...family,email:' guardian@example.test ',phone:' 604-555-0125 '};
+ const created = await createDirectoryRecord(db,contact);
  assert.equal(created.record.name,'Fictional Parent');
- assert.deepEqual(await createDirectoryRecord(db,family),{...created,changed:false});
+ assert.equal(tables.families[0].fields.Email,'guardian@example.test');
+ assert.equal(tables.families[0].fields.Phone,'604-555-0125');
+ assert.deepEqual(await createDirectoryRecord(db,contact),{...created,changed:false});
+ await assert.rejects(createDirectoryRecord(db,{...contact,phone:'604-555-0126'}),{code:'DIRECTORY_CREATE_CONFLICT'});
+ await assert.rejects(createDirectoryRecord(db,{...contact,id:randomUUID(),email:'invalid'}),{code:'INVALID_FAMILY_EMAIL'});
+ await assert.rejects(createDirectoryRecord(db,{...player,email:contact.email}),{code:'INVALID_REQUEST'});
  const other = {...family,id:randomUUID(),name:'fictional  parent'};
  await assert.rejects(createDirectoryRecord(db,other),{code:'DIRECTORY_FAMILY_EXISTS'});
  const separate = await createDirectoryRecord(db,{...other,separateFamily:true});

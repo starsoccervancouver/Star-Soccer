@@ -4008,7 +4008,7 @@
   status.setAttribute('role','status');nameLabel.append(name);choiceLabel.append(choices);
   const contactFields={};
   submit.type='submit';form.append(nameLabel);
-  if(parent){
+  if(!player){
    for(const [key,label,type,maxLength] of [['email','Email (optional)','email',254],['phone','Phone (optional)','tel',48]]){
     const caption=node('label',label), input=node('input');
     input.type=type;input.autocomplete=type;input.maxLength=maxLength;

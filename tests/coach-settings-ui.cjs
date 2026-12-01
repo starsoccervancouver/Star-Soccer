@@ -536,6 +536,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       let firstId, writes=0;
       const linkedPlayer={id:rid(793),name:'Player created from family',familyId:newFamily.id};
       let familyPhone='';
+      const familyEmail='family@example.test', initialPhone='604-555-0129';
       await context.route('**/api/directory/create',route=>{
         const {id,kind,name,familyId}=route.request().postDataJSON();
         if(familyId){
@@ -544,7 +545,10 @@ require('./coach-fixture-fonts.cjs')(assets);
           return route.fulfill({json:{record:linkedPlayer}});
         }
         if(kind==='family'){
-          assert.equal(name,newFamily.name);families.push(newFamily);
+          assert.equal(name,newFamily.name);
+          const {email,phone}=route.request().postDataJSON();
+          assert.equal(email,familyEmail);assert.equal(phone,initialPhone);
+          familyPhone=phone;families.push(newFamily);
           return route.fulfill({json:{record:newFamily}});
         }
         assert.equal(name,player.name);
@@ -571,14 +575,14 @@ require('./coach-fixture-fonts.cjs')(assets);
       });
       await context.route('**/api/family',route=>{
         assert.equal(route.request().postDataJSON().familyId,newFamily.id);
-        return route.fulfill({json:{family:{name:newFamily.name,guardian:newFamily.name,phone:familyPhone,playerProfiles:registeredPlayers.filter(row=>row.familyId===newFamily.id)}}});
+        return route.fulfill({json:{family:{name:newFamily.name,guardian:newFamily.name,email:familyEmail,phone:familyPhone,playerProfiles:registeredPlayers.filter(row=>row.familyId===newFamily.id)}}});
       });
       await context.route('**/api/family-contact',route=>{
         const input=route.request().postDataJSON();
         assert.deepEqual(input,{
           familyId:newFamily.id,playerId:linkedPlayer.id,
-          expected:{name:newFamily.name,email:'',phone:''},
-          contact:{name:newFamily.name,email:'',phone:'604-555-0130'}
+          expected:{name:newFamily.name,email:familyEmail,phone:initialPhone},
+          contact:{name:newFamily.name,email:familyEmail,phone:'604-555-0130'}
         });
         familyPhone=input.contact.phone;
         return route.fulfill({json:{saved:true}});
@@ -605,9 +609,13 @@ require('./coach-fixture-fonts.cjs')(assets);
       const familyForm=page.locator('#family-create');
       await familyForm.getByText('Add family',{exact:true}).click();
       await familyForm.getByLabel('Parent or guardian name').fill(newFamily.name);
+      await familyForm.getByLabel('Email (optional)').fill(familyEmail);
+      await familyForm.getByLabel('Phone (optional)').fill(initialPhone);
       await familyForm.getByRole('button',{name:'Create family'}).click();
       await page.getByRole('heading',{name:newFamily.name,exact:true}).waitFor();
       const familyProfile=page.locator('#family-results');
+      await familyProfile.getByText(familyEmail,{exact:true}).waitFor();
+      await familyProfile.getByText(initialPhone,{exact:true}).waitFor();
       await familyProfile.getByText('Add player',{exact:true}).click();
       const familyPlayerName=familyProfile.getByLabel('Player name'), createPlayer=familyProfile.getByRole('button',{name:'Create player'});
       await familyPlayerName.fill(player.name);

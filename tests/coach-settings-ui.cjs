@@ -32,7 +32,7 @@ require('./coach-fixture-fonts.cjs')(assets);
   try {
     async function fixture({ role = 'owner', familyAccess = role === 'owner', stored, hash = '', deniedStorage = false, displayEmail, homeQueues = false, bundleDesk = homeQueues, openingUnpaid=false, priorityStart=false, deskGate, booksGate, detailGate,
       paymentRecording = false, followups = false, roster = sessions, refreshRoster, books = [], receipts = [], recentPayments, openInquiry = true, booksAvailable = role==='owner'||(role==='admin'&&familyAccess), viewport = {width:1365,height:950},
-      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [], reportItems = {}, personalInquiryInbox = false } = {}) {
+      families = [{...sampleFamilies[0],playerIds:[rid(101)]}], familyReads, registeredPlayers = [], reportItems = {}, reportArchive = {}, personalInquiryInbox = false } = {}) {
       const context = await browser.newContext({ viewport });
       let reportCompleted=null;
       const state = { profile: { email: 'fictional-' + role + '@example.test', name: 'Fictional ' + role, role, familyAccess, sessionVersion: 1, ...(displayEmail ? { displayEmail } : {}) } }, requests = [], errors = [];
@@ -83,9 +83,10 @@ require('./coach-fixture-fonts.cjs')(assets);
         else if (path.includes('/needs-attention/') && (familyAccess||personalInquiryInbox&&path.endsWith('/inquiries'))) {
           const item={key:'sample',completed:reportCompleted===true,reopened:reportCompleted===false,completionToken:reportToken('i'),receipt:'fixture-receipt',title:'Session question',date:'2026-10-29',status:'Awaiting reply',href:'https://mail.google.com/mail/u/0/#all/123456789ab'};
           const show=openInquiry&&path.endsWith('/inquiries')&&(payload.history?reportCompleted!==null:reportCompleted===null);
-          value={items:show?[item]:!payload.history?(reportItems[path.split('/').at(-1)]||[]):[],resolved:[],next:null,inbox:'https://mail.google.com/'};
+          const kind=path.split('/').at(-1), archived=reportArchive[kind]||[];
+          value={items:show?[item]:payload.history?archived:(reportItems[kind]||[]),resolved:[],next:null,inbox:'https://mail.google.com/'};
           if(!payload.history&&request.headers()['x-coach-report-history']==='first-page'){
-            value.firstHistory={items:openInquiry&&path.endsWith('/inquiries')&&reportCompleted!==null?[item]:[],next:null};
+            value.firstHistory={items:openInquiry&&path.endsWith('/inquiries')&&reportCompleted!==null?[item]:archived,next:null};
           }
         }
         else if (path.endsWith('/family') && familyAccess && payload.familyId === rid(50)) value = {family:sampleRecord};
@@ -123,6 +124,18 @@ require('./coach-fixture-fonts.cjs')(assets);
         assert.deepEqual(f.errors,[]);
         await f.context.close();checks++;
       }
+    }
+    {
+      const row={key:'shared-thread',messageId:'1ab2345c6789',completionToken:reportToken('m'),title:'Completed Studio test inquiry',date:'2026-10-29',status:'Awaiting reply'};
+      const note='Requests a private lesson next month.';
+      const f=await fixture({openInquiry:false,homeQueues:true,roster:[],hash:'#view=reports',reportItems:{inquiries:[row]},
+        reportArchive:{inquiries:[{...row,completed:true,inquiryNote:note}]}});
+      await f.page.getByRole('button',{name:'Completed',exact:true}).click();
+      const list=f.page.locator('#attention-groups');
+      await list.getByText(row.title,{exact:true}).waitFor();
+      await list.getByText('Studio inquiry note (review) · '+note,{exact:true}).waitFor();
+      assert.deepEqual(f.errors,[]);
+      await f.context.close();checks++;
     }
     {
       const f=await fixture({homeQueues:true,roster:[]});

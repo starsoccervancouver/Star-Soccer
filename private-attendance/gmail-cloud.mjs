@@ -11,7 +11,7 @@ import {draftMailbox} from './draft-mailbox.mjs';
 import {draftParentReportEmail,findParentReportEmail} from './parent-report-email.mjs';
 import {outcomeFiling} from './gmail-outcome-labels.mjs';
 import {reportCompletions} from './report-completions.mjs';
-import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource} from './attention-inbox.mjs';
+import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource,attachCompletedInquiryNotes} from './attention-inbox.mjs';
 import {classifyMessage,depositLabel} from './gmail-message.mjs';
 import {acceptedInquiry} from './inquiry-acceptance.mjs';
 import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
@@ -404,7 +404,12 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         const labelRevision=JSON.stringify(Object.entries(labels).sort(([a],[b])=>a.localeCompare(b)));
         if(context.labelRevision!==labelRevision)context.pages.clear();
         context.labelRevision=labelRevision;
-        if(history)return await filterReportItems(history,payload.kind,{read,labels});
+        if(history){
+          const filtered=await filterReportItems(history,payload.kind,{read,labels});
+          if(!allowStudioInquiryNotes)return filtered;
+          try{return await attachCompletedInquiryNotes(filtered,context.ledger);}
+          catch{return filtered;} // The archive stays available if Airtable cannot supply its optional notes.
+        }
         const decisions=payload.kind==='other'?await storage.list({prefix:reviewPrefix+'payment:'}):new Map();
         const receipts=[...decisions.values()].some(d=>d.value==='link')?await context.ledger.list('payments',['Verification','Direction','Method']):[];
         const verified=new Set(receipts.filter(r=>receiptEligible(r.fields)).map(r=>r.id));

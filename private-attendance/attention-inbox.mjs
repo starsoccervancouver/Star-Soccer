@@ -113,6 +113,23 @@ const noReply = f => ['No reply needed','Sent - confirmed'].includes(f['Reply wo
 const sourceId = f => f['Source Gmail ID'] || f['Message ID'];
 const studioInquiryNote = value => typeof value==='string'?
   value.match(/(?:^|\r?\n\r?\n)Studio inquiry note \(review\): ([^\r\n]+)/)?.[1].trim().slice(0,400):undefined;
+export async function attachCompletedInquiryNotes(page,ledger) {
+  const candidates=new Set(page.items.filter(item=>item.completed===true&&mailId(item.messageId)&&!item.category&&!item.automaticCompletion));
+  if(!candidates.size)return page;
+  const ids=new Set([...candidates].map(item=>item.messageId)), notes=new Map();
+  const rows=await ledger.list('intake',intakeFields);
+  for(const {fields} of rows){
+    const id=sourceId(fields);
+    if(!ids.has(id))continue;
+    // A repeated source is ambiguous even if only one of its rows has a note.
+    const note=!notes.has(id)&&fields.Kind==='Question'&&!ignored(fields)&&studioInquiryNote(fields['Next action']);
+    notes.set(id,note);
+  }
+  return {...page,items:page.items.map(item=>{
+    const note=candidates.has(item)&&notes.get(item.messageId);
+    return note?{...item,inquiryNote:note}:item;
+  })};
+}
 function slicePage(items, cursor) {
   const offset = Number(cursor || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) throw Error('INVALID_CURSOR');

@@ -40,7 +40,7 @@
 
 .profile-directory-views { display:inline-flex; flex-wrap:wrap; gap:3px; padding:3px; margin-bottom:12px; border:1px solid var(--desk-line); border-radius:12px; background:var(--desk-inset); }
 #app #player-profiles .profile-directory-views button { min-height:44px; padding:6px 12px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--desk-muted); }
-#app #player-profiles .profile-directory-views button[aria-pressed="true"] { background:var(--desk-accent-soft); color:var(--desk-accent); border-color:var(--desk-option-hover-border); }
+#app #player-profiles .profile-directory-views button[aria-pressed="true"] { background:var(--desk-inset); color:var(--desk-ink); border-color:var(--desk-option-hover-border); }
 #app #player-profiles .profile-directory-views button:hover:not(:disabled) { color:var(--desk-ink); }
 .deleted-profiles-panel > p { margin:0 0 10px; }
 .deleted-profiles-panel > p:empty { margin:0; }
@@ -55,8 +55,8 @@
 #player-profile-detail .profile-heading p { margin:0; }
 #player-profile-detail .profile-actions [role=status] { margin:0; flex-basis:100%; grid-column:1/-1; }
 #player-profile-detail .profile-actions [role=status]:empty { position:absolute; }
-#app #player-profile-detail #profile-add-note:not(:disabled) { color:var(--desk-field); background:var(--desk-accent); border-color:var(--desk-accent); }
-#app #player-profile-detail #profile-add-note:hover:not(:disabled) { background:var(--desk-accent-hover); }
+#app #player-profile-detail #profile-add-note:not(:disabled) { color:var(--desk-ink); background:var(--desk-option-hover); border-color:var(--desk-control-line); }
+#app #player-profile-detail #profile-add-note:hover:not(:disabled) { background:var(--desk-option-hover); }
 #player-profile-detail #profile-back { width:auto; justify-self:start; }
 #player-profile-detail :is(.profile-history,.profile-registrations) summary { min-height:44px; align-content:center; font-weight:700; cursor:pointer; }
 .profile-session-list { display:grid; list-style:none; padding:0; margin:0; }
@@ -169,3 +169,15 @@ body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;tra
 #app .family-report-paper section { display:block; background:none; border:0; padding:0; box-shadow:none; margin:1rem 0 0; }
 #app .family-report-paper h4 { color:#215e7e; margin:0 0 .25rem; font-size:1rem; }
 #app .family-report-paper section p { color:#192f3c; margin:0; white-space:pre-line; }
+
+#panel-families > .card:has(#family-browse[hidden]) { padding:0; border:0; background:transparent; box-shadow:none; }
+#panel-families #family-back { display:inline-flex; align-items:center; min-height:44px; margin-bottom:.6rem; }
+#panel-families #family-back[hidden] { display:none; }
+#family-results .family-record-section { margin-block:0; padding:1.2rem; border:1px solid var(--desk-line); border-radius:18px; background:var(--desk-surface); }
+#family-results > .profile-history { margin-top:1.2rem; }
+#family-results .family-record-section h2 { font-size:1.15rem; }
+#family-results .family-player h3 a { color:var(--desk-ink); text-underline-offset:.2em; }
+#panel-families .families-grid .family-choice { min-height:44px; border-radius:9px; color:var(--desk-ink); background:var(--desk-surface); }
+#panel-families .families-grid .family-choice:hover { background:var(--desk-option-hover); }
+.family-contact-editor { min-width:0; width:min(100%,30rem); }
+.family-contact-editor form { background:var(--desk-inset); }

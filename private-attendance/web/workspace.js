@@ -3601,10 +3601,11 @@
   parent.append(fields);
  }
  function renderFamilySummary(parent,family) {
-  const playerEditor=parent.querySelector('.directory-create');
+  const playerEditor=parent.querySelector('.directory-create:not(.family-contact-editor)');
+  const contactEditor=parent.querySelector('.family-contact-editor');
   parent.replaceChildren();
   function familySection(title){
-   const section=node('section','','family-record-section');
+   const section=node('section','','family-record-section profile-section');
    section.append(node('h2',title));parent.append(section);return section;
   }
   $('page-title').textContent=family.name;
@@ -3614,7 +3615,12 @@
   const profiles=family.playerProfiles??(family.players||[]).map(name=>({name}));
   if(!profiles.length)players.append(node('p','No linked players.','muted'));
   for(const player of profiles){
-   const card=node('article','','family-player');card.append(node('h3',player.name));players.append(card);
+   const card=node('article','','family-player'), heading=node('h3');
+   if(player.id){
+    const link=node('a',player.name);link.href='#view=profiles&player='+encodeURIComponent(player.id);
+    heading.append(link);
+   }else heading.textContent=player.name;
+   card.append(heading);players.append(card);
    familyFields(card,[['Applied to training',familyMoney(player.applied)],['Due now',familyMoney(player.dueNow)],...(player.credit>0?[['Credit',familyMoney(player.credit)]]:[])]);
    if(player.paymentStatus)card.append(node('p',player.paymentStatus));
    card.append(node('h4','Coaching notes'));
@@ -3624,15 +3630,18 @@
     }
    }else card.append(node('p',player.notes?'No coaching notes recorded.':'Coaching notes unavailable.','muted'));
   }
-  familyFields(familySection('Contact information'),[['Guardian',family.guardian],['Email',family.email],['Phone',family.phone]]);
+  const contact=familySection('Contact information');
+  familyFields(contact,[['Guardian',family.guardian],['Email',family.email],['Phone',family.phone]]);
+  if(contactEditor)contact.append(contactEditor);
+  else mountFamilyContact(contact,activeFamilyId,null,family);
   const payments=familySection('Payments');
   familyFields(payments,[['Verified receipts',familyMoney(family.verifiedReceipts)],['Balance',familyMoney(family.balance)],['Due now',familyMoney(family.dueNow)]]);
   if(family.balanceStatus)payments.append(node('p',family.balanceStatus));
   if(family.unpricedBookings)payments.append(node('p','Bookings awaiting a price: '+family.unpricedBookings));
  }
  function renderFamilyRecord(family,historyDeferred) {
-  const summary=node('div');renderFamilySummary(summary,family);
-  const records=node('details','','family-record-section account-history');
+  const summary=node('div','','profile-detail');renderFamilySummary(summary,family);
+  const records=node('details','','family-record-section profile-history account-history');
   records.append(node('summary','Family history'));$('family-results').append(summary,records);
   const familyId=activeFamilyId,flow=generation;
   async function loadHistory(content){
@@ -3835,6 +3844,67 @@
   if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
  });
  const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
+ function mountFamilyContact(host,familyId,playerId,family){
+  const editor=node('details','','family-contact-editor directory-create');
+  const summary=node('summary','Edit family contact');
+  const form=node('form'),status=node('p','','small'),submit=node('button','Save contact');
+  const fields={};
+  for(const [key,label,type,autocomplete,limit] of [
+   ['name','Parent or guardian name','text','name',120],['email','Email','email','email',254],['phone','Phone','tel','tel',48]
+  ]){
+   const caption=node('label',label), input=node('input');
+   input.type=type;input.autocomplete=autocomplete;input.maxLength=limit;
+   caption.append(input);fields[key]=input;form.append(caption);
+  }
+  submit.type='submit';status.setAttribute('role','status');
+  form.append(submit,status);editor.append(summary,form);host.append(editor);
+  let expected=null,busy=false;
+  const current=()=>profile?.familyAccess&&(playerId?onPlayerProfile(playerId)&&host.dataset.familyId===familyId:tab==='families'&&activeFamilyId===familyId);
+  const disable=value=>{for(const field of form.elements)field.disabled=value;};
+  disable(true);
+  async function loadContact(){
+   if(busy||!current())return;
+   const flow=generation;
+   expected=null;busy=true;disable(true);status.textContent='Loading family contact…';
+   try{
+    const record=family||(await api('family',{familyId,view:'profile'})).family;
+    family=null;
+    if(flow!==generation||!current())return;
+    expected={name:record.guardian||'',email:record.email||'',phone:record.phone||''};
+    for(const [key,input] of Object.entries(fields))input.value=expected[key];
+    status.textContent='';
+   }catch(error){if(flow===generation&&current())status.textContent=error.message;}
+   finally{busy=false;if(flow===generation&&current())disable(!expected);}
+  }
+  editor.addEventListener('toggle',()=>{if(editor.open&&!expected)loadContact();});
+  form.addEventListener('submit',async event=>{
+   event.preventDefault();
+   if(!expected||busy||!current())return;
+   const flow=generation,contact=Object.fromEntries(Object.entries(fields).map(([key,input])=>[key,input.value]));
+   busy=true;disable(true);status.textContent='Saving contact…';
+   try{
+    await api('family-contact',{familyId,...(playerId&&{playerId}),expected,contact});
+    if(flow!==generation)return;
+    expected=null;family=null;
+    editor.open=false;summary.textContent='Edit family contact';
+    status.textContent='';
+    familyUpdates?.postMessage('membership-changed');
+    if(tab==='families')refreshFamilyMembership();
+    else if(current()){
+     const confirmation=node('p','Family contact saved.','small');confirmation.setAttribute('role','status');
+     editor.after(confirmation);window.setTimeout(()=>confirmation.remove(),4000);summary.focus();
+    }
+   }catch(error){
+    if(flow!==generation||!current())return;
+    status.textContent=error.message;
+    if(error.code==='FAMILY_CONTACT_CHANGED'){expected=null;family=null;}
+   }finally{busy=false;if(flow===generation&&current())disable(!expected);}
+  });
+ }
+ window.addEventListener('coach:mount-family-contact',event=>{
+  const {host,familyId,playerId}=event.detail;
+  if(onPlayerProfile(playerId))mountFamilyContact(host,familyId,playerId);
+ });
  function familyPlayerSearch(editor,form,name,submit,status,familyId){
   const results=node('ul','','family-player-matches'), feedback=node('p','','small');
   const retry=node('button','Retry player search','secondary'), distinct=node('input');

@@ -15,7 +15,7 @@
 #coaching-team :is(.coaching-team-sidebar,.coaching-team-detail) { padding: 16px; border: 1px solid var(--desk-line, #b6afa2); border-radius: 12px; background: var(--desk-surface, #dbd5ca); }
 #coaching-team .coaching-coach-list { display: grid; gap: 8px; }
 #coaching-team button.coaching-coach { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px; text-align: left; color: var(--desk-ink, #292d33); background: var(--desk-field, #e3ddd3); border: 1px solid var(--desk-line, #b6afa2); }
-#coaching-team button.coaching-coach[aria-pressed="true"] { color: #fff; background:var(--desk-accent-fill); border-color: var(--desk-accent); }
+#coaching-team button.coaching-coach[aria-pressed="true"] { color: #fff; background:var(--desk-inset); border-color: var(--desk-option-hover-border); }
 #coaching-team .coaching-coach > span:not(.coaching-avatar) { min-width: 0; }
 #coaching-team .coaching-coach :is(strong,small) { display: block; overflow-wrap: anywhere; }
 #coaching-team .coaching-coach small { margin-top: 4px; font-size: 12px; line-height: 1.4; }

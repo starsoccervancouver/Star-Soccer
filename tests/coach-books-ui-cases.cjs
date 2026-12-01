@@ -691,7 +691,7 @@ module.exports = async function checkBooks(fixture) {
       await line(due.bookingId).getByRole('spinbutton').fill('20');
       assert.equal(await total.inputValue(),'20.00');
       await total.fill('50');
-      assert.match(await page.locator('#payment-split').innerText(),/30\.00 left to assign/);
+      assert.match(await page.locator('#payment-split').innerText(),/30\.00 remains as credit/);
       await line(siblingPackage.bookingId).getByRole('checkbox').check();
       const future=line(siblingPackage.bookingId).getByRole('spinbutton');
       assert.equal(await future.inputValue(),'30.00');
@@ -766,7 +766,7 @@ module.exports = async function checkBooks(fixture) {
       assert(await page.locator('#payment-submit').isDisabled());
       assert(await page.getByRole('radio',{name:'Cash'}).isChecked());
       await choices.getByRole('spinbutton').fill('7');
-      assert.match(await page.locator('#payment-split').innerText(),/8\.00 left to assign/);
+      assert.match(await page.locator('#payment-split').innerText(),/8\.00 remains as credit/);
       await choices.getByRole('checkbox',{name:new RegExp(siblingPackage.playerName)}).check();
       assert.equal(await choices.getByRole('spinbutton').nth(1).inputValue(),'8.00');
       assert(await page.locator('#payment-submit').isEnabled());
@@ -1063,7 +1063,7 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await amount.inputValue(),'7');assert(await amount.isVisible());
     releases[1].resolve({json:{rows:[{...due,amountDue:15}],checkedAt:Date.now()}});
     await detail.locator('#selected-balance').getByText('$15.00 owing').waitFor();
-    assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),'15.00');
+    assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),null,'Family receipts can exceed the balance and retain the difference as credit');
     assert(await detail.getByRole('radio',{name:'Cash'}).isChecked());
     await tapped.context.route('**/workspace/api/booking-payment',route=>{
       assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'800','The newer C$15 statement supersedes the old C$31.50 Overview balance');

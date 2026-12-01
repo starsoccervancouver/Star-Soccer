@@ -1054,7 +1054,8 @@
     if (currentId) actions.append(link, edit, unlink);
     else actions.append(edit, link);
     section.append(status, actions);
-    if (!currentId) window.dispatchEvent(new CustomEvent('coach:mount-parent-create', {detail:{host:section,playerId:entry.id}}));
+    if (currentId) window.dispatchEvent(new CustomEvent('coach:mount-family-contact', {detail:{host:section,familyId:currentId,playerId:entry.id}}));
+    else window.dispatchEvent(new CustomEvent('coach:mount-parent-create', {detail:{host:section,playerId:entry.id}}));
     let form, currentLabel = '';
     async function choose(unlinking) {
       if (form || saving || context?.busy || logDraft?.saving) return;

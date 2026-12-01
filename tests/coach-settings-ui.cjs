@@ -535,6 +535,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       const {context,page,errors}=await fixture({hash:'#view=profiles',registeredPlayers,families});
       let firstId, writes=0;
       const linkedPlayer={id:rid(793),name:'Player created from family',familyId:newFamily.id};
+      let familyPhone='';
       await context.route('**/api/directory/create',route=>{
         const {id,kind,name,familyId}=route.request().postDataJSON();
         if(familyId){
@@ -569,7 +570,17 @@ require('./coach-fixture-fonts.cjs')(assets);
       });
       await context.route('**/api/family',route=>{
         assert.equal(route.request().postDataJSON().familyId,newFamily.id);
-        return route.fulfill({json:{family:{name:newFamily.name,playerProfiles:registeredPlayers.filter(row=>row.familyId===newFamily.id)}}});
+        return route.fulfill({json:{family:{name:newFamily.name,guardian:newFamily.name,phone:familyPhone,playerProfiles:registeredPlayers.filter(row=>row.familyId===newFamily.id)}}});
+      });
+      await context.route('**/api/family-contact',route=>{
+        const input=route.request().postDataJSON();
+        assert.deepEqual(input,{
+          familyId:newFamily.id,playerId:linkedPlayer.id,
+          expected:{name:newFamily.name,email:'',phone:''},
+          contact:{name:newFamily.name,email:'',phone:'604-555-0130'}
+        });
+        familyPhone=input.contact.phone;
+        return route.fulfill({json:{saved:true}});
       });
       const add=page.locator('#player-create');
       await add.getByText('Add player',{exact:true}).click();
@@ -610,6 +621,14 @@ require('./coach-fixture-fonts.cjs')(assets);
       await familyProfile.getByRole('button',{name:'Create player'}).click();
       await familyProfile.getByRole('heading',{name:linkedPlayer.name,exact:true}).waitFor();
       assert.equal(new URL(page.url()).hash,'#view=families&family='+newFamily.id);
+      await familyProfile.getByRole('link',{name:linkedPlayer.name,exact:true}).click();
+      await card.getByText('Edit family contact',{exact:true}).click();
+      const phone=card.getByLabel('Phone',{exact:true});
+      await phone.fill('604-555-0130');
+      await card.getByRole('button',{name:'Save contact'}).click();
+      await card.getByText('Family contact saved.').waitFor();
+      await page.goto(origin+'/workspace#view=families&family='+newFamily.id);
+      await familyProfile.getByText('604-555-0130',{exact:true}).waitFor();
       assert.deepEqual(errors,[]);await context.close();checks++;
     }
 

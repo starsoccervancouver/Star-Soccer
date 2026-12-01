@@ -3861,6 +3861,7 @@
   let expected=null,busy=false;
   const current=()=>profile?.familyAccess&&(playerId?onPlayerProfile(playerId)&&host.dataset.familyId===familyId:tab==='families'&&activeFamilyId===familyId);
   const disable=value=>{for(const field of form.elements)field.disabled=value;};
+  disable(true);
   async function loadContact(){
    if(busy||!current())return;
    const flow=generation;

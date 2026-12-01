@@ -3833,6 +3833,95 @@
   if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
  });
  const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
+ function familyPlayerSearch(editor,form,name,submit,status,familyId){
+  const results=node('ul','','family-player-matches'), feedback=node('p','','small');
+  const retry=node('button','Retry player search','secondary'), distinct=node('input');
+  const confirmation=node('label','','family-player-confirm');
+  retry.type='button';retry.hidden=true;distinct.type='checkbox';confirmation.append(distinct,' This is a different player with the same name.');
+  feedback.setAttribute('role','status');
+  form.insertBefore(feedback,submit);form.insertBefore(retry,submit);
+  form.insertBefore(results,submit);form.insertBefore(confirmation,submit);
+  const key=value=>value.trim().normalize('NFC').replace(/\s+/gu,' ').toLocaleLowerCase('en-CA');
+  let players=null, reading=false, saving=false, linking=false, conflictName='';
+  const current=()=>profile?.familyAccess&&tab==='families'&&activeFamilyId===familyId;
+  function draw(){
+   const query=key(name.value);
+   const rank=player=>player.searchName===query?0:player.searchName.startsWith(query)?1:2;
+   const matches=query&&players?players.filter(player=>player.searchName.includes(query)).sort((a,b)=>rank(a)-rank(b)):[];
+   const exact=matches[0]?.searchName===query||!!query&&query===conflictName;
+   confirmation.hidden=!exact;
+   submit.disabled=!players||reading||saving||linking||!query||exact&&!distinct.checked;
+   name.disabled=saving||linking;
+   retry.disabled=reading||saving||linking;
+   results.replaceChildren();
+   if(players&&!reading)feedback.textContent=query
+    ? matches.length ? 'Showing '+Math.min(matches.length,8)+' of '+matches.length+' matching profiles.' :
+     exact?'Check Deleted profiles before creating another player.':'No matching profiles. You can create a new player below.'
+    : 'Search by player name.';
+   for(const player of matches.slice(0,8)){
+    const row=node('li');
+    if(player.familyId===familyId){
+     row.append(node('span',player.name),node('small','Already in this family'));
+    }else if(player.familyId||player.familyLinkUnavailable){
+     const link=node('a',player.name);link.href='#view=profiles&player='+encodeURIComponent(player.id);
+     row.append(link,node('small',player.familyId?'Linked to another family · open profile to move':'Open profile to review family link'));
+    }else{
+     const link=node('button','Link '+player.name,'secondary');link.type='button';link.disabled=saving||linking||reading;
+     link.dataset.linkPlayer=player.id;
+     link.addEventListener('click',()=>linkPlayer(player));row.append(link);
+    }
+    results.append(row);
+   }
+  }
+  async function load(){
+   if(reading||!current())return;
+   const flow=generation;
+   reading=true;players=null;retry.hidden=true;feedback.textContent='Loading player profiles…';draw();
+   try{
+    const response=await api('registered-players');
+    players=response.players.map(player=>({...player,searchName:key(player.name)}));
+   }catch(error){
+    if(flow!==generation||!current())return;
+    feedback.textContent=error.message;retry.hidden=false;
+   }finally{
+    reading=false;
+    if(flow===generation&&current()&&editor.isConnected)draw();
+   }
+  }
+  async function linkPlayer(player){
+   if(saving||linking||!current())return;
+   const flow=generation;
+   linking=true;
+   name.disabled=submit.disabled=true;
+   for(const action of results.querySelectorAll('button'))action.disabled=true;
+   status.textContent='Linking '+player.name+'…';
+   try{
+    await api('families/link-player',{playerId:player.id,familyId});
+    if(flow!==generation)return;
+    refreshFamilyMembership();familyUpdates?.postMessage('membership-changed');
+    if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
+   }catch(error){
+    if(flow===generation&&current())status.textContent=error.message;
+   }finally{
+    linking=false;
+    if(flow===generation&&current()&&editor.isConnected){
+     draw();
+     results.querySelector('[data-link-player="'+CSS.escape(player.id)+'"]')?.focus();
+    }
+   }
+  }
+  name.addEventListener('input',()=>{distinct.checked=false;draw();});
+  distinct.addEventListener('change',draw);
+  retry.addEventListener('click',load);
+  editor.addEventListener('toggle',()=>{if(editor.open&&!players)load();});
+  draw();
+  return {
+   canCreate:()=>!submit.disabled,
+   distinct:()=>!confirmation.hidden&&distinct.checked,
+   setSaving:value=>{saving=value;draw();},
+   refreshMatches:()=>{conflictName=key(name.value);distinct.checked=false;load();}
+  };
+ }
  function mountDirectoryCreate(host,kind,{playerId,familyId}={}){
   const parent=!!playerId, player=kind==='player', playerDirectory=player&&!familyId;
   const label=parent?'Add parent':player?'Add player':'Add family';
@@ -3847,6 +3936,7 @@
   status.setAttribute('role','status');nameLabel.append(name);choiceLabel.append(choices);
   submit.type='submit';form.append(nameLabel,choiceLabel,submit,status);
   editor.append(node('summary',label),form);host.append(editor);
+  const search=familyId?familyPlayerSearch(editor,form,name,submit,status,familyId):null;
   function resetChoice(){
    choiceLabel.hidden=true;choices.disabled=true;choices.replaceChildren();
    submit.textContent=parent?'Save parent':player?'Create player':'Create family';
@@ -3862,15 +3952,17 @@
     if(playerDirectory)return tab==='profiles'&&!window.CoachProfiles?.currentPlayer();
     return tab==='families'&&activeFamilyId===(familyId||null);
    };
-   if(busy||!inView())return;
+   if(busy||!inView()||(search&&!search.canCreate()))return;
    const value=name.value.trim();
    if(!value){status.textContent='Enter a name.';return;}
    if(!parent&&command?.name!==value)command={id:crypto.randomUUID(),kind,name:value,...(familyId&&{familyId})};
    const payload=parent?{playerId,guardianName:value}:{...command};
+   if(search?.distinct())payload.distinctPlayer=true;
    if(parent&&choices.value&&choices.value!=='separate')payload.existingFamilyId=choices.value;
    if(separateFamily||choices.value==='separate')payload.separateFamily=true;
    const flow=generation;
    busy=true;name.disabled=choices.disabled=submit.disabled=true;status.textContent='Saving…';
+   search?.setSaving(true);
    try{
     const result=await api(parent?'family-parent-name':'directory/create',payload);
     if(flow!==generation)return;
@@ -3888,12 +3980,15 @@
      )),new Option('Create a separate family','separate'));
      choiceLabel.hidden=false;
      status.textContent='A family already uses this parent name. Choose the existing family or create a separate one.';
+    }else if(search&&error.code==='DIRECTORY_PLAYER_EXISTS'){
+     status.textContent=error.message;search.refreshMatches();
     }else if(!parent&&error.code==='DIRECTORY_FAMILY_EXISTS'){
      separateFamily=true;submit.textContent='Create separate family';
      status.textContent='A family already uses this parent name. Continue only for a different household.';
     }else status.textContent=error.message;
    }finally{
     busy=false;name.disabled=submit.disabled=false;choices.disabled=choiceLabel.hidden;
+    search?.setSaving(false);
     if(flow===generation&&!choiceLabel.hidden&&editor.isConnected)choices.focus();
    }
   });

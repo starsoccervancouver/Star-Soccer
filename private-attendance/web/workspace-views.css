@@ -394,3 +394,11 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 .directory-create :is(input, select) { width: 100%; min-width: 0; }
 .directory-create button { justify-self: start; }
 .directory-create p { margin: 0; }
+
+.family-player-matches { display:grid; gap:6px; margin:0; padding:0; list-style:none; }
+.family-player-matches:empty { display:none; }
+.family-player-matches li { display:grid; align-items:start; gap:2px; }
+.family-player-matches :is(a, button) { justify-self:start; max-width:100%; overflow-wrap:anywhere; }
+.family-player-matches small { color:var(--desk-muted); }
+.directory-create .family-player-confirm:not([hidden]) { display:flex; align-items:baseline; }
+.directory-create .family-player-confirm input { width:auto; }

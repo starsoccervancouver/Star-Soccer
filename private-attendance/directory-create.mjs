@@ -5,16 +5,17 @@ const recordId = /^rec[A-Za-z0-9]{14}$/;
 const nameKey = name => (name || '').trim().normalize('NFC').replace(/\s+/gu,' ').toLocaleLowerCase('en-CA');
 
 export function validateDirectoryCreate(input) {
-  const {id, kind, name, separateFamily, familyId} = input;
+  const {id, kind, name, separateFamily, familyId, distinctPlayer} = input;
   if (typeof id !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(id) ||
       !['player','family'].includes(kind) ||
       (Object.hasOwn(input,'familyId') && (kind !== 'player' || typeof familyId !== 'string' || !recordId.test(familyId))) ||
+      (Object.hasOwn(input,'distinctPlayer') && (kind !== 'player' || !familyId || distinctPlayer !== true)) ||
       (Object.hasOwn(input,'separateFamily') && (kind !== 'family' || separateFamily !== true))) deny('INVALID_REQUEST',400);
-  return {id, kind, name:normalizeGuardianName(name), ...(separateFamily && {separateFamily}), ...(familyId && {familyId})};
+  return {id, kind, name:normalizeGuardianName(name), ...(separateFamily && {separateFamily}), ...(familyId && {familyId}), ...(distinctPlayer && {distinctPlayer})};
 }
 
 export async function createDirectoryRecord(db, input) {
-  const {id, kind, name, separateFamily, familyId} = validateDirectoryCreate(input);
+  const {id, kind, name, separateFamily, familyId, distinctPlayer} = validateDirectoryCreate(input);
   const player = kind === 'player';
   const table = player ? 'players' : 'families';
   const nameField = player ? 'Player' : 'Guardian name';
@@ -31,8 +32,14 @@ export async function createDirectoryRecord(db, input) {
     deny('DIRECTORY_FAMILY_EXISTS',409);
   }
   if (familyId && !prior.length) {
-    const [family] = await db.list('families',['Family'],"RECORD_ID()='" + familyId + "'");
-    if (family?.id !== familyId) deny('FAMILY_NOT_FOUND',404);
+    const [families, players] = await Promise.all([
+      db.list('families',['Family'],"RECORD_ID()='" + familyId + "'"),
+      distinctPlayer ? [] : db.list('players',['Player','Player status'])
+    ]);
+    if (families[0]?.id !== familyId) deny('FAMILY_NOT_FOUND',404);
+    if (players.some(row => row.fields['Player status'] !== 'Inactive' && nameKey(row.fields.Player) === nameKey(name))) {
+      deny('DIRECTORY_PLAYER_EXISTS',409);
+    }
   }
   const fields = player ? {Player:name,'Player status':'Active',...(familyId && {Family:[familyId]})} : {Family:name + ' family','Guardian name':name};
   const saved = prior[0] || await db.save(table,{...fields,[keyField]:key},{key:keyField});

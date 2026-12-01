@@ -1063,7 +1063,7 @@ module.exports = async function checkBooks(fixture) {
     assert.equal(await amount.inputValue(),'7');assert(await amount.isVisible());
     releases[1].resolve({json:{rows:[{...due,amountDue:15}],checkedAt:Date.now()}});
     await detail.locator('#selected-balance').getByText('$15.00 owing').waitFor();
-    assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),'15.00');
+    assert.equal(await amount.inputValue(),'7');assert.equal(await amount.getAttribute('max'),null,'Family receipts can exceed the balance and retain the difference as credit');
     assert(await detail.getByRole('radio',{name:'Cash'}).isChecked());
     await tapped.context.route('**/workspace/api/booking-payment',route=>{
       assert.equal(route.request().headers()['x-coach-expected-owing-cents'],'800','The newer C$15 statement supersedes the old C$31.50 Overview balance');

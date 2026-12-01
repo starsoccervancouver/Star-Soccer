@@ -114,3 +114,21 @@ test('changed target after interrupted owner use stays under review and cannot b
  await assert.rejects(f.apply(o),e=>e.code==='PASS_VISIT_REVIEW');
  assert.equal(f.target.row['Attendance status'],'Absent');assert.deepEqual(f.target.row.Booking,[drop]);
 });
+test('flexible paid pass spends four credits across different weekly programs and retries do not spend twice',async()=>{
+ const f=fixture({booking:true,linked:false});
+ const passRow=f.tables.bookings.get(pass);
+ passRow.Notes='Flexible pass credits: 4';
+ passRow['Covered dates']='2026-12-02, 2026-12-09, 2026-12-16';
+ const {checkAutomaticPassVisit}=await loaded;
+ const entries=[f.target,...[1,2,3,4].map(i=>f.seat('2027-01-0'+i,i%2?baseProg:otherProg,'Present',false))];
+ delete f.target.row.Booking;
+ for(const [i,visit] of entries.entries()){
+  const args={attendanceId:visit.a,playerId:player,sessionId:visit.s};
+  const first=await checkAutomaticPassVisit(f.db,args,{now});
+  assert.equal(first.state,i<4?'covered':'uncovered');
+  const again=await checkAutomaticPassVisit(f.db,args,{now});
+  assert.equal(again.state,i<4?'covered':'uncovered');
+ }
+ const journal=JSON.parse(passRow['Pass visit assignments']);
+ assert.equal(journal.slots.filter(Boolean).length,4);
+});

@@ -24,7 +24,7 @@ const fieldNames = {
  attendance:['Player','Session','Session date','Attendance status','Coverage state','Booking','Enrollment','Billing schedule at date','Billing review','Coverage approved','Hold weekly visit charge','Preparation registration kind',marker],
  players:['Player','Family','Bookings','Attendance','Recurring Enrollments'],
  sessions:['Date','Session','Session status','Weekly program','Attendance','Time'],
- bookings:['Player','Family','Attendance','First session','Start date','Covered dates','Booking type','Booking status','Billing basis','Charge CAD','Charge review','Verified applied CAD','Payment Allocations','Payments','Fixed-price package','Linked registration kinds',register],
+ bookings:['Player','Family','Attendance','First session','Start date','Covered dates','Booking type','Booking status','Billing basis','Charge CAD','Charge review','Verified applied CAD','Payment Allocations','Payments','Fixed-price package','Linked registration kinds','Notes',register],
  enrollments:['Player','Family','Weekly program','Enrollment status','Effective from','Effective until','Billing schedule','Billing approval','Prepaid covered from','Prepaid covered until','Approved coverage expiry','Attendance',register],
 };
 async function records(db,table,ids) {
@@ -80,14 +80,14 @@ async function readContext(db,args){
  }
  for(const [id,b] of bookings) {
   if(!perPass(b)||!recognized(b))continue;
-  const dates=datesOf(b);
-  if(dates.length===4&&(day<dates[0]||day>dates[3]))continue;
+  const dates=datesOf(b), flexible=/^Flexible pass credits: 4\b/m.test(b.Notes||'');
+  if(!flexible&&dates.length===4&&(day<dates[0]||day>dates[3]))continue;
   // The four agreed dates establish the booking window; a quoted price alone
   // is never evidence of a funded pass. Applied CAD is the verified rollup.
-  requireMatch(only(b.Player,playerId)&&only(b.Family,familyId)&&dates.length===4&&dates.every(dateOK)&&b['Start date']===dates[0]);
+  requireMatch(only(b.Player,playerId)&&only(b.Family,familyId)&&(flexible?dateOK(b['Start date']):dates.length===4&&dates.every(dateOK)&&b['Start date']===dates[0]));
   const sourceProgram=one(sessions.get(one(b['First session']))?.['Weekly program']);
   requireMatch(sourceProgram&&b['Charge review']==='Agreed'&&Number.isFinite(b['Charge CAD'])&&b['Charge CAD']>0&&b['Payment Allocations']?.length&&Number.isFinite(b['Verified applied CAD'])&&b['Verified applied CAD']>=b['Charge CAD']);
-  ctx.passes.push({id,table:'bookings',from:dates[0],until:dates[3],program:sourceProgram,j:journal(b[register]),dates});
+  ctx.passes.push({id,table:'bookings',from:flexible?b['Start date']:dates[0],until:flexible?'9999-12-31':dates[3],program:sourceProgram,j:journal(b[register]),dates,flexible});
  }
  return ctx;
 }
@@ -104,16 +104,16 @@ function slotsFor(ctx,pass){
   requireMatch(!t.a[marker]||t.a[marker]==='use:'+pass.id||pass.j.pending?.target.row===s.row);
   slots[index]={...s,date:t.s.Date};
  }
- if(pass.table==='bookings')for(let i=0;i<4;i++)if(!slots[i])slots[i]={date:pass.dates[i]};
+ if(pass.table==='bookings'&&!pass.flexible)for(let i=0;i<4;i++)if(!slots[i])slots[i]={date:pass.dates[i]};
  // An about-to-be-marked fifth roster row must never take a slot away from
  // four established attended/reserved rows, even when correcting an older date.
  for(const r of [...rows.filter(r=>r.row!==ctx.row),...rows.filter(r=>r.row===ctx.row)]){
   if(keys.has(r.row)||r.a[marker]==='released:'+pass.id||!hasNative(r.a,pass)||r.s.Date<pass.from||r.s.Date>pass.until)continue;
   if(pass.j.released.some(x=>!x.row&&x.date===r.s.Date&&x.program===one(r.s['Weekly program'])))continue;
   if(slots.some(s=>s?.row===r.row))continue;
-  requireMatch(one(r.s['Weekly program'])===pass.program&&(!r.a[marker]||r.a[marker]==='use:'+pass.id));
+  requireMatch((pass.flexible||one(r.s['Weekly program'])===pass.program)&&(!r.a[marker]||r.a[marker]==='use:'+pass.id));
   requireMatch(!slots.some(s=>s?.session===r.session));
-  const i=pass.table==='bookings'?slots.findIndex(s=>s&&!s.row&&s.date===r.s.Date):slots.indexOf(null);
+  const i=pass.table==='bookings'&&!pass.flexible?slots.findIndex(s=>s&&!s.row&&s.date===r.s.Date):slots.indexOf(null);
   if(i===-1&&r.row===ctx.row&&slots.every(s=>s?.row)&&!slots.some(s=>s.session===ctx.sessionId))continue;
   requireMatch(i!==-1,'More than four roster entries claim this pass. Review the original pass roster.');
   slots[i]={row:r.row,session:r.session,date:r.s.Date};
@@ -159,7 +159,7 @@ function passOptions(ctx,pass,now){
  return {current,used,slots,opts};
 }
 function ensureSingle(ctx,pass){
- requireMatch(!ctx.passes.some(other=>other.id!==pass.id&&other.program===pass.program&&other.from<=pass.until&&other.until>=pass.from),'Review overlapping passes before choosing coverage.');
+ requireMatch(!ctx.passes.some(other=>other.id!==pass.id&&(other.flexible||pass.flexible||other.program===pass.program)&&other.from<=pass.until&&other.until>=pass.from),'Review overlapping passes before choosing coverage.');
 }
 function publicOption({slot,...option}){return option;}
 export async function previewPassVisits(db,args,{now=new Date()}={}){
@@ -282,7 +282,7 @@ export async function checkAutomaticPassVisit(db,args,{now=new Date()}={}){
  try{
   const ctx=await readContext(db,args);
   if(!ctx.passes.length)return {state:ctx.target[marker]?'review':'none'};
-  const eligible=ctx.passes.filter(p=>p.program===ctx.program||usedBy(ctx,p)||releasedBy(ctx,p));
+  const eligible=ctx.passes.filter(p=>p.flexible||p.program===ctx.program||usedBy(ctx,p)||releasedBy(ctx,p));
   if(!eligible.length)return {state:ctx.target[marker]?'review':'none'};
   const explicit=eligible.filter(p=>usedBy(ctx,p));
   let pass;
@@ -310,7 +310,7 @@ export async function checkAutomaticPassVisit(db,args,{now=new Date()}={}){
   if(slot<0){
    // A booking's four confirmed dates reserve its four slots. Same-program
    // automatic use can fill its dated reservation but never displace another seat.
-   if(pass.table==='bookings')slot=state.slots.findIndex(s=>s&&!s.row&&s.date===ctx.day);
+   if(pass.table==='bookings'&&!pass.flexible)slot=state.slots.findIndex(s=>s&&!s.row&&s.date===ctx.day);
    else slot=state.slots.indexOf(null);
   }
   if(slot<0){

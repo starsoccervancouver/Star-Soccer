@@ -118,6 +118,8 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to')) && !/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(subject+' '+flat.slice(0,300)) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
   if (!sender) return null;
   const contact = isForm ? emailOf(fields['parent email'] || fields['guardian email'] || fields.email || header('reply-to')) : sender;
+  const websiteInquiry=isForm&&!registration&&sender==='noreply@formspree.io'&&subject.toLowerCase()==='star soccer inquiry'&&
+    contact&&/^SS-INQUIRY-[A-Z0-9-]{12,80}$/i.test(reference||'');
   const legacyPrivate=!version&&fields['landing page path']==='/program-private-small-group.html'&&fields['training format']==='private'&&sender==='noreply@formspree.io';
   const privateForm=isForm && (version==='SS-PRIVATE-V1'||legacyPrivate) && privateReference.test(reference||'') &&
     subject.toLowerCase()==='star soccer private coaching inquiry' && contact;
@@ -134,8 +136,10 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
     guardian:fields['parent name'],option:fields.format,referral:fields['referral source'],excerpt:limit(fields.goals||'').slice(0,360),attribution,
     playerCount:fields.players,playerAge:fields['player ages'],child,
     originalSource:campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown'};
-  return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,contact,guardian:fields['parent name']||fields['guardian name'],child,reference,
-    version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,option:fields['requested option']||fields['booking type']||fields.camp||fields.training,
+  return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,contact,
+    guardian:fields['parent name']||fields['guardian name']||(websiteInquiry?fields.name?.slice(0,100):undefined),child,reference,
+    version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,
+    option:fields['requested option']||fields['booking type']||fields.camp||fields.training||(websiteInquiry?fields.topic?.slice(0,100):undefined),
     sessionId:fields['session id'],quotedPrice:fields['price cad'],campId:fields['camp id'],campWeek:fields['camp week id'],campSlot:fields['camp slot'],campKeys:fields['camp session keys'],attribution,
     training:fields.training||fields.camp,dates:fields['covered dates']||fields['session date']||fields['expected start date'],referral:fields['referral source'],
     excerpt:limit(fields.message || fields['your message'] || (isForm?'':flat)).slice(0,360)};

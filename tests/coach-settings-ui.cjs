@@ -109,6 +109,22 @@ require('./coach-fixture-fonts.cjs')(assets);
       return { page, context, state, requests, errors, answer: value => page.evaluate(value => fixtureAnswers.push(value), value) };
     }
     {
+      const inquiryNote='Requests Saturday training. <strong>Check space.</strong>';
+      const reportItems={inquiries:[{key:'1ab2345c6789',title:'Studio test inquiry',date:'2026-10-29',status:'Awaiting reply',inquiryNote}]};
+      for(const [role,familyAccess] of [['owner',true],['admin',true],['coach',false]]){
+        const f=await fixture({role,familyAccess,personalInquiryInbox:!familyAccess,openInquiry:false,homeQueues:true,roster:[],hash:'#view=reports',reportItems});
+        const list=f.page.locator('#attention-groups');
+        await list.getByText('Studio test inquiry',{exact:true}).waitFor();
+        const note=list.getByText('Studio inquiry note (review) · '+inquiryNote,{exact:true});
+        if(familyAccess){
+          await note.waitFor();
+          assert.equal(await note.locator('strong').count(),0,'Show the note as text');
+        }else assert.equal(await note.count(),0,'Coaches must not see owner notes');
+        assert.deepEqual(f.errors,[]);
+        await f.context.close();checks++;
+      }
+    }
+    {
       const f=await fixture({homeQueues:true,roster:[]});
       const inbox=f.page.locator('#home-report-shortcuts .home-report-subject');
       await inbox.waitFor();

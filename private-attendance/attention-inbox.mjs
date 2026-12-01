@@ -111,6 +111,8 @@ const ignored = f => ['Duplicate','Ignore'].includes(f.Review);
 const settled = f => ['Confirmed','Declined'].includes(f.Status) || !!f['Confirmation Gmail ID'];
 const noReply = f => ['No reply needed','Sent - confirmed'].includes(f['Reply workflow']) || ['Registered','Closed','Contacted','Trial booked','Trial completed'].includes(f['Lead stage']);
 const sourceId = f => f['Source Gmail ID'] || f['Message ID'];
+const studioInquiryNote = value => typeof value==='string'?
+  value.match(/(?:^|\r?\n\r?\n)Studio inquiry note \(review\): ([^\r\n]+)/)?.[1].trim().slice(0,400):undefined;
 function slicePage(items, cursor) {
   const offset = Number(cursor || 0);
   if (!Number.isSafeInteger(offset) || offset < 0) throw Error('INVALID_CURSOR');
@@ -170,7 +172,7 @@ export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {
   });
   return {items:items.filter(Boolean),resolved:[],next:page.nextPageToken||null};
 }
-export async function attentionPage({handledNotices=new Set(),ledger,read,labels,mailbox,now,allowOwnerApprovals=false}, kind, cursor='') {
+export async function attentionPage({handledNotices=new Set(),ledger,read,labels,mailbox,now,allowOwnerApprovals=false,allowStudioInquiryNotes=false}, kind, cursor='') {
   const root='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mailbox);
   const result={items:[],resolved:[],next:null,inbox:root+'#inbox'};
   const known=new Map(), policy=inboxPolicy(labels);
@@ -258,6 +260,10 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
       }
       add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion|| (latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
       Object.assign(result.items[result.items.length-1],disposition.category?{category:disposition.category}:disposition.automaticCompletion?{automaticCompletion:disposition.automaticCompletion}:{});
+      if(allowStudioInquiryNotes&&id===sourceId(f)&&!disposition.category&&!disposition.automaticCompletion){
+        const note=studioInquiryNote(f['Next action']);
+        if(note)result.items[result.items.length-1].inquiryNote=note;
+      }
     }
   }else if(kind==='payments'){
     const depositLabels=[labels.Deposited,labels['Payments - Incoming/Deposited']].filter(Boolean);

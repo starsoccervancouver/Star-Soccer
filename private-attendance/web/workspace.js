@@ -1317,7 +1317,7 @@
   }
   filters.hidden=!!reportItem||filters.childElementCount<=1;
   if(refocusFilter&&!filters.hidden)filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-  const visible=reportItem?rows.filter(({kind,item})=>(item.category||kind)===reportKind):rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date].join(' ').toLowerCase().includes(query));
+  const visible=reportItem?rows.filter(({kind,item})=>(item.category||kind)===reportKind):rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date,profile.familyAccess?item.inquiryNote:''].join(' ').toLowerCase().includes(query));
   const sortDate=item=>completed?(item.completedAt||item.date||''):(item.date||'');
   visible.sort((a,b)=>sortDate(b.item).localeCompare(sortDate(a.item))||a.item.title.localeCompare(b.item.title));
   const list=$('attention-groups'),focused=document.activeElement;
@@ -1336,6 +1336,11 @@
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
    if(reportItem&&link.tagName==='STRONG')link.tabIndex=-1;
    info.append(link,node('small',reportItem&&item.completed?'Completed':item.reopened?'Reopened for review':item.status));
+   if(profile.familyAccess&&kind==='inquiries'&&item.inquiryNote){
+    const note=node('div');
+    note.append(node('small','Studio inquiry note (review) · '+item.inquiryNote));
+    info.append(note);
+   }
    const messageId=item.messageId||(data.personalInquiryInbox?item.key:'');
    if(canUseMatchIntake()&&kind==='inquiries'&&/^[a-f0-9]{10,32}$/.test(messageId)&&/^(?:re:\s*)*(?:video analysis|match observation) pilot inquiry$/i.test(item.title.trim())){
     const intake=node('button','Match Analysis intake','secondary match-intake-trigger');

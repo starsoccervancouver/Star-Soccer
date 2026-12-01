@@ -1,0 +1,143 @@
+import {createRemoteJWKSet,jwtVerify} from 'jose';
+import {airtableClient} from './gmail-ledger.mjs';
+import {accepted,verified} from './draft-rules.mjs';
+
+export const studioLedgerPath='/workspace/api/studio-ledger';
+const owner='romeo@starsoccer.ca';
+const baseId='appnaG94HQpEaRios';
+const googleKeys=createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
+const googleIssuers=['https://accounts.google.com','accounts.google.com'];
+const gmailId=/^[a-f0-9]{10,32}$/i;
+const recordId=/^rec[a-zA-Z0-9]{14}$/;
+const saneAmount=value=>Number.isFinite(value)&&value>=0?value:null;
+const only=links=>Array.isArray(links)&&links.length===1&&recordId.test(links[0])?links[0]:null;
+const sameFamily=(a,b)=>!!only(a?.Family)&&only(a.Family)===only(b?.Family);
+const safeFields={parentName:'Parent name',playerName:'Player name',requestedTraining:'Requested training'};
+const notePrefix='Studio inquiry note (review): ';
+const intakeFields=['Message ID','Kind','Review','Lead stage','Reply workflow','Source','Family','Bookings',
+ 'Body excerpt','Next action',...Object.values(safeFields)];
+const bookingFields=['Booking reference','Booking status','Booking type','Source booking ID','Owner approved confirmation',
+ 'Start date','Charge CAD','Charge review','Verified applied CAD','Balance CAD','First session','Family','Player','Payment Allocations'];
+const paymentFields=['Direction','Verification','Method','Payment date','Amount CAD','Family','Evidence reference','Payment Allocations'];
+const allocationFields=['Booking','Payment','Review status','Applied CAD','Amount CAD'];
+const json=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
+const verifiedIncoming=f=>verified(f)&&!!only(f.Family)&&saneAmount(f['Amount CAD'])>0&&/^\d{4}-\d{2}-\d{2}$/.test(f['Payment date']||'');
+const isAllocation=f=>only(f.Payment)&&only(f.Booking)&&f['Review status']==='Verified allocation'&&
+ saneAmount(f['Applied CAD'])>0&&f['Applied CAD']===f['Amount CAD'];
+
+async function recordsById(db,table,fields,ids){
+ const unique=[...new Set(ids.filter(id=>recordId.test(id)))];
+ if(!unique.length)return [];
+ if(unique.length>25)throw Error('STUDIO_TOO_MANY_LINKS');
+ const terms=unique.map(id=>`RECORD_ID()='${id}'`);
+ return db.list(table,fields,terms.length===1?terms[0]:`OR(${terms.join(',')})`);
+}
+
+async function lookup(db,messageId,intake){
+ const [registrations,funded]=await Promise.all([
+  db.list('registrations',['Booking','Family','Player','Status','Source Gmail ID'],`{Source Gmail ID}='${messageId}'`),
+  db.list('payments',paymentFields,`FIND('gmail ${messageId.toLowerCase()};',LOWER({Evidence reference}))>0`)
+ ]);
+ const entries=registrations.filter(({fields:f})=>f['Source Gmail ID']===messageId&&f.Status!=='Declined');
+ const receipts=funded.filter(({fields:f})=>verifiedIncoming(f)&&new RegExp(`(?:^|\\n)Gmail ${messageId};`,'i').test(f['Evidence reference']||''));
+ const families=new Set([only(intake?.fields.Family),...entries.map(r=>only(r.fields.Family)),...receipts.map(r=>only(r.fields.Family))].filter(Boolean));
+ if(families.size>1||receipts.length>1)return {status:'ambiguous'};
+ const receiptAllocations=await recordsById(db,'allocations',allocationFields,receipts.flatMap(r=>r.fields['Payment Allocations']||[]));
+ const directAllocations=receiptAllocations.filter(({fields:f})=>only(f.Payment)===receipts[0]?.id&&isAllocation(f));
+ const rows=await recordsById(db,'bookings',bookingFields,[...(intake?.fields.Bookings||[]),...entries.map(r=>only(r.fields.Booking)),
+  ...directAllocations.map(r=>only(r.fields.Booking))]);
+ const [family]=families;
+ const matching=rows.filter(({id,fields:f})=>family&&only(f.Family)===family&&accepted(f)&&only(f.Player)&&
+  ((intake?.fields.Bookings||[]).includes(id)||directAllocations.some(r=>only(r.fields.Booking)===id)||
+   entries.some(r=>only(r.fields.Booking)===id&&only(r.fields.Player)===only(f.Player))));
+ const bookingAllocations=await recordsById(db,'allocations',allocationFields,matching.flatMap(r=>r.fields['Payment Allocations']||[]));
+ const relatedAllocations=bookingAllocations.filter(({fields:f})=>isAllocation(f)&&matching.some(r=>r.id===only(f.Booking)));
+ const relatedPayments=await recordsById(db,'payments',paymentFields,relatedAllocations.map(r=>only(r.fields.Payment)).filter(id=>!receipts.some(r=>r.id===id)));
+ const sessions=await recordsById(db,'sessions',['Session','Date','Time','Venue','Session status'],
+  matching.map(r=>only(r.fields['First session'])));
+ const bookings=matching.map(({fields:f})=>{
+  const session=sessions.find(r=>r.id===only(f['First session']))?.fields;
+  const chargeCAD=f['Charge review']==='Agreed'?saneAmount(f['Charge CAD']):null;
+  const paidCAD=saneAmount(f['Verified applied CAD']);
+  const rawBalance=saneAmount(f['Balance CAD']);
+  const balanceCAD=chargeCAD!==null&&paidCAD!==null&&rawBalance!==null?rawBalance:null;
+  return {reference:f['Booking reference']??null,status:f['Booking status'],type:f['Booking type']??null,
+   date:f['Start date']??null,chargeCAD,paidCAD,balanceCAD,
+   session:session&&['Confirmed','Planned'].includes(session['Session status'])&&session.Session&&session.Date&&session.Time&&session.Venue?
+    {name:session.Session,date:session.Date,time:session.Time,venue:session.Venue}:null};
+ });
+ const allocations=[...new Map([...directAllocations,...relatedAllocations].map(r=>[r.id,r])).values()];
+ const payments=[...receipts,...relatedPayments.filter(({fields:f})=>verifiedIncoming(f)&&only(f.Family)===family)].map(({id,fields:f})=>{
+  const lines=allocations.filter(a=>only(a.fields.Payment)===id&&(f['Payment Allocations']||[]).includes(a.id)).flatMap(({fields:a})=>{
+   const linked=rows.find(row=>row.id===only(a.Booking));
+   return sameFamily(linked?.fields,f)&&linked.fields['Booking reference']?
+    [{bookingReference:linked.fields['Booking reference'],amountCAD:a['Applied CAD']}]:[];
+  });
+  const reconciles=lines.reduce((sum,a)=>sum+Math.round(a.amountCAD*100),0)<=Math.round(f['Amount CAD']*100);
+  return {date:f['Payment date'],amountCAD:f['Amount CAD'],method:f.Method,allocations:reconciles?lines:[]};
+ });
+ return {status:bookings.length||payments.length?'matched':'pending',intakeRecorded:!!intake,bookings,payments};
+}
+
+const clean=(s,limit)=>typeof s==='string'&&s.length<=limit?s.replace(/\s+/g,' ').trim():'';
+const normalized=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ');
+const evidenced=(source,value)=>(' '+normalized(source).replace(/[^\p{L}\p{N}]+/gu,' ')+' ')
+ .includes(' '+normalized(value).replace(/[^\p{L}\p{N}]+/gu,' ').trim()+' ');
+const privateContent=/(?:https?:|www\.|@|\b(?:passwor[dt]|passcode|security answer|bank account|credit card|routing number|sin number|medical|diagnos|prescription)\w*\b|(?:\d[(). +\-]*){7})/i;
+
+function inquiryChanges(intake,details){
+ const f=intake?.fields;
+ if(f?.Kind!=='Question'||f.Source!=='Star Soccer Gmail'||!['New','Needs clarification'].includes(f.Review)||
+    ['Registered','Closed','Contacted','Trial booked','Trial completed'].includes(f['Lead stage'])||
+    ['No reply needed','Sent - confirmed'].includes(f['Reply workflow']))return {};
+ const updates={},excerpt=f['Body excerpt']||'';
+ for(const [key,name] of Object.entries(safeFields)){
+  const value=clean(details[key],120);
+  if(!f[name]&&value&&/\p{L}/u.test(value)&&!privateContent.test(value)&&evidenced(excerpt,value))updates[name]=value;
+ }
+ const sourceAction=f['Next action']||'';
+ const note=clean(details.notes,400);
+ if(note&&excerpt&&!sourceAction.includes(notePrefix)&&!privateContent.test(note)){
+  updates['Next action']=[sourceAction,notePrefix+note].filter(Boolean).join('\n\n');
+ }
+ return updates;
+}
+
+export async function runStudioLedger(db,{messageId,operation,details={}}){
+ const exact=(await db.list('intake',intakeFields,`{Message ID}='${messageId}'`))
+  .filter(({fields:f})=>f['Message ID']===messageId);
+ if(exact.length>1)return {status:'ambiguous'};
+ const [intake]=exact;
+ if(operation==='lookup')return lookup(db,messageId,intake);
+ if(!intake)return {status:'pending'};
+ const updates=inquiryChanges(intake,details),fields=Object.keys(updates);
+ if(operation==='preview')return {status:'preview',fields};
+ if(!fields.length)return {status:'unchanged',fields};
+ await db.save('intake',updates,{id:intake.id});
+ return {status:'saved',fields};
+}
+
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient){
+ const audience=env.STUDIO_LEDGER_AUDIENCE;
+ if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
+ if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
+ const auth=request.headers.get('Authorization')||'';
+ if(!/^Bearer [\w.-]{20,8000}$/.test(auth))return json({error:'STUDIO_IDENTITY_REQUIRED'},401);
+ try{
+  const {payload}=await verify(auth.slice(7),googleKeys,{issuer:googleIssuers,audience,algorithms:['RS256'],requiredClaims:['exp','iat','sub']});
+  if(payload.aud!==audience||payload.sub!==env.STUDIO_LEDGER_SUBJECT||payload.email_verified!==true||payload.email?.toLowerCase()!==owner)
+   return json({error:'STUDIO_IDENTITY_REQUIRED'},403);
+ }catch{return json({error:'STUDIO_IDENTITY_REQUIRED'},403);}
+ let body;
+ try{
+  const text=await request.text();if(text.length>4096)return json({error:'INVALID_REQUEST'},413);
+  body=JSON.parse(text);
+ }catch{return json({error:'INVALID_REQUEST'},400);}
+ if(typeof body?.messageId!=='string'||!gmailId.test(body.messageId)||!['lookup','preview','enrich'].includes(body.operation)||
+    body.details!==undefined&&(!body.details||typeof body.details!=='object'||Array.isArray(body.details)))return json({error:'INVALID_REQUEST'},400);
+ if(body.operation==='enrich'&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
+ try{
+  const config=JSON.parse(env.AIRTABLE_CONFIG);if(config.baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+  return json(await runStudioLedger(openLedger(config,env.AIRTABLE_TOKEN),body));
+ }catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
+}

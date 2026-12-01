@@ -513,7 +513,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    const {cursor=''}=input;
    if(typeof cursor!=='string'||cursor.length>512||!/^[a-zA-Z0-9_=-]*$/.test(cursor))deny('INVALID_REQUEST',400);
    if('history' in input&&(input.history!==true||cursor&&!/^[\w-]{43}$/.test(cursor)))deny('INVALID_REQUEST',400);
-   const scope={kind,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{})};
+   const scope={kind,...(mailbox?{mailbox}:{}),...(kind==='registrations'&&actor.role==='owner'?{allowOwnerApprovals:true}:{}),
+    ...(kind==='inquiries'&&!mailbox&&(actor.role==='owner'||actor.familyAccess===true)?{allowStudioInquiryNotes:true}:{})};
    const page=await attention({...scope,cursor,history:input.history});
    if(input.history||request.headers.get('X-Coach-Report-History')!=='first-page'||page.next)return json(200,page);
    // The live pages can record completions. Start history only after the last live page.

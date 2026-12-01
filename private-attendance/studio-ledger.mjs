@@ -2,6 +2,7 @@ import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {airtableClient} from './gmail-ledger.mjs';
 import {accepted,verified} from './draft-rules.mjs';
 import {parentNoteAction,replayParentDetails} from './studio-parent-notes.mjs';
+import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
 
 export const studioLedgerPath='/workspace/api/studio-ledger';
 const owner='romeo@starsoccer.ca';
@@ -18,7 +19,7 @@ const notePrefix='Studio inquiry note (review): ';
 const pendingPrefix='studio:inquiry:';
 const pendingLimit=64, pendingLifetime=86400000, retryInterval=120000;
 const intakeFields=['Message ID','Kind','Review','Lead stage','Reply workflow','Source','Family','Bookings',
- 'Body excerpt','Next action',...Object.values(safeFields)];
+ 'Body excerpt','Next action',parentNoteField,...Object.values(safeFields)];
 const bookingFields=['Booking reference','Booking status','Booking type','Source booking ID','Owner approved confirmation',
  'Start date','Charge CAD','Charge review','Verified applied CAD','Balance CAD','First session','Family','Player','Payment Allocations'];
 const paymentFields=['Direction','Verification','Method','Payment date','Amount CAD','Family','Evidence reference','Payment Allocations'];
@@ -111,7 +112,7 @@ function inquiryChanges(intake,details){
  }
  const sourceAction=f['Next action']||'';
  const note=safe.notes;
- if(note&&excerpt&&!sourceAction.includes(notePrefix)){
+ if(note&&excerpt&&!sourceAction.includes(notePrefix)&&!notesFromRow(f[parentNoteField]).some(n=>n.message===f['Message ID'])){
   updates['Next action']=[sourceAction,notePrefix+note].filter(Boolean).join('\n\n');
  }
  return updates;

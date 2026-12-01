@@ -527,6 +527,65 @@ require('./coach-fixture-fonts.cjs')(assets);
       assert.deepEqual(limited.errors,[]);await limited.context.close();checks++;
     }
     {
+      const player={id:rid(790),name:'New fixture player',familyId:null};
+      const existing={id:rid(791),name:'New fixture parent',playerIds:[]};
+      const newFamily={id:rid(792),name:'Another fixture parent',playerIds:[]};
+      const registeredPlayers=[], families=[existing];
+      const {context,page,errors}=await fixture({hash:'#view=profiles',registeredPlayers,families});
+      let firstId, writes=0;
+      await context.route('**/api/directory/create',route=>{
+        const {id,kind,name}=route.request().postDataJSON();
+        if(kind==='family'){
+          assert.equal(name,newFamily.name);families.push(newFamily);
+          return route.fulfill({json:{record:newFamily}});
+        }
+        assert.equal(name,player.name);
+        if(++writes===1){
+          firstId=id;registeredPlayers.push(player);
+          return route.abort('failed');
+        }
+        assert.equal(id,firstId);
+        return route.fulfill({json:{record:player}});
+      });
+      await context.route('**/api/family-parent-name',route=>{
+        const payload=route.request().postDataJSON();
+        assert.equal(payload.playerId,player.id);assert.equal(payload.guardianName,existing.name);
+        if(!payload.existingFamilyId)return route.fulfill({status:409,json:{error:'PARENT_FAMILY_CHOICE_REQUIRED',candidates:[{...existing,players:[]}]}});
+        assert.equal(payload.existingFamilyId,existing.id);
+        player.familyId=existing.id;
+        return route.fulfill({json:{family:existing}});
+      });
+      await context.route('**/api/family',route=>{
+        assert.equal(route.request().postDataJSON().familyId,newFamily.id);
+        return route.fulfill({json:{family:{name:newFamily.name,playerProfiles:[]}}});
+      });
+      const add=page.locator('#player-create');
+      await add.getByText('Add player',{exact:true}).click();
+      await add.getByLabel('Player name').fill(player.name);
+      const create=add.getByRole('button',{name:'Create player'});
+      await create.click();
+      await add.locator('[role=status]').filter({hasText:/fetch|load|network/i}).waitFor();
+      await create.click();
+      const card=page.locator('#player-profile-detail');
+      await card.getByRole('heading',{name:player.name,exact:true}).waitFor();
+      await card.getByText('Add parent',{exact:true}).click();
+      await card.getByLabel('Parent or guardian name').fill(existing.name);
+      const save=card.getByRole('button',{name:'Save parent'});
+      await save.click();
+      await card.getByLabel('Family for this player').selectOption(existing.id);
+      await save.click();
+      await card.getByRole('link',{name:'Open family profile'}).waitFor();
+      await openDestination(page,'families');
+      const familyForm=page.locator('#family-create');
+      await familyForm.getByText('Add family',{exact:true}).click();
+      await familyForm.getByLabel('Parent or guardian name').fill(newFamily.name);
+      await familyForm.getByRole('button',{name:'Create family'}).click();
+      await page.getByRole('heading',{name:newFamily.name,exact:true}).waitFor();
+      assert.equal(new URL(page.url()).hash,'#view=families&family='+newFamily.id);
+      assert.deepEqual(errors,[]);await context.close();checks++;
+    }
+
+    {
       const player={id:rid(111),name:'Alex Example',familyId:null};
       const orphan={id:player.id,name:player.name,unlinkedPlayer:true,playerIds:[player.id]};
       const families=[{id:rid(50),name:'Casey Example',playerIds:[]},{id:rid(51),name:'Casey Example',playerIds:[rid(103)]},orphan];

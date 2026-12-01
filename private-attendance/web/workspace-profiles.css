@@ -177,7 +177,7 @@ body[data-desk-reduced-motion="true"] .player-directory-card{transition:none;tra
 #family-results > .profile-history { margin-top:1.2rem; }
 #family-results .family-record-section h2 { font-size:1.15rem; }
 #family-results .family-player h3 a { color:var(--desk-ink); text-underline-offset:.2em; }
-#panel-families .families-grid .family-choice { min-height:64px; border-radius:12px; color:var(--desk-ink); background:var(--desk-surface); }
+#panel-families .families-grid .family-choice { min-height:44px; border-radius:9px; color:var(--desk-ink); background:var(--desk-surface); }
 #panel-families .families-grid .family-choice:hover { background:var(--desk-option-hover); }
 .family-contact-editor { min-width:0; width:min(100%,30rem); }
 .family-contact-editor form { background:var(--desk-inset); }

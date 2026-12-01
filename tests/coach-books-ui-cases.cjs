@@ -691,7 +691,7 @@ module.exports = async function checkBooks(fixture) {
       await line(due.bookingId).getByRole('spinbutton').fill('20');
       assert.equal(await total.inputValue(),'20.00');
       await total.fill('50');
-      assert.match(await page.locator('#payment-split').innerText(),/30\.00 left to assign/);
+      assert.match(await page.locator('#payment-split').innerText(),/30\.00 remains as credit/);
       await line(siblingPackage.bookingId).getByRole('checkbox').check();
       const future=line(siblingPackage.bookingId).getByRole('spinbutton');
       assert.equal(await future.inputValue(),'30.00');
@@ -766,7 +766,7 @@ module.exports = async function checkBooks(fixture) {
       assert(await page.locator('#payment-submit').isDisabled());
       assert(await page.getByRole('radio',{name:'Cash'}).isChecked());
       await choices.getByRole('spinbutton').fill('7');
-      assert.match(await page.locator('#payment-split').innerText(),/8\.00 left to assign/);
+      assert.match(await page.locator('#payment-split').innerText(),/8\.00 remains as credit/);
       await choices.getByRole('checkbox',{name:new RegExp(siblingPackage.playerName)}).check();
       assert.equal(await choices.getByRole('spinbutton').nth(1).inputValue(),'8.00');
       assert(await page.locator('#payment-submit').isEnabled());

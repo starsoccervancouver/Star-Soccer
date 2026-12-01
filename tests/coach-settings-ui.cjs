@@ -558,6 +558,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       await context.route('**/api/family-parent-name',route=>{
         const payload=route.request().postDataJSON();
         assert.equal(payload.playerId,player.id);assert.equal(payload.guardianName,existing.name);
+        assert.equal(payload.email,'new-parent@example.test');assert.equal(payload.phone,'604-555-0125');
         if(!payload.existingFamilyId)return route.fulfill({status:409,json:{error:'PARENT_FAMILY_CHOICE_REQUIRED',candidates:[{...existing,players:[]}]}});
         assert.equal(payload.existingFamilyId,existing.id);
         player.familyId=existing.id;
@@ -593,6 +594,8 @@ require('./coach-fixture-fonts.cjs')(assets);
       await card.getByRole('heading',{name:player.name,exact:true}).waitFor();
       await card.getByText('Add parent',{exact:true}).click();
       await card.getByLabel('Parent or guardian name').fill(existing.name);
+      await card.getByLabel('Email (optional)').fill('new-parent@example.test');
+      await card.getByLabel('Phone (optional)').fill('604-555-0125');
       const save=card.getByRole('button',{name:'Save parent'});
       await save.click();
       await card.getByLabel('Family for this player').selectOption(existing.id);

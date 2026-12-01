@@ -13,7 +13,13 @@ export function validateParentNameInput(input){
  if(byPlayer===byFamily||!recordId(byPlayer?input.playerId:input.familyId))deny('INVALID_REQUEST',400);
  const existing=Object.hasOwn(input,'existingFamilyId'),separate=Object.hasOwn(input,'separateFamily');
  if(existing&&(!byPlayer||!recordId(input.existingFamilyId))||separate&&(!byPlayer||existing||input.separateFamily!==true))deny('INVALID_REQUEST',400);
- return {...input,guardianName:normalizeGuardianName(input.guardianName)};
+ const fields={};
+ for(const key of ['email','phone']){
+  if(!Object.hasOwn(input,key))continue;
+  if(!byPlayer)deny('INVALID_REQUEST',400);
+  fields[key]=normalizeContactField(key,input[key]);
+ }
+ return {...input,...fields,guardianName:normalizeGuardianName(input.guardianName)};
 }
 
 // The private ledger coordinator serializes this read and write with other Coach Desk changes.
@@ -35,6 +41,14 @@ export async function addFamilyParentName(db,{familyId,guardianName:name}){
 const contactFields={name:'Guardian name',email:'Email',phone:'Phone'};
 const isRecordId=id=>typeof id==='string'&&/^rec[A-Za-z0-9]{14}$/.test(id);
 
+function normalizeContactField(key,input){
+ if(typeof input!=='string'||input.length>254)deny('INVALID_REQUEST',400);
+ const value=input.trim();
+ if(key==='email'&&value&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))deny('INVALID_FAMILY_EMAIL',400);
+ if(key==='phone'&&value&&(!/^[+\d().\s-]+(?:\s*(?:x|ext\.?)\s*\d+)?$/i.test(value)||value.replace(/\D/g,'').length<7||value.length>48))deny('INVALID_FAMILY_PHONE',400);
+ return value;
+}
+
 export function validateFamilyContact(input){
  const {playerId,familyId,expected,contact}=input;
  if(!isRecordId(familyId)||(playerId!==undefined&&!isRecordId(playerId)))deny('INVALID_REQUEST',400);
@@ -45,12 +59,7 @@ export function validateFamilyContact(input){
  const changes={};
  for(const key of Object.keys(contactFields)){
   if(contact[key]===expected[key])continue;
-  const value=contact[key].trim();
-  if(key==='name'&&value)normalizeGuardianName(value);
-  if(key==='name'&&!value)deny('INVALID_PARENT_NAME',400);
-  if(key==='email'&&value&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))deny('INVALID_FAMILY_EMAIL',400);
-  if(key==='phone'&&value&&(!/^[+\d().\s-]+(?:\s*(?:x|ext\.?)\s*\d+)?$/i.test(value)||value.replace(/\D/g,'').length<7||value.length>48))deny('INVALID_FAMILY_PHONE',400);
-  changes[key]=key==='name'?normalizeGuardianName(value):value;
+  changes[key]=key==='name'?normalizeGuardianName(contact[key]):normalizeContactField(key,contact[key]);
  }
  return {playerId,familyId,expected,changes};
 }

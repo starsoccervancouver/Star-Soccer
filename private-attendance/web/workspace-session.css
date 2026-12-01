@@ -27,7 +27,7 @@ body.field-view-open { overflow: hidden; }
 .field-activity { min-width: 0; padding: 21px; border: 1px solid var(--desk-line, #d9e2e7); border-radius: 14px; background: var(--desk-surface); }
 .field-stages { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 24px; }
 .field-stages button { flex: 1 1 120px; min-width: 0; padding: 10px; font-size: 12px; }
-.field-stages button.is-active { background: var(--desk-accent-soft); border-color: var(--desk-accent); color: var(--desk-accent); }
+.field-stages button.is-active { background: var(--desk-inset); border-color: var(--desk-option-hover-border); color: var(--desk-ink); }
 .field-stage-picker { display:none; }
 .field-stages button.is-active:hover:not(:disabled) { background: #414548; border-color: #414548; color: #fff; }
 .field-activity h3 { font-size: 22px; margin: 0 0 13px; }
@@ -62,7 +62,7 @@ body.field-view-open { overflow: hidden; }
 .field-timer .eyebrow, .field-timer .small { color: #e1dacf; }
 #field-stage-diagram .plan-block-diagram-preview { margin-top: 0; max-width: 100%; }
 #field-stage-diagram[hidden] { display: none; }
-#field-stage-diagram #field-show-players { margin-bottom:10px; background:var(--desk-accent); border-color:var(--desk-accent); color:var(--desk-navy); }
+#field-stage-diagram #field-show-players { margin-bottom:10px; background:var(--desk-option-hover); border-color:var(--desk-control-line); color:var(--desk-ink); }
 @media (max-width: 760px) {
   .field-stages { display:none; }
   .field-stage-picker { display:grid; gap:6px; margin-bottom:16px; color:var(--desk-muted); font-size:13px; }

@@ -31,3 +31,50 @@ export async function addFamilyParentName(db,{familyId,guardianName:name}){
  if(saved?.id!==familyId||saved.fields?.[field]!==name)deny('FAMILY_NAME_UNAVAILABLE',503);
  return {family:{id:familyId,name},changed:true};
 }
+
+const contactFields={name:'Guardian name',email:'Email',phone:'Phone'};
+const isRecordId=id=>typeof id==='string'&&/^rec[A-Za-z0-9]{14}$/.test(id);
+
+export function validateFamilyContact(input){
+ const {playerId,familyId,expected,contact}=input;
+ if(!isRecordId(familyId)||(playerId!==undefined&&!isRecordId(playerId)))deny('INVALID_REQUEST',400);
+ for(const snapshot of [expected,contact]){
+  if(!snapshot||typeof snapshot!=='object'||Object.keys(snapshot).length!==3||
+     Object.keys(contactFields).some(key=>typeof snapshot[key]!=='string'||snapshot[key].length>254))deny('INVALID_REQUEST',400);
+ }
+ const changes={};
+ for(const key of Object.keys(contactFields)){
+  if(contact[key]===expected[key])continue;
+  const value=contact[key].trim();
+  if(key==='name'&&value)normalizeGuardianName(value);
+  if(key==='name'&&!value)deny('INVALID_PARENT_NAME',400);
+  if(key==='email'&&value&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))deny('INVALID_FAMILY_EMAIL',400);
+  if(key==='phone'&&value&&(!/^[+\d().\s-]+(?:\s*(?:x|ext\.?)\s*\d+)?$/i.test(value)||value.replace(/\D/g,'').length<7||value.length>48))deny('INVALID_FAMILY_PHONE',400);
+  changes[key]=key==='name'?normalizeGuardianName(value):value;
+ }
+ return {playerId,familyId,expected,changes};
+}
+
+export async function saveFamilyContact(db,input){
+ const {playerId,familyId,expected,changes}=validateFamilyContact(input);
+ const filter="RECORD_ID()='"+familyId+"'";
+ const [family]=await db.list('families',[...Object.values(contactFields),'Players'],filter);
+ if(family?.id!==familyId)deny('FAMILY_NOT_FOUND',404);
+ if(playerId){
+  const [player]=await db.list('players',['Family','Player status'],"RECORD_ID()='"+playerId+"'");
+  const links=player?.fields?.Family;
+  if(player?.id!==playerId||player.fields['Player status']==='Inactive'||!Array.isArray(links)||links.length!==1||
+     links[0]!==familyId||!family.fields.Players?.includes(playerId))deny('INCONSISTENT_FAMILY_LINK',409);
+ }
+ const fields={};
+ for(const [key,value] of Object.entries(changes)){
+  const field=contactFields[key],current=family.fields[field]||'';
+  if(current===value)continue;
+  if(current!==expected[key])deny('FAMILY_CONTACT_CHANGED',409);
+  fields[field]=value||null;
+ }
+ if(!Object.keys(fields).length)return {changed:false};
+ const [saved]=await db.updateExisting('families',[familyId],fields);
+ if(saved?.id!==familyId||Object.entries(fields).some(([field,value])=>(saved.fields?.[field]||null)!==value))deny('FAMILY_CONTACT_UNAVAILABLE',503);
+ return {changed:true};
+}

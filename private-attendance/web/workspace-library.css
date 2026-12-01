@@ -85,8 +85,8 @@ body.drill-creator-focus .library-editor-header>label,
 body.drill-creator-focus .library-editor-header .library-status{color:var(--desk-muted)}
 body.drill-creator-focus .library-editor-header .library-status[role=alert]{color:#ffd4bc}
 body.drill-creator-focus .library-editor-header :is(input,#library-cancel){background:var(--desk-inset);color:var(--desk-ink);border-color:var(--desk-control-line)}
-body.drill-creator-focus .library-editor-header #library-save { background:var(--desk-accent); color:var(--desk-navy); border:1px solid var(--desk-accent); transition-property:border-color; }
-body.drill-creator-focus .library-editor-header #library-save:hover:not(:disabled) { background:var(--desk-accent-hover); border-color:var(--desk-accent-hover); color:var(--desk-navy); }
+body.drill-creator-focus .library-editor-header #library-save { background:var(--desk-option-hover); color:var(--desk-ink); border:1px solid var(--desk-control-line); transition-property:border-color; }
+body.drill-creator-focus .library-editor-header #library-save:hover:not(:disabled) { background:var(--desk-option-hover); border-color:var(--desk-control-line); color:var(--desk-ink); }
 body.drill-creator-focus .library-editor-header #library-save:disabled { background:var(--desk-inset); color:var(--desk-muted); border-color:var(--desk-control-line); opacity:1; }
 body.drill-creator-focus .library-editor-header #library-cancel:hover:not(:disabled) { background:var(--desk-option-hover); border-color:var(--desk-option-hover-border); color:var(--desk-ink); }
 body.drill-creator-focus .library-editor-header :is(button,input):focus-visible{outline:3px solid var(--desk-gold);outline-offset:3px}

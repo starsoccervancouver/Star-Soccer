@@ -1,3 +1,4 @@
+import {identifyCreditOwner} from './credit-owner.mjs';
 import {recordPrivateEvent} from './private-booking.mjs';
 import {recordPrivateSessionReply} from './private-session-reply.mjs';
 import {createHash} from 'node:crypto';
@@ -237,7 +238,7 @@ async function payment(db,e,intake,existingIntake) {
   if(!e.verified)return review('Deposited label present. Verify notification source, transfer reference and CAD amount.');
   const ref=e.ref.toUpperCase(),source='INTERAC-'+ref, amount=cents(e.amount);
   const holds=existingIntake?.fields;
-  const receipts=await db.list('payments',['Family','Family reference','Amount CAD','Payment reference','Direction','Method','Verification','Source payment ID','Evidence reference','Allocation requested CAD','Verified signed CAD','Payment context','Payment Allocations']);
+  const receipts=await db.list('payments',['Family','Family reference','Amount CAD','Payment reference','Direction','Method','Verification','Source payment ID','Evidence reference','Allocation requested CAD','Verified signed CAD','Payment context','Payment Allocations','Credit owner']);
   const sourceKeys=new Set([source,ref,e.id.toUpperCase(),'GMAIL:'+e.id.toUpperCase()]);
   const identified=receipts.filter(({fields:f})=>{
     const evidence=String(f['Evidence reference']||'').toUpperCase().match(/[A-Z0-9]+/g)||[];
@@ -291,6 +292,10 @@ async function payment(db,e,intake,existingIntake) {
   const posted=existing.filter(a=>a.fields.Payment?.includes(receipt.id));
   if(receipt.fields['Payment Allocations']?.length||posted.length){
     if(posted.length&&posted.every(a=>a.fields.Payment.length===1&&a.fields['Review status']==='Verified allocation')&&posted.reduce((total,a)=>total+(cents(a.fields['Applied CAD'])||0),0)===amount)return matched();
+    const total=posted.reduce((sum,a)=>sum+(cents(a.fields['Applied CAD'])||0),0);
+    const owner=receipt.fields['Credit owner'];
+    if(total>0&&total<amount&&owner?.length===1&&posted.length===1&&posted[0].fields['Payment']?.length===1&&
+       posted[0].fields['Review status']==='Verified allocation')return matched();
     return review('Verified receipt has existing allocations. Review the applied amounts before making changes.',family);
   }
   if(existing.some(a=>wasReturnedToReceipt(a.fields,receipt.id)))return review('This receipt is awaiting allocation in Coach Desk. Choose the session there.',family);
@@ -315,13 +320,24 @@ async function payment(db,e,intake,existingIntake) {
     (!nf['Covered dates']||nf['Covered dates']===nextDay)&&!nf['Payment Allocations']?.length&&cents(nf['Verified applied CAD'])===0&&cents(nf['Charge CAD'])===amount;
   const relevant=named?outstanding.filter(({fields})=>one(fields.Player,named)):outstanding;
   const only=relevant.length===1?relevant[0]:null;
-  const uniqueExact=(!e.memo||named)&&only&&only.fields['Accepted date']&&only.fields['Accepted date']<=e.received.slice(0,10)&&cents(only.fields['Balance CAD'])===amount;
+  const uniqueExact=(!e.memo||named)&&only&&only.fields['Accepted date']&&only.fields['Accepted date']<=e.received.slice(0,10)&&cents(only.fields['Balance CAD'])>0&&cents(only.fields['Balance CAD'])<=amount;
   const b=tomorrow?(prepaid&&(!explicit.length||explicit.length===1&&explicit[0].id===next.id)?next:null):explicit.length===1?explicit[0]:!explicit.length&&uniqueExact?only:null;
   if(!b)return review('Verified family receipt. Select the booking or sibling split to apply the payment.',family);
+  const balance=cents(b.fields['Balance CAD']);
+  const appliedAmount=prepaid?amount:Math.min(amount,balance??0);
+  if(appliedAmount<=0)return review('Review the booking balance before allocating this payment.',family);
+  const excess=amount-appliedAmount;
+  const creditOwner=excess?identifyCreditOwner({family,players,namedPlayer:named,bookingPlayer:b.fields.Player?.length===1?b.fields.Player[0]:null}):null;
+  if(excess&&!creditOwner)return review('The payment exceeds the booking balance. Select the child who owns the credit.',family);
+  if(creditOwner){
+    const previous=receipt.fields['Credit owner']||[];
+    if(previous.length&&!(previous.length===1&&previous[0]===creditOwner))return review('The credit owner conflicts with the existing payment.',family);
+    if(!previous.length)await db.save('payments',{'Credit owner':[creditOwner]},{id:receipt.id});
+  }
   const allocationId=source+'-'+b.id;
   const allocations=await db.list('allocations',['Payment','Booking','Amount CAD','Applied CAD','Allocation ID'],exact('Allocation ID',allocationId));
   if(allocations.length===1&&allocations[0].fields.Payment?.[0]===receipt.id&&allocations[0].fields.Booking?.[0]===b.id&&cents(allocations[0].fields['Applied CAD'])===amount)return matched();
-  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||(!prepaid&&cents(b.fields['Balance CAD'])<amount))return review('Verified receipt. Review the charge, balance and existing allocations.',family);
+  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||(!prepaid&&cents(b.fields['Balance CAD'])<appliedAmount))return review('Verified receipt. Review the charge, balance and existing allocations.',family);
   // The Applied CAD formula compares the text references as well as using the linked records.
   const paymentFamily=receipt.fields['Family reference'];
   const bookingFamily=b.fields['Family reference'];
@@ -333,8 +349,8 @@ async function payment(db,e,intake,existingIntake) {
   const reference=bookingFamily||paymentFamily||family.fields.Family||family.id;
   if(!bookingFamily)await db.save('bookings',{'Family reference':reference},{id:b.id});
   if(!paymentFamily)await db.save('payments',{'Family reference':reference},{id:receipt.id});
-  const allocation=await db.save('allocations',{'Allocation ID':allocationId,Payment:[receipt.id],Booking:[b.id],'Amount CAD':e.amount,'Review status':'Verified allocation'},{key:'Allocation ID'});
+  const allocation=await db.save('allocations',{'Allocation ID':allocationId,Payment:[receipt.id],Booking:[b.id],'Amount CAD':appliedAmount/100,'Review status':'Verified allocation'},{key:'Allocation ID'});
   const check=await db.list('allocations',['Applied CAD'],exact('Allocation ID',allocationId));
-  if(check.length!==1||check[0].id!==allocation.id||cents(check[0].fields['Applied CAD'])!==amount)return review('Allocation saved. Check the Airtable applied amount before treating the booking as settled.',family);
+  if(check.length!==1||check[0].id!==allocation.id||cents(check[0].fields['Applied CAD'])!==appliedAmount)return review('Allocation saved. Check the Airtable applied amount before treating the booking as settled.',family);
   return matched();
 }

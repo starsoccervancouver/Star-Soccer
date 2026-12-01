@@ -632,3 +632,16 @@ test('scheduled weekly visits become payable once present; only confirmed camp, 
  t.allocations=[{id:'alloc',fields:{Booking:['b'],Payment:['pay'],'Review status':'Verified allocation','Applied CAD':15}}];
  assert.deepEqual([report(today).amountPaid,...amounts(report(today))],[15,60,45,45,0]);
 });
+test('a verified player credit appears in Books without a review while unclear ownership keeps the flag',async()=>{
+ const {buildSessionBooks}=await books,t=fixture();
+ t.families[0].fields.Payments=['receipt'];
+ t.payments.push({id:'receipt',fields:{Family:['f'],'Credit owner':['child'],Verification:'Verified',Direction:'Incoming',Method:'Cash','Amount CAD':35,'Payment Allocations':['allocation']}});
+ t.allocations.push({id:'allocation',fields:{Payment:['receipt'],Booking:['b'],'Review status':'Verified allocation','Amount CAD':20,'Applied CAD':20}});
+ let report=buildSessionBooks(t,today);
+ assert.equal(report.receipts[0].creditPlayerId,'child');
+ assert.equal(report.receipts[0].unapplied,15);
+ assert.ok(!report.rows.some(r=>r.scope==='family'));
+ delete t.payments[0].fields['Credit owner'];
+ report=buildSessionBooks(t,today);
+ assert.equal(report.rows.find(r=>r.scope==='family').amountUnapplied,15);
+});

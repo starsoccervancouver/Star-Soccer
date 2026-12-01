@@ -11,13 +11,14 @@ const payerMatches=(row,payer)=>payer.playerId?!row.familyId&&row.playerId===pay
 const conflict=()=>deny('PAYMENT_LEDGER_CHANGED',409);
 const validCents=v=>Number.isSafeInteger(v)&&v>0;
 const bookingFields=['Family','Player','Family reference','Booking status','Charge review','Charge CAD','Balance CAD','Verified applied CAD','Due now CAD','Payment Allocations'];
-const receiptFields=['Source payment ID','Payment reference','Evidence reference','Payment date','Direction','Method','Verification','Family','Family reference','Amount CAD','Payment context','Payment Allocations','Players associated (not allocation)'];
+const receiptFields=['Source payment ID','Payment reference','Evidence reference','Payment date','Direction','Method','Verification','Family','Family reference','Amount CAD','Payment context','Payment Allocations','Players associated (not allocation)','Credit owner'];
 const originalReceiptFields=[...receiptFields,'Training portion CAD','Thank-you gift CAD'];
 const allocationFields=['Allocation ID','Payment','Booking','Amount CAD','Applied CAD','Review status'];
 
 export function validateBookingPayment(input,today){
  if(typeof input.id!=='string'||!commandId.test(input.id))deny('INVALID_PAYMENT',400);
- const {familyId,playerId,date,method,reference,items}=input;
+ const {familyId,playerId,date,method,reference,items,receivedCents}=input;
+ if(receivedCents!==undefined&&(!validCents(receivedCents)||input.receiptId!==undefined||!familyId))deny('INVALID_PAYMENT',400);
  const target=familyId!==undefined?{familyId}:{playerId};
  if((familyId!==undefined&&playerId!==undefined)||typeof (familyId??playerId)!=='string'||!recordId.test(familyId??playerId))deny('INVALID_PAYMENT',400);
  if(input.returnCents!==undefined){
@@ -42,7 +43,8 @@ export function validateBookingPayment(input,today){
  }
  if(input.unappliedCents!==undefined||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||date>today||
   !['Cash','E-transfer'].includes(method)||typeof reference!=='string'||(method==='Cash'?reference!=='':!(/^[A-Z0-9]{6,24}$/).test(reference)))deny('INVALID_PAYMENT',400);
- return {...target,date,method,reference,items:split};
+ if(receivedCents!==undefined&&receivedCents<split.reduce((sum,item)=>sum+item.applyCents,0))deny('INVALID_PAYMENT',400);
+ return {...target,date,method,reference,items:split,...(receivedCents!==undefined?{receivedCents}:{})};
 }
 
 function availableCents(row,item,credit=false){
@@ -144,15 +146,15 @@ function matchesReceipt(record,plan){
  const f=record.fields;
  return recordId.test(record.id)&&f['Source payment ID']===plan.source&&f['Payment context']==='Coach Desk receipt '+plan.id&&
   f['Family reference']===plan.familyRef&&familyMatches(f.Family,plan.familyId)&&(!plan.playerId||one(f['Players associated (not allocation)'],plan.playerId))&&
-  f.Method===plan.method&&f.Direction==='Incoming'&&f.Verification==='Verified'&&f['Payment date']===plan.date&&cents(f['Amount CAD'])===plan.total;
+  f.Method===plan.method&&f.Direction==='Incoming'&&f.Verification==='Verified'&&f['Payment date']===plan.date&&cents(f['Amount CAD'])===(plan.receivedCents??plan.total)&&(!plan.creditOwner||one(f['Credit owner'],plan.creditOwner));
 }
 function receiptSummary(plan){
  if(!recordId.test(plan.confirmedReceiptId))return undefined;
  return {receiptId:plan.confirmedReceiptId,...(plan.familyId?{familyId:plan.familyId}:{playerId:plan.playerId}),
-  payerName:plan.name,amountCents:plan.total,date:plan.date,method:plan.method,recordedAt:plan.receiptRecordedAt??plan.confirmedAt};
+  payerName:plan.name,amountCents:plan.receivedCents??plan.total,date:plan.date,method:plan.method,recordedAt:plan.receiptRecordedAt??plan.confirmedAt};
 }
 function paymentConfirmation(plan){
- return {...(receiptSummary(plan)||{payerName:plan.name,amountCents:plan.total}),...plan.confirmedBalance};
+ return {...(receiptSummary(plan)||{payerName:plan.name,amountCents:plan.receivedCents??plan.total}),...plan.confirmedBalance};
 }
 
 // commit() has checked both the allocations and the resulting Airtable balances.
@@ -229,7 +231,7 @@ export function createBookingPayments({store,db,books,today}){
   const ref=report.preflight.original?.['Family reference'];
   const rows=report.rows.filter(row=>{
    const b=report.preflight.bookings.get(row.bookingId);
-   return row.bookingId!==fromBookingId&&payerMatches(row,payer)&&b&&familyMatches(b.Family,familyId)&&one(b.Player,row.playerId)&&
+   return (!receipt.creditPlayerId||fromBookingId||row.playerId===receipt.creditPlayerId)&&row.bookingId!==fromBookingId&&payerMatches(row,payer)&&b&&familyMatches(b.Family,familyId)&&one(b.Player,row.playerId)&&
     (!ref||!b['Family reference']||b['Family reference']===ref)&&(b['Family reference']||!b['Payment Allocations']?.length)&&
     (availableCents(row,{},true)>0||availableCents(row,{timing:'advance'})>0);
   });
@@ -308,7 +310,7 @@ export function createBookingPayments({store,db,books,today}){
   store.run('UPDATE booking_payment_commands SET started=1 WHERE id=?',plan.id);
   if(plan.receiptId){
    if(!receipt.fields['Family reference'])await db.save('payments',{'Family reference':familyRef},{id:plan.receiptId});
-  }else if(!receipt)receipt=await db.save('payments',{'Source payment ID':source,'Payment reference':source,'Amount CAD':total/100,Direction:'Incoming',Method:plan.method,Verification:'Verified',
+  }else if(!receipt)receipt=await db.save('payments',{'Source payment ID':source,'Payment reference':source,'Amount CAD':(plan.receivedCents??total)/100,...(plan.creditOwner?{'Credit owner':[plan.creditOwner]}:{}),Direction:'Incoming',Method:plan.method,Verification:'Verified',
    ...(familyId?{Family:[familyId]}:{'Players associated (not allocation)':[plan.playerId]}),'Family reference':familyRef,'Payment date':plan.date,'Verified by':plan.actor,'Evidence reference':plan.reference||memo,'Payment context':memo},{key:'Source payment ID'});
   if(!plan.receiptId&&!matchesReceipt(receipt,plan))conflict();
   const newTargets=targets.filter(target=>!target.existing);
@@ -387,6 +389,7 @@ export function createBookingPayments({store,db,books,today}){
    if(p.receiptId){
     const receipt=report.receipts.find(r=>r.id===p.receiptId&&payerMatches(r,p)),f=report.preflight.original;
     if(!report.allocationEligible||!receipt||!f||!p.fromBookingId&&cents(receipt.unapplied)!==p.unappliedCents)conflict();
+    if(!p.fromBookingId&&receipt.creditPlayerId&&p.items.some(item=>!one(report.preflight.bookings.get(item.bookingId)?.Player,receipt.creditPlayerId)))conflict();
     original={gross:cents(f['Amount CAD']),training:cents(receipt.amount),method:receipt.method,originalDate:f['Payment date']||null};
     if(p.fromBookingId)original.move=prepareMove(report,p,receipt);
     if(f['Family reference'])references.add(f['Family reference']);
@@ -407,7 +410,10 @@ export function createBookingPayments({store,db,books,today}){
    }
    if(references.size>1||(p.playerId&&references.size&&!references.has(payerKey)))conflict();
    if(p.method==='E-transfer')await checkTransfer(p.reference,source);
-   plan={...p,...original,id:input.id,actor,source,name,items,familyRef:p.playerId?payerKey:[...references][0]||name,total:p.returnCents??items.reduce((n,i)=>n+i.applyCents,0)};
+   const allocated=items.reduce((sum,item)=>sum+item.applyCents,0);
+   const creditOwners=new Set(items.map(item=>item.playerId));
+   const creditOwner=p.receivedCents>allocated&&creditOwners.size===1?[...creditOwners][0]:null;
+   plan={...p,...original,creditOwner,id:input.id,actor,source,name,items,familyRef:p.playerId?payerKey:[...references][0]||name,total:p.returnCents??items.reduce((n,i)=>n+i.applyCents,0)};
    store.run('INSERT INTO booking_payment_commands(id,actor,family,source,payload,plan) VALUES(?,?,?,?,?,?)',input.id,actor,payerKey,source,payload,JSON.stringify(plan));
   }
   try{if(plan.move)await commitMove(plan);else report=await commit(plan,!!old,report);}

@@ -277,7 +277,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/booking-payment'){
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.owner(actor);if(!bookingPayments)deny('PAYMENT_DISABLED',403);
-   const {payerName,...submitted}=await body(request,['id','familyId','playerId','date','method','reference','items','payerName','receiptId','unappliedCents','fromBookingId','fromCents','returnCents']);
+   const {payerName,...submitted}=await body(request,['id','familyId','playerId','date','method','reference','items','payerName','receiptId','unappliedCents','fromBookingId','fromCents','returnCents','receivedCents']);
    const current=currentSession(raw,signed).actor;coaches.owner(current);
    const resume=Object.keys(submitted).length===1&&typeof submitted.id==='string';
    const input=resume?submitted:{id:submitted.id,...validateBookingPayment(submitted,new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit',timeZone}).format(new Date(clock())))};

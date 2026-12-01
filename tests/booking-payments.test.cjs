@@ -546,3 +546,19 @@ test('transfer lookup rejects legacy references while allowing a different trans
  assert.equal((await save(wire)).saved,true);
  assert.equal(calls.filter(c=>c.table==='payments'&&c.formula?.startsWith('FIND(')).length,4);
 });
+test('cash overpayment preserves full receipt and owner through an interrupted retry; sibling splits stay unassigned',async t=>{
+ for(const split of [false,true]){
+  const {input,tables,save,fail}=await fixture(t);
+  input.items=split?input.items:[input.items[0]];
+  input.receivedCents=5000;
+  fail();
+  await assert.rejects(save(input));
+  const result=await save(input);
+  await save(input);
+  assert.equal(tables.payments.length,1);
+  assert.equal(tables.payments[0].fields['Amount CAD'],50);
+  assert.deepEqual(tables.payments[0].fields['Credit owner'],split?undefined:[rid(20)]);
+  assert.equal(tables.allocations.length,split?2:1);
+  assert.equal(result.paymentConfirmation.amountCents,5000);
+ }
+});

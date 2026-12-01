@@ -24,7 +24,7 @@ export function messageText(payload) {
   contents(payload,plain,html);
   return plain.join('\n') || htmlText(html.join('\n'));
 }
-function authoredPrivateReply(payload){
+export function authoredPrivateReply(payload){
   const plain=[],html=[];
   contents(payload,plain,html);
   const current=(plain.join('\n')||html.join('\n')).split(/<blockquote\b|<div\b[^>]*class=["'][^"']*gmail_quote/i)[0];
@@ -38,6 +38,21 @@ function formFields(body) {
     if (pair) fields[pair[1].toLowerCase()] ??= limit(pair[2] || (/^[^:]+:$/.test(lines[i+1] || '') ? '' : lines[i+1]));
   }
   return fields;
+}
+function registrationNarrative(body) {
+  const parts=[];
+  let keep=false;
+  for(const line of body.split(/\r?\n/)){
+    const field=/^\s*([a-z][a-z0-9 ()_/-]{0,50}):\s*(.*)$/i.exec(line);
+    if(field){
+      keep=/^(?:notes|note for (?:the )?coach|training goals|availability|additional (?:notes|details)|message|your message)$/i.test(field[1]);
+      if(keep&&field[2])parts.push(field[2]);
+    }else if(keep){
+      if(/^\s*(?:-{2,}|view (?:the |this )?submission|you(?:'|’)re receiving|powered by formspree|this (?:email|form) was sent|submitted (?:via|at))\b/i.test(line))keep=false;
+      else parts.push(line);
+    }
+  }
+  return parts.join('\n').trim().slice(0,1600);
 }
 export function transferNotice(message) {
   const headers=message.payload?.headers||[];
@@ -136,11 +151,12 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
     guardian:fields['parent name'],option:fields.format,referral:fields['referral source'],excerpt:limit(fields.goals||'').slice(0,360),attribution,
     playerCount:fields.players,playerAge:fields['player ages'],child,
     originalSource:campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown'};
-  return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,contact,
+  return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,websiteInquiry:!!websiteInquiry,contact,
     guardian:fields['parent name']||fields['guardian name']||(websiteInquiry?fields.name?.slice(0,100):undefined),child,reference,
     version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,
     option:fields['requested option']||fields['booking type']||fields.camp||fields.training||(websiteInquiry?fields.topic?.slice(0,100):undefined),
     sessionId:fields['session id'],quotedPrice:fields['price cad'],campId:fields['camp id'],campWeek:fields['camp week id'],campSlot:fields['camp slot'],campKeys:fields['camp session keys'],attribution,
     training:fields.training||fields.camp,dates:fields['covered dates']||fields['session date']||fields['expected start date'],referral:fields['referral source'],
+    ...(isForm&&known&&registration?{registrationNotes:registrationNarrative(body)}:{}),
     excerpt:limit(fields.message || fields['your message'] || (isForm?'':flat)).slice(0,360)};
 }

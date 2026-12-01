@@ -17,3 +17,12 @@ The private add-on sends the exact Gmail message ID to the Coach Desk Worker und
 4. Repeat the lookup and preview. Verify the same matching rows and eligible fields with zero writes. The Worker accepts writes only with `STUDIO_LEDGER_NOTES=true` in addition to the existing live Airtable setting. If the production inquiry step runs before Gmail intake, the Worker queues one enrichment per exact message ID and retries it during the existing sync for up to 24 hours. Keep the test flow off.
 
 Run the isolated client tests with `node --test ops/workspace-studio-ledger/client.test.cjs`. The test doubles never contact Gmail, Airtable or the Worker.
+
+## Registration and parent email notes
+
+Use the owner's Gmail starter with thread replies enabled. The first **Check Star Soccer ledger** step uses **Check for a parent note before using Gemini** with the starter's exact Email ID. Run the following two steps inside a **Check if** branch where its status equals **extract**.
+
+1. Give Gemini Extract only the bridge's **verifiedContext** passage. For notes, select up to three short verbatim passages about training, availability, equipment or a family question. Separate excerpts with a vertical bar. Leave absent fields blank. A parent or player name must be explicitly identified in the passage.
+2. Use **Save verified parent email excerpts** with the original Email ID and the extracted fields. **Preview verified parent email excerpts** shows eligible fields without writing for a manual test.
+
+The Gmail worker handles structured inquiry forms. A registration with a blank coach-note field and an ordinary acknowledgment skip extraction. Notes go into **Email Intake → Parent email notes**, with the received time and exact Gmail source. Family timelines and owner Automation History link back to that source. A verified excerpt can fill an empty inquiry field when it belongs to the current intake message. The existing Gmail draft jobs keep their existing triggers.

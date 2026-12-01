@@ -1,6 +1,7 @@
 import {createRemoteJWKSet,jwtVerify} from 'jose';
 import {airtableClient} from './gmail-ledger.mjs';
 import {accepted,verified} from './draft-rules.mjs';
+import {parentNoteAction,replayParentDetails} from './studio-parent-notes.mjs';
 
 export const studioLedgerPath='/workspace/api/studio-ledger';
 const owner='romeo@starsoccer.ca';
@@ -151,21 +152,29 @@ export async function deferStudioInquiry(storage,{messageId,details},now=Date.no
  return {status:'pending'};
 }
 
-export async function replayStudioInquiries(storage,db,now=Date.now()){
+export async function deferParentDetails(storage,entry,now=Date.now()){
+ const key=pendingPrefix+entry.source.id, pending=await pendingInquiries(storage,now);
+ if(pending.get(key)?.parent)return;
+ if(!pending.has(key)&&pending.size>=pendingLimit)throw Error('STUDIO_INQUIRY_QUEUE_FULL');
+ await storage.put(key,{parent:entry,attempts:0,nextAt:now,expiresAt:now+pendingLifetime});
+}
+
+export async function replayStudioInquiries(storage,db,now=Date.now(),readSentIds){
  const pending=await pendingInquiries(storage,now);
  const due=[...pending].filter(([,entry])=>entry.nextAt<=now)
   .sort(([,a],[,b])=>a.nextAt-b.nextAt).slice(0,3);
  for(const [key,entry] of due){
   let result;
   try{
-   result=await runStudioLedger(db,{messageId:key.slice(pendingPrefix.length),operation:'enrich',details:entry.details});
+   result=entry.parent?await replayParentDetails(db,entry.parent,readSentIds):
+    await runStudioLedger(db,{messageId:key.slice(pendingPrefix.length),operation:'enrich',details:entry.details});
   }catch{/* Keep this entry for a later cycle if the ledger is temporarily unavailable. */}
   if(result&&result.status!=='pending')await storage.delete(key);
   else await storage.put(key,{...entry,attempts:entry.attempts+1,nextAt:now+retryInterval*2**Math.min(entry.attempts,4)});
  }
 }
 
-export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry){
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent){
  const audience=env.STUDIO_LEDGER_AUDIENCE;
  if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
  if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
@@ -181,11 +190,15 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
   const text=await request.text();if(text.length>4096)return json({error:'INVALID_REQUEST'},413);
   body=JSON.parse(text);
  }catch{return json({error:'INVALID_REQUEST'},400);}
- if(typeof body?.messageId!=='string'||!gmailId.test(body.messageId)||!['lookup','preview','enrich'].includes(body.operation)||
+ if(typeof body?.messageId!=='string'||!gmailId.test(body.messageId)||!['lookup','preview','enrich','prepare-note','save-note','preview-note'].includes(body.operation)||
     body.details!==undefined&&(!body.details||typeof body.details!=='object'||Array.isArray(body.details)))return json({error:'INVALID_REQUEST'},400);
- if(body.operation==='enrich'&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
+ if(['enrich','prepare-note','save-note','preview-note'].includes(body.operation)&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
  try{
   const config=JSON.parse(env.AIRTABLE_CONFIG);if(config.baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+  if(['prepare-note','save-note','preview-note'].includes(body.operation)){
+   if(!parent)throw Error('PARENT_NOTES_UNAVAILABLE');
+   return json(await parentNoteAction(openLedger(config,env.AIRTABLE_TOKEN),body,parent,parent.queue));
+  }
   const defer=body.operation==='enrich'&&deferInquiry;
   const result=await runStudioLedger(openLedger(config,env.AIRTABLE_TOKEN),body).catch(error=>{
    if(!defer)throw error;

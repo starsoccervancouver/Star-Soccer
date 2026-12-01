@@ -1,5 +1,6 @@
+import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
 const columns = {
-  intake: ['Message ID','Sender','Subject','Received date','Kind','Review'],
+  intake: ['Message ID','Sender','Subject','Received date','Kind','Review',parentNoteField],
   registrations: ['Booking','Source Gmail ID','Received at','Parent email','Reference','Status','Confirmation Gmail ID'],
   bookings: ['Booking reference','Booking status'],
   payments: ['Evidence reference','Payment reference','Amount CAD','Verification','Payment date','Booking'],
@@ -24,6 +25,10 @@ export async function searchAutomationHistory(ledger, query) {
         records.push(m.Sender, m.Subject);
         lines.push('Gmail received · ' + (m['Received date'] || 'Date unavailable') + ' · ' + m.Subject);
         lines.push('Airtable intake · ' + [m.Kind,m.Review].filter(Boolean).join(' · '));
+        if(!['Ignore','Duplicate'].includes(m.Review))for(const note of notesFromRow(m[parentNoteField])){
+          lines.push('Parent note · '+note.text);
+          if(note.message!==id)links.push({id:note.message,label:'Parent reply'});
+        }
       }
       links.push({id,label:'Original email'});
     }

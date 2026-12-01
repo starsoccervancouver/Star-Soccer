@@ -74,6 +74,18 @@ test('the HTTP call is authenticated and a projection drops unrelated fields', (
   assert.doesNotMatch(JSON.stringify(result), /example\.test|attendance|mock-google|token/);
 });
 
+test('parent note gate passes only the bounded passage to Gemini and the note action can run as a preview', () => {
+  const context=script(), inputs={messageId:value(messageId),notes:value('Can we bring cleats?')};
+  assert.deepEqual(plain(context.buildLedgerRequest({...inputs,operation:value('prepare-note')})),
+    {messageId,operation:'prepare-note'});
+  for(const operation of ['preview-note','save-note'])
+    assert.deepEqual(plain(context.buildLedgerRequest({...inputs,operation:value(operation)})),
+      {messageId,operation,details:{notes:'Can we bring cleats?'}});
+  assert.deepEqual(plain(context.projectLedgerResult({status:'extract',passage:'Can we bring cleats?',payments:[{}],rawBody:'excluded'})),
+    {status:'extract',passage:'Can we bring cleats?'});
+  assert.throws(()=>context.projectLedgerResult({status:'extract',passage:'x'.repeat(901)}));
+});
+
 test('pending lookup remains distinct from a verified zero amount', () => {
   const context = script();
   assert.deepEqual(plain(context.projectLedgerResult({ status: 'pending' })),

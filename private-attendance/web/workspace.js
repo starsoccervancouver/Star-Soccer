@@ -3999,6 +3999,70 @@
    refreshMatches:()=>{conflictName=key(name.value);distinct.checked=false;load();}
   };
  }
+ function pickPlayerForNewFamily(form){
+  const picker=node('details','','new-family-player'),label=node('label','Search players');
+  const query=node('input'),status=node('p','','small'),results=node('ul','','family-player-matches');
+  const create=node('button','Use as a new player','secondary'),clear=node('button','Remove player selection','secondary');
+  const retry=node('button','Retry player search','secondary');
+  query.type='search';query.maxLength=120;query.autocomplete='off';
+  for(const button of [create,clear,retry])button.type='button';
+  label.append(query);status.setAttribute('role','status');
+  picker.append(node('summary','Add a player (optional)'),label,status,results,create,clear,retry);
+  form.append(picker);
+  const key=name=>name.trim().normalize('NFC').replace(/\s+/gu,' ').toLocaleLowerCase('en-CA');
+  let players=null,pending=false,locked=false,selected=null,error='';
+  function render(){
+   const name=query.value.trim(),search=key(name);
+   const matches=search&&players?players.filter(player=>player.searchName.includes(search)):[];
+   const exact=matches.some(player=>player.searchName===search);
+   query.disabled=locked||!!selected;
+   clear.hidden=!selected;clear.disabled=locked;
+   retry.hidden=!error;retry.disabled=locked||pending;
+   create.hidden=!!selected||!players||!search||exact;create.disabled=locked;
+   results.replaceChildren();
+   status.textContent=selected
+    ? (selected.playerId?'Link ':'Create ')+selected.name+' with this family.'
+    : pending?'Loading player profiles…':error||(!search?'Search by player name.':matches.length?matches.length+' matching profiles.':'No matching profiles.');
+   if(selected)return;
+   const ranked=matches.sort((a,b)=>Number(b.searchName===search)-Number(a.searchName===search));
+   for(const player of ranked.slice(0,8)){
+    const item=node('li');
+    if(player.familyId||player.familyLinkUnavailable){
+     const link=node('a',player.name);
+     link.href='#view=profiles&player='+encodeURIComponent(player.id);
+     item.append(link,node('small',player.familyId?'Already linked to a family':'Review family link in profile'));
+    }else{
+     const select=node('button','Select '+player.name,'secondary');select.type='button';select.disabled=locked;
+     select.addEventListener('click',()=>{selected={playerId:player.id,name:player.name};render();});
+     item.append(select);
+    }
+    results.append(item);
+   }
+  }
+  async function load(){
+   if(pending||locked)return;
+   const flow=generation;
+   pending=true;players=null;error='';render();
+   try{
+    const response=await api('registered-players');
+    if(flow===generation)players=response.players.map(player=>({...player,searchName:key(player.name)}));
+   }catch(cause){if(flow===generation)error=cause.message;}
+   finally{pending=false;render();}
+  }
+  picker.addEventListener('toggle',()=>{if(picker.open&&!players&&!error)load();});
+  query.addEventListener('input',render);
+  retry.addEventListener('click',load);
+  create.addEventListener('click',()=>{selected={name:query.value.trim()};render();});
+  clear.addEventListener('click',()=>{selected=null;render();query.focus();});
+  form.addEventListener('reset',()=>{selected=null;players=null;error='';picker.open=false;queueMicrotask(render);});
+  render();
+  return {
+   payload:()=>selected?(selected.playerId?{playerId:selected.playerId}:{newPlayerName:selected.name}):{},
+   needsSelection:()=>!selected&&!!query.value.trim(),
+   setLocked:value=>{locked=value;render();},
+   refresh:()=>{selected=null;locked=false;load();}
+  };
+ }
  function mountDirectoryCreate(host,kind,{playerId,familyId}={}){
   const parent=!!playerId, player=kind==='player', playerDirectory=player&&!familyId;
   const label=parent?'Add parent':player?'Add player':'Add family';
@@ -4020,6 +4084,7 @@
     contactFields[key]=input;caption.append(input);form.append(caption);
    }
   }
+  const playerPicker=!player&&!parent?pickPlayerForNewFamily(form):null;
   form.append(choiceLabel,submit,status);
   editor.append(node('summary',label),form);host.append(editor);
   const search=familyId?familyPlayerSearch(editor,form,name,submit,status,familyId):null;
@@ -4041,8 +4106,9 @@
    if(busy||!inView()||(search&&!search.canCreate()))return;
    const value=name.value.trim();
    if(!value){status.textContent='Enter a name.';return;}
+   if(playerPicker?.needsSelection()){status.textContent='Select a matching player, use the name for a new player, or clear the search to save just the family.';return;}
    if(!parent&&command?.name!==value)command={id:crypto.randomUUID(),kind,name:value,...(familyId&&{familyId})};
-   const payload=parent?{playerId,guardianName:value}:{...command};
+   const payload=parent?{playerId,guardianName:value}:{...command,...playerPicker?.payload()};
    for(const [key,input] of Object.entries(contactFields))if(input.value.trim())payload[key]=input.value.trim();
    if(search?.distinct())payload.distinctPlayer=true;
    if(parent&&choices.value&&choices.value!=='separate')payload.existingFamilyId=choices.value;
@@ -4050,7 +4116,7 @@
    const flow=generation;
    busy=true;name.disabled=choices.disabled=submit.disabled=true;status.textContent='Saving…';
    for(const input of Object.values(contactFields))input.disabled=true;
-   search?.setSaving(true);
+   search?.setSaving(true);playerPicker?.setLocked(true);
    try{
     const result=await api(parent?'family-parent-name':'directory/create',payload);
     if(flow!==generation)return;
@@ -4068,6 +4134,8 @@
      )),new Option('Create a separate family','separate'));
      choiceLabel.hidden=false;
      status.textContent='A family already uses this parent name. Choose the existing family or create a separate one.';
+    }else if(playerPicker&&['DIRECTORY_PLAYER_EXISTS','DIRECTORY_PLAYER_LINKED'].includes(error.code)){
+     status.textContent=error.message;playerPicker.refresh();
     }else if(search&&error.code==='DIRECTORY_PLAYER_EXISTS'){
      status.textContent=error.message;search.refreshMatches();
     }else if(!parent&&error.code==='DIRECTORY_FAMILY_EXISTS'){
@@ -4077,7 +4145,7 @@
    }finally{
     busy=false;name.disabled=submit.disabled=false;choices.disabled=choiceLabel.hidden;
     for(const input of Object.values(contactFields))input.disabled=false;
-    search?.setSaving(false);
+    search?.setSaving(false);playerPicker?.setLocked(false);
     if(flow===generation&&!choiceLabel.hidden&&editor.isConnected)choices.focus();
    }
   });

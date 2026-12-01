@@ -40,5 +40,9 @@ test('Coach Desk creates standalone records once and checks guardian names befor
  assert.deepEqual(await createDirectoryRecord(db,linked),{...linkedResult,changed:false});
  await assert.rejects(createDirectoryRecord(db,{...linked,familyId:separate.record.id}),{code:'DIRECTORY_CREATE_CONFLICT'});
  await assert.rejects(createDirectoryRecord(db,{...linked,id:randomUUID(),familyId:'rec00000000000099'}),{code:'FAMILY_NOT_FOUND'});
- assert.deepEqual(writes,['players','families','families','players']);
+ const sameName = {...linked,id:randomUUID(),name:'linked   player'};
+ await assert.rejects(createDirectoryRecord(db,sameName),{code:'DIRECTORY_PLAYER_EXISTS'});
+ const namesake = await createDirectoryRecord(db,{...sameName,distinctPlayer:true});
+ assert.notEqual(namesake.record.id,linkedResult.record.id);
+ assert.deepEqual(writes,['players','families','families','players','players']);
 });

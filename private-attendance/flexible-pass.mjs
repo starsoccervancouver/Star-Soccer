@@ -54,6 +54,7 @@ function journal(value) {
 async function readContext(db,args){
  requireMatch(idPattern.test(args.attendanceId));
  const target=(await records(db,'attendance',[args.attendanceId])).get(args.attendanceId);
+ requireMatch(!(target['Preparation registration kind']||[]).some(kind=>/CAMP/i.test(kind)),'Pass credits cover weekly training sessions.');
  const playerId=one(target.Player),sessionId=one(target.Session);
  requireMatch(idPattern.test(playerId)&&idPattern.test(sessionId)&&(!args.playerId||args.playerId===playerId)&&(!args.sessionId||args.sessionId===sessionId));
  const player=(await records(db,'players',[playerId])).get(playerId), familyId=one(player.Family);

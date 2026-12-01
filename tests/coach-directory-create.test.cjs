@@ -8,7 +8,7 @@ test('Coach Desk creates standalone records once and checks guardian names befor
  const writes = [];
  const db = {
   async list(table, fields, filter){
-   return tables[table].filter(row => !filter || filter === "{Source player ID}='" + row.fields['Source player ID'] + "'");
+   return tables[table].filter(row => !filter || filter === "RECORD_ID()='" + row.id + "'" || filter === "{Source player ID}='" + row.fields['Source player ID'] + "'");
   },
   async save(table, fields, {key}){
    assert.equal(key,table === 'players' ? 'Source player ID' : 'Notes');
@@ -33,5 +33,12 @@ test('Coach Desk creates standalone records once and checks guardian names befor
  await assert.rejects(createDirectoryRecord(db,other),{code:'DIRECTORY_FAMILY_EXISTS'});
  const separate = await createDirectoryRecord(db,{...other,separateFamily:true});
  assert.notEqual(separate.record.id,created.record.id);
- assert.deepEqual(writes,['players','families','families']);
+ const linked = {id:randomUUID(),kind:'player',name:'Linked Player',familyId:created.record.id};
+ const linkedResult = await createDirectoryRecord(db,linked);
+ assert.equal(linkedResult.record.familyId,created.record.id);
+ assert.deepEqual(tables.players.at(-1).fields.Family,[created.record.id]);
+ assert.deepEqual(await createDirectoryRecord(db,linked),{...linkedResult,changed:false});
+ await assert.rejects(createDirectoryRecord(db,{...linked,familyId:separate.record.id}),{code:'DIRECTORY_CREATE_CONFLICT'});
+ await assert.rejects(createDirectoryRecord(db,{...linked,id:randomUUID(),familyId:'rec00000000000099'}),{code:'FAMILY_NOT_FOUND'});
+ assert.deepEqual(writes,['players','families','families','players']);
 });

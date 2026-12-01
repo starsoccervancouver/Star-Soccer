@@ -703,12 +703,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
    coaches.requireFamilyAccess(actor);
    if(!directoryCreate)deny('DIRECTORY_CREATE_UNAVAILABLE',503);
-   const input=validateDirectoryCreate(await body(request,['id','kind','name','separateFamily']));
+   const input=validateDirectoryCreate(await body(request,['id','kind','name','separateFamily','familyId']));
    const current=currentSession(raw,signed).actor;
    coaches.requireFamilyAccess(current);
    const result=await directoryCreate(current.email,input);
    coaches.requireFamilyAccess(currentSession(raw,signed).actor);
-   if(result.changed)coaches.recordAudit(current,input.kind+'-created',result.record.id,{});
+   if(result.changed)coaches.recordAudit(current,input.kind+'-created',result.record.id,input.familyId ? {familyId:input.familyId} : {});
    return json(200,{record:result.record});
   }
   if(path==='/workspace/api/family-parent-name'){

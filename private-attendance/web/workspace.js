@@ -3599,6 +3599,7 @@
   parent.append(fields);
  }
  function renderFamilySummary(parent,family) {
+  const playerEditor=parent.querySelector('.directory-create');
   parent.replaceChildren();
   function familySection(title){
    const section=node('section','','family-record-section');
@@ -3606,6 +3607,8 @@
   }
   $('page-title').textContent=family.name;
   const players=familySection('Players');
+  if(playerEditor)players.append(playerEditor);
+  else mountDirectoryCreate(players,'player',{familyId:activeFamilyId});
   const profiles=family.playerProfiles??(family.players||[]).map(name=>({name}));
   if(!profiles.length)players.append(node('p','No linked players.','muted'));
   for(const player of profiles){
@@ -3830,8 +3833,8 @@
   if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
  });
  const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
- function mountDirectoryCreate(host,kind,playerId){
-  const parent=!!playerId, player=kind==='player';
+ function mountDirectoryCreate(host,kind,{playerId,familyId}={}){
+  const parent=!!playerId, player=kind==='player', playerDirectory=player&&!familyId;
   const label=parent?'Add parent':player?'Add player':'Add family';
   const editor=node('details','','directory-create');
   const form=node('form'), nameLabel=node('label',player?'Player name':'Parent or guardian name');
@@ -3853,11 +3856,16 @@
   form.addEventListener('reset',()=>{command=null;resetChoice();status.textContent='';editor.open=false;});
   form.addEventListener('submit',async event=>{
    event.preventDefault();
-   const inView=()=>parent?onPlayerProfile(playerId):profile?.familyAccess&&tab===(player?'profiles':'families')&&(player?!window.CoachProfiles?.currentPlayer():!activeFamilyId);
+   const inView=()=>{
+    if(parent)return onPlayerProfile(playerId);
+    if(!profile?.familyAccess)return false;
+    if(playerDirectory)return tab==='profiles'&&!window.CoachProfiles?.currentPlayer();
+    return tab==='families'&&activeFamilyId===(familyId||null);
+   };
    if(busy||!inView())return;
    const value=name.value.trim();
    if(!value){status.textContent='Enter a name.';return;}
-   if(!parent&&command?.name!==value)command={id:crypto.randomUUID(),kind,name:value};
+   if(!parent&&command?.name!==value)command={id:crypto.randomUUID(),kind,name:value,...(familyId&&{familyId})};
    const payload=parent?{playerId,guardianName:value}:{...command};
    if(parent&&choices.value&&choices.value!=='separate')payload.existingFamilyId=choices.value;
    if(separateFamily||choices.value==='separate')payload.separateFamily=true;
@@ -3869,7 +3877,7 @@
     const visible=inView();
     form.reset();
     refreshFamilyMembership();familyUpdates?.postMessage('membership-changed');
-    if(player&&visible)window.dispatchEvent(new CustomEvent('coach:player-created',{detail:result.record}));
+    if(playerDirectory&&visible)window.dispatchEvent(new CustomEvent('coach:player-created',{detail:result.record}));
     if(!player&&!parent&&visible)go('families',false,result.record.id);
     if(parent)window.dispatchEvent(new Event('coach:family-membership-changed'));
    }catch(error){
@@ -3894,7 +3902,7 @@
  mountDirectoryCreate($('player-create'),'player');
  window.addEventListener('coach:mount-parent-create',event=>{
   const {host,playerId}=event.detail;
-  if(profile?.familyAccess&&tab==='profiles')mountDirectoryCreate(host,'family',playerId);
+  if(profile?.familyAccess&&tab==='profiles')mountDirectoryCreate(host,'family',{playerId});
  });
  window.addEventListener('coach:family-link-options',async event=>{
   const {playerId,resolve,reject}=event.detail;

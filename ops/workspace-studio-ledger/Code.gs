@@ -4,7 +4,8 @@ const LEDGER_FIELD_NAMES = {
   'Parent name': 'parentName',
   'Player name': 'playerName',
   'Requested training': 'requestedTraining',
-  'Next action': 'notes'
+  'Next action': 'notes',
+  'Parent email notes': 'notes'
 };
 
 function configureLedgerStep() {
@@ -14,7 +15,10 @@ function configureLedgerStep() {
     .setType(CardService.SelectionInputType.DROPDOWN)
     .addItem('Read verified booking and payment details', 'lookup', true)
     .addItem('Preview inquiry fields', 'preview', false)
-    .addItem('Save inquiry fields to an existing record', 'enrich', false);
+    .addItem('Save inquiry fields to an existing record', 'enrich', false)
+    .addItem('Check for a parent note before using Gemini', 'prepare-note', false)
+    .addItem('Preview verified parent email excerpts', 'preview-note', false)
+    .addItem('Save verified parent email excerpts', 'save-note', false);
   const fields = CardService.newCardSection().addWidget(operation);
   fields.addWidget(studioVariableInput('messageId', 'Gmail message ID'));
   fields.addWidget(studioVariableInput('parentName', 'Parent or guardian name'));
@@ -39,7 +43,7 @@ function runLedgerStep(event) {
     const action = AddOnsResponseService.newReturnOutputVariablesAction()
       .setVariableDataMap({
         status: AddOnsResponseService.newVariableData().addStringValue(result.status),
-        verifiedContext: AddOnsResponseService.newVariableData().addStringValue(JSON.stringify(result))
+        verifiedContext: AddOnsResponseService.newVariableData().addStringValue(result.status === 'extract' ? result.passage : JSON.stringify(result))
       });
     return renderLedgerAction(action);
   } catch (error) {
@@ -75,10 +79,10 @@ function buildLedgerRequest(inputs) {
     throw new LedgerStepError('Choose the exact Gmail message ID in the Studio variable picker.');
   }
   const operation = studioString(inputs, 'operation') || 'lookup';
-  if (!['lookup', 'preview', 'enrich'].includes(operation)) {
+  if (!['lookup', 'preview', 'enrich', 'prepare-note', 'save-note', 'preview-note'].includes(operation)) {
     throw new LedgerStepError('Choose a supported Star Soccer ledger action.');
   }
-  if (operation === 'lookup') return { messageId, operation };
+  if (operation === 'lookup' || operation === 'prepare-note') return { messageId, operation };
 
   const details = {};
   for (const [field, limit] of Object.entries(INQUIRY_FIELDS)) {
@@ -143,7 +147,12 @@ function ledgerHttpError(status) {
 }
 
 function projectLedgerResult(data) {
-  const allowedStatuses = ['matched', 'pending', 'ambiguous', 'preview', 'saved', 'unchanged'];
+  if (data?.status === 'extract') {
+    if (typeof data.passage !== 'string' || !data.passage.trim() || data.passage.length > 900)
+      throw new LedgerStepError('The ledger returned an invalid parent passage.');
+    return { status: 'extract', passage: data.passage };
+  }
+  const allowedStatuses = ['matched', 'pending', 'ambiguous', 'preview', 'saved', 'unchanged', 'skip'];
   if (!allowedStatuses.includes(data?.status)) {
     throw new LedgerStepError('The Star Soccer ledger returned an unknown status.');
   }

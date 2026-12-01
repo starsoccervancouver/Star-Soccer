@@ -66,6 +66,7 @@ export function airtableClient(config, token, fetchFn=fetch) {
     }
   };
 }
+import {formInquiryNote} from './parent-email-notes.mjs';
 export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,now=new Date()}={}) {
   if(!event)return;
   const e=event;
@@ -114,7 +115,7 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
   if(e.type==='inquiry')return e.acceptanceReview?
     intake('Registration candidate','Needs clarification','Confirm the player and session for this parent’s reply.',{...summary,Source:'Accepted inquiry via Gmail'}):
     e.offerReplyReview?intake('Question','Needs clarification','Read the reply and clarify the offer before approving a booking.',summary):
-    intake('Question','New','Review the parent inquiry.',summary);
+    intake('Question','New','Review the parent inquiry.',{...summary,...formInquiryNote(e)});
   if((!e.form&&e.type!=='accepted-inquiry')||!e.contact||!e.child||!/^SS-[A-Z0-9-]{4,100}$/i.test(e.reference||''))return intake('Registration candidate','Needs clarification','Review this registration message and match it to a child and program.',summary);
   const matches=emailAcceptance?[]:await db.list('registrations',registrationFields, 'OR('+exact('Source Gmail ID',e.id)+','+exact('Reference',e.reference)+')');
   if(matches.length>1||matches.some(r=>(r.fields.Child&&normalize(r.fields.Child)!==normalize(e.child))||(r.fields['Parent email']&&r.fields['Parent email'].toLowerCase()!==e.contact)))return intake('Registration candidate','Needs clarification','Conflicting registration reference or identity. Review the existing entries.',summary);

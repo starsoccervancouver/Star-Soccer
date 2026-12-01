@@ -1,4 +1,5 @@
 import {paymentCredit} from './payment-credit.mjs';
+import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
 import {bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 // The ledger is read on demand after the staff permission check. Monetary totals
 // come from the ledger's reconciliation fields, including sibling allocations.
@@ -6,8 +7,9 @@ const recordId = /^rec[A-Za-z0-9]{14}$/;
 const directoryPlayerFields = ['Family', 'Player', 'Player status'];
 const profileFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players',
   'Balance CAD', 'Balance status', 'Due now total CAD', 'Verified family receipts CAD', 'Unpriced bookings','Payments'];
-const familyFields = [...profileFields, 'Website Registrations', 'Bookings'];
+const familyFields = [...profileFields, 'Website Registrations', 'Bookings','Email Intake'];
 const linkedFields = {
+  intake: ['Kind','Review',parentNoteField],
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
   bookings: ['Source booking ID', 'Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player', ...bookingTermsFields],
@@ -223,6 +225,15 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
       const bookings = await related('bookings', f.Bookings, id);
       const payments = paymentsForCredits;
       const timeline=[];
+      const seenNotes=new Set();
+      for(const {fields:email} of await related('intake',f['Email Intake'],id)){
+        if(['Ignore','Duplicate'].includes(email.Review))continue;
+        for(const note of notesFromRow(email[parentNoteField])){
+          if(seenNotes.has(note.message))continue;
+          seenNotes.add(note.message);
+          timeline.push({kind:'Parent note',date:note.date,title:note.text,details:[],message:note.message});
+        }
+      }
       const messageId=value=>/^[0-9a-f]{12,32}$/i.test(value||'')?value:null;
       const byBooking=new Map();
       for(const {fields:r} of registrations){

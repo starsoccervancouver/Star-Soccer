@@ -1,3 +1,4 @@
+import {formInquiryNote} from './parent-email-notes.mjs';
 // The same inquiry reference appears in the provider notice, the coach's sent subject and the booking.
 export const privateReference = /^SS-INQUIRY-(?:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}|[a-z0-9]{8,16}-[a-z0-9]{5,16})$/i;
 export const confirmationTitle = reference => 'Star Soccer private lesson confirmed | '+reference;
@@ -18,7 +19,7 @@ export async function recordPrivateEvent(db,event) {
       :'Match this sent confirmation to the original private coaching inquiry.'};
   if(original)Object.assign(intake,{'Original traffic source':event.originalSource,'Original landing page':event.attribution['Landing page path'],
     'Original visit ID':event.attribution['Visit ID'],'Parent name':event.guardian,'Requested training':event.option,
-    'Referral source mentioned':event.referral,'Body excerpt':event.excerpt});
+    'Referral source mentioned':event.referral,'Body excerpt':event.excerpt,...formInquiryNote(event)});
   const existing=await db.list('intake',['Message ID'],makeFilter('Message ID',event.id));
   if(!existing.length){
     if(original){

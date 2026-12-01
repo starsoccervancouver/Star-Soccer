@@ -19,6 +19,7 @@ import {createAirtableTransport} from './airtable-transport.mjs';
 import {publishedReader} from './weekly-publication.mjs';
 import {STAR_SOCCER_OWNER} from './deployment-config.mjs';
 import {replayStudioInquiries} from './studio-ledger.mjs';
+import {parentEmailSource} from './studio-parent-notes.mjs';
 
 const scope='https://www.googleapis.com/auth/gmail.readonly';
 const calendarScope='https://www.googleapis.com/auth/calendar.events.readonly';
@@ -235,7 +236,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         }
       }
       if(filingPending||pending.size||state?.phase!=='history'||state.page||follow?.state==='checking')await storage.setAlarm(clock()+3000);
-      if(env.STUDIO_LEDGER_NOTES==='true'&&config.baseId==='appnaG94HQpEaRios')await replayStudioInquiries(storage,ledger,clock()).catch(()=>{});
+      if(env.STUDIO_LEDGER_NOTES==='true'&&config.baseId==='appnaG94HQpEaRios')await replayStudioInquiries(storage,ledger,clock(),id=>sentIds(access,id)).catch(()=>{});
     }catch(err){
       const allowed=/^(AIRTABLE_\d{3}|GMAIL_\d{3}|GMAIL_API_DISABLED|PAYMENT_LABELS_MISSING|GOOGLE_RECONNECT|GOOGLE_TOKEN_FAILED)$/;
       const report=await storage.get('report')||{};
@@ -257,8 +258,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       // Reconcile each new payments page against the current receipt ledger.
       if(name!=='intake'&&name!=='registrations')return ledger.list(name,fields);
       const key=JSON.stringify([name,fields]);
-      if(!tables.has(key))tables.set(key,await ledger.list(name,fields));
-      return tables.get(key);
+      if(tables.has(key))return tables.get(key).rows;
+      for(const entry of tables.values()){
+        if(entry.name===name&&fields.every(field=>entry.fields.includes(field))){
+          return entry.rows.map(row=>({...row,fields:Object.fromEntries(fields.filter(f=>Object.hasOwn(row.fields,f)).map(f=>[f,row.fields[f]]))}));
+        }
+      }
+      const rows=await ledger.list(name,fields);
+      tables.set(key,{name,fields,rows});
+      return rows;
     }};
     reportWindow={encrypted,access:grant.access_token,until:clock()+ttl,ledger:reportLedger,pages:new Map()};
     return reportWindow;
@@ -471,5 +479,23 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     }
     throw Error('INVALID_ACTION');
   }
-  return {cycle,handle};
+  async function sentIds(access,id){
+    try{
+      const thread=await gmail(access,'threads/'+id,[['format','metadata'],['fields','id,messages(id,labelIds)']]);
+      return thread.id===id?(thread.messages||[]).filter(m=>m.labelIds?.includes('SENT')&&!m.labelIds.some(k=>['DRAFT','TRASH','SPAM'].includes(k))).map(m=>m.id):[];
+    }catch(error){if(error.message==='GMAIL_404')return [];throw error;}
+  }
+  const parentNotes={
+    async source(id){
+      const context=await reportContext();
+      let message;
+      try{message=await gmail(context.access,'messages/'+id,[['format','full']]);}
+      catch(error){if(error.message==='GMAIL_404')return null;throw error;}
+      if(message.id!==id)return null;
+      context.noteLabels??=await readLabels(context.access);
+      return parentEmailSource(message,context.noteLabels,await storage.get('ownerAddress')||STAR_SOCCER_OWNER);
+    },
+    async sentIds(id){return sentIds((await reportContext()).access,id);}
+  };
+  return {cycle,handle,parentNotes};
 }

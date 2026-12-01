@@ -2,6 +2,7 @@ import {addressedToCoach,inquiryMailboxes} from './coach-mailboxes.mjs';
 import {matchAnalysisType} from './match-analysis-type.mjs';
 // Reads the connected mailbox and ledger only when an authorized staff member opens the queue.
 import {transferNotice,messageText} from './gmail-message.mjs';
+import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
 
 const pageSize = 12;
 const mailId = id => typeof id === 'string' && /^[a-f0-9]{10,32}$/i.test(id);
@@ -16,7 +17,7 @@ async function readInBatches(rows,read) {
   return results;
 }
 // A mailbox flag is a reason to inspect a message. Only coaching-related mail belongs in Reports.
-function inboxPolicy(labels) {
+export function inboxPolicy(labels) {
   const labelIds = pattern => new Set(Object.entries(labels).filter(([name])=>pattern.test(name)).map(([,id])=>id));
   const admin = labelIds(/^(?:admin|business|payments - outgoing|newsletters|social media)(?:\/|$)/i);
   const family = labelIds(/^(?:leads|registrations|payments - incoming)(?:\/|$)/i);
@@ -117,12 +118,13 @@ export async function attachCompletedInquiryNotes(page,ledger) {
   const candidates=new Set(page.items.filter(item=>item.completed===true&&mailId(item.messageId)&&!item.category&&!item.automaticCompletion));
   if(!candidates.size)return page;
   const ids=new Set([...candidates].map(item=>item.messageId)), notes=new Map();
-  const rows=await ledger.list('intake',intakeFields);
+  const rows=await ledger.list('intake',[...intakeFields,parentNoteField]);
   for(const {fields} of rows){
     const id=sourceId(fields);
     if(!ids.has(id))continue;
     // A repeated source is ambiguous even if only one of its rows has a note.
-    const note=!notes.has(id)&&fields.Kind==='Question'&&!ignored(fields)&&studioInquiryNote(fields['Next action']);
+    const note=!notes.has(id)&&fields.Kind==='Question'&&!ignored(fields)&&
+      (notesFromRow(fields[parentNoteField]).find(n=>n.message===id)?.text||studioInquiryNote(fields['Next action']));
     notes.set(id,note);
   }
   return {...page,items:page.items.map(item=>{
@@ -218,7 +220,7 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
     result.next=page.nextPageToken||null;
     return page[type]||[];
   }
-  const intake=async()=> (await ledger.list('intake',intakeFields)).map(r=>({...r.fields,intakeId:r.id}));
+  const intake=async()=> (await ledger.list('intake',allowStudioInquiryNotes?[...intakeFields,parentNoteField]:intakeFields)).map(r=>({...r.fields,intakeId:r.id}));
   const registrations=async()=> (await ledger.list('registrations',regFields)).map(r=>({...r.fields,id:r.id}));
   if(kind==='registrations'){
     const [regs,mail]=await Promise.all([registrations(),intake()]);
@@ -277,8 +279,8 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
       }
       add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion|| (latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
       Object.assign(result.items[result.items.length-1],disposition.category?{category:disposition.category}:disposition.automaticCompletion?{automaticCompletion:disposition.automaticCompletion}:{});
-      if(allowStudioInquiryNotes&&id===sourceId(f)&&!disposition.category&&!disposition.automaticCompletion){
-        const note=studioInquiryNote(f['Next action']);
+      if(allowStudioInquiryNotes&&!disposition.category&&!disposition.automaticCompletion){
+        const note=notesFromRow(f[parentNoteField]).find(n=>n.message===id)?.text||(id===sourceId(f)&&studioInquiryNote(f['Next action']));
         if(note)result.items[result.items.length-1].inquiryNote=note;
       }
     }

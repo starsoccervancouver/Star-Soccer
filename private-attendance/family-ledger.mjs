@@ -1,16 +1,17 @@
+import {paymentCredit} from './payment-credit.mjs';
 import {bookingAmounts,bookingTermsFields} from './booking-display.mjs';
 // The ledger is read on demand after the staff permission check. Monetary totals
 // come from the ledger's reconciliation fields, including sibling allocations.
 const recordId = /^rec[A-Za-z0-9]{14}$/;
 const directoryPlayerFields = ['Family', 'Player', 'Player status'];
 const profileFields = ['Family', 'Guardian name', 'Email', 'Phone', 'Players',
-  'Balance CAD', 'Balance status', 'Due now total CAD', 'Verified family receipts CAD', 'Unpriced bookings'];
-const familyFields = [...profileFields, 'Website Registrations', 'Bookings', 'Payments'];
+  'Balance CAD', 'Balance status', 'Due now total CAD', 'Verified family receipts CAD', 'Unpriced bookings','Payments'];
+const familyFields = [...profileFields, 'Website Registrations', 'Bookings'];
 const linkedFields = {
   players: ['Player','Verified applied total CAD','Outstanding CAD','Payment status'],
   registrations: ['Received at','Booking','Source Gmail ID','Reference', 'Child', 'Weekday', 'Requested option', 'Next session date', 'Status', 'Registration kind', 'Processing notes'],
   bookings: ['Source booking ID', 'Booking reference', 'Booking type', 'Booking status', 'Start date', 'Covered dates', 'Charge CAD', 'Charge review', 'Billing basis', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Payment attention', 'Player', ...bookingTermsFields],
-  payments: ['Payment Allocations','Evidence reference','Payment reference', 'Payment date', 'Method', 'Direction', 'Verification', 'Amount CAD']
+  payments: ['Payment Allocations','Evidence reference','Payment reference', 'Payment date', 'Method', 'Direction', 'Verification', 'Amount CAD','Credit owner','Training portion CAD','Thank-you gift CAD']
 };
 const money = value => Number.isFinite(value) ? value : null;
 const balanceFields = ['Balance CAD','Due now total CAD','Verified family receipts CAD'];
@@ -203,11 +204,24 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
         name: familyName(f, playerProfiles), guardian: f['Guardian name'], email: f.Email, phone: f.Phone,
         players: playerProfiles.map(player => player.name), playerProfiles, ...balancesOf(f), balanceStatus: f['Balance status'], unpricedBookings: f['Unpriced bookings']
       };
+      const paymentsForCredits=await related('payments',f.Payments,id);
+      const creditAllocationIds=[...new Set(paymentsForCredits.flatMap(p=>p.fields['Payment Allocations']||[]))];
+      const creditRows=[];
+      for(let i=0;i<creditAllocationIds.length;i+=100)
+        creditRows.push(...await read('allocations',['Payment','Applied CAD','Review status'],creditAllocationIds.slice(i,i+100)));
+      for(const payment of paymentsForCredits){
+        const p=payment.fields,owner=p['Credit owner']?.length===1?p['Credit owner'][0]:null;
+        const player=playerProfiles.find(x=>x.id===owner);
+        if(!player)continue;
+        const ids=p['Payment Allocations']||[];
+        const remaining=paymentCredit(p,creditRows.filter(r=>ids.includes(r.id)),id,owner,payment.id);
+        if(remaining>0)player.credit=Math.round(((player.credit||0)+remaining)*100)/100;
+      }
       if (!history) return profile;
       const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(clock());
       const registrations = await related('registrations', f['Website Registrations'], id);
       const bookings = await related('bookings', f.Bookings, id);
-      const payments = await related('payments', f.Payments, id);
+      const payments = paymentsForCredits;
       const timeline=[];
       const messageId=value=>/^[0-9a-f]{12,32}$/i.test(value||'')?value:null;
       const byBooking=new Map();

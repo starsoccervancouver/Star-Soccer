@@ -598,3 +598,27 @@ test('an existing itemized owner receipt is recognized only with unique, complet
   assert.equal(log.Status,scenario==='one'?'Sent':'Review',scenario);
  }
 });
+test('clear overpayment keeps exactly one receipt and allocates only the due amount on retries',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const db=ledger();
+ db.tables.families[0].fields.Players=['child'];
+ db.tables.players.push({id:'child',fields:{Player:'Example Child',Family:['familyA']}});
+ db.tables.bookings[0].fields.Player=['child'];
+ const event={...e,amount:100,memo:'Payment for BOOK-100'};
+ await syncLedgerEvent(db,event);
+ await syncLedgerEvent(db,event);
+ assert.equal(db.tables.payments.length,1);
+ assert.equal(db.tables.allocations.length,1);
+ assert.equal(db.tables.allocations[0].fields['Applied CAD'],80);
+ assert.deepEqual(db.tables.payments[0].fields['Credit owner'],['child']);
+});
+test('a sibling overpayment without a named credit owner remains in review',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const db=ledger();db.tables.families[0].fields.Players=['child','sibling'];
+ db.tables.players.push({id:'child',fields:{Player:'Example Child',Family:['familyA']}},{id:'sibling',fields:{Player:'Example Sibling',Family:['familyA']}});
+ db.tables.bookings[0].fields.Player=['child'];
+ await syncLedgerEvent(db,{...e,amount:100,memo:'Payment for BOOK-100'});
+ assert.equal(db.tables.payments.length,1);
+ assert.equal(db.tables.allocations.length,0);
+ assert.equal(db.tables.intake[0].fields.Review,'Needs clarification');
+});

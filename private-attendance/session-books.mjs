@@ -12,7 +12,7 @@ const fields = {
   bookings: ['Source booking ID', 'Player', 'Family', 'Attendance', 'First session', 'Start date', 'Covered dates', 'Booking status', 'Booking type',
     'Charge review', 'Charge CAD', 'Billing basis', 'Attendance-adjusted charge CAD', 'Payments', 'Payment Allocations', 'Verified applied CAD', 'Balance CAD', 'Due now CAD', 'Upcoming booked CAD', 'Unresolved price count', ...bookingTermsFields],
   families: ['Family', 'Players', 'Bookings', 'Guardian name', 'Email', 'Phone', 'Payments', 'Unverified payment claims CAD', 'Verified family receipts CAD', 'Verified applied CAD'],
-  payments: ['Family','Family reference','Players associated (not allocation)','Payment Allocations','Payment date','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD'],
+  payments: ['Family','Family reference','Players associated (not allocation)','Payment Allocations','Payment date','Method','Verification','Direction','Amount CAD','Training portion CAD','Thank-you gift CAD','Credit owner'],
   allocations: ['Payment','Booking','Review status','Amount CAD','Applied CAD']
 };
 
@@ -112,7 +112,13 @@ function receiptReviews(tables, families, bookings, players) {
       if (fid && families.has(fid)) {familyIssues.add(fid);invalidFamilies.add(fid);}
       continue;
     }
-    const remainder = training - entries.reduce((sum,a)=>sum+a.amount,0);
+    const remainder = training - assigned;
+    const creditPlayer=single(p['Credit owner']);
+    const ownedCredit=linked&&creditPlayer&&single(players.get(creditPlayer)?.Family)===linked&&
+      links(families.get(linked)?.Players).includes(creditPlayer)&&!unresolvedLinks.has(id)&&
+      new Set(reverse).size===reverse.length&&reverse.length===entries.length&&
+      entries.every(a=>reverse.includes(a.id)&&a.family===linked&&cents(a.fields['Amount CAD'])===a.amount);
+
     if (gross !== null && training > 0 && remainder >= 0) {
       const perBooking=new Map();
       for(const entry of entries){
@@ -146,14 +152,14 @@ function receiptReviews(tables, families, bookings, players) {
       }
       const recordedAt=Date.parse(createdTime);
       history.push({id,familyId:linked, playerId:linked?null:player,...(accountName?{accountName}:{}),date:validDate(p['Payment date'])?p['Payment date']:null,
-        ...(Number.isFinite(recordedAt)?{recordedAt}:{}),method:p.Method, amount:training/100, unapplied:remainder/100,
+        ...(Number.isFinite(recordedAt)?{recordedAt}:{}),method:p.Method, amount:training/100, unapplied:remainder/100,...(ownedCredit?{creditPlayerId:creditPlayer}:{}),
         allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100}))});
     }
     if(remainder>=0 && gross!==null && (linked||playerReceipt)){
       for(const a of entries)verifiedAllocations.set(a.id,a.fields);
     }
     if (remainder < 0) {item(linked,id).check = true;invalidFamilies.add(linked);}
-    if (remainder > 0){
+    if (remainder > 0&&!ownedCredit){
       const review=item(linked,id);review.unapplied+=remainder;
       if(playerReceipt){review.creditPlayer=player;playerIssues.add(player);}
     }

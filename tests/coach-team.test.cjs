@@ -593,7 +593,7 @@ test('family ledger keeps sibling bookings and a shared transfer separate and pr
  await assert.rejects(()=>ledger.detail(id),/INCONSISTENT_FAMILY_LINK/);
 });
 
-test('opening a family profile only reads the family and linked players; history loads on demand',async t=>{
+test('opening a family profile reads payment credits while history loads on demand',async t=>{
  const {createFamilyLedger}=await import('../private-attendance/family-ledger.mjs');
  const familyId=rid(11),playerId=rid(12),reg=rid(13),booking=rid(14),payment=rid(15),allocation=rid(16),calls=[];
  const fields={
@@ -612,9 +612,9 @@ test('opening a family profile only reads the family and linked players; history
  const summary=await (await request(owner,'family',{familyId,view:'profile'})).json();
  assert.equal(summary.historyDeferred,true);assert.equal(summary.family.balance,25);
  assert.deepEqual(summary.family.playerProfiles[0].notes,[]);assert.equal(summary.family.timeline,undefined);
- assert.deepEqual(calls,['families','players']);calls.length=0;
+ assert.deepEqual(calls,['families','players','payments','allocations']);calls.length=0;
  const full=await (await request(owner,'family',{familyId})).json();
- assert.deepEqual(calls,['families','players','registrations','bookings','payments','allocations','roster']);
+ assert.deepEqual(calls,['families','players','payments','allocations','registrations','bookings','allocations','roster']);
  assert.equal(full.family.balance,summary.family.balance);assert.deepEqual(full.family.playerProfiles[0].attendance,[]);
  assert.equal(full.family.registrations[0].child,'Lee');assert.equal(full.family.payments[0].amount,15);
 });

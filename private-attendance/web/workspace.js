@@ -2731,11 +2731,11 @@
   if(invalid)message='Enter an amount within the balance for each selected session.';
   else if(!items.length)message='Choose at least one session.';
   else if(!Number.isFinite(difference))message='Enter the total payment received.';
-  else if(difference>0)message=familyMoney(difference/100)+' left to assign.';
+  else if(difference>0&&!paymentFamily.id)message=familyMoney(difference/100)+' left to assign.';
   else if(difference<0)message='Assigned '+familyMoney(-difference/100)+' more than the payment received.';
   total.setCustomValidity(message);
   $('payment-submit').disabled=!!message;
-  $('payment-split').textContent=message||familyMoney(sum/100)+' across '+items.length+(items.length===1?' session.':' sessions.');
+  $('payment-split').textContent=message||familyMoney(sum/100)+' across '+items.length+(items.length===1?' session.':' sessions.')+(difference>0?' '+familyMoney(difference/100)+' remains as credit.':'');
   return message?[]:items;
  }
  function updatePaymentForm(fillAmount=false){
@@ -2751,11 +2751,11 @@
    .sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||a.bookingId.localeCompare(b.bookingId));
   const available=r=>Math.round(((target&&advanceLimit(r))||r.amountDue)*100);
   const max=rows.reduce((sum,r)=>sum+available(r),0);
-  amount.max=(max/100).toFixed(2);
-  if(fillAmount&&!paymentAmountEdited)amount.value=amount.max;
+  if(paymentFamily.id)amount.removeAttribute('max');else amount.max=(max/100).toFixed(2);
+  if(fillAmount&&!paymentAmountEdited)amount.value=(max/100).toFixed(2);
   let left=Math.round(amount.valueAsNumber*100);
   const items=[];
-  if(left>0&&left<=max)for(const row of rows){
+  if(left>0&&(paymentFamily.id||left<=max))for(const row of rows){
    const dueCents=available(row),applyCents=Math.min(dueCents,left);
    items.push({bookingId:row.bookingId,applyCents,dueCents,...(target&&advanceLimit(row)>0?{timing:'advance'}:{})});
    left-=applyCents;
@@ -2775,6 +2775,7 @@
    });
    split.replaceChildren(details);
   }else split.textContent=items.length?'Apply to '+describe(rows[0],items[0]):'Available balance: '+familyMoney(max/100);
+  if(left>0&&items.length)split.append(node('p',familyMoney(left/100)+' remains as credit. Split payments across players need review.'));
   return items;
  }
  function togglePaymentChoice(check,list,limit){
@@ -3023,7 +3024,8 @@
   const items=updatePaymentForm();if(!items.length)return;
   const method=$('payment-method').querySelector('input:checked')?.value||'';
   const command={id:crypto.randomUUID(),...(paymentFamily.id?{familyId:paymentFamily.id}:{playerId:paymentFamily.rows[0].playerId}),date:$('payment-date').value,method,
-   reference:method==='E-transfer'?$('payment-reference').value.trim().toUpperCase():'',items};
+   reference:method==='E-transfer'?$('payment-reference').value.trim().toUpperCase():'',items,
+   ...(paymentFamily.id&&Math.round($('payment-amount').valueAsNumber*100)>items.reduce((sum,item)=>sum+item.applyCents,0)?{receivedCents:Math.round($('payment-amount').valueAsNumber*100)}:{})};
   submitBookingPayment(command,payerOf(paymentFamily),paymentFamily.name);
  });
  // The same interactive balance card is shown before and after the roster arrives.
@@ -3613,7 +3615,7 @@
   if(!profiles.length)players.append(node('p','No linked players.','muted'));
   for(const player of profiles){
    const card=node('article','','family-player');card.append(node('h3',player.name));players.append(card);
-   familyFields(card,[['Applied to training',familyMoney(player.applied)],['Due now',familyMoney(player.dueNow)]]);
+   familyFields(card,[['Applied to training',familyMoney(player.applied)],['Due now',familyMoney(player.dueNow)],...(player.credit>0?[['Credit',familyMoney(player.credit)]]:[])]);
    if(player.paymentStatus)card.append(node('p',player.paymentStatus));
    card.append(node('h4','Coaching notes'));
    if(player.notes?.length){

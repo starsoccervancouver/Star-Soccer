@@ -533,8 +533,14 @@ require('./coach-fixture-fonts.cjs')(assets);
       const registeredPlayers=[], families=[existing];
       const {context,page,errors}=await fixture({hash:'#view=profiles',registeredPlayers,families});
       let firstId, writes=0;
+      const linkedPlayer={id:rid(793),name:'Player created from family',familyId:newFamily.id};
       await context.route('**/api/directory/create',route=>{
-        const {id,kind,name}=route.request().postDataJSON();
+        const {id,kind,name,familyId}=route.request().postDataJSON();
+        if(familyId){
+          assert.equal(kind,'player');assert.equal(familyId,newFamily.id);assert.equal(name,linkedPlayer.name);
+          registeredPlayers.push(linkedPlayer);
+          return route.fulfill({json:{record:linkedPlayer}});
+        }
         if(kind==='family'){
           assert.equal(name,newFamily.name);families.push(newFamily);
           return route.fulfill({json:{record:newFamily}});
@@ -557,7 +563,7 @@ require('./coach-fixture-fonts.cjs')(assets);
       });
       await context.route('**/api/family',route=>{
         assert.equal(route.request().postDataJSON().familyId,newFamily.id);
-        return route.fulfill({json:{family:{name:newFamily.name,playerProfiles:[]}}});
+        return route.fulfill({json:{family:{name:newFamily.name,playerProfiles:registeredPlayers.filter(row=>row.familyId===newFamily.id)}}});
       });
       const add=page.locator('#player-create');
       await add.getByText('Add player',{exact:true}).click();
@@ -581,6 +587,11 @@ require('./coach-fixture-fonts.cjs')(assets);
       await familyForm.getByLabel('Parent or guardian name').fill(newFamily.name);
       await familyForm.getByRole('button',{name:'Create family'}).click();
       await page.getByRole('heading',{name:newFamily.name,exact:true}).waitFor();
+      const familyProfile=page.locator('#family-results');
+      await familyProfile.getByText('Add player',{exact:true}).click();
+      await familyProfile.getByLabel('Player name').fill(linkedPlayer.name);
+      await familyProfile.getByRole('button',{name:'Create player'}).click();
+      await familyProfile.getByRole('heading',{name:linkedPlayer.name,exact:true}).waitFor();
       assert.equal(new URL(page.url()).hash,'#view=families&family='+newFamily.id);
       assert.deepEqual(errors,[]);await context.close();checks++;
     }

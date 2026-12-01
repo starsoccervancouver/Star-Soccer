@@ -38,8 +38,8 @@
   --desk-danger-soft: #482e31;
   --desk-warning-soft: #423627;
   --desk-control-line: #5a696f;
-  --desk-option-hover: #2e3f46;
-  --desk-option-hover-border: #62818d;
+  --desk-option-hover: #2c3438;
+  --desk-option-hover-border: #79868a;
   --desk-header-height: 88px;
   --navy: var(--desk-navy);
   --ink: var(--desk-ink);
@@ -89,6 +89,7 @@ button, .button {
   text-decoration: none;
   cursor: pointer;
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
@@ -2357,7 +2358,8 @@ body.planner-focus-mode .planner-plan-card #plan-form textarea:focus { border-co
     background-color:var(--desk-option-hover); color:#fff;
   }
   #app .desk-nav #navigation button { display:flex; align-items:center; gap:10px; border-radius:10px; }
-  #app .desk-nav #navigation button.nav-active { background:var(--desk-gold); border-color:var(--desk-gold); box-shadow:inset 3px 0 0 var(--desk-accent); color:var(--desk-navy); }
+  #app .desk-nav #navigation button.nav-active { background:var(--desk-inset); border-color:var(--desk-control-line); box-shadow:none; color:var(--desk-ink); }
+  #app .desk-nav #navigation button.nav-active .desk-nav-icon { color:var(--desk-accent); }
   .desk-nav-icon { width:19px; height:19px; flex-shrink:0; stroke-width:1.7; }
   .desk-nav .nav-foot #role { color:var(--desk-gold); }
   .desk-nav :focus-visible, .desk-header :focus-visible, .desk-skip:focus-visible { outline-color:var(--desk-gold); }
@@ -3033,18 +3035,20 @@ details.book-review-actions > summary { cursor:pointer; color:var(--desk-muted);
 }
 
 @media screen {
-  #payment-submit, body #app .desk-main :is(#plan-save,#library-new,#planner-add-drill) {
-    background:var(--desk-gold);
-    border-color:var(--desk-gold);
-    color:var(--desk-navy);
+  body #app .desk-main :is(#payment-submit,#plan-save,#library-new,#planner-add-drill) {
+    background:var(--desk-navy-soft);
+    border-color:var(--desk-option-hover-border);
+    color:var(--desk-ink);
   }
-  #payment-submit:hover:not(:disabled), body #app .desk-main :is(#plan-save,#library-new,#planner-add-drill):hover:not(:disabled) {
-    background:var(--desk-accent-hover);
-    border-color:var(--desk-accent-hover);
-    color:var(--desk-navy);
+  @media (hover:hover) {
+    body #app .desk-main :is(#payment-submit,#plan-save,#library-new,#planner-add-drill):hover:not(:disabled) {
+      background:var(--desk-option-hover);
+      border-color:var(--desk-muted);
+      color:var(--desk-ink);
+    }
   }
   #payment-submit { transition-property:border-color; }
-  #payment-submit:disabled {
+  body #app .desk-main #payment-submit:disabled {
     background:var(--desk-inset);
     border-color:var(--desk-control-line);
     color:var(--desk-muted);

@@ -43,6 +43,11 @@
       list.append(item);
       if (slot.requests === 'open') select.add(new Option(description, description));
     }
+    const openSessions = Array.from(select.options).slice(1);
+    if (openSessions.length === 2) {
+      const dates = openSessions.map(option => option.value).join(' and ');
+      select.add(new Option('Both sessions', dates));
+    }
     list.hidden = !list.children.length;
     const open = select.length > 1;
     select.disabled = !open;

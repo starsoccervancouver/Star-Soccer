@@ -49,7 +49,8 @@
 .sel-lead { max-width: 43ch; color: #e2ebf4; font-size: clamp(1rem,1.5vw,1.17rem); }
 .sel-lead strong { color: #fff; }
 .sel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem 1.3rem; margin-top: 1.6rem; }
-.sel-actions a:not(.button) { color: #e2ebf4; padding-block: .55rem; }
+.selectivo-main .sel-actions a:not(.button) { color: #fff; padding: .65rem 1rem; border: 1px solid #c5e7fb; border-radius: .4rem; text-decoration: none; font-weight: 700; }
+.selectivo-main .sel-actions a:not(.button):hover { background: #ffffff1a; }
 .sel-intro a.button { background: var(--sel-accent); color: #10253a; border-color: transparent; }
 .sel-facts {
   margin: 0; padding: .2rem clamp(1rem,2vw,1.65rem);

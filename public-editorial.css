@@ -1,7 +1,7 @@
 /* Coaching stories and long-form policy pages. */
 body.editorial-page {
-  --editorial-ink: #102b40;
-  --editorial-body: #314b60;
+  --editorial-heading: #f1f6fb;
+  --editorial-body: #cfdeeb;
   --editorial-accent: #a1dbff;
   --editorial-gutter: clamp(1.15rem, 5vw, 4.65rem);
 }
@@ -68,12 +68,12 @@ body.approach-themed-page .editorial-contents a {
   border-top: 1px solid #9bb2c3;
 }
 .editorial-page .editorial-main .flow-surface {
-  --flow-text: var(--editorial-ink);
-  --flow-muted: #42627a;
-  background: #fcfdff;
+  --flow-text: var(--editorial-heading);
+  --flow-muted: #aec6d9;
+  background: #10263d;
   box-shadow: none;
   border: 0;
-  border-bottom: 1px solid #ccd9df;
+  border-bottom: 1px solid #536b82;
   padding: clamp(2rem, 4.5vw, 4.2rem) var(--editorial-gutter);
 }
 .editorial-page .editorial-main .flow-surface h2 {
@@ -83,7 +83,7 @@ body.approach-themed-page .editorial-contents a {
 }
 .editorial-page .editorial-main .flow-surface .eyebrow {
   margin: 0 0 .45rem;
-  color: #42627a;
+  color: #aec6d9;
   font-size: .875rem;
 }
 .editorial-page .flow-surface p {
@@ -97,19 +97,19 @@ body.approach-themed-page .editorial-contents a {
   scroll-margin-block-start: 9rem;
 }
 .editorial-main :is(a, summary):focus-visible {
-  outline: 3px solid #1777b1;
+  outline: 3px solid #83ceff;
   outline-offset: 3px;
 }
 .editorial-hero a:focus-visible { outline-color: #fff; }
 .editorial-page .editorial-main .editorial-tpd,
 .editorial-page .editorial-main .editorial-match {
-  background: #eaf2f6;
+  background: #142f46;
 }
-.editorial-page .photo-story-grid .session-steps li::before { color: #356482; }
+.editorial-page .photo-story-grid .session-steps li::before { color: #a1dbff; }
 .editorial-page .photo-story-grid .session-steps li,
 .editorial-page .method-principles article,
-.editorial-page .method-details details { border-color: #a5b9c7; }
-.editorial-page .method-details summary { min-height: 44px; color: var(--editorial-ink); }
+.editorial-page .method-details details { border-color: #678398; }
+.editorial-page .method-details summary { min-height: 44px; color: var(--editorial-heading); }
 .editorial-page .editorial-split {
   display: grid;
   grid-template-columns: minmax(0, .9fr) minmax(0, 1.5fr);
@@ -156,21 +156,21 @@ body.approach-themed-page .editorial-contents a {
   align-items: start;
   gap: clamp(2rem, 5vw, 5rem);
   padding: clamp(2rem, 4.5vw, 4rem) var(--editorial-gutter);
-  background: #fcfdff;
+  background: #10263d;
 }
 .privacy-contents { border-top: 3px solid #7da8c4; }
 .privacy-contents p {
   margin: .9rem 0 .4rem;
   font-weight: 800;
-  color: var(--editorial-ink);
+  color: var(--editorial-heading);
 }
 .privacy-contents a {
   display: flex;
   align-items: center;
   min-height: 44px;
   padding-block: .45rem;
-  border-bottom: 1px solid #d1dee5;
-  color: #174d72;
+  border-bottom: 1px solid #536b82;
+  color: #a1dbff;
   text-decoration: underline;
   text-underline-offset: .2em;
 }
@@ -180,7 +180,7 @@ body.editorial-privacy .privacy-articles .flow-surface {
   padding: 0 0 1.75rem;
 }
 .privacy-articles .flow-surface a:not(.button) {
-  color: #174d72;
+  color: #a1dbff;
   overflow-wrap: anywhere;
 }
 .privacy-articles .flow-surface ul { padding-inline-start: 1.4rem; }

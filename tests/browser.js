@@ -24,7 +24,6 @@
     for(let i=0;i<100 && numeric.some(el=>!el.closest('.ss-number-stepper'));i++)await new Promise(resolve=>setTimeout(resolve,10));
     return doc;
   }
-  // New light reading and booking panels sit inside otherwise dark themes.
   // Check opaque surfaces where the rendered foreground/background are known.
   function panelContrast(doc) {
     const win=doc.defaultView;
@@ -38,6 +37,10 @@
     }
     const failures=[];
     for (const panel of doc.querySelectorAll(surfaces)) {
+      const fill=win.getComputedStyle(panel).backgroundColor;
+      if (fill.startsWith('rgb(') && luminance(fill.match(/[\d.]+/g)) > .15) {
+        failures.push(`${panel.className} has a light background`);
+      }
       for (const el of panel.querySelectorAll('h1,h2,h3,p,summary,a,dt,dd,label,legend,li,strong')) {
         if (el.closest('[aria-hidden="true"],.sr-only') || !el.getClientRects().length || ![...el.childNodes].some(n=>n.nodeType===3 && n.textContent.trim())) continue;
         const text=win.getComputedStyle(el);

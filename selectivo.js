@@ -29,12 +29,22 @@
   ).sort((first, second) => Date.parse(first.start) - Date.parse(second.start));
   if (schedule.length && !slots.length) return;
 
-  const day = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', weekday: 'long', month: 'long', day: 'numeric'});
-  const time = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', hour: 'numeric', minute: '2-digit'});
+  const dateFormat = {weekday: 'long', month: 'long', day: 'numeric'};
+  const timeFormat = {hour: 'numeric', minute: '2-digit'};
+
+  function formatVancouver(stamp, options) {
+    // An explicit offset records the intended Vancouver wall time, even on
+    // devices with timezone data predating B.C.'s March 2026 change to UTC−7.
+    const utcInstant = stamp.endsWith('Z');
+    const timeZone = utcInstant ? 'America/Vancouver' : 'UTC';
+    const displayTime = Date.parse(utcInstant ? stamp : stamp.replace(zonedTime, 'Z'));
+    return new Intl.DateTimeFormat('en-CA', {...options, timeZone}).format(displayTime);
+  }
+
   for (const slot of slots) {
     slot.startAt = Date.parse(slot.start);
-    slot.when = day.format(slot.startAt) + ' · ' + time.format(slot.startAt);
-    if (slot.end) slot.when += '–' + time.format(Date.parse(slot.end));
+    slot.when = formatVancouver(slot.start, dateFormat) + ' · ' + formatVancouver(slot.start, timeFormat);
+    if (slot.end) slot.when += '–' + formatVancouver(slot.end, timeFormat);
     slot.description = slot.when + ' · ' + slot.venue;
   }
 

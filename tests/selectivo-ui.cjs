@@ -101,11 +101,11 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.equal(writes[0].fields['Player name'],'Example Player');
     assert.equal(writes[0].fields['Requested training'],intake['Requested option']);
 
-    // Vancouver is on PST in December. A session is still open at 12:45 p.m.
-    await page.clock.setSystemTime(new Date('2026-12-13T20:45:00Z'));
+    // B.C. stays on UTC−7. A session is still open at 12:45 p.m.
+    await page.clock.setSystemTime(new Date('2026-12-13T19:45:00Z'));
     await page.reload();
     assert.equal(await dates.locator('option').count(),4);
-    assert.equal(await page.locator('#sel-schedule time').first().getAttribute('datetime'),'2026-12-13T13:30:00-08:00');
+    assert.equal(await page.locator('#sel-schedule time').first().getAttribute('datetime'),'2026-12-13T13:30:00-07:00');
     assert.match(await page.locator('#sel-schedule time').first().innerText(),/December 13.*1:30/);
     await dates.selectOption({label:'Both sessions'});
     await page.clock.fastForward(45 * 60 * 1000);

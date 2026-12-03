@@ -6,9 +6,11 @@ module.exports = async function checkSelectivo(browser, base) {
   const requests = [];
   let response = {status: 422, body: {errors: ['check fields']}};
   let slots = null;
+  let bookingUnavailable = false;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === base) {
+      if (bookingUnavailable && url.pathname === '/booking.js') return route.abort();
       if (url.pathname === '/selectivo.html' && slots !== null) {
         const html = await (await route.fetch()).text();
         return route.fulfill({contentType:'text/html', body:html.replace(/(id="selectivo-schedule">)[^<]*/, '$1' + JSON.stringify(slots))});
@@ -55,6 +57,10 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.equal(await form.evaluate(el => el.checkValidity()),false);
     assert.equal(requests.length,0);
     await completeFields();
+    await form.getByLabel('Player name', {exact:true}).fill('   ');
+    await submit.click();
+    assert.equal(requests.length,0);
+    await form.getByLabel('Player name', {exact:true}).fill('Example Player');
     await form.getByLabel('Player birth year').fill('9999');
     await submit.click();
     assert.equal(requests.length,0);
@@ -95,10 +101,30 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.equal(writes[0].fields['Player name'],'Example Player');
     assert.equal(writes[0].fields['Requested training'],intake['Requested option']);
 
-    const start = Date.UTC(new Date().getUTCFullYear()+1,11,12,18);
+    // B.C. stays on UTC−7. A session is still open at 12:45 p.m.
+    await page.clock.setSystemTime(new Date('2026-12-13T19:45:00Z'));
+    await page.reload();
+    assert.equal(await dates.locator('option').count(),4);
+    assert.equal(await page.locator('#sel-schedule time').first().getAttribute('datetime'),'2026-12-13T13:30:00-07:00');
+    assert.match(await page.locator('#sel-schedule time').first().innerText(),/December 13.*1:30/);
+    await dates.selectOption({label:'Both sessions'});
+    await page.clock.fastForward(45 * 60 * 1000);
+    await page.waitForFunction(() => document.querySelector('[name="Requested tryout"]').options.length === 2);
+    assert.equal(await dates.inputValue(),'');
+    assert.doesNotMatch(await page.locator('#sel-date-status').innerText(),/December 13/);
+    assert.match(await page.locator('#sel-date-status').innerText(),/December 20/);
+    assert.equal(await page.locator('#sel-schedule li').count(),1);
+
+    bookingUnavailable = true;
+    await page.reload();
+    assert.equal(await form.isVisible(),false);
+    assert.equal(await page.getByRole('link',{name:'Email the coaching team',exact:true}).isVisible(),true);
+    bookingUnavailable = false;
+
+    const start = Date.UTC(2026,11,18,18);
     const slot = (hour, requests) => ({start:new Date(start+hour*3600000).toISOString(),
       end:new Date(start+(hour+1)*3600000).toISOString(),venue:'Synthetic field',requests});
-    slots = [slot(0,'closed'),slot(2,'open')];
+    slots = [slot(2,'open'),slot(0,'closed')];
     await page.reload();
     assert.equal(await page.locator('#sel-schedule li').count(),2);
     await completeFields();
@@ -122,5 +148,7 @@ module.exports = async function checkSelectivo(browser, base) {
     await page.reload();
     assert.equal(await form.isVisible(),false);
     assert.equal(await page.getByRole('heading',{name:'Tryout registration is closed'}).count(),1);
+    assert.equal(await page.getByRole('link',{name:'View tryout schedule'}).count(),2);
+    assert.doesNotMatch(await page.locator('#sel-schedule-note').innerText(),/December 13|December 20/);
   } finally { await page.close(); }
 };

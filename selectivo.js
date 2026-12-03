@@ -2,6 +2,12 @@
 (() => {
   'use strict';
   const form = document.querySelector('#selectivo-interest');
+  const header = document.querySelector('.site-header');
+  function updateShortcutOffset() {
+    document.documentElement.style.setProperty('--selectivo-header-height', header.getBoundingClientRect().height + 'px');
+  }
+  updateShortcutOffset();
+  new ResizeObserver(updateShortcutOffset).observe(header);
   const select = form.elements.namedItem('Requested tryout');
   const schedule = JSON.parse(document.getElementById('selectivo-schedule').textContent);
   const day = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', weekday: 'short', month: 'long', day: 'numeric'});
@@ -51,6 +57,7 @@
       document.getElementById('sel-date-status').textContent = 'Registration closed.';
     }
     document.querySelectorAll('[data-tryout-cta]').forEach(link => {
+      link.hash = open ? 'selectivo-interest' : 'interest';
       link.textContent = open ? 'Register for a tryout' : 'View tryout schedule';
     });
     form.dataset.acknowledgement = 'Your tryout registration was submitted. The coaching team will email you to confirm attendance.';

@@ -35,6 +35,19 @@ module.exports = async function checkSelectivo(browser, base) {
   try {
     await page.clock.install({time:new Date('2026-12-01T12:00:00Z')});
     await page.goto(base + '/selectivo.html');
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({width, height: 812});
+      for (const [name, destination] of [['Register for a tryout', '#selectivo-interest'], ['Explore preparation', '#preparation']]) {
+        const shortcut = page.locator('.sel-actions').getByRole('link', {name});
+        await shortcut.click();
+        assert.equal(new URL(page.url()).hash, destination);
+        await page.waitForFunction(selector => {
+          const top = document.querySelector(selector).getBoundingClientRect().top;
+          return top >= document.querySelector('.site-header').getBoundingClientRect().bottom - 1 && top < innerHeight;
+        }, destination);
+      }
+    }
+    await page.setViewportSize({width:375,height:812});
     const dates = form.getByLabel('Tryout date');
     assert.equal(await dates.locator('option').count(),3);
     await dates.selectOption({index:1});

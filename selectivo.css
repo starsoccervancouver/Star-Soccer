@@ -169,3 +169,7 @@
   .sel-fields { grid-template-columns: 1fr; }
   .sel-interest button[type=submit] { width: 100%; }
 }
+
+.selectivo-main :is(#selectivo-interest, #interest, #preparation, #program-fee) {
+  scroll-margin-top: calc(var(--selectivo-header-height, 7rem) + 1rem);
+}

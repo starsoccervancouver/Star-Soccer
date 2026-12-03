@@ -1,0 +1,153 @@
+/* Public booking surfaces. Keep the existing seasonal field and dark session guide. */
+body.public-registration .quick-panel,
+body.public-registration .registration-record {
+  --flow-text: #142d43;
+  --flow-muted: #415a6d;
+  --booking-rule: #bdcdd6;
+  --booking-blue: #164e71;
+  background: #fbfdff;
+  color: var(--flow-text);
+  border: 1px solid var(--booking-rule);
+  border-top: 4px solid #89c5e3;
+  border-radius: 0 0 14px 14px;
+}
+body.public-registration .quick-panel .eyebrow { color: #3e647b; }
+body.public-registration .quick-panel h1 {
+  color: var(--flow-text);
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+body.public-registration .quick-panel .quick-context { color: #3d5568; }
+body.public-registration .flow-surface a:not(.button) { color: #15587d; }
+body.public-registration .quick-panel .camp-gift-note,
+body.public-registration .quick-panel .quick-total strong { color: #265e51; }
+body.public-registration .quick-panel .quick-total :is(s, [data-camp-discount]) { color: #42596a; }
+body.public-registration .quick-panel :is(.quick-dropin-summary, .quick-pass-summary, .camp-package-saving) {
+  --flow-text: #183b52;
+  color: var(--flow-text);
+  background: #e9f4fa;
+  border-color: #a8c6d6;
+}
+body.public-registration .quick-panel :is(.quick-dropin-summary, .quick-pass-summary) strong { color: #123e59; }
+body.public-registration .quick-panel .quick-dropin-summary span { color: #345266; }
+body.public-registration .quick-panel :is(.quick-details, .family-player, .booking-submit-dates, .count-feed-note) {
+  border-color: var(--booking-rule);
+}
+body.public-registration .quick-panel :is(.quick-details summary, .quick-extras > p, .family-help,
+  .family-player legend, .family-remove-player, .camp-day-picker > p, .camp-day-picker legend, .camp-booking-options legend) {
+  color: #344f63;
+}
+body.public-registration .quick-panel :is(input:not([type="radio"], [type="checkbox"], [type="number"]), select, textarea) {
+  color-scheme: light;
+  background-color: #fff;
+  border-color: #758d9f;
+  color: #102c42;
+}
+body.public-registration .quick-panel input::placeholder,
+body.public-registration .quick-panel textarea::placeholder { color: #526979; }
+body.public-registration .quick-panel :is(.ss-number-stepper, .pass-calendar-trigger) {
+  background-color: #fff;
+  border-color: #758d9f;
+  color: #102c42;
+}
+body.public-registration .quick-panel .ss-number-input { color: #102c42; }
+body.public-registration .quick-panel .ss-number-button {
+  background-color: #e5eef4;
+  color: #173f59;
+}
+body.public-registration .quick-panel .pass-calendar-icon { color: #255877; }
+body.public-registration .quick-panel .camp-booking-options label,
+body.public-registration .quick-panel .camp-day {
+  color: #26475d;
+  background-color: #fff;
+  border-color: #8ba2b1;
+}
+body.public-registration .quick-panel .camp-booking-options label:has(:checked),
+body.public-registration .quick-panel .camp-day:has(:checked) {
+  background-color: #daedf7;
+  border-color: #286388;
+}
+body.public-registration .quick-panel .camp-day small { color: #42596a; }
+body.public-registration .quick-panel .button,
+body.public-registration .registration-record .button {
+  background-color: var(--booking-blue);
+  border-color: var(--booking-blue);
+  color: #fff;
+}
+body.public-registration .quick-panel .button-ghost,
+body.public-registration .registration-record .button-ghost {
+  background-color: #edf4f8;
+  border-color: #8da7b7;
+  color: #174d6a;
+}
+body.public-registration .flow-surface :is(a, input, select, textarea, button, summary):focus-visible {
+  outline: 3px solid #1874ae;
+  outline-offset: 2px;
+}
+body.public-registration .quick-panel .flow-notice {
+  --flow-text: #173a52;
+  background-color: #e8f3fa;
+  border-color: #789dad;
+  color: var(--flow-text);
+}
+body.public-registration .quick-panel .flow-notice.is-error {
+  --flow-text: #652738;
+  background-color: #fff2f2;
+  border-color: #bc8894;
+  color: var(--flow-text);
+}
+body.public-registration .registration-info-content { padding: clamp(1.15rem, 2.5vw, 2rem); }
+body.public-registration .registration-info h2 { font-size: clamp(1.3rem, 2.3vw, 1.85rem); letter-spacing: -.035em; }
+body.public-registration .registration-info .registration-facts { gap: 0; }
+body.public-registration .registration-facts > div {
+  padding-block: .65rem;
+  border-bottom: 1px solid #41596d;
+}
+body.public-registration .registration-info .registration-facts dt { font-size: .8rem; color: #b8cfdc; }
+body.public-registration .registration-info .registration-facts dd,
+body.public-registration .registration-info-note p { font-size: .95rem; }
+body.public-registration .registration-info a { color: #b4e4ff; text-underline-offset: .16em; }
+body.public-registration .registration-info .registration-info-price strong { font-size: 1.7rem; }
+body.public-registration .registration-info .registration-info-bring { font-size: .87rem; }
+body.public-registration .registration-info .registration-info-price { font-variant-numeric: tabular-nums; }
+body.public-registration #day-camp-closed {
+  margin-block: 1.2rem;
+  padding: clamp(1rem, 2.4vw, 1.5rem);
+  border-left: 3px solid #74aeca;
+  background-color: #edf5fa;
+}
+body.public-registration #day-camp-closed h2,
+body.public-registration .registration-record h2 {
+  font: 750 clamp(1.3rem, 2vw, 1.75rem)/1.2 Manrope, system-ui, sans-serif;
+  letter-spacing: -.035em;
+}
+body.public-registration .registration-record {
+  width: min(47rem, 100%);
+  margin-block: clamp(1rem, 4vw, 3rem);
+  overflow-wrap: anywhere;
+}
+body.public-registration .registration-record h1 {
+  margin: 0 0 1.5rem;
+  color: var(--flow-text);
+  font: 750 clamp(2.1rem, 5vw, 3.75rem)/1.05 Manrope, system-ui, sans-serif;
+  letter-spacing: -.05em;
+}
+body.public-registration .registration-record #no-receipt p { margin-block: .75rem 1.5rem; }
+body.public-registration .registration-record .flow-summary > div { border-color: var(--booking-rule); }
+body.public-registration :is(.registration-record, .quick-panel) .flow-summary dt { color: #496477; }
+body.public-registration .receipt { overflow-wrap: anywhere; }
+body.public-registration .camp-receipt-details { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (min-width: 541px) {
+  body.public-registration .quick-panel h1 { font-size: clamp(2rem, 4vw, 3.25rem); line-height: 1.05; }
+  body.public-registration .registration-intro {
+    border-bottom: 1px solid var(--booking-rule);
+    margin-bottom: 1.15rem;
+    padding-bottom: .6rem;
+  }
+  body.public-registration .quick-panel label { font-size: .94rem; }
+}
+@media print {
+  body.public-registration .registration-record,
+  body.public-registration .quick-panel { width: 100%; border: 0; }
+}

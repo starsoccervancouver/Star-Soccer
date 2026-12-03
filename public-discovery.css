@@ -1,0 +1,154 @@
+/* Public program discovery: the photo and booking choices lead, followed by lighter reading sections. */
+body:is(.home-landing, .training-compact, .winter-camps-page) {
+  --discovery-paper: #f5f9fb;
+  --discovery-ink: #10253a;
+  --discovery-copy: #32495b;
+  --discovery-line: #c3d2dc;
+  --discovery-link: #174f79;
+}
+
+/* The homepage photo already occupies the second column of the hero. */
+body.home-landing .immersive-hero-stage { display: block; }
+body.home-landing .immersive-hero h1 em {
+  display: block;
+  color: #a1dbff;
+  font-family: "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -.025em;
+}
+body.home-landing .home-local-guide {
+  background: var(--discovery-paper);
+  color: var(--discovery-ink);
+  padding-block: clamp(2.5rem, 5vw, 5rem);
+}
+body.home-landing .home-local-guide-inner { gap: clamp(1.75rem, 5vw, 5rem); }
+body.home-landing .home-local-guide :is(h2, h3) { color: var(--discovery-ink); }
+body.home-landing .home-local-guide p {
+  color: var(--discovery-copy);
+  font-size: 1rem;
+  max-width: 65ch;
+}
+body.home-landing .home-local-guide .home-private-card {
+  border-color: var(--discovery-line);
+  background: #fff;
+}
+body.home-landing .home-local-guide a:not(.button) { color: var(--discovery-link); }
+.group-directory { margin: 1.25rem 0; padding: 0; list-style: none; }
+.group-directory li {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: .75rem;
+  border-top: 1px solid var(--discovery-line);
+}
+.group-directory li:last-child { border-bottom: 1px solid var(--discovery-line); }
+.group-directory li > span { color: var(--discovery-ink); font-weight: 800; }
+.group-directory a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding-block: .4rem;
+  font-size: .95rem;
+}
+body.home-landing .home-parent-faq summary {
+  font-size: 1rem;
+  padding-block: 1rem;
+}
+body.home-landing .home-parent-faq details p { max-width: 72ch; font-size: 1rem; }
+
+/* Keep the session cards and December price comparison close to the top on phones. */
+body.training-compact .fall-hero-copy h1,
+body.winter-camps-page #winter-camp-title {
+  font-size: clamp(1.7rem, 3.5vw, 3.3rem);
+  line-height: 1.08;
+}
+body.training-compact .fall-hero-copy h1 span {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+}
+body.training-compact .fall-hero-copy .training-intro { font-size: .95rem; }
+body.training-compact .fall-hero-copy a { color: #b8e4ff; text-decoration: underline; }
+body.training-compact #sessions .schedule-price { font-variant-numeric: tabular-nums; }
+body.training-compact .schedule-entry-main .schedule-detail > span { font-size: .9rem; }
+body.winter-camps-page .camp-comparison-table tbody td { font-weight: 800; }
+body.winter-camps-page .camp-week-card .camp-card-details summary { min-height: 48px; }
+
+body:is(.training-compact, .winter-camps-page) .subpage-main .discovery-reading {
+  background: var(--discovery-paper);
+  color: var(--discovery-ink);
+  border-color: var(--discovery-line);
+  box-shadow: none;
+  padding: clamp(1.1rem, 3.5vw, 2.75rem);
+}
+body:is(.training-compact, .winter-camps-page) .discovery-reading :is(h2, h3, strong, dt, summary) {
+  color: var(--discovery-ink);
+}
+body:is(.training-compact, .winter-camps-page) .discovery-reading :is(p, dd, figcaption) {
+  color: var(--discovery-copy);
+  line-height: 1.65;
+  font-size: 1rem;
+}
+body:is(.training-compact, .winter-camps-page) .subpage-main .discovery-reading a:not(.button) {
+  color: var(--discovery-link);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+body:is(.training-compact, .winter-camps-page) .discovery-reading :is(a, summary):focus-visible,
+body.home-landing .home-local-guide a:focus-visible {
+  outline: 3px solid #126297;
+  outline-offset: 3px;
+}
+.booking-guide { margin: 1rem 0; }
+.booking-guide > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: 1rem;
+  padding-block: .85rem;
+  border-top: 1px solid var(--discovery-line);
+}
+.booking-guide dt { font-weight: 800; }
+.booking-guide dd { margin: 0; max-width: 65ch; }
+body.training-compact .discovery-reading .session-steps li { border-color: var(--discovery-line); }
+body.training-compact .discovery-reading .session-steps li::before { color: var(--discovery-link); }
+body:is(.training-compact, .winter-camps-page) .discovery-reading details {
+  border-block-start: 1px solid var(--discovery-line);
+}
+body:is(.training-compact, .winter-camps-page) .discovery-reading summary {
+  min-height: 48px;
+  padding: .8rem 0;
+  cursor: pointer;
+  font-weight: 750;
+}
+body:is(.training-compact, .winter-camps-page) .discovery-reading details p { max-width: 68ch; }
+body.winter-camps-page .camp-practical-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(1.2rem, 3vw, 2.5rem);
+}
+body.winter-camps-page .camp-practical-grid > div {
+  border-top: 2px solid #8cb8d1;
+  padding-top: .6rem;
+}
+body.winter-camps-page .camp-practical .flow-notice {
+  background: #e1edf4;
+  color: var(--discovery-ink);
+  border-color: var(--discovery-line);
+}
+body.winter-camps-page .camp-comparison-dropin {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+  flex-wrap: wrap;
+}
+body.winter-camps-page .camp-comparison-dropin a {
+  color: #b8e4ff;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+#plan-camp-day { scroll-margin-top: 8rem; }
+body.winter-camps-page .camp-learning > p { max-width: 70ch; }
+@media (max-width: 700px) {
+  body.winter-camps-page .camp-practical-grid { grid-template-columns: minmax(0, 1fr); }
+  .booking-guide > div { grid-template-columns: minmax(0, 1fr); gap: .25rem; }
+}

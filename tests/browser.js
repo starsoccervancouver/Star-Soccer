@@ -24,15 +24,53 @@
     for(let i=0;i<100 && numeric.some(el=>!el.closest('.ss-number-stepper'));i++)await new Promise(resolve=>setTimeout(resolve,10));
     return doc;
   }
+  // New light reading and booking panels sit inside otherwise dark themes.
+  // Check opaque surfaces where the rendered foreground/background are known.
+  function panelContrast(doc) {
+    const win=doc.defaultView;
+    const surfaces='.home-local-guide, .discovery-reading, .venue-card, .contact-themed-page .registration-info, .private-training-options, .privacy-articles, .editorial-split, .public-registration .quick-panel, .registration-record';
+    function luminance(rgb) {
+      const [r,g,b]=rgb.map(value=>{
+        const channel=Number(value)/255;
+        return channel<=.04045 ? channel/12.92 : ((channel+.055)/1.055)**2.4;
+      });
+      return .2126*r+.7152*g+.0722*b;
+    }
+    const failures=[];
+    for (const panel of doc.querySelectorAll(surfaces)) {
+      for (const el of panel.querySelectorAll('h1,h2,h3,p,summary,a,dt,dd,label,legend,li,strong')) {
+        if (el.closest('[aria-hidden="true"],.sr-only') || !el.getClientRects().length || ![...el.childNodes].some(n=>n.nodeType===3 && n.textContent.trim())) continue;
+        const text=win.getComputedStyle(el);
+        let background;
+        for (let parent=el;parent;parent=parent.parentElement) {
+          const style=win.getComputedStyle(parent);
+          if (style.backgroundImage!=='none' || Number(style.opacity)<1) break;
+          if (style.backgroundColor.startsWith('rgb(')) {background=style.backgroundColor;break;}
+          if (style.backgroundColor!=='rgba(0, 0, 0, 0)') break;
+        }
+        if (!background || !text.color.startsWith('rgb(')) continue;
+        const fg=luminance(text.color.match(/[\d.]+/g)), bg=luminance(background.match(/[\d.]+/g));
+        const ratio=(Math.max(fg,bg)+.05)/(Math.min(fg,bg)+.05);
+        const size=parseFloat(text.fontSize);
+        const large=size>=24 || (size>=18.67 && Number(text.fontWeight)>=700);
+        if (ratio+.005<(large?3:4.5)) failures.push(el.textContent.trim().slice(0,32)+' ('+ratio.toFixed(1)+')');
+      }
+    }
+    return failures;
+  }
   const change=(doc,id,value)=>{const el=doc.getElementById(id);el.value=value;el.dispatchEvent(new frame.contentWindow.Event('change',{bubbles:true}));};
   const formLabel=(doc,name)=>doc.querySelector('form').elements.namedItem(name).labels[0].textContent;
   try {
-    const pages=['pro-d-camp-registration.html','index.html','programs.html','program-private-small-group.html','methodology.html','locations.html','contact.html','camps.html','christmas-camp-registration.html','boxing-camp-registration.html','christmas-camp-registration.html?kind=dropin','boxing-camp-registration.html?kind=dropin','selectivo.html','registration.html?sessionId=wednesday&type=pass4','registration.html?sessionId=wednesday&type=dropin','registration.html?sessionId=tuesday&type=dropin','registration-thank-you.html'];
+    const pages=['pro-d-camp-registration.html','index.html','programs.html','program-private-small-group.html','methodology.html','privacy.html','locations.html','contact.html','camps.html','christmas-camp-registration.html','boxing-camp-registration.html','christmas-camp-registration.html?kind=dropin','boxing-camp-registration.html?kind=dropin','selectivo.html','registration.html?sessionId=wednesday&type=pass4','registration.html?sessionId=wednesday&type=dropin','registration.html?sessionId=tuesday&type=dropin','registration-thank-you.html'];
     const paths=['programs.html','camps.html','program-private-small-group.html','methodology.html','selectivo.html','locations.html','contact.html'];
     for(const width of [320,375,430,900,1024,1440]) {
       let sharedMenu;
       for(const page of pages) {
         const doc=await load(page,width);
+        if (width===375 || width===1440) {
+          const unreadable=panelContrast(doc);
+          check(!unreadable.length,`${page} at ${width}px has readable panel text: ${unreadable.join(', ')}`);
+        }
         const overflow=doc.documentElement.scrollWidth-doc.documentElement.clientWidth;
         const oversized=[...doc.body.querySelectorAll('*')].filter(el=>el.getBoundingClientRect().right>doc.documentElement.clientWidth+1).slice(0,4).map(el=>el.className).join(', ');
         check(overflow<=1,`${page} at ${width}px has no horizontal overflow${overflow>1?' ('+overflow+'px; '+oversized+')':''}`);
@@ -58,6 +96,11 @@
         sharedMenu??=menu;
         check(menu===sharedMenu,`${page} at ${width}px uses the same menu geometry and typography (${menu})`);
         if(width<=900) toggle.click();
+        for (const link of doc.querySelectorAll('main nav a[href^="#"]')) {
+          if (!link.getClientRects().length || !link.hash) continue;
+          const target=doc.getElementById(decodeURIComponent(link.hash.slice(1)));
+          check(target?.getClientRects().length > 0,`${page} at ${width}px has a visible destination for ${link.hash}`);
+        }
         const numeric=[...doc.querySelectorAll('input[type="number"]:not([data-native-number])')].filter(el=>el.step!=='any' && !el.closest('.honeypot,[aria-hidden="true"]'));
         if(numeric.length){
           check(numeric.every(el=>el.closest('.ss-number-stepper') && el.labels.length && !el.closest('label')),`${page} at ${width}px enhances number fields while preserving an associated label`);

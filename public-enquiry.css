@@ -1,0 +1,119 @@
+/* Shared reading styles for venue information, contact guidance and coaching rates. */
+body.locations-themed-page .field-finder {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(16rem, 1fr);
+  align-items: center;
+  gap: clamp(1.5rem, 5vw, 4.5rem);
+  padding-block: clamp(2rem, 5vw, 4.5rem);
+}
+body.locations-themed-page .field-finder h1 {
+  max-width: 16ch;
+  margin: .35rem 0 .8rem;
+  font: 650 clamp(2.25rem, 5vw, 4.3rem)/1.02 Manrope, system-ui, sans-serif;
+  letter-spacing: -.055em;
+}
+body.locations-themed-page .field-finder .flow-intro {
+  max-width: 40ch;
+  margin: 0;
+  font-size: 1.05rem;
+}
+.field-shortcuts { border-top: 2px solid #abe3d1; }
+.field-shortcuts a {
+  display: grid;
+  gap: .12rem;
+  padding: .7rem .15rem;
+  border-bottom: 1px solid #72968f;
+  color: #fff;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.field-shortcuts strong { text-decoration: underline; text-underline-offset: .19em; }
+.field-shortcuts span { color: #d7e9e4; font-size: .9rem; }
+body.locations-themed-page .venue-card {
+  --flow-text: #122d3b;
+  --flow-muted: #405a68;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: start;
+  gap: clamp(1.25rem, 4vw, 3.25rem);
+  padding: clamp(1.25rem, 3.5vw, 2.75rem);
+  border: 0;
+  border-top: 4px solid #8bbfb0;
+  border-radius: 0 0 12px 12px;
+  background: #f7faf9;
+  scroll-margin-top: 8rem;
+}
+body.locations-themed-page .venue-card h2 {
+  margin: .3rem 0;
+  font: 750 clamp(1.6rem, 3vw, 2.25rem)/1.1 Manrope, system-ui, sans-serif;
+  letter-spacing: -.045em;
+}
+body.locations-themed-page .venue-card h3 { margin: 0 0 .5rem; font-size: 1.12rem; }
+body.locations-themed-page .venue-card .eyebrow { color: #326458; }
+body.locations-themed-page .venue-card p { line-height: 1.6; }
+body.locations-themed-page .venue-card a:not(.button) { color: #125b58; }
+.venue-times { min-width: 0; padding-left: clamp(1rem, 2.4vw, 2rem); border-left: 1px solid #b9d3ca; }
+.venue-times .venue-sessions { padding: 0; margin: 0; list-style: none; }
+.venue-times .venue-sessions li { padding: .65rem 0; border-bottom: 1px solid #c5d7d2; line-height: 1.6; }
+body.locations-themed-page .venue-card .button { background: #185e55; border-color: #185e55; color: #fff; }
+body.locations-themed-page .venue-card .button-ghost { background: transparent; border-color: #75958d; color: #1d5148; }
+body.locations-themed-page .field-further h2 { font: 750 1.4rem/1.2 Manrope, system-ui, sans-serif; }
+
+body.contact-themed-page .quick-panel h1 {
+  font: 750 clamp(1.9rem, 3.6vw, 3rem)/1.05 Manrope, system-ui, sans-serif;
+  letter-spacing: -.045em;
+}
+body.contact-themed-page .registration-info {
+  background: #f6f4ef;
+  border: 0;
+  border-top: 4px solid #d0a576;
+  border-radius: 0 0 12px 12px;
+}
+body.contact-themed-page .registration-info :is(h2, h3, dd) { color: #172f42; }
+body.contact-themed-page .registration-info h2 { margin-top: 0; font-size: 1.45rem; letter-spacing: -.025em; }
+body.contact-themed-page .registration-info :is(.contact-response-lead, .registration-info-note p, .registration-facts dd) {
+  color: #324958;
+  font-size: .96rem;
+  line-height: 1.6;
+}
+body.contact-themed-page .registration-info .registration-facts dt { color: #67491f; font-size: .82rem; }
+body.contact-themed-page .registration-info a { color: #125579; text-decoration: underline; text-underline-offset: .18em; }
+body.contact-themed-page .registration-info-note { border-color: #c8d0cf; }
+body.contact-themed-page .contact-assistance-links { gap: .1rem 1rem; }
+body.contact-themed-page .contact-assistance-links a { font-size: .94rem; }
+
+.private-reading-links { display: flex; flex-wrap: wrap; gap: .15rem 1.2rem; border-top: 1px solid #506578; margin-top: 1rem; }
+.private-reading-links a, .private-rates-footer a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; }
+body.private-registration :is(#private-inquiry, #coaching-rates, #private-goals-title) { scroll-margin-top: 8rem; }
+body.private-registration .private-training-options {
+  --flow-text: #172c3d;
+  --flow-muted: #425665;
+  background: #f7f5ef;
+  border: 0;
+  border-top: 4px solid #d8b58d;
+  border-radius: 0 0 12px 12px;
+}
+body.private-registration .private-training-options :is(h2, strong) { color: #172c3d; }
+body.private-registration .private-training-options .eyebrow { color: #705029; }
+body.private-registration .private-training-options h2 { font-size: clamp(1.5rem, 2.75vw, 2rem); letter-spacing: -.035em; }
+body.private-registration .private-training-options :is(p, .private-rate-list) { font-size: 1rem; line-height: 1.55; }
+body.private-registration .private-training-options .private-group-rate { color: #664822; }
+body.private-registration .private-training-options :is(.private-rate-list > div, section + section) { border-color: #c8d0ce; }
+.private-rates-footer { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; align-items: center; justify-content: space-between; border-top: 1px solid #c8d0ce; padding-top: .75rem; }
+body.private-registration .private-rates-footer .private-options-note { max-width: 54ch; color: #405463; font-size: .95rem; }
+body.private-registration .private-training-options .private-rates-footer a { color: #125579; }
+body.private-registration .private-training-guide h2 { max-width: 26ch; letter-spacing: -.035em; }
+body.private-registration .private-goals-grid > div { border-top: 1px solid #6a7f8f; padding-top: .8rem; }
+body.private-registration .private-goals-grid p { font-size: 1rem; line-height: 1.65; }
+
+body.locations-themed-page :is(.field-shortcuts, .venue-card) a:focus-visible,
+body.contact-themed-page .registration-info a:focus-visible,
+body.private-registration .private-training-options a:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 3px;
+}
+@media (max-width: 740px) {
+  body.locations-themed-page :is(.field-finder, .venue-card) { grid-template-columns: minmax(0, 1fr); }
+  body.locations-themed-page .field-finder { gap: 1rem; padding-block: 1.5rem; }
+  .venue-times { padding: 1rem 0 0; border-left: 0; border-top: 1px solid #b9d3ca; }
+}

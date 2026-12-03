@@ -23,18 +23,17 @@
   }
   form.addEventListener('change', validateBirthYear);
 
-  const initialNote = note.textContent;
   function render() {
     const previous = select.value;
     select.length = 1;
     list.replaceChildren();
     for (const slot of schedule) {
       const start = new Date(slot.start);
-      const end = new Date(slot.end);
-      if (!(start > Date.now() && end > start) || !slot.venue || !['open','closed'].includes(slot.requests)) continue;
-      const description = day.format(start) + ' · ' + time.format(start) + '–' + time.format(end) + ' · ' + slot.venue;
+      const end = slot.end ? new Date(slot.end) : null;
+      if (!(start > Date.now() && (!end || end > start)) || !slot.venue || !['open','closed'].includes(slot.requests)) continue;
+      const description = slot.label || day.format(start) + ' · ' + time.format(start) + (end ? '–' + time.format(end) : '') + ' · ' + slot.venue;
       const item = document.createElement('li');
-      item.textContent = description + (slot.requests === 'closed' ? ' · Requests closed' : '');
+      item.textContent = description + (slot.requests === 'closed' ? ' · Registration closed' : '');
       list.append(item);
       if (slot.requests === 'open') select.add(new Option(description, description));
     }
@@ -45,18 +44,16 @@
     label.hidden = !open;
     select.value = previous;
     if (select.selectedIndex < 0) select.selectedIndex = 0;
-    form.elements.namedItem('Requested option').value = open ? 'Selectivo U13 Portugal • tryout request' : 'Selectivo U13 Portugal • December tryout interest';
-    title.textContent = open ? 'Request a December tryout' : 'Join the December interest list';
-    note.textContent = open ? 'Choose a free session below. Times are local to Vancouver. The coaching team will check availability and confirm attendance separately.'
-      : schedule.length ? 'Session requests are currently closed. Join the interest list for updates.' : initialNote;
-    if (schedule.length) document.getElementById('sel-date-status').textContent = open
-      ? 'December tryout times are available below.' : 'Join the interest list for further tryout updates.';
-    const action = open ? 'Request a free tryout' : 'Join the tryout interest list';
-    document.querySelectorAll('[data-tryout-cta]').forEach(link => { link.textContent = action; });
-    submit.textContent = action;
-    form.dataset.acknowledgement = open ? 'Thank you. Your tryout request was submitted. The team will review availability and contact you before a place is confirmed.'
-      : schedule.length ? 'Thank you. Your Selectivo interest was submitted. We’ll be in touch about any further tryout opportunities.'
-      : 'Thank you for your interest in Selectivo U13 Portugal. Your interest was submitted. We’ll share dates, locations and next steps for the free December tryouts. Team selection and travel arrangements come later.';
+    form.hidden = !open;
+    title.textContent = open ? 'Register for a tryout' : 'Tryout registration is closed';
+    if (!open) {
+      note.textContent = 'There are no open tryout dates.';
+      document.getElementById('sel-date-status').textContent = 'Registration closed.';
+    }
+    document.querySelectorAll('[data-tryout-cta]').forEach(link => {
+      link.textContent = open ? 'Register for a tryout' : 'View tryout schedule';
+    });
+    form.dataset.acknowledgement = 'Your tryout registration was submitted. The coaching team will email you to confirm attendance.';
   }
   render();
   // Recheck a session left open in a tab before passing it to the shared enquiry handler.
@@ -68,10 +65,8 @@
       event.stopImmediatePropagation();
       return;
     }
-    if (!schedule.length) return;
-    const previous = select.value;
     render();
-    if (previous && !select.value) {
+    if (!select.value) {
       event.preventDefault();
       event.stopImmediatePropagation();
       note.textContent = 'That tryout has closed. Please review the current options before submitting.';

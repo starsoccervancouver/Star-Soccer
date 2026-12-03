@@ -261,10 +261,10 @@
       }
       // Keep the attempted values visible while a response is pending or uncertain.
       const controls=[...inquiry.elements].filter(control=>control.matches('input,select,textarea,button')).map(control=>[control,control.disabled]);
-      busy=true;controls.forEach(([control])=>control.disabled=true);recovery.hidden=true;recovery.replaceChildren();inquiry.setAttribute('aria-busy','true');status(feedback,'Sending inquiry…');
+      busy=true;controls.forEach(([control])=>control.disabled=true);recovery.hidden=true;recovery.replaceChildren();inquiry.setAttribute('aria-busy','true');status(feedback,isSelectivo?'Submitting registration…':'Sending inquiry…');
       try {await send(data,inquiry);
         if(isSelectivo){
-          status(feedback,inquiry.dataset.acknowledgement || 'Your Selectivo interest was submitted. The coaching team will follow up.');
+          status(feedback,inquiry.dataset.acknowledgement || 'Your tryout registration was submitted. The coaching team will follow up.');
           submit.textContent='Submitted';feedback.tabIndex=-1;feedback.focus();return;
         }
         window.StarFunnel?.track('submission_accepted',isPrivate

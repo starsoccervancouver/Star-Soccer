@@ -5,13 +5,13 @@ module.exports = async function checkSelectivo(browser, base) {
   const page = await browser.newPage({viewport: {width: 375, height: 812}});
   const requests = [];
   let response = {status: 422, body: {errors: ['check fields']}};
-  let slots = [];
+  let slots = null;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === base) {
-      if (url.pathname === '/selectivo.html' && slots.length) {
+      if (url.pathname === '/selectivo.html' && slots !== null) {
         const html = await (await route.fetch()).text();
-        return route.fulfill({contentType:'text/html', body:html.replace('id="selectivo-schedule">[]', 'id="selectivo-schedule">' + JSON.stringify(slots))});
+        return route.fulfill({contentType:'text/html', body:html.replace(/(id="selectivo-schedule">)[^<]*/, '$1' + JSON.stringify(slots))});
       }
       return route.continue();
     }
@@ -33,8 +33,11 @@ module.exports = async function checkSelectivo(browser, base) {
     await form.getByRole('checkbox').check();
   }
   try {
+    await page.clock.install({time:new Date('2026-12-01T12:00:00Z')});
     await page.goto(base + '/selectivo.html');
-    assert.equal(await form.getByRole('combobox',{name:'Requested tryout'}).count(),0);
+    const dates = form.getByLabel('Tryout date');
+    assert.equal(await dates.locator('option').count(),3);
+    await dates.selectOption({index:1});
     await submit.click();
     assert.equal(await form.evaluate(el => el.checkValidity()),false);
     assert.equal(requests.length,0);
@@ -50,7 +53,7 @@ module.exports = async function checkSelectivo(browser, base) {
 
     response = {status:200, body:{next:'/accepted'}};
     await form.evaluate(el => {el.requestSubmit(); el.requestSubmit();});
-    await feedback.getByText(/interest was submitted/).waitFor();
+    await feedback.getByText(/registration was submitted/).waitFor();
     assert.equal(requests.length,2);
     assert.equal(requests[0]['Client reference'],requests[1]['Client reference']);
     assert.equal(await submit.isDisabled(),true);
@@ -58,7 +61,7 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.deepEqual(await page.evaluate(()=>window.StarFunnel.events()),[]);
     const intake = requests.at(-1);
     assert.equal(intake['Player birth year'],'2014');
-    assert.equal(intake['Requested tryout'],undefined);
+    assert.match(intake['Requested tryout'],/December 13.*1:30.*Kitsilano Turf/);
     assert.equal(intake['Tryout contact acknowledgement'],'Yes');
     assert.equal(intake['Registration version'],undefined);
 
@@ -85,22 +88,25 @@ module.exports = async function checkSelectivo(browser, base) {
     await page.reload();
     assert.equal(await page.locator('#sel-schedule li').count(),2);
     await completeFields();
-    const choice = form.getByLabel('Requested tryout');
+    const choice = form.getByLabel('Tryout date');
     assert.equal(await choice.evaluate(el=>el.options.length),2);
     assert.equal(await form.evaluate(el=>el.checkValidity()),false);
     await choice.selectOption({index:1});
     await submit.click();
-    await feedback.getByText(/request was submitted/).waitFor();
+    await feedback.getByText(/registration was submitted/).waitFor();
     assert.match(requests.at(-1)['Requested option'],/Synthetic field/);
 
-    slots = [slot(0,'closed')];
     response = {status:503, body:{}};
     await page.reload();
-    assert.equal(await choice.isVisible(),false);
+    await choice.selectOption({index:1});
     await completeFields();
     await submit.click();
     await feedback.getByText(/could not confirm/).waitFor();
     assert.equal(await submit.isDisabled(),true);
     assert.equal(await form.getByRole('link',{name:/Email these details|Open email/}).count(),1);
+    slots = [slot(0,'closed')];
+    await page.reload();
+    assert.equal(await form.isVisible(),false);
+    assert.equal(await page.getByRole('heading',{name:'Tryout registration is closed'}).count(),1);
   } finally { await page.close(); }
 };

@@ -1,88 +1,161 @@
-/* Publish only confirmed slots in selectivo.html. All display times are local to Vancouver. */
+/* Add confirmed tryouts to selectivo.html. Display dates and times in Vancouver. */
 (() => {
   'use strict';
-  const form = document.querySelector('#selectivo-interest');
+  const form = document.getElementById('selectivo-interest');
   const header = document.querySelector('.site-header');
-  function updateShortcutOffset() {
+  const updateHeaderHeight = () => {
     document.documentElement.style.setProperty('--selectivo-header-height', header.getBoundingClientRect().height + 'px');
+  };
+  updateHeaderHeight();
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(updateHeaderHeight).observe(header);
+  } else {
+    window.addEventListener('resize', updateHeaderHeight);
   }
-  updateShortcutOffset();
-  new ResizeObserver(updateShortcutOffset).observe(header);
-  const select = form.elements.namedItem('Requested tryout');
-  const schedule = JSON.parse(document.getElementById('selectivo-schedule').textContent);
-  const day = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', weekday: 'short', month: 'long', day: 'numeric'});
+
+  let schedule;
+  try {
+    schedule = JSON.parse(document.getElementById('selectivo-schedule').textContent);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(schedule)) return;
+
+  const zonedTime = /(?:Z|[+-][0-9]{2}:[0-9]{2})$/;
+  const slots = schedule.filter(slot =>
+    slot && slot.venue && ['open', 'closed'].includes(slot.requests) &&
+    zonedTime.test(slot.start) && Number.isFinite(Date.parse(slot.start)) &&
+    (!slot.end || zonedTime.test(slot.end) && Date.parse(slot.end) > Date.parse(slot.start))
+  ).sort((first, second) => Date.parse(first.start) - Date.parse(second.start));
+  if (schedule.length && !slots.length) return;
+
+  const day = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', weekday: 'long', month: 'long', day: 'numeric'});
   const time = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', hour: 'numeric', minute: '2-digit'});
-  const note = document.getElementById('sel-schedule-note');
+  for (const slot of slots) {
+    slot.startAt = Date.parse(slot.start);
+    slot.when = day.format(slot.startAt) + ' · ' + time.format(slot.startAt);
+    if (slot.end) slot.when += '–' + time.format(Date.parse(slot.end));
+    slot.description = slot.when + ' · ' + slot.venue;
+  }
+
+  const select = form.elements.namedItem('Requested tryout');
+  const placeholder = select.options[0];
+  const birthYear = form.elements.namedItem('Player birth year');
   const submit = form.querySelector('[type="submit"]');
+  const feedback = form.querySelector('[data-feedback]');
+  const note = document.getElementById('sel-schedule-note');
   const list = document.getElementById('sel-schedule');
-  const label = document.getElementById('sel-session-label');
   const title = document.getElementById('interest-title');
+  const summary = document.getElementById('sel-date-status');
+  const fallback = document.getElementById('sel-email-fallback');
+  const ctas = document.querySelectorAll('[data-tryout-cta]');
   const fee = document.getElementById('sel-fee').textContent;
   const sessions = document.getElementById('sel-sessions').textContent;
   document.getElementById('sel-cost-note').textContent = fee + ' for all ' + sessions + ' sessions.';
 
-  const birthYear = form.elements.namedItem('Player birth year');
+  const vancouverYear = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Vancouver', year: 'numeric'});
   function validateBirthYear() {
     const year = Number(birthYear.value);
-    birthYear.setCustomValidity(birthYear.value.length === 4 && (year < 1000 || year > new Date().getFullYear())
+    birthYear.setCustomValidity(/^[0-9]{4}$/.test(birthYear.value) && (year < 1000 || year > Number(vancouverYear.format(Date.now())))
       ? 'Enter a four-digit birth year in the past or current year.' : '');
   }
-  form.addEventListener('change', validateBirthYear);
+  birthYear.addEventListener('input', validateBirthYear);
+  form.dataset.acknowledgement = 'Your tryout registration was submitted. The coaching team will email you to confirm attendance.';
 
-  function render() {
-    const previous = select.value;
-    select.length = 1;
-    list.replaceChildren();
-    for (const slot of schedule) {
-      const start = new Date(slot.start);
-      const end = slot.end ? new Date(slot.end) : null;
-      if (!(start > Date.now() && (!end || end > start)) || !slot.venue || !['open','closed'].includes(slot.requests)) continue;
-      const description = slot.label || day.format(start) + ' · ' + time.format(start) + (end ? '–' + time.format(end) : '') + ' · ' + slot.venue;
-      const item = document.createElement('li');
-      item.textContent = description + (slot.requests === 'closed' ? ' · Registration closed' : '');
-      list.append(item);
-      if (slot.requests === 'open') select.add(new Option(description, description));
-    }
-    const openSessions = Array.from(select.options).slice(1);
-    if (openSessions.length === 2) {
-      const dates = openSessions.map(option => option.value).join(' and ');
-      select.add(new Option('Both sessions', dates));
-    }
-    list.hidden = !list.children.length;
-    const open = select.length > 1;
-    select.disabled = !open;
-    select.required = open;
-    label.hidden = !open;
-    select.value = previous;
+  function updateOptions(openSlots) {
+    const selected = select.value;
+    const dates = openSlots.map(slot => slot.description);
+    const options = dates.map(date => new Option(date, date));
+    if (dates.length === 2) options.push(new Option('Both sessions', dates.join(' and ')));
+    select.replaceChildren(placeholder, ...options);
+    select.value = selected;
     if (select.selectedIndex < 0) select.selectedIndex = 0;
-    form.hidden = !open;
-    title.textContent = open ? 'Register for a tryout' : 'Tryout registration is closed';
-    if (!open) {
-      note.textContent = 'There are no open tryout dates.';
-      document.getElementById('sel-date-status').textContent = 'Registration closed.';
-    }
-    document.querySelectorAll('[data-tryout-cta]').forEach(link => {
-      link.hash = open ? 'selectivo-interest' : 'interest';
-      link.textContent = open ? 'Register for a tryout' : 'View tryout schedule';
-    });
-    form.dataset.acknowledgement = 'Your tryout registration was submitted. The coaching team will email you to confirm attendance.';
   }
-  render();
-  // Recheck a session left open in a tab before passing it to the shared enquiry handler.
+
+  function scheduleItem(slot) {
+    const item = document.createElement('li');
+    const date = document.createElement('time');
+    date.dateTime = slot.start;
+    date.textContent = slot.when;
+    item.append(date, ' · ');
+    if (slot.venueLink) {
+      const link = document.createElement('a');
+      link.href = slot.venueLink;
+      link.textContent = slot.venue;
+      item.append(link);
+    } else {
+      item.append(slot.venue);
+    }
+    if (slot.requests === 'closed') item.append(' · Registration closed');
+    return item;
+  }
+
+  let ready;
+  let timer;
+  let shownCount = -1;
+  let optionCount = -1;
+
+  function refreshSchedule() {
+    clearTimeout(timer);
+    const now = Date.now();
+    const upcoming = slots.filter(slot => slot.startAt > now);
+    const openSlots = upcoming.filter(slot => slot.requests === 'open');
+    const canRegister = ready && openSlots.length > 0;
+
+    // Keep the submitted values intact while the shared handler owns the form.
+    if (!submit.disabled && optionCount !== openSlots.length) {
+      updateOptions(openSlots);
+      optionCount = openSlots.length;
+    }
+    if (shownCount !== upcoming.length) {
+      shownCount = upcoming.length;
+      list.replaceChildren(...upcoming.map(scheduleItem));
+      list.hidden = !upcoming.length;
+      title.textContent = canRegister ? 'Register for a tryout' : openSlots.length ? 'Tryout schedule' : 'Tryout registration is closed';
+      summary.textContent = openSlots.length ? openSlots.map(slot => slot.description).join('. ') : 'Registration closed.';
+      note.textContent = canRegister
+        ? openSlots.length === 2 ? 'Register once for either date or both sessions. Times are local to Vancouver.' : 'Choose an available session below. Times are local to Vancouver.'
+        : openSlots.length ? 'Online registration is unavailable. Times are local to Vancouver.' : 'There are no open tryout dates.';
+      fallback.hidden = !openSlots.length || ready;
+      const focusWasInForm = form.contains(document.activeElement);
+      form.hidden = !canRegister && feedback.hidden;
+      submit.hidden = !canRegister;
+      if (form.hidden && focusWasInForm) note.focus();
+      for (const link of ctas) {
+        link.hash = canRegister ? 'selectivo-interest' : 'interest';
+        link.textContent = canRegister ? 'Register for a tryout' : 'View tryout schedule';
+      }
+    }
+    if (upcoming.length) timer = setTimeout(refreshSchedule, Math.min(upcoming[0].startAt - now, 2147483647));
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    ready = !submit.disabled && typeof window.StarFormService?.submit === 'function';
+    refreshSchedule();
+    window.addEventListener('pageshow', refreshSchedule);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refreshSchedule();
+    });
+  }, {once: true});
+
+  // A backgrounded tab can reach a cutoff before the scheduled refresh runs.
   form.addEventListener('submit', event => {
-    if (submit.disabled) return;
+    if (!ready || submit.disabled) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     validateBirthYear();
     if (!birthYear.reportValidity()) {
       event.preventDefault();
       event.stopImmediatePropagation();
       return;
     }
-    render();
+    refreshSchedule();
     if (!select.value) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      note.textContent = 'That tryout has closed. Please review the current options before submitting.';
-      note.tabIndex = -1;
+      note.textContent = 'The selected session is no longer available. Review the current tryout schedule.';
       note.focus();
     }
   }, true);

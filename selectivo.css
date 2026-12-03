@@ -51,7 +51,7 @@
 .sel-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem 1.3rem; margin-top: 1.6rem; }
 .selectivo-main .sel-actions a:not(.button) { color: #fff; padding: .65rem 1rem; border: 1px solid #c5e7fb; border-radius: .4rem; text-decoration: none; font-weight: 700; }
 .selectivo-main .sel-actions a:not(.button):hover { background: #ffffff1a; }
-.sel-intro a.button { background: var(--sel-accent); color: #10253a; border-color: transparent; }
+.selectivo-main .sel-intro a.button { background: var(--sel-accent); color: #10253a; border-color: transparent; }
 .sel-facts {
   margin: 0; padding: .2rem clamp(1rem,2vw,1.65rem);
   color: var(--sel-navy); background: #eff6fa;
@@ -126,7 +126,8 @@
 .sel-interest #sel-schedule-note { color: #e1edf7; }
 .sel-interest .sel-cost { padding: 1rem 0 0; margin-top: 1.5rem; border-top: 1px solid #58778f; color: #d3e3ef; }
 .sel-cost strong { display: block; color: white; margin-bottom: .25rem; }
-.sel-interest .sel-cost a { color: var(--sel-accent); }
+.sel-interest :is(.sel-cost, #sel-schedule, #sel-email-fallback) a { color: var(--sel-accent); }
+.sel-interest :is(#sel-schedule, #sel-email-fallback) a:focus-visible { outline-color: white; }
 .sel-interest form { min-width: 0; background: white; color: var(--sel-navy); padding: clamp(1rem,2.6vw,2.3rem); border-radius: 12px; }
 .sel-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
 .sel-interest label:not(.honeypot) { display: grid; gap: .35rem; font-weight: 700; }
@@ -171,6 +172,6 @@
   .sel-interest button[type=submit] { width: 100%; }
 }
 
-.selectivo-main :is(#selectivo-interest, #interest, #preparation, #program-fee) {
+.selectivo-main :is(#selectivo-interest, #interest, #sel-schedule-note, #preparation, #program-fee) {
   scroll-margin-top: calc(var(--selectivo-header-height, 7rem) + 1rem);
 }

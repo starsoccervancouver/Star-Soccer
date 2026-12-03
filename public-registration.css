@@ -134,7 +134,7 @@ body.public-registration .registration-record h1 {
 }
 body.public-registration .registration-record #no-receipt p { margin-block: .75rem 1.5rem; }
 body.public-registration .registration-record .flow-summary > div { border-color: var(--booking-rule); }
-body.public-registration .registration-record .flow-summary dt { color: #496477; }
+body.public-registration :is(.registration-record, .quick-panel) .flow-summary dt { color: #496477; }
 body.public-registration .receipt { overflow-wrap: anywhere; }
 body.public-registration .camp-receipt-details { white-space: pre-wrap; overflow-wrap: anywhere; }
 

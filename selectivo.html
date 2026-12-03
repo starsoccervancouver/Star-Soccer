@@ -61,7 +61,7 @@
     <h2 id="journey-title">From Vancouver tryouts to Portugal</h2>
     <ol><li><h3>December tryouts</h3><p>Meet the coaches and play with other U13s in Vancouver. Players can attend either Sunday tryout or both.</p></li>
     <li><h3>Team selection</h3><p>Coaches will look at how players use the ball, support teammates and respond to coaching. Families will hear what an offer involves before deciding.</p></li>
-    <li id="preparation"><h3>Team preparation</h3><p>From January to mid-March, the group plans to train twice a week. Players will practise receiving under pressure, spotting a pass and moving to support the next player on the ball.</p></li>
+    <li id="preparation" tabindex="-1"><h3>Team preparation</h3><p>From January to mid-March, the group plans to train twice a week. Players will practise receiving under pressure, spotting a pass and moving to support the next player on the ball.</p></li>
     <li><h3>Spring break in Portugal</h3><p>In Portugal, players would take what they practised together in Vancouver into sessions with Estoril’s players. We’ll share the itinerary, accommodation details and trip budget once they’re confirmed.</p></li></ol>
   </section>
   <section id="interest" class="sel-interest" aria-labelledby="interest-title">
@@ -104,6 +104,25 @@
   <script type="application/json" id="selectivo-schedule">[{"start":"2026-12-13T13:30:00-07:00","label":"Sunday, December 13 · 1:30 p.m. · Kitsilano Turf","venue":"Kitsilano Turf","requests":"open"},{"start":"2026-12-20T13:30:00-07:00","label":"Sunday, December 20 · 1:30 p.m. · Kitsilano Turf","venue":"Kitsilano Turf","requests":"open"}]</script>
 </main>
 <footer class="home-contact-footer"><div class="home-contact-inner"><div class="home-contact-brand"><img alt="Star Soccer" class="brand-logo" height="73" src="logo-star-soccer-minimalized.svg?v=20261110-new-logo" width="188"/><p aria-label="Our mission">Developing skill. Growing confidence. Inspiring a lifelong love of the game.</p></div><div class="home-contact-column"><p class="footer-label">Training</p><a href="programs.html">Weekly sessions</a><a href="program-private-small-group.html">Private coaching &amp; prices</a><a href="methodology.html">Coaching philosophy</a></div><div class="home-contact-column"><p class="footer-label">Visit &amp; contact</p><a href="locations.html#connaught">Connaught Park</a><a href="locations.html#kits">Kitsilano Turf</a><a href="locations.html#fen-burdett">Fen Burdett Stadium</a><a href="contact.html">Contact our team</a><a href="mailto:starsoccervancouver@gmail.com">starsoccervancouver@gmail.com</a></div><div class="home-contact-column"><p class="footer-label">More</p><a href="camps.html">Winter camps</a><a href="selectivo.html">Selectivo</a><a href="privacy.html">Privacy</a><a href="/coachdesk">Coach Desk</a><a href="https://www.instagram.com/604starsoccer/" rel="noopener noreferrer" target="_blank">Instagram <span class="sr-only">(opens in a new tab)</span></a></div></div></footer></div>
-<script defer src="training.js"></script><script defer src="form-service.js?v=20261105-submissions"></script><script defer src="form-recovery.js?v=20261105-submissions"></script><script defer src="selectivo.js?v=4"></script><script defer src="booking.js?v=20261203-selectivo"></script></body>
+<script defer src="training.js"></script><script defer src="form-service.js?v=20261105-submissions"></script><script defer src="form-recovery.js?v=20261105-submissions"></script><script defer src="selectivo.js?v=4"></script><script defer src="booking.js?v=20261203-selectivo"></script>
+<script>
+  (() => {
+    const shortcut = document.querySelector('.sel-actions a[href="#preparation"]');
+    const preparation = document.getElementById('preparation');
+
+    shortcut.addEventListener('click', event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey) return;
+
+      event.preventDefault();
+      if (location.hash !== shortcut.hash) {
+        history.pushState(null, '', shortcut.hash);
+      }
+      preparation.focus({preventScroll: true});
+      preparation.scrollIntoView({block: 'start', behavior: 'instant'});
+    });
+  })();
+</script>
+</body>
 </html>
 

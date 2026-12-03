@@ -16,14 +16,22 @@ const googleTag = `
 </script>
 `;
 
-const cssVersion = require('node:crypto').createHash('sha256').update(fs.readFileSync('site.min.css')).digest('hex').slice(0,12);
-const scriptVersions = Object.fromEntries(['training.js','booking.js','campaign-source.js'].map(name => [
-  name, require('node:crypto').createHash('sha256').update(fs.readFileSync(name)).digest('hex').slice(0,12)
-]));
+const { createHash } = require('node:crypto');
+function assetVersions(names) {
+  return Object.fromEntries(names.map(name => [
+    name, createHash('sha256').update(fs.readFileSync(name)).digest('hex').slice(0,12)
+  ]));
+}
+
+const cssVersions = assetVersions([
+  'site.min.css', 'public-discovery.css', 'public-editorial.css', 'public-enquiry.css', 'public-registration.css'
+]);
+const scriptVersions = assetVersions(['training.js','booking.js','campaign-source.js']);
 
 // Keep tracking off staff sign-in, booking receipts and legacy redirects.
 function stageHtml(name) {
-  const html = fs.readFileSync(name, 'utf8').replace(/(href="(?:\/)?site\.min\.css)(?:\?v=[a-f0-9]+)?"/g, '$1?v='+cssVersion+'"')
+  const html = fs.readFileSync(name, 'utf8').replace(/(href="(?:\/)?)(site\.min\.css|public-(?:discovery|editorial|enquiry|registration)\.css)(?:\?[^"]*)?"/g,
+      (_,prefix,name)=>prefix+name+'?v='+cssVersions[name]+'"')
     .replace(/(src="(?:\/)?)(training\.js|booking\.js|campaign-source\.js)(?:\?[^"]*)?"/g,
       (_,prefix,name)=>prefix+name+'?v='+scriptVersions[name]+'"');
   const destination = path.join('_site', name);

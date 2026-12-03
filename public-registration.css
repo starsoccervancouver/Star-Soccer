@@ -1,73 +1,73 @@
 /* Public booking surfaces. Keep the existing seasonal field and dark session guide. */
 body.public-registration .quick-panel,
 body.public-registration .registration-record {
-  --flow-text: #142d43;
-  --flow-muted: #415a6d;
-  --booking-rule: #bdcdd6;
-  --booking-blue: #164e71;
-  background: #fbfdff;
+  --flow-text: #f0f6fb;
+  --flow-muted: #c4d4e2;
+  --booking-rule: #5e788e;
+  --booking-blue: #175880;
+  background: #122a40;
   color: var(--flow-text);
   border: 1px solid var(--booking-rule);
   border-top: 4px solid #89c5e3;
   border-radius: 0 0 14px 14px;
 }
-body.public-registration .quick-panel .eyebrow { color: #3e647b; }
+body.public-registration .quick-panel .eyebrow { color: #b4d8ee; }
 body.public-registration .quick-panel h1 {
   color: var(--flow-text);
   letter-spacing: -.045em;
   text-wrap: balance;
 }
-body.public-registration .quick-panel .quick-context { color: #3d5568; }
-body.public-registration .flow-surface a:not(.button) { color: #15587d; }
+body.public-registration .quick-panel .quick-context { color: #cfdeea; }
+body.public-registration .flow-surface a:not(.button) { color: #a8dfff; }
 body.public-registration .quick-panel .camp-gift-note,
-body.public-registration .quick-panel .quick-total strong { color: #265e51; }
-body.public-registration .quick-panel .quick-total :is(s, [data-camp-discount]) { color: #42596a; }
+body.public-registration .quick-panel .quick-total strong { color: #a5e0cb; }
+body.public-registration .quick-panel .quick-total :is(s, [data-camp-discount]) { color: #c1d4e4; }
 body.public-registration .quick-panel :is(.quick-dropin-summary, .quick-pass-summary, .camp-package-saving) {
-  --flow-text: #183b52;
+  --flow-text: #e5f2fc;
   color: var(--flow-text);
-  background: #e9f4fa;
-  border-color: #a8c6d6;
+  background: #173952;
+  border-color: #6087a1;
 }
-body.public-registration .quick-panel :is(.quick-dropin-summary, .quick-pass-summary) strong { color: #123e59; }
-body.public-registration .quick-panel .quick-dropin-summary span { color: #345266; }
+body.public-registration .quick-panel :is(.quick-dropin-summary, .quick-pass-summary) strong { color: #e5f2fc; }
+body.public-registration .quick-panel .quick-dropin-summary span { color: #c5dcef; }
 body.public-registration .quick-panel :is(.quick-details, .family-player, .booking-submit-dates, .count-feed-note) {
   border-color: var(--booking-rule);
 }
 body.public-registration .quick-panel :is(.quick-details summary, .quick-extras > p, .family-help,
   .family-player legend, .family-remove-player, .camp-day-picker > p, .camp-day-picker legend, .camp-booking-options legend) {
-  color: #344f63;
+  color: #c9dcec;
 }
 body.public-registration .quick-panel :is(input:not([type="radio"], [type="checkbox"], [type="number"]), select, textarea) {
-  color-scheme: light;
-  background-color: #fff;
-  border-color: #758d9f;
-  color: #102c42;
+  color-scheme: dark;
+  background-color: #0b2034;
+  border-color: #738ea4;
+  color: #eef6fc;
 }
 body.public-registration .quick-panel input::placeholder,
-body.public-registration .quick-panel textarea::placeholder { color: #526979; }
+body.public-registration .quick-panel textarea::placeholder { color: #aac1d4; }
 body.public-registration .quick-panel :is(.ss-number-stepper, .pass-calendar-trigger) {
-  background-color: #fff;
-  border-color: #758d9f;
-  color: #102c42;
+  background-color: #0b2034;
+  border-color: #738ea4;
+  color: #eef6fc;
 }
-body.public-registration .quick-panel .ss-number-input { color: #102c42; }
+body.public-registration .quick-panel .ss-number-input { color: #eef6fc; }
 body.public-registration .quick-panel .ss-number-button {
-  background-color: #e5eef4;
-  color: #173f59;
+  background-color: #203f59;
+  color: #cce8fb;
 }
-body.public-registration .quick-panel .pass-calendar-icon { color: #255877; }
+body.public-registration .quick-panel .pass-calendar-icon { color: #b7dbf3; }
 body.public-registration .quick-panel .camp-booking-options label,
 body.public-registration .quick-panel .camp-day {
-  color: #26475d;
-  background-color: #fff;
-  border-color: #8ba2b1;
+  color: #e5eff8;
+  background-color: #0b2034;
+  border-color: #738ea4;
 }
 body.public-registration .quick-panel .camp-booking-options label:has(:checked),
 body.public-registration .quick-panel .camp-day:has(:checked) {
-  background-color: #daedf7;
-  border-color: #286388;
+  background-color: #244d6a;
+  border-color: #8cc5e8;
 }
-body.public-registration .quick-panel .camp-day small { color: #42596a; }
+body.public-registration .quick-panel .camp-day small { color: #c1d4e4; }
 body.public-registration .quick-panel .button,
 body.public-registration .registration-record .button {
   background-color: var(--booking-blue);
@@ -76,23 +76,23 @@ body.public-registration .registration-record .button {
 }
 body.public-registration .quick-panel .button-ghost,
 body.public-registration .registration-record .button-ghost {
-  background-color: #edf4f8;
-  border-color: #8da7b7;
-  color: #174d6a;
+  background-color: #203f59;
+  border-color: #738ea4;
+  color: #cce8fb;
 }
 body.public-registration .flow-surface :is(a, input, select, textarea, button, summary):focus-visible {
-  outline: 3px solid #1874ae;
+  outline: 3px solid #83ceff;
   outline-offset: 2px;
 }
 body.public-registration .quick-panel .flow-notice {
-  --flow-text: #173a52;
-  background-color: #e8f3fa;
+  --flow-text: #e5f3fd;
+  background-color: #16364f;
   border-color: #789dad;
   color: var(--flow-text);
 }
 body.public-registration .quick-panel .flow-notice.is-error {
-  --flow-text: #652738;
-  background-color: #fff2f2;
+  --flow-text: #ffdce5;
+  background-color: #43222f;
   border-color: #bc8894;
   color: var(--flow-text);
 }
@@ -114,7 +114,7 @@ body.public-registration #day-camp-closed {
   margin-block: 1.2rem;
   padding: clamp(1rem, 2.4vw, 1.5rem);
   border-left: 3px solid #74aeca;
-  background-color: #edf5fa;
+  background-color: #173952;
 }
 body.public-registration #day-camp-closed h2,
 body.public-registration .registration-record h2 {
@@ -134,7 +134,7 @@ body.public-registration .registration-record h1 {
 }
 body.public-registration .registration-record #no-receipt p { margin-block: .75rem 1.5rem; }
 body.public-registration .registration-record .flow-summary > div { border-color: var(--booking-rule); }
-body.public-registration :is(.registration-record, .quick-panel) .flow-summary dt { color: #496477; }
+body.public-registration :is(.registration-record, .quick-panel) .flow-summary dt { color: #bdcede; }
 body.public-registration .receipt { overflow-wrap: anywhere; }
 body.public-registration .camp-receipt-details { white-space: pre-wrap; overflow-wrap: anywhere; }
 

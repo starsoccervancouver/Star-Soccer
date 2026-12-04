@@ -146,10 +146,25 @@
     smallgroup:{title:'Small Group Training',min:6,max:18,action:'Send small group inquiry',hint:'Bring your own group of 6–18 players'},
     goalkeeping:{title:'Goalkeeping',min:1,max:6,action:'Send goalkeeping inquiry',coachId:'valentinos',hint:'Goalkeeping sessions are coached by Valentinos Dinglis.'}
   };
+  const page=document.body.dataset.page;
+  const requestedFormat=params.get('format');
+  const requestedCoach=T.coachId(params.get('coach'));
+  const legacyFormAnchor=['#private-form','#private-inquiry','#coaching-rates'].includes(location.hash);
+  if(page==='private-coaching' && params.get('service')==='match-analysis') {
+    location.replace('match-analysis.html');
+    return;
+  }
+  if((page==='private-coaching' && (params.has('format') || params.has('coach') || legacyFormAnchor)) ||
+     (page==='contact' && (requestedCoach || params.get('program')==='private-training'))) {
+    const target=new URL('private-coaching-inquiry.html',location.href);
+    if(Object.hasOwn(trainingFormats,requestedFormat))target.searchParams.set('format',requestedFormat);
+    if(requestedCoach)target.searchParams.set('coach',requestedCoach);
+    if(legacyFormAnchor)target.hash=location.hash;
+    location.replace(target.href);
+    return;
+  }
   const privateForm=document.querySelector('#private-inquiry');
   if(privateForm) {
-    const analysisChoice=document.querySelector('#choose-analysis');
-    if(analysisChoice && params.get('service')==='match-analysis') analysisChoice.checked=true;
     const youngest=privateForm.elements.namedItem('Youngest age'),oldest=privateForm.elements.namedItem('Oldest age');
     const validateAges=()=>{
       const group=Number(privateForm.elements.namedItem('Players').value)>1;
@@ -177,7 +192,6 @@
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
     const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
     const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];
-    const requestedCoach=T.coachId(params.get('coach'));
     let preferredCoach=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
     const updateCoach=()=>{
       const assignedCoach=selectedFormat().coachId;
@@ -206,6 +220,7 @@
       const q=validCount?T.privateQuote(players.value,duration.value):null;
       const format=selectedFormat();
       text('#private-summary-title',format.title);
+      text('#private-booking-heading','Request '+format.title);
       const submit=privateForm.querySelector('[type="submit"]');
       if(!privateForm.hasAttribute('aria-busy') && submit.textContent!=='Inquiry submitted')submit.textContent=format.action;
       estimate.textContent=q?`${T.money(q.perPlayer)} per player · ${T.money(q.total)} total (CAD)`:validCount?'We’ll confirm a price for your requested duration.':`Choose ${format.min}–${format.max} players for this training.`;
@@ -218,24 +233,14 @@
       text('#private-info-total',q?T.money(q.total)+' group total':'Contact our coaching team for a custom estimate');
     };
     [players,duration].forEach(el=>el.addEventListener('change',updateQuote));players.addEventListener('input',updateQuote);
-    formats.forEach(el=>el.addEventListener('change',applyFormat));
-    const initialFormat=formats.find(el=>el.value===params.get('format'))?.value||'private';
+    formats.forEach(el=>el.addEventListener('change',()=>{
+      applyFormat();
+      const url=new URL(location.href);
+      url.searchParams.set('format',el.value);
+      history.replaceState(history.state,'',url);
+    }));
+    const initialFormat=Object.hasOwn(trainingFormats,requestedFormat)?requestedFormat:'private';
     formats.forEach(el=>{el.checked=el.value===initialFormat;});applyFormat();
-    document.querySelectorAll('[data-private-format]').forEach(link=>{
-      link.addEventListener('click',event=>{
-        if(event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
-        const format=formats.find(el=>el.value===link.dataset.privateFormat);
-        if(!format || format.disabled)return;
-        event.preventDefault();
-        format.click();
-        const url=new URL(window.location.href);
-        url.searchParams.set('format',format.value);
-        url.hash='private-form';
-        window.history.replaceState(window.history.state,'',url);
-        document.querySelector('#private-form').scrollIntoView();
-        privateForm.focus({preventScroll:true});
-      });
-    });
   }
   document.querySelectorAll('form[data-inquiry]').forEach(inquiry=>{
     let busy=false,reference='';
@@ -297,11 +302,7 @@
       finally {inquiry.removeAttribute('aria-busy');}
     });
   });
-  if(document.body.dataset.page==='contact') {
-    const coach=T.coachId(params.get('coach'));
-    if(coach || params.get('program')==='private-training') {
-      window.location.replace('program-private-small-group.html'+(coach?'?coach='+encodeURIComponent(coach):'')+'#private-form');
-    }
+  if(page==='contact') {
     const topic=document.querySelector('[name="Topic"]');
     if(topic && params.get('program')==='selectivo') topic.value='Selectivo updates';
     if(topic && params.get('program')==='camps') topic.value='Winter camps';

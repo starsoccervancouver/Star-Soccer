@@ -20,7 +20,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
   const browser = await chromium.launch();
   let checks = 0;
   try {
-    for (const file of ['contact.html', 'program-private-small-group.html']) {
+    for (const file of ['contact.html', 'private-coaching-inquiry.html']) {
       for (const initialMode of ['accepted', 'rejected', 'errors200', 'network', 'timeout', 'malformed', 'server', 'unknown', 'requestTimeout', 'ambiguousRateLimit']) {
         const context = await browser.newContext(), writes = [], errors = [];
         let mode = initialMode;
@@ -49,7 +49,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
         const page = await context.newPage(); page.setDefaultTimeout(5000); page.on('pageerror', error => errors.push(error.message));
         async function checkAnalytics() {
           const expected=[];
-          if (mode==='accepted' && file==='program-private-small-group.html') {
+          if (mode==='accepted' && file==='private-coaching-inquiry.html') {
             const ref=writes[0].match(/name="Client reference"\r\n\r\n([^\r\n]+)/)[1];
             const digest=require('node:crypto').createHash('sha256').update('private-inquiry-v1:'+ref.toUpperCase()).digest('hex');
             expected.push(['event','private_inquiry_accepted',{send_to:'G-RP4ZF0M5LN',inquiry_match_key:'iq_'+digest}]);
@@ -57,19 +57,25 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           }
           assert.deepEqual(await page.evaluate(()=>window.analyticsCalls),expected);
         }
-        const privateInquiry = file === 'program-private-small-group.html';
+        const privateInquiry = file === 'private-coaching-inquiry.html';
         const goalkeeping = privateInquiry && initialMode === 'accepted';
         const options = goalkeeping ? '&format=goalkeeping&coach=romeo' : '';
-        await page.goto(origin + '/' + file + '?utm_source=fictional' + options + '#inquiry');
+        if (goalkeeping) {
+          await page.goto(origin + '/program-private-small-group.html?service=match-analysis', { waitUntil: 'commit' });
+          await page.waitForURL('**/match-analysis.html');
+          assert.equal(await page.locator('#analysis-heading').innerText(), 'Soccer Match Analysis');
+          await page.goto(origin + '/program-private-small-group.html?utm_source=fictional' + options + '#private-form', { waitUntil: 'commit' });
+          await page.waitForURL(url => url.pathname === '/private-coaching-inquiry.html');
+          assert.equal(new URL(page.url()).searchParams.get('format'), 'goalkeeping');
+        } else {
+          await page.goto(origin + '/' + file + '?utm_source=fictional#inquiry');
+        }
         await page.waitForFunction(() => typeof window.StarFormService?.submit === 'function');
         const form = page.locator('form[data-inquiry]'), email = form.locator('[name="email"]'), submit = form.locator('[type="submit"]');
         if (goalkeeping) {
-          const heroPhoto = page.locator('.private-hero-photo img');
           for (const width of [1280, 390]) {
             await page.setViewportSize({ width, height: 840 });
-            await page.waitForFunction(() => document.querySelector('.private-hero-photo img').naturalWidth > 0);
-            assert.equal(await heroPhoto.isVisible(), true);
-            assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The coaching page fits the viewport');
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The inquiry page fits the viewport');
           }
           const coach = page.locator('#private-coach');
           const format = value => form.locator('[name="Training format"][value="' + value + '"]');
@@ -81,15 +87,14 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           assert.equal(await valentinos.isVisible(), true);
           assert.equal(await romeo.isVisible(), false);
           await email.fill('fictional@example.test');
-          await page.locator('[data-private-format="smallgroup"]').click();
+          await form.getByText('Small Groups', { exact: true }).click();
           assert.equal(await format('smallgroup').isChecked(), true);
           assert.equal(await email.inputValue(), 'fictional@example.test');
-          assert.equal(new URL(page.url()).searchParams.get('utm_source'), 'fictional');
           assert.equal(new URL(page.url()).searchParams.get('format'), 'smallgroup');
           assert.equal(await coach.isVisible(), true);
           assert.equal(await coach.isEnabled(), true);
           assert.equal(await coach.inputValue(), 'romeo');
-          await page.locator('[data-private-format="goalkeeping"]').click();
+          await form.locator('label:has(input[value="goalkeeping"])').click();
           assert.equal(await format('goalkeeping').isChecked(), true);
           assert.equal(await coach.isVisible(), false);
           assert.equal(await valentinos.isVisible(), true);
@@ -116,6 +121,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
         assert(!writes[0].includes('Submission page"\r\n\r\nhttps://starsoccer.ca/' + file + '?'), 'Source URL strips query parameters');
         if (goalkeeping) {
           assert.match(writes[0], /name="Training focus"\r\n\r\nGoalkeeping/);
+          assert.match(writes[0], /name="Campaign source \(URL tag\)"\r\n\r\nfictional/);
           assert.match(writes[0], /name="Preferred coach"\r\n\r\nValentinos Dinglis/);
           assert.match(await form.locator('[data-feedback]').innerText(), /with Valentinos Dinglis/);
         } else if (privateInquiry) {

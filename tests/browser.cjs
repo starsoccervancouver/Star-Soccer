@@ -90,6 +90,11 @@ async function checkPublicHover(browser,desktop,base){
     const page=await touch.newPage();await page.goto(base+'/index.html');
     const mobileLogo=await page.getByRole('link',{name:'Star Soccer home'}).locator('img').boundingBox();
     assert(mobileLogo.x<=6 && mobileLogo.width>=108,'Mobile logo is larger and left-aligned');
+    const mobileSchedule = page.locator('.group-directory .shortcut-link');
+    assert.equal(await mobileSchedule.count(), 4, 'Touch layout has all four youth schedule links');
+    for (const pill of await mobileSchedule.all()) {
+      assert((await pill.boundingBox()).height >= 44, 'Touch schedule pill has a 44px tap target');
+    }
     const link=page.locator('.hero-action-camps'),rest=await surface(link);
     await link.hover();assert.deepEqual(await surface(link),rest,'Touch-only devices do not get sticky pointer highlighting');
   }finally{await touch.close();}
@@ -147,7 +152,12 @@ async function checkShortcutLinks(page, base) {
     } else {
       assert.equal(rest[1], 'rgba(0, 0, 0, 0)', path + ' shortcut has a transparent surface');
     }
-    assert((await shortcut.boundingBox()).height >= 44, path + ' shortcut has a 44px tap target');
+    const {height} = await shortcut.boundingBox();
+    if (home) {
+      assert.equal(height, 38, 'Homepage schedule pill uses the compact desktop height');
+    } else {
+      assert(height >= 44, path + ' shortcut has a 44px tap target');
+    }
     await shortcut.hover();
     assert.deepEqual(await style(shortcut), rest, path + ' shortcut has no hover highlight');
     await shortcut.focus();

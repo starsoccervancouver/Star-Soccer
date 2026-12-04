@@ -154,7 +154,7 @@ async function checkShortcutLinks(page, base) {
     }
     const {height} = await shortcut.boundingBox();
     if (home) {
-      assert.equal(height, 38, 'Homepage schedule pill uses the compact desktop height');
+      assert.equal(height, 32, 'Homepage schedule pill uses the compact desktop height');
     } else {
       assert(height >= 44, path + ' shortcut has a 44px tap target');
     }

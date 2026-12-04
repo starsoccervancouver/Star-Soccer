@@ -24,13 +24,13 @@ function assetVersions(names) {
 }
 
 const cssVersions = assetVersions([
-  'site.min.css', 'public-discovery.css', 'public-editorial.css', 'public-enquiry.css', 'public-registration.css'
+  'site.min.css', 'public-actions.css', 'public-discovery.css', 'public-editorial.css', 'public-enquiry.css', 'public-registration.css'
 ]);
 const scriptVersions = assetVersions(['training.js','booking.js','campaign-source.js']);
 
 // Keep tracking off staff sign-in, booking receipts and legacy redirects.
 function stageHtml(name) {
-  const html = fs.readFileSync(name, 'utf8').replace(/(href="(?:\/)?)(site\.min\.css|public-(?:discovery|editorial|enquiry|registration)\.css)(?:\?[^"]*)?"/g,
+  const html = fs.readFileSync(name, 'utf8').replace(/(href="(?:\/)?)(site\.min\.css|public-(?:actions|discovery|editorial|enquiry|registration)\.css)(?:\?[^"]*)?"/g,
       (_,prefix,name)=>prefix+name+'?v='+cssVersions[name]+'"')
     .replace(/(src="(?:\/)?)(training\.js|booking\.js|campaign-source\.js)(?:\?[^"]*)?"/g,
       (_,prefix,name)=>prefix+name+'?v='+scriptVersions[name]+'"');
@@ -53,7 +53,7 @@ for (const name of fs.readdirSync('.')) {
     stageHtml(name);
     continue;
   }
-  if (/\.svg$/.test(name) || ['public-discovery.css', 'public-editorial.css', 'public-enquiry.css', 'public-registration.css', 'selectivo.css', 'selectivo.js', 'program-catalog.json', 'football-news.js', 'football-news.json', 'pro-d-camp.js', 'training-layout.css', 'program-lineup.css', 'seasonal-photos.css', 'form-service.js', 'form-recovery.js', 'family-registration.js', 'family-registration.css', 'registration-funnel.js', 'campaign-source.js', 'star-soccer-social.jpg', 'star-soccer-brand-master.png', 'email-star-soccer-logo.png', 'email-autumn-field.jpg', 'email-winter-field.jpg', 'weekly-signup.js', 'weekly-signup-form.js', 'pass-calendar.js', 'quick-forms.css', 'homepage-conversion.css', 'private-inquiry.css', 'page-themes.css', 'number-controls.css', 'number-controls.js', 'winter-field-800.webp', 'winter-field-1600.webp', 'winter-camps.js', 'camp-booking.js', 'autumn-field-800.webp', 'autumn-field-1600.webp', 'site.min.css', 'site-ux.js', 'training.js', 'booking.js', 'session-counts.js', 'legacy-redirect.js', 'sitemap.xml', 'robots.txt', 'CNAME'].includes(name)) {
+  if (/\.svg$/.test(name) || ['public-actions.css', 'public-discovery.css', 'public-editorial.css', 'public-enquiry.css', 'public-registration.css', 'selectivo.css', 'selectivo.js', 'program-catalog.json', 'football-news.js', 'football-news.json', 'pro-d-camp.js', 'training-layout.css', 'program-lineup.css', 'seasonal-photos.css', 'form-service.js', 'form-recovery.js', 'family-registration.js', 'family-registration.css', 'registration-funnel.js', 'campaign-source.js', 'star-soccer-social.jpg', 'star-soccer-brand-master.png', 'email-star-soccer-logo.png', 'email-autumn-field.jpg', 'email-winter-field.jpg', 'weekly-signup.js', 'weekly-signup-form.js', 'pass-calendar.js', 'quick-forms.css', 'homepage-conversion.css', 'private-inquiry.css', 'page-themes.css', 'number-controls.css', 'number-controls.js', 'winter-field-800.webp', 'winter-field-1600.webp', 'winter-camps.js', 'camp-booking.js', 'autumn-field-800.webp', 'autumn-field-1600.webp', 'site.min.css', 'site-ux.js', 'training.js', 'booking.js', 'session-counts.js', 'legacy-redirect.js', 'sitemap.xml', 'robots.txt', 'CNAME'].includes(name)) {
     fs.copyFileSync(name, path.join('_site', name));
   }
 }

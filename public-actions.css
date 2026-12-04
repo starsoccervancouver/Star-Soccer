@@ -85,8 +85,8 @@
 
   @media (hover: hover) and (pointer: fine) {
     body.home-landing .group-directory a.shortcut-link:is(:link, :visited) {
-      min-height: 38px;
-      padding-block: .4rem;
+      min-height: 32px;
+      padding-block: .35rem;
     }
   }
 

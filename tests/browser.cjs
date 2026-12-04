@@ -112,12 +112,14 @@ async function checkShortcutLinks(page, base) {
     const rest = await style(shortcut);
     assert.equal(rest[0], 'none', path + ' shortcut has no underline');
     assert.equal(rest[2], 'none', path + ' shortcut has no shadow');
-    const [border, chevron] = await shortcut.evaluate(el => [
-      getComputedStyle(el).borderStyle,
-      getComputedStyle(el, '::after').borderRightStyle,
+    const [borderWidth, chevron] = await shortcut.evaluate(el => [
+      getComputedStyle(el).borderTopWidth,
+      getComputedStyle(el, '::after').content,
     ]);
-    assert.equal(border, 'none', path + ' shortcut has no outline at rest');
-    assert.equal(chevron, 'solid', path + ' shortcut has a direction cue');
+    const home = path === 'index.html';
+    assert.equal(borderWidth, home ? '0px' : '1px', path + ' uses the expected shortcut border');
+    assert.equal(chevron, 'none', path + ' shortcut has no chevron');
+    assert.equal(rest[1], home ? 'rgb(35, 63, 87)' : 'rgba(0, 0, 0, 0)', path + ' uses the expected shortcut fill');
     assert((await shortcut.boundingBox()).height >= 44, path + ' shortcut has a 44px tap target');
     await shortcut.hover();
     assert.deepEqual(await style(shortcut), rest, path + ' shortcut has no hover highlight');

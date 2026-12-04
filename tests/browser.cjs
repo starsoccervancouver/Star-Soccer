@@ -99,7 +99,7 @@ async function checkShortcutLinks(page, base) {
     ['index.html', '.group-directory .shortcut-link', '.home-parent-faq p a'],
     ['methodology.html', '.method-restored-nav .shortcut-link'],
     ['locations.html', '.field-shortcuts .shortcut-link'],
-    ['privacy.html', '.privacy-contents .shortcut-link', '.privacy-articles li a'],
+    ['privacy.html', '.privacy-contents .shortcut-link', '.privacy-articles p a[href*="api-services-user-data-policy"]'],
     ['selectivo.html', '.sel-club-links .shortcut-link'],
   ];
   for (const [path, selector, inline] of checks) {
@@ -120,7 +120,11 @@ async function checkShortcutLinks(page, base) {
     await page.keyboard.press('Tab');
     assert(await shortcut.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle === 'solid'),
       path + ' shortcut has visible keyboard focus');
-    if (inline) assert.equal((await style(page.locator(inline).first()))[0], 'underline', path + ' inline link keeps its underline');
+    if (inline) {
+      const link = page.locator(inline).first();
+      assert(await link.count(), path + ' has an inline link to check');
+      assert.equal((await style(link))[0], 'underline', path + ' inline link keeps its underline');
+    }
   }
 }
 

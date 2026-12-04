@@ -19,13 +19,13 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       window.fetch=async(url,options)=>{if(!String(url).includes('formspree.io/f/'))return realFetch(url,options);window.requests.push(Object.fromEntries(options.body));throw new TypeError('Fixture offline');};
       Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedDetails=value;}}});
     });
-    for(const url of ['/contact.html','/private-coaching-inquiry.html','/registration.html?sessionId=wednesday&type=dropin','/christmas-camp-registration.html','/boxing-camp-registration.html']){
+    for(const url of ['/contact.html','/private-coaching-inquiry.html','/small-group-training-inquiry.html','/goalkeeping-inquiry.html','/registration.html?sessionId=wednesday&type=dropin','/christmas-camp-registration.html','/boxing-camp-registration.html']){
       const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+url);
       const form=page.locator('form');await form.locator('[type=submit]:not([disabled])').waitFor();
       await form.locator('[name=email]').fill('parent-entered@example.invalid');
       await page.evaluate(()=>{
         const form=document.querySelector('form');form.action='https://formspree.io/f/testform';
-        for(const [name,value] of [['Message','Which group suits my child?'],['Player name','Alex <Fixture>'],['Player age','10'],['Youngest age','10'],['Experience','new']]){const field=form.elements.namedItem(name);if(field)field.value=value;}
+        for(const [name,value] of [['Message','Which group suits my child?'],['Player name','Alex <Fixture>'],['Player age','10'],['Youngest age','10'],['Oldest age','11'],['Experience','new']]){const field=form.elements.namedItem(name);if(field)field.value=value;}
         form.requestSubmit();
       });
       const section=page.locator('.form-recovery-actions');

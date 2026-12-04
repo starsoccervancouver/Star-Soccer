@@ -142,28 +142,32 @@
     });
   }
   const trainingFormats={
-    private:{title:'Private Training',min:1,max:5,action:'Request a training time'},
-    smallgroup:{title:'Small Group Training',min:6,max:18,action:'Send small group inquiry',hint:'Bring your own group of 6–18 players'},
-    goalkeeping:{title:'Goalkeeping',min:1,max:6,action:'Send goalkeeping inquiry',coachId:'valentinos',hint:'Goalkeeping sessions are coached by Valentinos Dinglis.'}
+    private:{title:'Private Training',min:1,max:5,path:'private-coaching-inquiry.html'},
+    smallgroup:{title:'Small Group Training',min:6,max:18,path:'small-group-training-inquiry.html'},
+    goalkeeping:{title:'Goalkeeping',min:1,max:6,path:'goalkeeping-inquiry.html',coachId:'valentinos'}
   };
   const page=document.body.dataset.page;
+  const privateForm=document.querySelector('#private-inquiry');
+  const formatId=privateForm?.dataset.privateFormat;
+  const privateFormat=trainingFormats[formatId];
   const requestedFormat=params.get('format');
+  const legacyFormat=Object.hasOwn(trainingFormats,requestedFormat)?trainingFormats[requestedFormat]:null;
   const requestedCoach=T.coachId(params.get('coach'));
   const legacyFormAnchor=['#private-form','#private-inquiry','#coaching-rates'].includes(location.hash);
   if(page==='private-coaching' && params.get('service')==='match-analysis') {
     location.replace('match-analysis.html');
     return;
   }
-  if((page==='private-coaching' && (params.has('format') || params.has('coach') || legacyFormAnchor)) ||
-     (page==='contact' && (requestedCoach || params.get('program')==='private-training'))) {
-    const target=new URL('private-coaching-inquiry.html',location.href);
-    if(Object.hasOwn(trainingFormats,requestedFormat))target.searchParams.set('format',requestedFormat);
+  const oldOverviewLink=page==='private-coaching' && (params.has('format') || params.has('coach') || legacyFormAnchor);
+  const oldContactLink=page==='contact' && (requestedCoach || params.get('program')==='private-training');
+  const oldFormatLink=formatId==='private' && legacyFormat && legacyFormat!==privateFormat;
+  if(oldOverviewLink || oldContactLink || oldFormatLink) {
+    const target=new URL((legacyFormat||trainingFormats.private).path,location.href);
     if(requestedCoach)target.searchParams.set('coach',requestedCoach);
     if(legacyFormAnchor)target.hash=location.hash;
     location.replace(target.href);
     return;
   }
-  const privateForm=document.querySelector('#private-inquiry');
   if(privateForm) {
     const youngest=privateForm.elements.namedItem('Youngest age'),oldest=privateForm.elements.namedItem('Oldest age');
     const validateAges=()=>{
@@ -184,46 +188,23 @@
     privateForm.addEventListener('change',validateAges);
     validateAges();
     const coach=privateForm.elements.namedItem('Preferred coach');
-    const coachChoice=coach.closest('#private-coach-choice');
-    const coachPicker=coach.closest('#private-coach-picker');
-    const coachCard=coachChoice.querySelector('.requested-coach');
-    const coachProfiles=coachCard.querySelectorAll('[data-coach-profile]');
+    if(coach) {
+      const coachCard=document.querySelector('#private-coach-profile .requested-coach');
+      const coachProfiles=coachCard.querySelectorAll('[data-coach-profile]');
+      const updateCoach=()=>{
+        coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
+        coachCard.hidden=!coach.value;
+      };
+      coach.value=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
+      coach.addEventListener('change',updateCoach);
+      updateCoach();
+    }
     const estimate=document.querySelector('#private-estimate');
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
-    const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
-    const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];
-    let preferredCoach=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
-    const updateCoach=()=>{
-      const assignedCoach=selectedFormat().coachId;
-      coachPicker.hidden=coach.disabled=Boolean(assignedCoach);
-      coach.value=assignedCoach||preferredCoach;
-      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
-      coachCard.hidden=!coach.value;
-    };
-    coach.addEventListener('change',()=>{
-      preferredCoach=coach.value;
-      updateCoach();
-    });
-    const playerHelp=document.getElementById('private-player-help');
-    const privateHint=playerHelp?.textContent;
-    const applyFormat=()=>{
-      const {min,max,hint}=selectedFormat();
-      if(playerHelp) playerHelp.textContent=hint||privateHint;
-      updateCoach();
-      players.min=String(min);players.max=String(max);
-      if(!Number.isSafeInteger(Number(players.value)) || Number(players.value)<min || Number(players.value)>max)players.value=String(min);
-      // Let the shared number stepper refresh its boundary buttons as well.
-      players.dispatchEvent(new Event('input',{bubbles:true}));
-    };
     const updateQuote=()=>{
       const validCount=players.validity.valid;
       const q=validCount?T.privateQuote(players.value,duration.value):null;
-      const format=selectedFormat();
-      text('#private-summary-title',format.title);
-      text('#private-booking-heading','Request '+format.title);
-      const submit=privateForm.querySelector('[type="submit"]');
-      if(!privateForm.hasAttribute('aria-busy') && submit.textContent!=='Inquiry submitted')submit.textContent=format.action;
-      estimate.textContent=q?`${T.money(q.perPlayer)} per player · ${T.money(q.total)} total (CAD)`:validCount?'We’ll confirm a price for your requested duration.':`Choose ${format.min}–${format.max} players for this training.`;
+      estimate.textContent=q?`${T.money(q.perPlayer)} per player · ${T.money(q.total)} total (CAD)`:validCount?'We’ll confirm a price for your requested duration.':`Choose ${privateFormat.min}–${privateFormat.max} players for this training.`;
       const durationText=duration.value==='other'?'Custom duration':duration.value+' minutes';
       text('#private-info-duration',durationText);
       const count=Number(players.value);
@@ -233,14 +214,7 @@
       text('#private-info-total',q?T.money(q.total)+' group total':'Contact our coaching team for a custom estimate');
     };
     [players,duration].forEach(el=>el.addEventListener('change',updateQuote));players.addEventListener('input',updateQuote);
-    formats.forEach(el=>el.addEventListener('change',()=>{
-      applyFormat();
-      const url=new URL(location.href);
-      url.searchParams.set('format',el.value);
-      history.replaceState(history.state,'',url);
-    }));
-    const initialFormat=Object.hasOwn(trainingFormats,requestedFormat)?requestedFormat:'private';
-    formats.forEach(el=>{el.checked=el.value===initialFormat;});applyFormat();
+    updateQuote();
   }
   document.querySelectorAll('form[data-inquiry]').forEach(inquiry=>{
     let busy=false,reference='';
@@ -271,10 +245,10 @@
         const youngest=inquiry.elements.namedItem('Youngest age').value,oldest=Number(n)===1?youngest:inquiry.elements.namedItem('Oldest age').value;
         data.set('Player ages',youngest===oldest?`${youngest} years`:`${youngest}–${oldest} years`);
         data.delete('Youngest age');data.delete('Oldest age');
-        const format=trainingFormats[data.get('Training format')];
-        const coach=format.coachId||data.get('Preferred coach');
-        data.set('Format',`${format.title} (${format.min}–${format.max} players)`);
-        if(data.get('Training format')==='goalkeeping')data.set('Training focus','Goalkeeping');
+        const coach=privateFormat.coachId||data.get('Preferred coach');
+        data.set('Training format',formatId);
+        data.set('Format',`${privateFormat.title} (${privateFormat.min}–${privateFormat.max} players)`);
+        if(formatId==='goalkeeping')data.set('Training focus','Goalkeeping');
         data.set('Preferred coach',T.catalog.coaches[coach]||'No preference');
         data.set('Estimate CAD',quote?`${quote.perPlayer} per player; ${quote.total} group total`:'Quote to be arranged');
       }

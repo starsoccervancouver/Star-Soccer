@@ -3,16 +3,15 @@
   body.home-page main a.shortcut-link:is(:link, :visited) {
     display: var(--shortcut-display, inline-flex);
     align-items: center;
-    justify-content: space-between;
-    column-gap: .65rem;
+    justify-content: flex-start;
     width: var(--shortcut-width, fit-content);
     max-width: 100%;
     min-width: 0;
     min-height: 44px;
-    padding: .55rem .2rem .55rem 0;
-    border: 0;
-    border-radius: .2rem;
-    background: transparent;
+    padding: .55rem .8rem;
+    border: var(--shortcut-border-width, 1px) solid var(--shortcut-border, #55758e);
+    border-radius: var(--shortcut-radius, .5rem);
+    background: var(--shortcut-surface, transparent);
     color: var(--shortcut-color, #d9eeff);
     box-shadow: none;
     text-shadow: none;
@@ -28,27 +27,22 @@
   }
 
   body.home-page main a.shortcut-link:is(:link, :visited):is(:hover, :active) {
-    background: transparent;
+    background: var(--shortcut-surface, transparent);
     color: var(--shortcut-color, #d9eeff);
+    border-color: var(--shortcut-border, #55758e);
     box-shadow: none;
     text-decoration: none;
-  }
-
-  body.home-page main a.shortcut-link::after {
-    content: "";
-    flex: none;
-    inline-size: .45rem;
-    block-size: .45rem;
-    margin-inline-end: .2rem;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    opacity: .8;
-    transform: rotate(-45deg);
   }
 
   body.home-page main a.shortcut-link:focus-visible {
     outline: 2px solid var(--shortcut-focus, #94d2ff);
     outline-offset: 3px;
+  }
+
+  body.home-landing {
+    --shortcut-surface: #233f57;
+    --shortcut-border-width: 0px;
+    --shortcut-radius: .35rem;
   }
 
   .editorial-contents,
@@ -58,42 +52,35 @@
   }
 
   body.approach-themed-page .editorial-contents {
-    gap: .1rem;
+    gap: .5rem;
   }
 
   .field-shortcuts {
     --shortcut-display: grid;
     --shortcut-color: #d3ede7;
+    --shortcut-border: #557b78;
     display: grid;
-    gap: .15rem;
+    gap: .5rem;
     border-top: 0;
   }
 
-  .field-shortcuts .shortcut-link {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
+  .field-shortcuts strong { text-decoration: none; }
 
-  .field-shortcuts .shortcut-link > :is(strong, span) { grid-column: 1; }
-  .field-shortcuts .shortcut-link strong { text-decoration: none; }
-  .field-shortcuts .shortcut-link::after {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-
-  .privacy-contents { display: grid; gap: .1rem; }
+  .privacy-contents { display: grid; gap: .4rem; }
   .privacy-contents > p { margin-bottom: .25rem; }
 
   .group-directory li > div {
     display: flex;
     flex-wrap: wrap;
-    gap: .15rem .8rem;
-    padding-block: .25rem;
+    gap: .4rem;
+    padding-block: .35rem;
   }
 
-  .private-reading-links { padding-top: .65rem; gap: .15rem .8rem; }
+  .private-reading-links { padding-top: .65rem; gap: .5rem; }
 
   .sel-club-links {
     --shortcut-color: #18486e;
+    --shortcut-border: #7797ac;
     --shortcut-focus: #166caa;
   }
 }

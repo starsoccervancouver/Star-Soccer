@@ -240,7 +240,16 @@
             const select=doc.querySelector('[name="Preferred coach"]'),choice=select.closest('#private-coach-choice');
             const position=doc.querySelector('#private-estimate').nextElementSibling===choice && select.form.contains(choice);
             check(position && select.getClientRects().length && !select.closest('details') && select.form.id==='private-inquiry',`Private coaching at ${width}px shows its coach selector in the inquiry form`);
-            const photo=doc.querySelector('.private-hero-photo img');
+            const options=doc.querySelector('#training-options');
+            const hero=doc.querySelector('.private-hero');
+            const photo=hero.querySelector('img');
+            const rates=doc.querySelector('#coaching-rates');
+            const rateSummary=rates.querySelector('summary');
+            check(options.getBoundingClientRect().bottom<=hero.getBoundingClientRect().top && hero.querySelector('a[href="#training-options"]'),`Private coaching at ${width}px shows training options above the hero`);
+            check(select.form.nextElementSibling===rates && !rates.open && rateSummary.getBoundingClientRect().height>=44,`Private coaching at ${width}px shows the rates disclosure below the form`);
+            rateSummary.click();
+            check(rates.open && rates.querySelector('table tbody').rows.length===6,`Private coaching at ${width}px can reveal every group rate`);
+            rateSummary.click();
             const quote=doc.querySelector(width<=850?'#private-estimate':'#private-info-price');
             const price=quote.getBoundingClientRect();
             check(photo.naturalWidth>0 && photo.getBoundingClientRect().width>0 && doc.querySelector('.private-hero .private-primary').getBoundingClientRect().height>=44,`Private coaching at ${width}px has a loaded training photo and a usable request link`);

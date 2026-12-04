@@ -57,7 +57,7 @@
   }
   function setup(){
     const file=location.pathname.split('/').pop();
-    const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','contact.html':'contact'})[file];
+    const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
     if(!program)return;track('program_view',{program});
     if(file==='camps.html') document.addEventListener('click',trackCampLink);
     const form=document.querySelector('#training-registration,#camp-registration,#private-inquiry,form[data-inquiry]');if(!form)return;

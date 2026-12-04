@@ -161,12 +161,20 @@ body.private-registration .quick-panel .private-booking-heading {
   letter-spacing: -.04em;
 }
 body.private-registration .quick-context { color: var(--private-muted); }
-body.private-registration #private-inquiry { gap: .85rem; }
+body.seasonal-registration.private-registration #private-form {
+  padding: clamp(1.125rem, 3vw, 2.75rem) clamp(1rem, 3vw, 2.5rem);
+}
+body.private-registration #private-form .private-booking-heading {
+  margin-bottom: clamp(1.25rem, 2.5vw, 1.85rem);
+}
+body.private-registration #private-inquiry { gap: clamp(1rem, 2vw, 1.5rem); }
+body.private-registration #private-form .private-price-details { margin-top: 1.5rem; }
+body.private-registration #private-form .private-back-link { margin-top: 1.25rem; }
 #private-time-preference { scroll-margin-top: 8rem; }
 .private-contact-fields {
   display: grid;
   align-items: start;
-  gap: .8rem;
+  gap: 1.125rem;
 }
 #private-coach-choice { min-width: 0; }
 #private-coach-choice label {
@@ -219,7 +227,7 @@ body.private-registration #private-inquiry { gap: .85rem; }
   color: #d9e7ef;
   font: 700 1.5rem/1 Manrope, system-ui, sans-serif;
 }
-#private-coach-profile h3 {
+#private-coach-profile :is(h2, h3) {
   margin: 0;
   color: #f0f5fa;
   font: 700 1.15rem/1.25 Manrope, system-ui, sans-serif;
@@ -242,19 +250,6 @@ body.private-registration .private-age-end[hidden] { display: none; }
 body.private-registration .private-age-end { min-width: 0; }
 body.private-registration .private-age-range .ss-number-stepper { grid-template-columns: 44px minmax(24px, 1fr) 44px; gap: 1px; padding: 2px; }
 body.private-registration .private-age-range .ss-number-input { font-size: 16px; }
-body.private-registration .private-format-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; min-width: 0; margin: 0 0 2px; padding: 0; border: 0; }
-body.private-registration .private-format-picker label { display: flex; align-items: center; gap: 9px; min-width: 0; min-height: 66px; padding: 10px; border: 1px solid #5c7487; border-radius: 10px; background: #0c2035; cursor: pointer; }
-body.private-registration .private-format-picker label:has(:checked) { border-color: #efbc98; background: #26333e; }
-@media (hover: hover) {
-  body.private-registration .private-format-picker label:has(input:enabled):hover {
-    background-image:linear-gradient(var(--ss-hover-fill),var(--ss-hover-fill));
-  }
-}
-body.private-registration .private-format-picker label:focus-within { outline: 2px solid #efbc98; outline-offset: 3px; }
-body.private-registration .private-format-picker input { flex: 0 0 16px; width: 16px; min-width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; accent-color: #efbc98; }
-body.private-registration .private-format-picker span { display: grid; gap: 3px; min-width: 0; }
-body.private-registration .private-format-picker strong { font: 700 .84rem/1.35 Manrope, system-ui, sans-serif; }
-body.private-registration .private-format-picker small { color: #c5d6e2; font: 500 .76rem/1.35 Manrope, system-ui, sans-serif; }
 body.private-registration .flow-surface label { gap: 5px; font-size: .85rem; }
 body.private-registration .flow-surface :is(input, select, textarea) {
   min-height: 46px;
@@ -299,13 +294,6 @@ body.private-registration .flow-surface .quick-assurance {
 body.private-registration .flow-surface .form-privacy { margin: 0; font-size: .7rem; }
 body.private-registration .flow-surface .quick-back { margin: 6px 0 0; font-size: .76rem; }
 
-body.private-registration .flow-surface .private-format-picker label {
-  gap: .5rem;
-  min-height: 64px;
-  border-color: var(--private-line);
-  border-radius: 11px;
-}
-body.private-registration .flow-surface .private-format-picker label:has(:checked) { border-color: var(--private-accent); background: #293949; }
 body.private-registration .flow-surface #private-estimate {
   color: var(--private-accent);
   font-size: .97rem;
@@ -383,10 +371,5 @@ body.seasonal-registration.private-registration .registration-info-content { pad
   body.seasonal-registration.private-registration .registration-layout { row-gap: 1.3rem; }
   .private-hero-facts { gap: .65rem 1.15rem; }
   .private-registration .private-hero-actions :is(.button, .shortcut-link) { min-height: 44px; }
-  body.private-registration .flow-surface .private-format-picker { gap: 4px; }
-  body.private-registration .flow-surface .private-format-picker label { position: relative; justify-content: center; text-align: center; padding: .35rem .15rem; }
-  body.private-registration .private-format-picker input { position: absolute; opacity: 0; }
-  body.private-registration .private-format-picker strong { font-size: .78rem; }
-  body.private-registration .private-format-picker :checked + span strong { text-decoration: underline; text-underline-offset: 2px; }
   body.private-registration .flow-surface .private-inquiry-cta { width: 100%; }
 }

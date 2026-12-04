@@ -119,8 +119,18 @@ async function checkShortcutLinks(page, base) {
     const home = path === 'index.html';
     assert.equal(borderWidth, home ? '0px' : '1px', path + ' uses the expected shortcut border');
     assert.equal(chevron, 'none', path + ' shortcut has no chevron');
-    assert.equal(rest[1], home ? 'rgb(35, 63, 87)' : 'rgba(0, 0, 0, 0)', path + ' uses the expected shortcut fill');
     if (home) {
+      const pillStyle = locator => locator.evaluate(el => {
+        const css = getComputedStyle(el);
+        return [css.backgroundColor, css.color, css.borderRadius];
+      });
+      const reference = page.locator('.hero-action[href*="age=youth"] .program-action');
+      const referenceStyle = await pillStyle(reference);
+      const groups = page.locator('.group-directory .shortcut-link');
+      assert.equal(await groups.count(), 4, 'Homepage has all four youth schedule links');
+      for (const group of await groups.all()) {
+        assert.deepEqual(await pillStyle(group), referenceStyle, 'Youth schedule link matches the light-blue hero pill');
+      }
       const sidebarLinks = page.locator('.home-cta-stack .shortcut-link');
       assert.equal(await sidebarLinks.count(), 4, 'Homepage has all four sidebar links');
       for (const link of await sidebarLinks.all()) {
@@ -134,6 +144,8 @@ async function checkShortcutLinks(page, base) {
         assert.deepEqual((await style(link)).slice(0, 3), ['none', 'rgba(0, 0, 0, 0)', 'none'],
           'Homepage sidebar link has no hover highlight');
       }
+    } else {
+      assert.equal(rest[1], 'rgba(0, 0, 0, 0)', path + ' shortcut has a transparent surface');
     }
     assert((await shortcut.boundingBox()).height >= 44, path + ' shortcut has a 44px tap target');
     await shortcut.hover();
@@ -269,6 +281,9 @@ async function checkFootballNews(page, base) {
   assert.equal(afterFailure.filter(title=>title.includes('Inter')).length,1,'Team deduplication still applies after image failure');
   const espn=section.getByRole('link',{name:/Watch highlights on ESPN/});
   assert.equal(await espn.count(),1,'The verified ESPN match video fills another card');
+  await espn.hover();
+  assert.equal(await espn.evaluate(el => getComputedStyle(el).boxShadow), 'none',
+    'Football News video link does not get a hover highlight');
   assert.equal(await espn.getAttribute('href'),'https://www.espn.com/video/clip/_/id/123456/tottenham-ipswich-highlights');
   assert.equal(await espn.locator('xpath=ancestor::article').locator('img').getAttribute('src'),
     'https://espnmedia-cdn.akamaized.net/espn/media/common/tottenham.jpg');

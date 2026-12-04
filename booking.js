@@ -174,15 +174,6 @@
     const coachCard=coachChoice.querySelector('.requested-coach');
     const coachProfiles=coachCard.querySelectorAll('[data-coach-profile]');
     const estimate=document.querySelector('#private-estimate');
-    const groupTotal=document.querySelector('#private-info-total');
-    // Keep one form control at the price on both the single- and two-column layouts.
-    const stackedLayout=window.matchMedia('(max-width: 850px)');
-    const positionCoach=()=>{
-      const anchor=stackedLayout.matches?estimate:groupTotal;
-      if(anchor.nextElementSibling!==coachChoice)anchor.after(coachChoice);
-    };
-    positionCoach();
-    stackedLayout.addEventListener('change',positionCoach);
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
     const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
     const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];
@@ -230,6 +221,21 @@
     formats.forEach(el=>el.addEventListener('change',applyFormat));
     const initialFormat=formats.find(el=>el.value===params.get('format'))?.value||'private';
     formats.forEach(el=>{el.checked=el.value===initialFormat;});applyFormat();
+    document.querySelectorAll('[data-private-format]').forEach(link=>{
+      link.addEventListener('click',event=>{
+        if(event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
+        const format=formats.find(el=>el.value===link.dataset.privateFormat);
+        if(!format || format.disabled)return;
+        event.preventDefault();
+        format.click();
+        const url=new URL(window.location.href);
+        url.searchParams.set('format',format.value);
+        url.hash='private-form';
+        window.history.replaceState(window.history.state,'',url);
+        document.querySelector('#private-form').scrollIntoView();
+        privateForm.focus({preventScroll:true});
+      });
+    });
   }
   document.querySelectorAll('form[data-inquiry]').forEach(inquiry=>{
     let busy=false,reference='';

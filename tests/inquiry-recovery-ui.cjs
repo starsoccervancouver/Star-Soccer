@@ -64,6 +64,13 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
         await page.waitForFunction(() => typeof window.StarFormService?.submit === 'function');
         const form = page.locator('form[data-inquiry]'), email = form.locator('[name="email"]'), submit = form.locator('[type="submit"]');
         if (goalkeeping) {
+          const heroPhoto = page.locator('.private-hero-photo img');
+          for (const width of [1280, 390]) {
+            await page.setViewportSize({ width, height: 840 });
+            await page.waitForFunction(() => document.querySelector('.private-hero-photo img').naturalWidth > 0);
+            assert.equal(await heroPhoto.isVisible(), true);
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'The coaching page fits the viewport');
+          }
           const coach = page.locator('#private-coach');
           const format = value => form.locator('[name="Training format"][value="' + value + '"]');
           const valentinos = page.locator('[data-coach-profile="valentinos"]');
@@ -73,11 +80,17 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           assert.equal(await coach.isDisabled(), true);
           assert.equal(await valentinos.isVisible(), true);
           assert.equal(await romeo.isVisible(), false);
-          await format('smallgroup').check();
+          await email.fill('fictional@example.test');
+          await page.locator('[data-private-format="smallgroup"]').click();
+          assert.equal(await format('smallgroup').isChecked(), true);
+          assert.equal(await email.inputValue(), 'fictional@example.test');
+          assert.equal(new URL(page.url()).searchParams.get('utm_source'), 'fictional');
+          assert.equal(new URL(page.url()).searchParams.get('format'), 'smallgroup');
           assert.equal(await coach.isVisible(), true);
           assert.equal(await coach.isEnabled(), true);
           assert.equal(await coach.inputValue(), 'romeo');
-          await format('goalkeeping').check();
+          await page.locator('[data-private-format="goalkeeping"]').click();
+          assert.equal(await format('goalkeeping').isChecked(), true);
           assert.equal(await coach.isVisible(), false);
           assert.equal(await valentinos.isVisible(), true);
           await form.locator('[name="Players"]').fill('1');

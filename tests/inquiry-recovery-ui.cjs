@@ -57,9 +57,34 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           }
           assert.deepEqual(await page.evaluate(()=>window.analyticsCalls),expected);
         }
-        await page.goto(origin + '/' + file + '?utm_source=fictional#inquiry');
+        const privateInquiry = file === 'program-private-small-group.html';
+        const goalkeeping = privateInquiry && initialMode === 'accepted';
+        const options = goalkeeping ? '&format=goalkeeping&coach=romeo' : '';
+        await page.goto(origin + '/' + file + '?utm_source=fictional' + options + '#inquiry');
         await page.waitForFunction(() => typeof window.StarFormService?.submit === 'function');
         const form = page.locator('form[data-inquiry]'), email = form.locator('[name="email"]'), submit = form.locator('[type="submit"]');
+        if (goalkeeping) {
+          const coach = page.locator('#private-coach');
+          const format = value => form.locator('[name="Training format"][value="' + value + '"]');
+          const valentinos = page.locator('[data-coach-profile="valentinos"]');
+          const romeo = page.locator('[data-coach-profile="romeo"]');
+          assert.equal(await format('goalkeeping').isChecked(), true);
+          assert.equal(await coach.isVisible(), false);
+          assert.equal(await coach.isDisabled(), true);
+          assert.equal(await valentinos.isVisible(), true);
+          assert.equal(await romeo.isVisible(), false);
+          await format('smallgroup').check();
+          assert.equal(await coach.isVisible(), true);
+          assert.equal(await coach.isEnabled(), true);
+          assert.equal(await coach.inputValue(), 'romeo');
+          await format('goalkeeping').check();
+          assert.equal(await coach.isVisible(), false);
+          assert.equal(await valentinos.isVisible(), true);
+          await form.locator('[name="Players"]').fill('1');
+          await coach.evaluate(element => { element.disabled = false; element.value = 'romeo'; });
+        } else if (privateInquiry) {
+          await page.locator('#private-coach').selectOption('romeo');
+        }
         await form.evaluate(element => { element.action = 'https://formspree.io/f/testform'; });
         await email.fill('fictional@example.test');
         const field = form.locator(file === 'contact.html' ? '[name="Message"]' : '[name="Youngest age"]');
@@ -76,6 +101,13 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
         assert(!/name="(?:_url|_replyto|_subject|_honey|_template|_captcha)"/.test(writes[0]), 'Legacy provider controls are converted before sending');
         assert(!writes[0].includes(origin), 'The provider gets a canonical public URL, never the local origin');
         assert(!writes[0].includes('Submission page"\r\n\r\nhttps://starsoccer.ca/' + file + '?'), 'Source URL strips query parameters');
+        if (goalkeeping) {
+          assert.match(writes[0], /name="Training focus"\r\n\r\nGoalkeeping/);
+          assert.match(writes[0], /name="Preferred coach"\r\n\r\nValentinos Dinglis/);
+          assert.match(await form.locator('[data-feedback]').innerText(), /with Valentinos Dinglis/);
+        } else if (privateInquiry) {
+          assert.match(writes[0], /name="Preferred coach"\r\n\r\nRomeo Dinglis/);
+        }
         if (mode === 'accepted') {
           assert.match(await form.locator('[data-feedback]').innerText(), /was submitted/);
           assert.match(await form.locator('[data-feedback]').innerText(), /reply to fictional@example\.test/);

@@ -10,7 +10,7 @@ body.seasonal-registration.private-registration .registration-layout {
   width: min(1160px, 100%);
   row-gap: clamp(1.2rem, 3.8vw, 3.5rem);
 }
-.private-registration :is(#private-form, #private-inquiry, #coaching-rates, #private-training, #small-group-training, #goalkeeping, #private-goals-title) {
+.private-registration :is(#private-form, #private-inquiry, #training-options, #coaching-rates, #private-training, #small-group-training, #goalkeeping, #private-goals-title) {
   scroll-margin-top: 8rem;
 }
 .private-registration :is(.private-hero, .private-programs, .private-lesson, .private-faq) {

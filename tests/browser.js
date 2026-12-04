@@ -19,7 +19,6 @@
     doc.querySelectorAll('form[data-inquiry],#training-registration,#camp-registration').forEach(form=>form.action='https://formspree.io/f/testform');
     await doc.fonts.ready;
     await new Promise(resolve=>frame.contentWindow.requestAnimationFrame(()=>frame.contentWindow.requestAnimationFrame(resolve)));
-    for(let i=0;i<200 && doc.documentElement.dataset.countsState==='loading';i++)await new Promise(resolve=>setTimeout(resolve,10));
     const numeric=[...doc.querySelectorAll('input[type="number"]:not([data-native-number])')].filter(el=>el.step!=='any' && !el.closest('.honeypot,[aria-hidden="true"]'));
     for(let i=0;i<100 && numeric.some(el=>!el.closest('.ss-number-stepper'));i++)await new Promise(resolve=>setTimeout(resolve,10));
     return doc;
@@ -383,15 +382,10 @@
     doc=await load('programs.html',320);
     const firstSessionTop=doc.querySelector('#sessions .schedule-entry').getBoundingClientRect().top;
     check(!doc.querySelector('[data-filter-panel],.weekly-training-photo,#session-finder-title') && firstSessionTop<=330,`Training starts with weekly registration cards and no filter, photo or finder heading (card begins at ${firstSessionTop}px)`);
-    check(doc.querySelector('[data-session-day="friday"] .session-capacity').textContent==='3/20 players · 17 places remaining','Schedule shows the dated ledger count');
-    check(doc.querySelector('[data-session-day="thursday"] .session-capacity').textContent==='0/20 players · 20 places remaining','Recorded zero is shown as zero');
-    check(!doc.querySelector('.count-refresh') && doc.documentElement.dataset.countsState==='ready','Counts load automatically without a refresh button');
-    check(doc.querySelector('.count-feed-note'),'Training page shows count freshness and availability guidance');
-    frame.contentWindow.fetch=async()=>{throw new TypeError('Offline');};
-    doc.dispatchEvent(new frame.contentWindow.Event('visibilitychange'));
-    for(let i=0;i<100 && doc.documentElement.dataset.countsState==='loading';i++)await new Promise(resolve=>setTimeout(resolve,10));
-    check([...doc.querySelectorAll('.session-capacity')].every(el=>el.textContent.includes('Contact us for availability') && el.querySelector('a[href^="mailto:"]')),'Failed refresh removes old counts and never substitutes zero');
+    const publicCountUi='script[src^="session-counts.js"], .count-feed-note, .session-capacity';
+    check(!doc.querySelector(publicCountUi),'Weekly Training does not show or fetch public player counts while paused');
     doc=await load('registration.html?sessionId=friday&type=dropin',320);
+    check(!doc.querySelector(publicCountUi),'Youth registration does not show or fetch public player counts while paused');
     check(![...doc.querySelectorAll('input[type="date"]')].some(el=>el.getClientRects().length) && doc.querySelector('#booking-dates li').dataset.sessionDate===frame.contentWindow.StarTraining.nextDate(frame.contentWindow.StarTraining.getSession('friday')) && !doc.querySelector('[data-optional-fields]').open,'Weekly drop-in shows the upcoming date beside submission while extra questions stay optional');
     check([...doc.querySelector('form').querySelectorAll('[required]')].map(el=>el.name).sort().join(',')==='Experience,Player age,Player name,email','Weekly registration requires exactly child, age, email and experience');
     check(doc.querySelector('[data-training-info-option]').textContent==='Friday · Drop-in' && doc.querySelector('[data-training-info-price]').textContent==='$25 CAD' && doc.querySelector('[data-training-info-venue]').textContent==='Kitsilano Turf','Drop-in information card follows the selected session and approved price');

@@ -4,13 +4,6 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
-const T=require('../training.js');
-const columns=['Date','Group','Players','Capacity','Places remaining','Session status'];
-const countRows=T.catalog.sessions.flatMap(s=>Array.from({length:8},(_,i)=>{
-  const players=({wednesday:2,friday:3})[s.id]||0;
-  return {c:[T.addDays(T.nextDate(s),7*i),s.id,players,20,20-players,'Planning'].map(v=>({v}))};
-}));
-const countFixture='/*O_o*/\ngoogle.visualization.Query.setResponse('+JSON.stringify({status:'ok',table:{cols:columns.map(label=>({label})),rows:countRows}})+');';
 const root=path.resolve(__dirname,'..');
 const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.avif':'image/avif','.webp':'image/webp'};
 const server=http.createServer((req,res)=>{
@@ -310,7 +303,6 @@ async function checkFootballNews(page, base) {
     await page.route('**/*',route=>{
       const url=new URL(route.request().url());
       if(url.hostname==='127.0.0.1')return route.continue();
-      if(url.hostname==='docs.google.com' && url.pathname==='/spreadsheets/d/1xnSKoG20G9P-OcESiUv71IPOSYdEGfU6CLm38xcnSmA/gviz/tq')return route.fulfill({contentType:'application/javascript',body:countFixture,headers:{'Access-Control-Allow-Origin':'*'}});
       return route.abort();
     });
     await page.goto(`http://127.0.0.1:${server.address().port}/tests/browser.html`);

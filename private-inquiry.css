@@ -362,7 +362,7 @@ body.private-registration .flow-surface .form-privacy { font-size: .78rem; line-
 body.seasonal-registration.private-registration .registration-info {
   border-color: var(--private-line);
   border-radius: 16px;
-  background: #0f253a;
+  background: #10263d;
 }
 body.seasonal-registration.private-registration .registration-info-content { padding: clamp(1.15rem, 2.65vw, 1.8rem); }
 .private-registration .private-summary-pricing .registration-info-price { margin: .7rem 0 .3rem; }

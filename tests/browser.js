@@ -27,7 +27,7 @@
   // Check opaque surfaces where the rendered foreground/background are known.
   function panelContrast(doc) {
     const win=doc.defaultView;
-    const surfaces='.home-local-guide, .discovery-reading, .venue-card, .contact-themed-page .registration-info, .private-training-options, .privacy-articles, .editorial-split, .public-registration .quick-panel, .registration-record';
+    const surfaces='.home-local-guide, .discovery-reading, .venue-card, .contact-themed-page .registration-info, .private-registration .quick-panel, .private-registration .registration-info, .private-hero, .private-program-grid article, .private-lesson, .privacy-articles, .editorial-split, .public-registration .quick-panel, .registration-record';
     function luminance(rgb) {
       const [r,g,b]=rgb.map(value=>{
         const channel=Number(value)/255;
@@ -181,18 +181,6 @@
         }else if(doc.body.classList.contains('quick-flow') && width<=430){
           const form=doc.querySelector('form'),submit=form.querySelector('[type="submit"]');
           const privateForm=doc.body.classList.contains('private-registration');
-          let priceLineOffset=0;
-          if(privateForm){
-            const priceLine=doc.querySelector('#private-heading + .quick-context');
-            const withPrice=submit.getBoundingClientRect().top;
-            priceLine.hidden=true;
-            priceLineOffset=withPrice-submit.getBoundingClientRect().top;
-            priceLine.hidden=false;
-            // Two lines of text plus the existing paragraph spacing at each breakpoint.
-            const spacing=width<=360?0:width<=420?10:12;
-            const expectedOffset=39.4+spacing;
-            check(Math.abs(priceLineOffset-expectedOffset)<0.1,`Private lesson price at ${width}px moves the inquiry button down ${expectedOffset}px (measured ${priceLineOffset.toFixed(1)}px)`);
-          }
           // Passes now show all four dated availability rows beside submit.
           const baseLimit=page.startsWith('registration.html') && page.includes('type=pass4')?(width<=420?950:850):page.includes('kind=dropin')?850:privateForm?740:(width<=420 && numeric.length?850:740);
           // The optional attendance-history question adds one row before submit.
@@ -205,7 +193,6 @@
           if(history)check(historyHeight>0 && historyHeight<=100,`${page} at ${width}px keeps the optional attendance-history row within 100px`);
           // Count only the two optional rows displayed before submit on small screens.
           const timePreference=privateForm?form.querySelector('[name="Availability"]'):null;
-          const coachLink=privateForm?doc.querySelector('#private-form a[href="index.html#coaching-team"]'):null;
           let timeRowHeight=0,coachRowHeight=0;
           if(privateForm){
             const choice=form.querySelector('#private-coach-choice');
@@ -215,15 +202,16 @@
             timeRowHeight=row?row.getBoundingClientRect().height+(parseFloat(frame.contentWindow.getComputedStyle(form).rowGap)||0):0;
             check(timeRowHeight>0 && timeRowHeight<=90 && !timePreference.required && !timePreference.closest('details'),`Private coaching at ${width}px shows a compact, optional scheduling preference`);
             check(submit.textContent==='Request a training time' && !form.querySelector('[data-optional-fields]').open,`Private coaching at ${width}px starts with a time request and extra details collapsed`);
-            const lesson=doc.querySelector('.private-first-lesson');
-            check(lesson && form.nextElementSibling===lesson && lesson.querySelector('img[alt*="Valentinos"]') && lesson.contains(coachLink),`Private coaching at ${width}px shows the first lesson and coach beside the form`);
+            const lesson=doc.querySelector('.private-lesson');
+            check(lesson.querySelectorAll('ol li').length===3 && lesson.getBoundingClientRect().top>submit.getBoundingClientRect().bottom,`Private coaching at ${width}px presents the first-session guide after the inquiry form`);
           }
-          const limit=baseLimit+Math.min(historyHeight,100)+Math.ceil(priceLineOffset)+Math.min(Math.ceil(timeRowHeight),90)+Math.min(Math.ceil(coachRowHeight),100);
-          check(Math.round(submit.getBoundingClientRect().bottom)<=limit && submit.getBoundingClientRect().height>=48,`${page} at ${width}px keeps a large submit button within ${limit}px (${Math.round(submit.getBoundingClientRect().bottom)}px)`);
+          const limit=baseLimit+Math.min(historyHeight,100)+Math.min(Math.ceil(timeRowHeight),90)+Math.min(Math.ceil(coachRowHeight),100);
+          const formStart=privateForm?doc.querySelector('#private-form').getBoundingClientRect().top:0;
+          const submitDistance=()=>Math.round(submit.getBoundingClientRect().bottom-formStart);
+          check(submitDistance()<=limit && submit.getBoundingClientRect().height>=48,`${page} at ${width}px keeps a large submit button within ${limit}px of its booking section (${submitDistance()}px)`);
           if(privateForm){
-            check(coachLink?.parentElement.textContent.includes('coached in Vancouver for 30+ years') && coachLink.getClientRects().length===1,`Private coaching at ${width}px shows the credential beside a single-line coach link`);
             doc.querySelector('[name="Training format"][value="smallgroup"]').click();
-            check(Math.round(submit.getBoundingClientRect().bottom)<=limit && submit.getBoundingClientRect().height>=48,`Small group at ${width}px also keeps its inquiry button within ${limit}px (${Math.round(submit.getBoundingClientRect().bottom)}px)`);
+            check(submitDistance()<=limit && submit.getBoundingClientRect().height>=48,`Small group at ${width}px also keeps its inquiry button within ${limit}px of its booking section (${submitDistance()}px)`);
             doc.querySelector('[name="Training format"][value="private"]').click();
           }
           check([...form.querySelectorAll('[required]')].filter(el=>el.getClientRects().length).length<=4,`${page} starts with at most four essential inputs`);
@@ -250,8 +238,13 @@
           check(infoImages.every(img=>page==='program-private-small-group.html' && img.closest('[data-coach-profile]')) && frame.contentWindow.getComputedStyle(doc.querySelector('.registration-info')).backgroundColor==='rgb(16, 38, 61)',`${page} at ${width}px keeps its opaque information card free of unrelated imagery`);
           if(page==='program-private-small-group.html'){
             const select=doc.querySelector('[name="Preferred coach"]'),choice=select.closest('#private-coach-choice');
-            const position=width<=850?doc.querySelector('#private-estimate').nextElementSibling===choice:doc.querySelector('.registration-info').contains(choice) && select.getBoundingClientRect().left>=panel.right;
-            check(position && select.getClientRects().length && !select.closest('details') && select.form===doc.querySelector('#private-inquiry'),`Private coaching at ${width}px shows its form-associated selector ${width<=850?'after the estimate':'in the right-hand rate card'}`);
+            const position=doc.querySelector('#private-estimate').nextElementSibling===choice && select.form.contains(choice);
+            check(position && select.getClientRects().length && !select.closest('details') && select.form.id==='private-inquiry',`Private coaching at ${width}px shows its coach selector in the inquiry form`);
+            const photo=doc.querySelector('.private-hero-photo img');
+            const quote=doc.querySelector(width<=850?'#private-estimate':'#private-info-price');
+            const price=quote.getBoundingClientRect();
+            check(photo.naturalWidth>0 && photo.getBoundingClientRect().width>0 && doc.querySelector('.private-hero .private-primary').getBoundingClientRect().height>=44,`Private coaching at ${width}px has a loaded training photo and a usable request link`);
+            check(price.width>1 && quote.textContent.includes('$65'),`Private coaching at ${width}px shows the one-player estimate in the active layout`);
           }
           if(page.startsWith('registration.html') && page.includes('type=pass4')){
             const trigger=doc.querySelector('#pass-calendar-trigger'),picker=doc.querySelector('#pass-calendar');
@@ -345,7 +338,7 @@
       frame.style.width=width+'px';
       await new Promise(resolve=>frame.contentWindow.requestAnimationFrame(()=>frame.contentWindow.requestAnimationFrame(resolve)));
       const choice=linkedCoach.closest('#private-coach-choice');
-      const placed=width===851?doc.querySelector('.registration-info').contains(choice):doc.querySelector('#private-estimate').nextElementSibling===choice;
+      const placed=doc.querySelector('#private-estimate').nextElementSibling===choice && linkedCoach.form.contains(choice);
       check(placed && linkedCoach.value==='romeo' && doc.querySelectorAll('[name="Preferred coach"]').length===1 && doc.querySelector('[data-coach-profile="romeo"]').getClientRects().length,`Resizing to ${width}px keeps the selected coach and profile in the visible selector`);
     }
     doc=await load('program-private-small-group.html?format=smallgroup&coach=valentinos',320);
@@ -370,7 +363,11 @@
     groupForm.requestSubmit();groupForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(groupCalls===1 && groupData.get('Format')==='Small Group Training (6–18 players)' && groupData.get('Estimate CAD')==='30 per player; 540 group total' && groupData.get('Preferred coach')==='Valentinos Dinglis','Small group submits the category, exact quote and coach once');
     doc=await load('program-private-small-group.html?coach=romeo',375);
-    check(!doc.querySelector('[data-private-format],.private-training-options .button,.private-training-guide .button') && doc.querySelectorAll('#private-inquiry [type="submit"]').length===1,'Private coaching has one clear inquiry action in its form and no duplicate return-to-form buttons');
+    const trainingOptions=[...doc.querySelectorAll('.private-program-grid a[data-private-format]')];
+    check(trainingOptions.length===3 && trainingOptions.every(link=>{
+      const url=new URL(link.href);
+      return url.searchParams.get('format')===link.dataset.privateFormat && url.hash==='#private-form';
+    }) && doc.querySelectorAll('#private-inquiry [type="submit"]').length===1,'The three format cards lead to the matching inquiry and share one submit action');
     doc=await load('camps.html',320);
     for(const details of doc.querySelectorAll('.camp-card-details'))details.querySelector('summary').click();
     check([...doc.querySelectorAll('.camp-card-details')].every(el=>el.open && el.querySelector('ul').getClientRects().length) && doc.documentElement.scrollWidth<=321,'Both camp detail disclosures open without overflow at 320px');
@@ -603,7 +600,7 @@
     check(!youngest.checkValidity() && privateCalls===0,'Fractional ages cannot be submitted');
     editAge(youngest,'8');editAge(oldest,'9');
     privateForm.requestSubmit();
-    check(privateForm.elements.namedItem('Preferred coach').disabled,'Sending an inquiry also locks the coach selector in the desktop rate card');
+    check(privateForm.elements.namedItem('Preferred coach').disabled,'Sending an inquiry also locks the coach selector');
     privateForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(privateCalls===1 && privateData.get('Player ages')==='8–9 years' && !privateData.has('Youngest age') && privateData.get('Preferred coach')==='Romeo Dinglis' && privateData.get('Estimate CAD').includes('220') && privateData.get('Format')==='Private Training (1–5 players)' && doc.querySelector('[data-feedback]').textContent.includes('coaching inquiry was submitted'),'Private inquiry accepts essential details without a parent name or availability and preserves coach and quote');
     check(privateData.get('Campaign source (URL tag)')==='local-guide','Private inquiry includes the same valid campaign context after navigation');

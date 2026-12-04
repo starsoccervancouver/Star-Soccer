@@ -87,7 +87,7 @@ const recoveryStub = `window.StarFormRecovery={show(container,options){window.fi
           assert.equal(await valentinos.isVisible(), true);
           assert.equal(await romeo.isVisible(), false);
           await email.fill('fictional@example.test');
-          await form.getByText('Small Groups', { exact: true }).click();
+          await form.locator('label:has(input[value="smallgroup"])').click();
           assert.equal(await format('smallgroup').isChecked(), true);
           assert.equal(await email.inputValue(), 'fictional@example.test');
           assert.equal(new URL(page.url()).searchParams.get('format'), 'smallgroup');

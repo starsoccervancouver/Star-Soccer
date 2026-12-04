@@ -8,7 +8,7 @@
     max-width: 100%;
     min-width: 0;
     min-height: 44px;
-    padding: .55rem .8rem;
+    padding: .55rem var(--shortcut-padding-inline, .8rem);
     border: var(--shortcut-border-width, 1px) solid var(--shortcut-border, #55758e);
     border-radius: var(--shortcut-radius, .5rem);
     background: var(--shortcut-surface, transparent);
@@ -16,7 +16,7 @@
     box-shadow: none;
     text-shadow: none;
     font-size: .9rem;
-    font-weight: 700;
+    font-weight: var(--shortcut-weight, 700);
     line-height: 1.35;
     letter-spacing: normal;
     text-align: start;
@@ -43,6 +43,12 @@
     --shortcut-surface: #233f57;
     --shortcut-border-width: 0px;
     --shortcut-radius: .35rem;
+  }
+
+  body.home-landing .home-cta-stack {
+    --shortcut-surface: transparent;
+    --shortcut-padding-inline: 0rem;
+    --shortcut-weight: 800;
   }
 
   .editorial-contents,

@@ -120,6 +120,21 @@ async function checkShortcutLinks(page, base) {
     assert.equal(borderWidth, home ? '0px' : '1px', path + ' uses the expected shortcut border');
     assert.equal(chevron, 'none', path + ' shortcut has no chevron');
     assert.equal(rest[1], home ? 'rgb(35, 63, 87)' : 'rgba(0, 0, 0, 0)', path + ' uses the expected shortcut fill');
+    if (home) {
+      const sidebarLinks = page.locator('.home-cta-stack .shortcut-link');
+      assert.equal(await sidebarLinks.count(), 4, 'Homepage has all four sidebar links');
+      for (const link of await sidebarLinks.all()) {
+        const plainStyle = await link.evaluate(el => {
+          const css = getComputedStyle(el);
+          return [css.fontWeight, css.backgroundColor, css.borderTopWidth, css.textDecorationLine, css.boxShadow];
+        });
+        assert.deepEqual(plainStyle, ['800', 'rgba(0, 0, 0, 0)', '0px', 'none', 'none'],
+          'Homepage sidebar link is bold text with no button styling');
+        await link.hover();
+        assert.deepEqual((await style(link)).slice(0, 3), ['none', 'rgba(0, 0, 0, 0)', 'none'],
+          'Homepage sidebar link has no hover highlight');
+      }
+    }
     assert((await shortcut.boundingBox()).height >= 44, path + ' shortcut has a 44px tap target');
     await shortcut.hover();
     assert.deepEqual(await style(shortcut), rest, path + ' shortcut has no hover highlight');

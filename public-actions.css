@@ -75,6 +75,22 @@
   .privacy-contents { display: grid; gap: .4rem; }
   .privacy-contents > p { margin-bottom: .25rem; }
 
+  body.home-landing .group-directory {
+    --shortcut-surface: #97d2ff;
+    --shortcut-color: #081523;
+    --shortcut-radius: 100px;
+    --shortcut-padding-inline: .875rem;
+    --shortcut-weight: 750;
+  }
+
+  #football-news :is(a[href], summary) {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #football-news :is(a[href], summary):is(:hover, :active) {
+    box-shadow: none;
+  }
+
   .group-directory li > div {
     display: flex;
     flex-wrap: wrap;

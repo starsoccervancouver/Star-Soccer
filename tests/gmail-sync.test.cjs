@@ -71,7 +71,7 @@ test('both Match Analysis website links create one parent inquiry even with an e
  const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
  const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
  const {readFileSync}=require('node:fs');
- const page=readFileSync(require('node:path').join(__dirname,'../program-private-small-group.html'),'utf8');
+ const page=readFileSync(require('node:path').join(__dirname,'../match-analysis.html'),'utf8');
  const urls=[...page.matchAll(/href="(mailto:[^"]+\?subject=[^"]+)"/g)].map(m=>new URL(m[1]))
    .filter(url=>/pilot inquiry$/i.test(url.searchParams.get('subject')));
  assert.equal(urls.length,2);

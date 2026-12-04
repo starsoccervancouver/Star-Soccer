@@ -19,7 +19,7 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       window.fetch=async(url,options)=>{if(!String(url).includes('formspree.io/f/'))return realFetch(url,options);window.requests.push(Object.fromEntries(options.body));throw new TypeError('Fixture offline');};
       Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedDetails=value;}}});
     });
-    for(const url of ['/contact.html','/program-private-small-group.html','/registration.html?sessionId=wednesday&type=dropin','/christmas-camp-registration.html','/boxing-camp-registration.html']){
+    for(const url of ['/contact.html','/private-coaching-inquiry.html','/registration.html?sessionId=wednesday&type=dropin','/christmas-camp-registration.html','/boxing-camp-registration.html']){
       const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.goto(origin+url);
       const form=page.locator('form');await form.locator('[type=submit]:not([disabled])').waitFor();
       await form.locator('[name=email]').fill('parent-entered@example.invalid');

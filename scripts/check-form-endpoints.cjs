@@ -1,7 +1,7 @@
 /* Publishing must wait for the owner's real, verified Formspree endpoint. */
 const fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'..');
-const pages=['contact.html','selectivo.html','program-private-small-group.html','registration.html','christmas-camp-registration.html','boxing-camp-registration.html'];
+const pages=['contact.html','selectivo.html','private-coaching-inquiry.html','registration.html','christmas-camp-registration.html','boxing-camp-registration.html'];
 const endpoints=pages.map(file=>{
   const html=fs.readFileSync(path.join(root,file),'utf8');
   const action=html.match(/<form\b[^>]*\baction="([^"]*)"/i)?.[1];

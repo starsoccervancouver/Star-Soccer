@@ -10,7 +10,7 @@
     '/contact.html', '/locations.html', '/methodology.html', '/privacy.html',
     '/registration.html', '/pro-d-camp-registration.html', '/selectivo.html',
     '/boxing-camp-registration.html', '/christmas-camp-registration.html',
-    '/program-private-small-group.html'
+    '/program-private-small-group.html', '/private-coaching-inquiry.html', '/match-analysis.html'
   ]);
   const isLandingPath=value=>publicPaths.has(value);
   const visitPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

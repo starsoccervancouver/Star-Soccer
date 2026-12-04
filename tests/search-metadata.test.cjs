@@ -22,7 +22,7 @@ test('sitemap lists canonical, indexable landing pages and keeps registration ac
     assert(!/noindex/i.test(meta(source,'robots')||''),file+' should be indexable');
     assert(!source.includes('data-redirect='),file+' is a retired route');
   }
-  for(const file of ['registration.html','christmas-camp-registration.html','boxing-camp-registration.html','registration-thank-you.html']){
+  for(const file of ['registration.html','christmas-camp-registration.html','boxing-camp-registration.html','registration-thank-you.html','private-coaching-inquiry.html']){
     assert.match(meta(read(file),'robots')||'',/\bnoindex\b/,file+' action must stay out of search');
     assert(!urls.includes(origin+'/'+file),file+' must not appear in sitemap');
   }

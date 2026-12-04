@@ -144,7 +144,7 @@
   const trainingFormats={
     private:{title:'Private Training',min:1,max:5,action:'Request a training time'},
     smallgroup:{title:'Small Group Training',min:6,max:18,action:'Send small group inquiry',hint:'Bring your own group of 6–18 players'},
-    goalkeeping:{title:'Goalkeeping',min:1,max:6,action:'Send goalkeeping inquiry',hint:'Head coach Valentinos Dinglis is a former professional goalkeeper.'}
+    goalkeeping:{title:'Goalkeeping',min:1,max:6,action:'Send goalkeeping inquiry',coachId:'valentinos',hint:'Goalkeeping sessions are coached by Valentinos Dinglis.'}
   };
   const privateForm=document.querySelector('#private-inquiry');
   if(privateForm) {
@@ -170,34 +170,32 @@
     validateAges();
     const coach=privateForm.elements.namedItem('Preferred coach');
     const coachChoice=coach.closest('#private-coach-choice');
+    const coachPicker=coach.closest('#private-coach-picker');
     const coachCard=coachChoice.querySelector('.requested-coach');
     const coachProfiles=coachCard.querySelectorAll('[data-coach-profile]');
     const estimate=document.querySelector('#private-estimate');
-    const groupTotal=document.querySelector('#private-info-total');
-    // Keep one form control at the price on both the single- and two-column layouts.
-    const stackedLayout=window.matchMedia('(max-width: 850px)');
-    const positionCoach=()=>{
-      const anchor=stackedLayout.matches?estimate:groupTotal;
-      if(anchor.nextElementSibling!==coachChoice)anchor.after(coachChoice);
-    };
-    positionCoach();
-    stackedLayout.addEventListener('change',positionCoach);
-    const updateCoach=()=>{
-      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
-      coachCard.hidden=!coach.value;
-    };
-    const requestedCoach=T.coachId(params.get('coach'));
-    coach.value=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
-    coach.addEventListener('change',updateCoach);
-    updateCoach();
     const players=privateForm.elements.namedItem('Players'),duration=privateForm.elements.namedItem('Minutes');
     const formats=[...privateForm.querySelectorAll('[name="Training format"]')];
     const selectedFormat=()=>trainingFormats[privateForm.elements.namedItem('Training format').value];
+    const requestedCoach=T.coachId(params.get('coach'));
+    let preferredCoach=Array.from(coach.options).some(option=>option.value===requestedCoach)?requestedCoach:'';
+    const updateCoach=()=>{
+      const assignedCoach=selectedFormat().coachId;
+      coachPicker.hidden=coach.disabled=Boolean(assignedCoach);
+      coach.value=assignedCoach||preferredCoach;
+      coachProfiles.forEach(profile=>{profile.hidden=profile.dataset.coachProfile!==coach.value;});
+      coachCard.hidden=!coach.value;
+    };
+    coach.addEventListener('change',()=>{
+      preferredCoach=coach.value;
+      updateCoach();
+    });
     const playerHelp=document.getElementById('private-player-help');
     const privateHint=playerHelp?.textContent;
     const applyFormat=()=>{
       const {min,max,hint}=selectedFormat();
       if(playerHelp) playerHelp.textContent=hint||privateHint;
+      updateCoach();
       players.min=String(min);players.max=String(max);
       if(!Number.isSafeInteger(Number(players.value)) || Number(players.value)<min || Number(players.value)>max)players.value=String(min);
       // Let the shared number stepper refresh its boundary buttons as well.
@@ -223,6 +221,21 @@
     formats.forEach(el=>el.addEventListener('change',applyFormat));
     const initialFormat=formats.find(el=>el.value===params.get('format'))?.value||'private';
     formats.forEach(el=>{el.checked=el.value===initialFormat;});applyFormat();
+    document.querySelectorAll('[data-private-format]').forEach(link=>{
+      link.addEventListener('click',event=>{
+        if(event.button!==0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)return;
+        const format=formats.find(el=>el.value===link.dataset.privateFormat);
+        if(!format || format.disabled)return;
+        event.preventDefault();
+        format.click();
+        const url=new URL(window.location.href);
+        url.searchParams.set('format',format.value);
+        url.hash='private-form';
+        window.history.replaceState(window.history.state,'',url);
+        document.querySelector('#private-form').scrollIntoView();
+        privateForm.focus({preventScroll:true});
+      });
+    });
   }
   document.querySelectorAll('form[data-inquiry]').forEach(inquiry=>{
     let busy=false,reference='';
@@ -249,11 +262,12 @@
       data.set('_url','https://starsoccer.ca/'+location.pathname.split('/').pop());
       if(isPrivate) {
         const n=inquiry.elements.namedItem('Players').value,minutes=inquiry.elements.namedItem('Minutes').value;
-        const quote=T.privateQuote(n,minutes),coach=inquiry.elements.namedItem('Preferred coach').value;
+        const quote=T.privateQuote(n,minutes);
         const youngest=inquiry.elements.namedItem('Youngest age').value,oldest=Number(n)===1?youngest:inquiry.elements.namedItem('Oldest age').value;
         data.set('Player ages',youngest===oldest?`${youngest} years`:`${youngest}–${oldest} years`);
         data.delete('Youngest age');data.delete('Oldest age');
         const format=trainingFormats[data.get('Training format')];
+        const coach=format.coachId||data.get('Preferred coach');
         data.set('Format',`${format.title} (${format.min}–${format.max} players)`);
         if(data.get('Training format')==='goalkeeping')data.set('Training focus','Goalkeeping');
         data.set('Preferred coach',T.catalog.coaches[coach]||'No preference');
@@ -270,7 +284,8 @@
         window.StarFunnel?.track('submission_accepted',isPrivate
           ? {program:'private',kind:'inquiry',reference}
           : {program:'contact',kind:'inquiry'});
-        status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange a coach, time and location. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
+        const coachingDetails=data.get('Training format')==='goalkeeping'?'a time and location with Valentinos Dinglis':'a coach, time and location';
+        status(feedback,isPrivate?'Your coaching inquiry was submitted. We’ll reply to '+data.get('email')+' to arrange '+coachingDetails+'. The coaching team confirms your appointment.':'Your message was submitted. The Star Soccer team will reply to '+data.get('email')+'.');submit.textContent=isPrivate?'Inquiry submitted':'Message submitted';feedback.tabIndex=-1;feedback.focus();}
       catch(error) {
         const rejected=error.deliveryOutcome==='rejected';
         if(rejected){busy=false;controls.forEach(([control,disabled])=>control.disabled=disabled);}

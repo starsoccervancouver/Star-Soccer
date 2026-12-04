@@ -1,0 +1,80 @@
+/* Secondary actions and section shortcuts on the public pages. */
+@media screen {
+  body.home-page main a.shortcut-link:is(:link, :visited) {
+    display: var(--shortcut-display, inline-flex);
+    align-items: center;
+    justify-content: flex-start;
+    width: var(--shortcut-width, fit-content);
+    max-width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: .55rem .8rem;
+    border: 1px solid var(--shortcut-border, #55758e);
+    border-radius: .5rem;
+    background: transparent;
+    color: var(--shortcut-color, #d9eeff);
+    box-shadow: none;
+    text-shadow: none;
+    font-size: .9rem;
+    font-weight: 700;
+    line-height: 1.35;
+    letter-spacing: normal;
+    text-align: start;
+    text-decoration: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body.home-page main a.shortcut-link:is(:link, :visited):is(:hover, :active) {
+    background: transparent;
+    color: var(--shortcut-color, #d9eeff);
+    border-color: var(--shortcut-border, #55758e);
+    box-shadow: none;
+    text-decoration: none;
+  }
+
+  body.home-page main a.shortcut-link:focus-visible {
+    outline: 2px solid var(--shortcut-focus, #94d2ff);
+    outline-offset: 3px;
+  }
+
+  .editorial-contents,
+  .field-shortcuts,
+  .privacy-contents {
+    --shortcut-width: 100%;
+  }
+
+  body.approach-themed-page .editorial-contents {
+    gap: .5rem;
+  }
+
+  .field-shortcuts {
+    --shortcut-display: grid;
+    --shortcut-color: #d3ede7;
+    --shortcut-border: #557b78;
+    display: grid;
+    gap: .5rem;
+    border-top: 0;
+  }
+
+  .field-shortcuts strong { text-decoration: none; }
+
+  .privacy-contents { display: grid; gap: .4rem; }
+  .privacy-contents > p { margin-bottom: .25rem; }
+
+  .group-directory li > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+    padding-block: .35rem;
+  }
+
+  .private-reading-links { padding-top: .65rem; gap: .5rem; }
+
+  .sel-club-links {
+    --shortcut-color: #18486e;
+    --shortcut-border: #7797ac;
+    --shortcut-focus: #166caa;
+  }
+}

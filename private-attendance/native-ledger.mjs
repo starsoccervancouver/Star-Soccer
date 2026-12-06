@@ -1,4 +1,5 @@
 import {deny} from './coach-store.mjs';
+import {currentLedgerBooks,hasBookFields,ledgerBooksSummary} from './native-ledger-books.mjs';
 import {createHash} from 'node:crypto';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -97,7 +98,11 @@ export function ledgerQuery(db,actor,input,today){
   const {view,kind,id,search='',status='',after=''}=input;
   if([kind??'',search,status,after].some(v=>typeof v!=='string'||v.length>160)||after&&!/^[a-f0-9]{32}$/.test(after))invalid();
   if(!db.get('SELECT hash FROM ol_import'))deny('LEDGER_UNAVAILABLE',503);
+  const schema=()=>JSON.parse(db.get('SELECT schema_json FROM ol_import').schema_json);
+  const books=()=>ledgerBooksSummary(currentLedgerBooks(db,schema(),today,statusField),today);
+  if(view==='books')return books();
   if(view==='overview')return {
+    outstanding:books().owing,
     checked:db.get('SELECT checked FROM ol_import').checked,
     tables:db.all('SELECT kind,expected FROM ol_catalog ORDER BY kind'),
     sessions:db.all("SELECT "+viewRow+" FROM ol_record WHERE kind='Dated Attendance (internal)' AND day>=? AND status NOT IN ('Cancelled','Completed') ORDER BY day,id LIMIT 6",today),
@@ -127,8 +132,16 @@ export function ledgerQuery(db,actor,input,today){
       JOIN ol_link pay ON pay.origin=alloc.origin AND pay.field='Payment' WHERE player.field='Player' AND player.target=?
   ) SELECT r.id,r.kind,r.label,r.status,r.day FROM related JOIN ol_record r USING(id) WHERE r.id>? ORDER BY r.id LIMIT 26`,id,id,id,after);
   const stored=db.get('SELECT evidence FROM ol_record WHERE id=?',id);
-  const schema=JSON.parse(db.get('SELECT schema_json FROM ol_import').schema_json).find(t=>t.name===record.kind);
+  const tables=schema(),definition=tables.find(t=>t.name===record.kind);
   const raw=JSON.parse(stored.evidence);
-  const details=schema.fields.filter(f=>!isMoney(f)&&['singleLineText','multilineText','email','phoneNumber','singleSelect','date','dateTime','number','checkbox'].includes(f.type)&&f.name!=='HTML'&&raw[f.id]!=null).map(f=>({field:f.name,value:f.type==='singleSelect'?selectName(raw[f.id]):String(raw[f.id])}));
-  return {record,details,finance:db.all('SELECT entry,cents FROM ol_finance WHERE record=?',id),money:db.all('SELECT field,cents FROM ol_money WHERE record=? ORDER BY field',id),items:links.slice(0,25),next:links.length>25?links[24].id:null};
+  const fields=hasBookFields(record.kind)?currentLedgerBooks(db,tables,today,statusField).records.get(record.kind).get(record.source_id):{};
+  const details=[];
+  for(const f of definition.fields){
+    if(isMoney(f)||f.name==='HTML'||!['singleLineText','multilineText','email','phoneNumber','singleSelect','date','dateTime','number','checkbox'].includes(f.type))continue;
+    const value=f.name===statusField[record.kind]?record.status:Object.hasOwn(fields,f.name)?fields[f.name]:raw[f.id];
+    if(value!=null)details.push({field:f.name,value:f.type==='singleSelect'?selectName(value):String(value)});
+  }
+  const money=db.all('SELECT field,cents FROM ol_money WHERE record=? ORDER BY field',id).map(cell=>
+    Object.hasOwn(fields,cell.field)?{field:cell.field,cents:cents(typeof fields[cell.field]==='number'?fields[cell.field]:null)}:cell);
+  return {record,details,finance:db.all('SELECT entry,cents FROM ol_finance WHERE record=?',id),money,items:links.slice(0,25),next:links.length>25?links[24].id:null};
 }

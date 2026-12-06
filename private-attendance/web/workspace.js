@@ -208,6 +208,8 @@
   if(!back)ledgerTrail.push(query);
   function element(tag,text){const el=document.createElement(tag);el.textContent=text;return el;}
   function action(title,fn){const b=element('button',title);b.type='button';b.onclick=fn;return b;}
+  const price=new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'});
+  const moneyRows=items=>items.map(row=>({...row,label:[row.label,row.cents==null?'Unknown':price.format(row.cents/100)].filter(Boolean).join(' · ')}));
   function group(title,items){
    const section=element('section','');section.className='ledger-group';section.append(element('h3',title));
    if(!items.length)section.append(element('p','No matching records.'));
@@ -221,8 +223,12 @@
    if(ledgerTrail.length>1)output.append(action('Back',()=>{ledgerTrail.pop();showLedger(ledgerTrail.at(-1),true);}));
    if(result.tables){
     $('ledger-kind').replaceChildren(new Option('Upcoming and review',''),...result.tables.map(t=>new Option(t.kind,t.kind)));
+    output.append(action('Staging Books',()=>showLedger({view:'books'})));
+    if(result.outstanding?.length)group('Outstanding sessions',moneyRows(result.outstanding.slice(0,5)));
     group('Upcoming sessions',result.sessions);group('Open follow-ups',result.attention);
     if(result.issues)output.append(action('Review '+result.issues+' import findings',()=>showLedger({view:'issues'})));
+   }else if(result.owing){
+    group('Outstanding sessions',moneyRows(result.owing));group('Payment receipts',moneyRows(result.receipts));
    }else if(result.record){
     output.append(element('h3',result.record.label),element('p',result.record.kind));
     for(const cell of result.details)output.append(element('p',cell.field+' · '+cell.value));

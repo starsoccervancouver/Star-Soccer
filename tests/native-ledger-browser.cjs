@@ -29,7 +29,11 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),http
   const nav=page.locator('#nav-ledger');await nav.waitFor({state:'attached'});await page.waitForFunction(()=>!document.querySelector('#nav-ledger').hidden,{},{timeout:12000});
   const ready=performance.now();if(!await nav.isVisible()){const toggle=page.locator('[aria-controls="desk-nav-more-items"]').first();if(await toggle.count())await toggle.click();}
   await nav.click();await page.getByRole('heading',{name:'Upcoming sessions'}).waitFor();
-  const open=performance.now();await page.selectOption('#ledger-kind','Players');await page.fill('#ledger-search','Players 7');await page.getByRole('button',{name:'Apply filters'}).click();
+  const open=performance.now();await page.getByRole('button',{name:'Staging Books'}).click();
+  await page.getByRole('heading',{name:'Payment receipts'}).waitFor();
+  await page.getByRole('button',{name:'Back',exact:true}).click();
+  await page.getByRole('heading',{name:'Upcoming sessions'}).waitFor();
+  await page.selectOption('#ledger-kind','Players');await page.fill('#ledger-search','Players 7');await page.getByRole('button',{name:'Apply filters'}).click();
   await page.getByRole('button',{name:'Synthetic Players 7',exact:true}).click();await page.getByRole('heading',{name:'Linked records'}).waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log(JSON.stringify({device:label,rows:600,coldDeskMs:Math.round(ready-start),openLedgerMs:Math.round(open-ready),coldThroughLedgerMs:Math.round(open-start)}));

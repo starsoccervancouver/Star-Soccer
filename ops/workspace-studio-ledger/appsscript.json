@@ -56,6 +56,25 @@
               "onConfigFunction": "configureDraftStep",
               "onExecuteFunction": "runDraftStep"
             }
+          },
+          {
+            "id": "starSoccerInquiryReply",
+            "state": "ACTIVE",
+            "name": "Check or draft a Star Soccer inquiry reply",
+            "description": "Check Gmail and the ledger, or save one unsent reply to the original parent inquiry.",
+            "workflowAction": {
+              "inputs": [
+                { "id": "messageId", "description": "Original Gmail email ID", "required": true, "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "mode", "description": "Inquiry action", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "replyBody", "description": "Draft reply text", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "outputs": [
+                { "id": "status", "description": "Inquiry status", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "verifiedContext", "description": "Inquiry action result", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "onConfigFunction": "configureInquiryReplyStep",
+              "onExecuteFunction": "runInquiryReplyStep"
+            }
           }
         ]
       }

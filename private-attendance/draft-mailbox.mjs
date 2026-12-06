@@ -157,6 +157,7 @@ export function draftMailbox({read,fetchFn,access,owner}){
    return null;
   },
   create:c=>write('drafts','POST',{raw:mime(c)}),
+  createInquiryReply:message=>write('drafts','POST',message),
   createReportDraft:c=>write('drafts','POST',{raw:parentReportMime(c)}),
   async findReportDraft({draftId,reference,recipient,filename,digest}){
    if(!draftId){

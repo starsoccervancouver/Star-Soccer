@@ -3066,3 +3066,10 @@ div.book-review-actions { margin:.3rem 0 .7rem 1.55rem; gap:.35rem; }
   .book-review-actions .review-delete:hover:not(:disabled) { color:var(--desk-red); border-color:var(--desk-red); background:var(--desk-danger-soft); }
 }
 @media (pointer:coarse) { .book-review-actions button { min-height:44px; } }
+
+#panel-ledger #ledger-filter {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.75rem;align-items:end}
+#ledger-filter label {display:grid;gap:.35rem}
+#ledger-output {display:grid;gap:.6rem;margin-block:1rem;overflow-wrap:anywhere}
+#ledger-output p {margin:.25rem 0;white-space:pre-line}
+#ledger-output .ledger-group {display:grid;gap:.4rem;background:var(--desk-surface);border:1px solid var(--desk-line);border-radius:14px;padding:1rem}
+#ledger-output button {min-height:44px;text-align:start;white-space:normal}

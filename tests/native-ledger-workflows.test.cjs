@@ -1,0 +1,24 @@
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const {createHmac}=require('node:crypto');
+test('scoped intake, replay conflicts, expired evidence and audited attendance corrections',async()=>{
+ const {openStore}=await import('../private-attendance/sqlite-store.mjs');
+ const {importSnapshot,nativeId}=await import('../private-attendance/native-ledger.mjs');
+ const {correctAttendance,stageIntake}=await import('../private-attendance/native-ledger-commands.mjs');
+ const db=openStore(),now=Date.now(),secret='synthetic-key-'.repeat(4);
+ const table=(name,records)=>({id:name,name,fields:[{id:'name',name:'Name',type:'singleLineText'},{id:'status',name:'Attendance status',type:'singleSelect'}],primaryFieldId:'name',records,expected:records.length});
+ importSnapshot(db,{base:'sample',checked:new Date(now).toISOString(),tables:[table('Email Intake',[]),table('Attendance',[{id:'a',createdTime:'2026-12-01',cellValuesByFieldId:{name:'Synthetic',status:'Not marked'}}])]});
+ const input={messageId:'test-event-0001',registrationKind:'weekly',subject:'Synthetic new booking',receivedAt:new Date(now).toISOString()};
+ const req=(v,key=secret,time=now)=>{const body=JSON.stringify(v);return new Request('https://native-ledger.internal/v1/intake',{method:'POST',body,headers:{'content-type':'application/json','X-Ledger-Time':String(time),'X-Ledger-Signature':createHmac('sha256',key).update('intake-v1\n'+time+'\n'+body).digest('hex')}});};
+ assert.equal((await stageIntake(req(input,'wrong'),db,secret,now)).status,401);
+ assert.equal((await stageIntake(req(input,secret,now-60001),db,secret,now)).status,401);
+ assert.equal((await stageIntake(req(input),db,secret,now)).status,201);
+ assert.equal((await stageIntake(req(input),db,secret,now)).status,200);
+ assert.equal((await stageIntake(req({...input,subject:'Different'}),db,secret,now)).status,409);
+ const owner={role:'owner',email:'owner@example.test'},command={id:nativeId('sample','Attendance','a'),key:'manual-correction-1',expected:'Not marked',mark:'Present'};
+ assert.throws(()=>correctAttendance(db,{role:'coach'},command),/OWNER_ONLY/);
+ assert.equal(correctAttendance(db,owner,command).replay,false);
+ assert.equal(correctAttendance(db,owner,command).replay,true);
+ assert.throws(()=>correctAttendance(db,owner,{...command,key:'manual-correction-2'}),/LEDGER_CONFLICT/);
+ assert.equal(db.get('SELECT count(*) n FROM ol_event').n,2);
+ assert.equal(db.get('SELECT count(*) n FROM ol_record').n,2);db.close();
+});

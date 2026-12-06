@@ -33,6 +33,11 @@ module.exports = async function checkSelectivo(browser, base) {
     await form.getByRole('checkbox').check();
   }
   try {
+    await page.addInitScript(() => {
+      window.tryoutMeasurements = [];
+      window.gtag = (...args) => window.tryoutMeasurements.push(args);
+    });
+    const measurements = () => page.evaluate(() => window.tryoutMeasurements.filter(args => args[1] === 'selectivo_tryout_submission_accepted'));
     await page.clock.install({time:new Date('2026-12-01T12:00:00Z')});
     await page.goto(base + '/selectivo.html');
     for (const width of [375, 1280]) {
@@ -61,6 +66,7 @@ module.exports = async function checkSelectivo(browser, base) {
     await form.getByLabel('Player birth year').fill('2014');
     await submit.click();
     await feedback.getByText(/did not accept/).waitFor();
+    assert.deepEqual(await measurements(), []);
     assert.equal(await submit.isEnabled(),true);
     assert.equal(await form.getByLabel('Player name',{exact:true}).inputValue(),'Example Player');
 
@@ -71,7 +77,12 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.equal(requests[0]['Client reference'],requests[1]['Client reference']);
     assert.equal(await submit.isDisabled(),true);
     assert.equal(await feedback.evaluate(el=>el===document.activeElement),true);
-    assert.deepEqual(await page.evaluate(()=>window.StarFunnel.events()),[]);
+    assert.deepEqual(await page.evaluate(()=>window.StarFunnel.events()), [
+      {event:'program_view',program:'selectivo'},
+      {event:'registration_start',program:'selectivo'},
+      {event:'submission_accepted',program:'selectivo',kind:'tryout'}
+    ]);
+    assert.deepEqual(await measurements(), [['event','selectivo_tryout_submission_accepted',{send_to:'G-RP4ZF0M5LN'}]]);
     const intake = requests.at(-1);
     assert.equal(intake['Player birth year'],'2014');
     assert.match(intake['Requested tryout'],/December 13.*1:30.*Kitsilano Turf.*December 20.*1:30.*Kitsilano Turf/);
@@ -116,6 +127,7 @@ module.exports = async function checkSelectivo(browser, base) {
     await completeFields();
     await submit.click();
     await feedback.getByText(/could not confirm/).waitFor();
+    assert.deepEqual(await measurements(), []);
     assert.equal(await submit.isDisabled(),true);
     assert.equal(await form.getByRole('link',{name:/Email these details|Open email/}).count(),1);
     slots = [slot(0,'closed')];

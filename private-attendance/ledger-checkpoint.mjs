@@ -11,6 +11,19 @@ const layout=[
 ];
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 export const validCheckpoint=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
+const noteFields=['Technical notes','Game intelligence notes','Physical & coordination notes','Confidence & teamwork notes','Next coaching priority','Session-specific observation'];
+export function importedCoachingNotes(db){
+ const schema=JSON.parse(db.get('SELECT schema_json FROM ol_import').schema_json).find(t=>t.name==='Player Coaching Notes');
+ if(!schema)throw Error('Missing coaching notes table');
+ const ids=new Map(schema.fields.map(f=>[f.name,f.id]));
+ if(['Player profile',...noteFields].some(name=>!ids.has(name)))throw Error('Incomplete coaching notes schema');
+ const notes=[];
+ for(const row of db.all("SELECT source_id,evidence FROM ol_record WHERE kind='Player Coaching Notes' ORDER BY source_id")){
+  const raw=JSON.parse(row.evidence),fields=Object.fromEntries(noteFields.map(name=>[name,raw[ids.get(name)]||'']));
+  if(Object.values(fields).some(Boolean))notes.push({id:row.source_id,title:raw[ids.get('Player profile')],fields});
+ }
+ return notes;
+}
 export function exportCheckpoint(db){
  const data=layout.map(([table,columns])=>{
   const fields=columns.split(',');

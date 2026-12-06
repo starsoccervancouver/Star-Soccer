@@ -886,7 +886,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/users/save'){const v=await body(request,['email','name','role','active','expectedVersion']);return json(200,{users:coaches.saveUser(actor,v)});}
   if(path==='/workspace/api/users/invite'){const v=await body(request,['email']);return json(200,auth.issueInvite(actor,v.email));}
   if(path==='/workspace/api/assign'){const v=await body(request,['email','sessionId','assigned']);coaches.requireSession(actor,v.sessionId);const data=await overview({});if(!data.sessions.some(s=>s.id===v.sessionId))deny('SESSION_NOT_FOUND',404);return json(200,coaches.assign(actor,v));}
-  if(path==='/workspace/api/legacy-notes'){await body(request,[]);if(!coaches.full(actor))deny();return json(200,{notes:await legacyNotes()});}
+  if(path==='/workspace/api/legacy-notes'){await body(request,[]);if(!coaches.full(actor))deny();const notes=await legacyNotes();if(!coaches.full(currentSession(raw,signed).actor))deny();return json(200,{notes});}
   if(path==='/workspace/api/attendance/status'){
    const {commandId}=await body(request,['commandId']);
    if(typeof commandId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(commandId))deny('INVALID_ATTENDANCE_CHANGE',400);

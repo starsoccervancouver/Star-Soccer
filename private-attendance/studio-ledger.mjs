@@ -175,7 +175,7 @@ export async function replayStudioInquiries(storage,db,now=Date.now(),readSentId
  }
 }
 
-export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent,drafts){
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent,drafts,replies){
  const audience=env.STUDIO_LEDGER_AUDIENCE;
  if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
  if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
@@ -191,6 +191,17 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
   const text=await request.text();if(text.length>4096)return json({error:'INVALID_REQUEST'},413);
   body=JSON.parse(text);
  }catch{return json({error:'INVALID_REQUEST'},400);}
+ if(body?.operation==='reply-check'||body?.operation==='reply-draft'){
+  const write=body.operation==='reply-draft';
+  if(typeof body.messageId!=='string'||!gmailId.test(body.messageId)||
+     Object.keys(body).some(k=>!['messageId','operation',...(write?['replyBody']:[])].includes(k))||
+     write&&(typeof body.replyBody!=='string'||!body.replyBody.trim()||body.replyBody.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body.replyBody)))return json({error:'INVALID_REQUEST'},400);
+  if(!replies||env.LIVE_AIRTABLE_WRITES!=='true'||env.LIVE_EMAIL_SENDS!=='false')return json({error:'STUDIO_DRAFTS_DISABLED'},403);
+  try{
+   if(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+   return json(await replies({operation:body.operation,messageId:body.messageId,...(write?{replyBody:body.replyBody.trim()}:{})}));
+  }catch{return json({error:'STUDIO_INQUIRY_REPLY_UNAVAILABLE'},503);}
+ }
  if(body?.operation==='draft-queue'||body?.operation==='draft-status'){
   if(Object.keys(body).length!==1)return json({error:'INVALID_REQUEST'},400);
   if(!drafts||env.LIVE_AIRTABLE_WRITES!=='true'||env.LIVE_EMAIL_SENDS!=='false')return json({error:'STUDIO_DRAFTS_DISABLED'},403);

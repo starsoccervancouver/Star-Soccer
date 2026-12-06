@@ -104,6 +104,18 @@ test('the Studio draft action exposes only completion time and status without ne
   assert.deepEqual(plain(context.requestLedgerBridge({operation:'draft-queue'})),{status:'queued',requestedAt:'2026-12-06T12:00:00.000Z',completedAt:null});
 });
 
+test('the inquiry step defaults to checking and allows only the original ID and unsent body',()=>{
+  const step=manifest.addOns.studio.flows.workflowElements.find(x=>x.id==='starSoccerInquiryReply');
+  assert.equal(step.workflowAction.onExecuteFunction,'runInquiryReplyStep');
+  const context=script();
+  const inputs={messageId:value(messageId),replyBody:value(' Hi there!\nRomeo '),to:value('different@example.test')};
+  assert.deepEqual(plain(context.buildInquiryReplyRequest(inputs)),{operation:'reply-check',messageId});
+  assert.deepEqual(plain(context.buildInquiryReplyRequest({...inputs,mode:value('reply-draft')})),
+    {operation:'reply-draft',messageId,replyBody:'Hi there!\nRomeo'});
+  assert.throws(()=>context.buildInquiryReplyRequest({...inputs,mode:value('send')}));
+  assert.throws(()=>context.buildInquiryReplyRequest({...inputs,mode:value('reply-draft'),replyBody:value('')}));
+});
+
 test('authorization failures and throttles do not return the response body', () => {
   const payload = { messageId, operation: 'preview' };
   assert.throws(() => script({ ScriptApp: { getIdentityToken: () => null } }).requestLedgerBridge(payload), /Authorize/);

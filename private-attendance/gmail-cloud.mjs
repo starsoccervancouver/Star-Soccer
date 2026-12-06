@@ -21,6 +21,7 @@ import {publishedReader} from './weekly-publication.mjs';
 import {STAR_SOCCER_OWNER} from './deployment-config.mjs';
 import {replayStudioInquiries} from './studio-ledger.mjs';
 import {parentEmailSource} from './studio-parent-notes.mjs';
+import {studioInquiryReplies,observeInquiryReplySent} from './studio-inquiry-reply.mjs';
 
 const scope='https://www.googleapis.com/auth/gmail.readonly';
 const calendarScope='https://www.googleapis.com/auth/calendar.events.readonly';
@@ -125,6 +126,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     await enqueue(ids,data.nextPageToken?{...scan,page:data.nextPageToken}:{phase:'history',history:data.historyId,lastScan:clock()});
   }
   const followupEnabled=env.FOLLOWUP_24H_ENABLED==='true';
+  const replyWorker=(access,labels,owner)=>{
+    const read=(path,params)=>gmail(access,path,params);
+    const mail=draftMailbox({read,fetchFn,access,owner});
+    return studioInquiryReplies({storage,db:ledger,read,create:mail.createInquiryReply,labels,owner,clock});
+  };
   async function checkFollowups(access,force=false){
     return createFollowupJob({storage,ledger,read:(path,params)=>gmail(access,path,params),config,clock}).step({force});
   }
@@ -183,6 +189,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
         catch(err){if(err.message!=='GMAIL_404')throw err;}
         if(message){
           if(filing?.isReceipt(message))await storage.put('filing:receipt:'+message.id,message.id);
+            if(filing&&message.labelIds?.includes('SENT'))await observeInquiryReplySent({message,storage,db:ledger});
             if(filing&&await observeDraftSend({message,db:ledger,storage,mail,owner})){
               await storage.put('mail-drafts:recent-send',message.id);
             }
@@ -245,6 +252,8 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       }
       if(filingPending||pending.size||state?.phase!=='history'||state.page||follow?.state==='checking')await storage.setAlarm(clock()+3000);
       if(env.STUDIO_LEDGER_NOTES==='true'&&config.baseId==='appnaG94HQpEaRios')await replayStudioInquiries(storage,ledger,clock(),id=>sentIds(access,id)).catch(()=>{});
+      if(filing&&config.baseId==='appnaG94HQpEaRios'&&env.LIVE_EMAIL_SENDS==='false')
+        await replyWorker(access,labels,owner).replay();
     }catch(err){
       const allowed=/^(AIRTABLE_\d{3}|GMAIL_\d{3}|GMAIL_API_DISABLED|PAYMENT_LABELS_MISSING|GOOGLE_RECONNECT|GOOGLE_TOKEN_FAILED)$/;
       const report=await storage.get('report')||{};
@@ -506,5 +515,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     },
     async sentIds(id){return sentIds((await reportContext()).access,id);}
   };
-  return {cycle,handle,parentNotes,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
+  async function studioReplies(input){
+    if(!await storage.get('filing:enabled'))throw Error('GMAIL_DRAFT_UNAVAILABLE');
+    const ctx=await reportContext();
+    ctx.noteLabels??=await readLabels(ctx.access);
+    return replyWorker(ctx.access,ctx.noteLabels,await storage.get('ownerAddress')||STAR_SOCCER_OWNER).run(input);
+  }
+  return {cycle,handle,parentNotes,studioReplies,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
 }

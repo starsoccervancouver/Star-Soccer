@@ -168,6 +168,26 @@ test('bridge requires pinned Google identity, denies writes by default, and refu
  assert.equal(storage.entries.size,1);
 });
 
+test('inquiry drafting requires the pinned owner and draft-only live ledger; callers cannot supply recipients',async()=>{
+ const {handleStudioLedger}=await modulePromise;
+ const env={STUDIO_LEDGER_AUDIENCE:'client',STUDIO_LEDGER_SUBJECT:'owner',AIRTABLE_TOKEN:'fixture',
+  AIRTABLE_CONFIG:'{"baseId":"appnaG94HQpEaRios"}',LIVE_AIRTABLE_WRITES:'true',LIVE_EMAIL_SENDS:'false'};
+ const calls=[];
+ const call=(body,config=env,subject='owner')=>handleStudioLedger(new Request('https://example.test/ledger',{
+  method:'POST',headers:{Authorization:'Bearer header.payload.signature','Content-Type':'application/json'},body:JSON.stringify(body)}),
+  config,async()=>({payload:{aud:'client',sub:subject,email:'romeo@starsoccer.ca',email_verified:true}}),null,null,null,null,
+  async input=>{calls.push(input);return {status:'drafted'};});
+ const payload={messageId:gmailId,operation:'reply-draft',replyBody:' An unsent reply '};
+ assert.equal((await call(payload,env,'other')).status,403);
+ assert.equal((await call(payload,{...env,LIVE_EMAIL_SENDS:'true'})).status,403);
+ assert.equal((await call(payload,{...env,AIRTABLE_CONFIG:'{"baseId":"fictional"}'})).status,503);
+ assert.equal((await call({...payload,to:'someone@example.test'})).status,400);
+ assert.equal((await call({...payload,replyBody:'x'.repeat(3001)})).status,400);
+ assert.equal((await call({...payload,operation:'reply-check'})).status,400);
+ assert.equal((await call(payload)).status,200);
+ assert.deepEqual(calls,[{...payload,replyBody:'An unsent reply'}]);
+});
+
 test('Studio can only queue the existing draft-only worker for the live base and pinned owner',async()=>{
  const {handleStudioLedger}=await modulePromise;
  const env={STUDIO_LEDGER_AUDIENCE:'client',STUDIO_LEDGER_SUBJECT:'owner',AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:'{"baseId":"appnaG94HQpEaRios"}',LIVE_AIRTABLE_WRITES:'true',LIVE_EMAIL_SENDS:'false'};

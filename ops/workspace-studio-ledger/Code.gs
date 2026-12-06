@@ -52,6 +52,34 @@ function runDraftStep(event) {
   });
 }
 
+function configureInquiryReplyStep() {
+  const mode = CardService.newSelectionInput().setTitle('Inquiry action').setFieldName('mode')
+    .setType(CardService.SelectionInputType.DROPDOWN)
+    .addItem('Check if this first inquiry needs a reply', 'reply-check', true)
+    .addItem('Save one unsent reply for review', 'reply-draft', false);
+  const section = CardService.newCardSection().addWidget(mode)
+    .addWidget(studioVariableInput('messageId', 'Original Gmail email ID'))
+    .addWidget(studioVariableInput('replyBody', 'Reply text from Gemini (save only)'));
+  return CardService.newCardBuilder().addSection(section).build();
+}
+
+function buildInquiryReplyRequest(inputs) {
+  const messageId = studioString(inputs, 'messageId');
+  if (!/^[a-f0-9]{10,32}$/i.test(messageId))
+    throw new LedgerStepError('Select the original Gmail email ID from the starter.');
+  const operation = studioString(inputs, 'mode') || 'reply-check';
+  if (operation === 'reply-check') return { operation, messageId };
+  if (operation !== 'reply-draft') throw new LedgerStepError('Choose a supported inquiry action.');
+  const replyBody = studioString(inputs, 'replyBody').trim();
+  if (!replyBody || replyBody.length > 3000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(replyBody))
+    throw new LedgerStepError('Map the proposed reply body, up to 3,000 characters.');
+  return { operation, messageId, replyBody };
+}
+
+function runInquiryReplyStep(event) {
+  return runStudioStep(() => buildInquiryReplyRequest(event?.workflow?.actionInvocation?.inputs || {}));
+}
+
 function runLedgerStep(event) {
   return runStudioStep(() => buildLedgerRequest(event?.workflow?.actionInvocation?.inputs || {}));
 }
@@ -153,6 +181,11 @@ function requestLedgerBridge(payload) {
       throw new LedgerStepError('The draft check returned an unknown status.');
     const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) ? value : null;
     return { status: data.status, requestedAt: timestamp(data.requestedAt), completedAt: timestamp(data.completedAt) };
+  }
+  if (payload.operation === 'reply-check' || payload.operation === 'reply-draft') {
+    if (!['eligible', 'existing', 'handled', 'review', 'skip', 'queued', 'drafted'].includes(data?.status))
+      throw new LedgerStepError('The inquiry draft check returned an unknown status.');
+    return { status: data.status };
   }
   return projectLedgerResult(data);
 }

@@ -32,3 +32,9 @@ The Gmail worker handles structured inquiry forms. A registration with a blank c
 The owner's flow uses **On a schedule** every 15 minutes in Vancouver and the private **Prepare Star Soccer drafts** step. Choose **Read the last draft check** for a read-only test, or **Prepare receipt and registration drafts** to queue the existing mailbox worker. A successful queue request means the worker has accepted the work. Coach Desk's owner Gmail settings show the last completed check.
 
 The worker verifies the source, guardian, approved booking or incoming payment, prior Gmail drafts and sent mail. It uses the existing Review 05 template, Email Draft Log and per-record lock. A deposited Interac transfer can still trigger an immediate check. Cash receipts require a request. The usual background check takes over if Studio stops running. To stop Studio's scheduled requests, turn off this flow.
+
+## First replies to new parent inquiries
+
+Use **Check or draft a Star Soccer inquiry reply** with the starter's original Gmail email ID. Choose **Check if this first inquiry needs a reply** before Gemini and continue only for an **eligible** result. Use the existing **Star Soccer email drafts** skill for the reply body. In the final step, choose **Save one unsent reply for review** with the same email ID and the proposed text. The owner reviews it in Gmail Drafts. Email Intake records the draft ID, edit link and **Awaiting approval** status.
+
+An existing reply or draft, a closed lead, a registration or transfer, and a follow-up on an existing thread all suppress a new draft. If intake is still catching up, the existing mailbox worker retries the saved request. An uncertain Gmail creation is held for review. Turn off **Star Soccer | Inquiry reply drafts** in Studio to stop new requests.

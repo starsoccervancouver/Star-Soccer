@@ -6,7 +6,8 @@ const routine = /^(?:(?:hi|hey|hello|ok(?:ay)?|yes|no|sure|great|perfect|sounds 
 export function safePassage(value) {
   if (typeof value !== 'string') return '';
   const current = value.split(/(?:^|\n)\s*(?:--\s*$|sent from my\b|(?:best|kind regards|cheers|sincerely),?\s*$|On [^\n]{1,320} wrote:|[- ]*(?:forwarded message|original message)[- ]*|>)/im)[0];
-  const sentences = current.split(/\r?\n|(?<=[.!?])\s+/).map(s=>s.trim())
+  const sentences = current.split(/\r?\n|(?<=[.!?])\s+/)
+    .map(s=>s.replace(/,\s*(?:and\s+)?how (?:to pay|(?:do|can|should) (?:I|we) pay)\b.*$/i,'').trim())
     .filter(s=>s && !privateText.test(s.replace(/\b\d{4}-\d{2}-\d{2}\b/g,'date')) && !routine.test(s) && !/^(?:from|to|cc|subject|reply-to):/i.test(s));
   const passage = sentences.join(' ').replace(/[\u0000-\u001f\u007f|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,900);
   return /\p{L}/u.test(passage) ? passage : '';

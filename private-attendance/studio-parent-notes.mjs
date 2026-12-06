@@ -13,6 +13,16 @@ const knownSource=f=>['Question','Registration candidate'].includes(f.Kind)&&
 const tidy=v=>typeof v==='string'?v.replace(/\s+/g,' ').trim():'';
 const address=v=>tidy(v).toLowerCase();
 
+function matchesIntake(f,source,confirmedReference){
+  if(address(f['Parent email'])!==source.contact||['Ignore','Duplicate'].includes(f.Review))return false;
+  if(knownSource(f))return !source.ref||!f['Web client reference']||f['Web client reference']===source.ref;
+  if(f.Source!=='Gmail / Formspree registration reconciliation'||f.Kind!=='Registration candidate'||
+    !isMailId(f['Message ID'])||!f['Web client reference'])return false;
+  // An imported label alone cannot identify the family. Require the original form or a verified sent confirmation.
+  const reference=source.kind==='registration'&&f['Message ID']===source.id?source.ref:source.reply&&confirmedReference;
+  return reference===f['Web client reference'];
+}
+
 export function parentEmailSource(message,labels={},owner='romeo@starsoccer.ca'){
   if(!message?.payload||!isMailId(message.id)||!isMailId(message.threadId)||
     message.labelIds?.some(id=>['SENT','DRAFT','SPAM','TRASH','CHAT','CATEGORY_PROMOTIONS','CATEGORY_SOCIAL'].includes(id)))return null;
@@ -48,7 +58,7 @@ async function targetFor(db,source,readSentIds){
   if(exact.length){
     if(exact.length!==1)return {status:'ambiguous'};
     const f=exact[0].fields;
-    if(!knownSource(f)||address(f['Parent email'])!==contact||source.ref&&f['Web client reference']&&source.ref!==f['Web client reference'])return {status:'skip'};
+    if(!matchesIntake(f,source))return {status:'skip'};
     if(/^Studio inquiry note \(review\): /m.test(f['Next action']||''))return {status:'unchanged'};
     return {target:exact[0]};
   }
@@ -61,17 +71,19 @@ async function targetFor(db,source,readSentIds){
     const ids=[...new Set(await readSentIds(thread))].filter(isMailId).slice(-12);
     if(ids.length){
       const terms=ids.map(id=>"{Confirmation Gmail ID}='"+id+"'");
-      const regs=(await db.list('registrations',['Parent email','Source Gmail ID','Confirmation Gmail ID','Status'],
+      const regs=(await db.list('registrations',['Parent email','Source Gmail ID','Confirmation Gmail ID','Reference','Status'],
         terms.length===1?terms[0]:'OR('+terms.join(',')+')'))
         .filter(({fields:f})=>ids.includes(f['Confirmation Gmail ID'])&&address(f['Parent email'])===contact&&f.Status!=='Declined');
       const originals=[...new Set(regs.map(r=>r.fields['Source Gmail ID']).filter(isMailId))];
       if(originals.length>1)return {status:'ambiguous'};
       if(originals.length){
+        const references=[...new Set(regs.filter(r=>r.fields['Source Gmail ID']===originals[0]).map(r=>r.fields.Reference).filter(Boolean))];
+        const confirmedReference=references.length===1?references[0]:undefined;
         const linked=(await db.list('intake',fields,"{Message ID}='"+originals[0]+"'"))
-          .filter(({fields:f})=>f['Message ID']===originals[0]&&knownSource(f)&&address(f['Parent email'])===contact);
+          .filter(({fields:f})=>f['Message ID']===originals[0]&&matchesIntake(f,source,confirmedReference));
         if(linked.length!==1)return {status:linked.length?'ambiguous':'pending'};
         if(notesFromRow(linked[0].fields[parentNoteField]).some(n=>n.message===id))return {status:'unchanged'};
-        return {target:linked[0]};
+        return {target:linked[0],confirmedReference};
       }
     }
   }
@@ -105,9 +117,9 @@ function verifiedDetails(text,details){
   return {note,fields:result};
 }
 
-export async function saveParentDetails(db,source,target,details,preview=false){
+export async function saveParentDetails(db,source,target,details,preview=false,confirmedReference){
   const updates={},f=target.fields;
-  if(!knownSource(f)||address(f['Parent email'])!==source.contact)return {status:'skip'};
+  if(!matchesIntake(f,source,confirmedReference))return {status:'skip'};
   if(notesFromRow(f[parentNoteField]).some(n=>n.message===source.id))return {status:'unchanged'};
   if(source.id===f['Message ID'])for(const [key,value] of Object.entries(details.fields))if(!f[key])updates[key]=value;
   const line=noteLine(source.received,source.id,details.note||updates['Requested training']||updates['Player name']||updates['Parent name']);
@@ -125,13 +137,13 @@ export async function saveParentDetails(db,source,target,details,preview=false){
 export async function parentNoteAction(db,body,read,queue){
   const source=await read.source(body.messageId);
   if(!source||source.id!==body.messageId)return {status:'skip'};
-  const {target,status}=await targetFor(db,source,read.sentIds);
+  const {target,status,confirmedReference}=await targetFor(db,source,read.sentIds);
   if(!target&&status!=='pending')return {status};
   if(body.operation==='prepare-note')return {status:'extract',passage:source.text};
   const details=verifiedDetails(source.text,body.details);
   if(!details.note&&!Object.keys(details.fields).length)return {status:'unchanged'};
   const preview=body.operation==='preview-note';
-  if(target)return saveParentDetails(db,source,target,details,preview);
+  if(target)return saveParentDetails(db,source,target,details,preview,confirmedReference);
   if(preview)return {status:'pending'};
   const {text,...identity}=source;
   await queue({source:identity,details});
@@ -139,6 +151,6 @@ export async function parentNoteAction(db,body,read,queue){
 }
 
 export async function replayParentDetails(db,entry,readSentIds){
-  const {target,status}=await targetFor(db,entry.source,readSentIds);
-  return target?saveParentDetails(db,entry.source,target,entry.details):{status};
+  const {target,status,confirmedReference}=await targetFor(db,entry.source,readSentIds);
+  return target?saveParentDetails(db,entry.source,target,entry.details,false,confirmedReference):{status};
 }

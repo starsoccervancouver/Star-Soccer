@@ -94,6 +94,16 @@ test('pending lookup remains distinct from a verified zero amount', () => {
   assert.throws(() => context.projectLedgerResult({ status: 'matched', bookings: Array(31).fill({}) }), /invalid result/);
 });
 
+test('the Studio draft action exposes only completion time and status without new Google permissions', () => {
+  const step=manifest.addOns.studio.flows.workflowElements.find(x=>x.id==='starSoccerDraftCheck');
+  assert.equal(step.workflowAction.onExecuteFunction,'runDraftStep');
+  const context=script({ScriptApp:{getIdentityToken:()=>'fixture'},UrlFetchApp:{fetch:(url,options)=>{
+    assert.deepEqual(JSON.parse(options.payload),{operation:'draft-queue'});
+    return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'queued',requestedAt:'2026-12-06T12:00:00.000Z',completedAt:null,recipient:'private@example.test'})};
+  }}});
+  assert.deepEqual(plain(context.requestLedgerBridge({operation:'draft-queue'})),{status:'queued',requestedAt:'2026-12-06T12:00:00.000Z',completedAt:null});
+});
+
 test('authorization failures and throttles do not return the response body', () => {
   const payload = { messageId, operation: 'preview' };
   assert.throws(() => script({ ScriptApp: { getIdentityToken: () => null } }).requestLedgerBridge(payload), /Authorize/);

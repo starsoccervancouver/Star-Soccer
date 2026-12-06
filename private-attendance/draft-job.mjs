@@ -9,10 +9,10 @@ const sourceKey='mail-drafts:baseline:v1';
 const mailKey=k=>'mail-drafts:lock:'+k;
 const actionable=new Set(['Draft','Creating','Review']);
 const trashReview='The Gmail draft was moved to Trash. No sent copy was verified. Review the original before taking action.';
-export async function runDraftJob({db,storage,mail,now}){
+export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
  const data={};
  // Airtable transport rate limits calls; read just trigger tables until there is work.
- for(const name of ['bookings','payments','enrollments','draftLog'])data[name]=await db.list(name,draftFields[name]);
+ for(const name of bookingMailOnly?['bookings','payments','draftLog']:['bookings','payments','enrollments','draftLog'])data[name]=await db.list(name,draftFields[name]);
  const today=localDay(now),first=await storage.get(sourceKey);
  const baseline=first||{at:new Date(now).toISOString(),bookings:data.bookings.filter(x=>accepted(x.fields)).map(x=>x.id),payments:data.payments.filter(x=>previouslyVerified(x.fields)).map(x=>x.id)};
  if(!first)await storage.put(sourceKey,baseline);
@@ -38,21 +38,23 @@ export async function runDraftJob({db,storage,mail,now}){
   const rows=kind==='Confirmation'?data.bookings:data.payments;
   if(!rows.some(r=>r.id===id))candidates.push([kind,{id,fields:{}}]);
  }
- const daily=await storage.get('mail-drafts:renewal-day')!==today;
+ const daily=!bookingMailOnly&&await storage.get('mail-drafts:renewal-day')!==today;
  const end=new Date(Date.parse(today)+7*86400000).toISOString().slice(0,10);
- for(const r of data.enrollments){
+ for(const r of data.enrollments||[]){
   const e=r.fields,expiry=coverageDay(e['Approved coverage expiry']);
   if(daily&&e['Enrollment status']==='Active'&&e['Billing schedule']!=='Per session'&&e['Renewal guidance']!=='Pay per session'&&(!expiry||expiry>=today&&expiry<=end))
    candidates.push(['Renewal',r,expiry||'unknown']);
  }
  for(const [key,row] of logs){
-  if(!key?.startsWith('Renewal:')||!actionable.has(row.fields.Status)||row.fields.Status==='Obsolete')continue;
+  if(bookingMailOnly||!key?.startsWith('Renewal:')||!actionable.has(row.fields.Status)||row.fields.Status==='Obsolete')continue;
   const [,id,expiry]=key.split(':'),r=data.enrollments.find(e=>e.id===id)||{id,fields:{}};
   if(!candidates.some(([k,x,v])=>k==='Renewal'&&x.id===id&&expiry===v))candidates.push(['Renewal',r,expiry]);
  }
  const preflight=await storage.get('mail-drafts:source-check');
  if(candidates.length||!preflight){
-  for(const name of Object.keys(draftFields))if(!data[name])data[name]=await db.list(name,draftFields[name]);
+  for(const name of Object.keys(draftFields)){
+   if(!data[name]&&!(bookingMailOnly&&['enrollments','programs','suppression'].includes(name)))data[name]=await db.list(name,draftFields[name]);
+  }
   if(!preflight)await storage.put('mail-drafts:source-check',new Date(now).toISOString());
   let firstError;
   for(const [kind,r,expiry] of candidates){
@@ -67,6 +69,7 @@ export async function runDraftJob({db,storage,mail,now}){
   }
   if(firstError)throw firstError;
  }
+ if(bookingMailOnly)return {checked:new Date(now).toISOString()};
  if(daily)await storage.put('mail-drafts:renewal-day',today);
  const waitingRenewal=candidates.some(([kind,r,expiry])=>kind==='Renewal'&&coverageDay(r.fields['Approved coverage expiry'])===expiry&&expiry>=today&&!['Sent','Obsolete'].includes(logs.get('Renewal:'+r.id+':'+expiry)?.fields.Status));
  return {activated:baseline.at,checked:new Date(now).toISOString(),renewals:today,sourcesChecked:preflight||new Date(now).toISOString(),waitingRenewal};

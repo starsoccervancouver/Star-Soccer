@@ -7,6 +7,7 @@ import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
 import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
 import {runDraftJob,observeDraftSend} from './draft-job.mjs';
+import {draftRunDue,studioDraftControl,studioDraftKey,studioDraftStatus} from './studio-draft-check.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
 import {draftParentReportEmail,findParentReportEmail} from './parent-report-email.mjs';
 import {outcomeFiling} from './gmail-outcome-labels.mjs';
@@ -222,15 +223,22 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       const follow=followupEnabled?await checkFollowups(access).catch(()=>({state:'unavailable'})):null;
       const filingPending=filing?await filing.step():false;
       const previousDraftCheck=await storage.get('mail-drafts:report');
-      const draftInterval=previousDraftCheck?.waitingRenewal?pollInterval:900000;
-      if(filing && (processedDeposit||previousSend||!previousDraftCheck?.sourcesChecked||clock()-(await storage.get('mail-drafts:last')||0)>=draftInterval)){
+      const studio=await storage.get(studioDraftKey),last=await storage.get('mail-drafts:last')||0;
+      const run=filing&&draftRunDue({now:clock(),last,previous:previousDraftCheck,studio,urgent:processedDeposit||previousSend,pollInterval});
+      if(run){
         try{
-          const report=await runDraftJob({db:ledger,storage,mail,now:clock()});
-          await storage.put('mail-drafts:report',report);
-          if(previousSend&&await storage.get('mail-drafts:recent-send')===previousSend)await storage.delete('mail-drafts:recent-send');
-          await storage.put('mail-drafts:last',clock());
-          await storage.put('confirmation:last',clock());
-          await storage.delete('confirmation:error');
+          let completedAt=last;
+          if(run!=='current'){
+            const partial=run==='booking-mail'&&!await storage.get('confirmation:error');
+            const report=await runDraftJob({db:ledger,storage,mail,now:clock(),bookingMailOnly:partial});
+            await storage.put('mail-drafts:report',partial?{...previousDraftCheck,...report}:report);
+            if(previousSend&&await storage.get('mail-drafts:recent-send')===previousSend)await storage.delete('mail-drafts:recent-send');
+            completedAt=clock();
+            await storage.put('mail-drafts:last',completedAt);
+            await storage.put('confirmation:last',completedAt);
+            await storage.delete('confirmation:error');
+          }
+          if(studio?.pendingAt!=null)await storage.put(studioDraftKey,{...studio,pendingAt:null,completedAt});
         }catch(error){
           await storage.put('confirmation:error','Check the three email draft rules and Email Draft Log. '+(/^(GMAIL|AIRTABLE)_[A-Z0-9_]+$/.test(error.message)?error.message:''));
         }
@@ -439,6 +447,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
       const since=env.INQUIRY_ACCEPTANCE_ENABLED==='false'?null:await storage.get('inquiry-acceptance:since');
       const inquiryAcceptanceEnabled=env.INQUIRY_ACCEPTANCE_ENABLED==='true'||Number.isFinite(since);
       return {inquiryAcceptanceEnabled,inquiryAcceptanceActivatedAt:Number.isFinite(since)?new Date(since).toISOString():null,
+        studioDraftCheck:studioDraftStatus(await storage.get(studioDraftKey)),
         draftAutomations:await storage.get('mail-drafts:report')||null,draftAutomationError:await storage.get('confirmation:error')||null,placementEnabled:Number.isFinite(Date.parse(campPlacementSince)),calendarEnabled:!!await storage.get('calendar:enabled'),confirmationCheckedAt:await storage.get('confirmation:last')||null,connected:!!await storage.get('refresh'),labelFiling:!!await storage.get('filing:enabled'),labelCheckedAt:filing?.checkedAt?new Date(filing.checkedAt).toISOString():null,labelError:filing?.error||null,...report,historyCheckedAt:scan?.lastScan?new Date(scan.lastScan).toISOString():null,caughtUp:!!scan?.lastScan&&scan.phase==='history'&&!scan.page&&!pending.size&&!report.pendingRetries&&!report.error};
     }
     if(op==='stop-labels'){await storage.put('filing:enabled',false);return {labelFiling:false};}
@@ -497,5 +506,5 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
     },
     async sentIds(id){return sentIds((await reportContext()).access,id);}
   };
-  return {cycle,handle,parentNotes};
+  return {cycle,handle,parentNotes,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
 }

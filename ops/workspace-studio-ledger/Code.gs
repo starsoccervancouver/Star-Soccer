@@ -36,10 +36,29 @@ function studioVariableInput(name, title) {
       .setWorkflowDataSource(CardService.newWorkflowDataSource().setIncludeVariables(true)));
 }
 
+function configureDraftStep() {
+  const mode = CardService.newSelectionInput().setTitle('Draft check').setFieldName('mode')
+    .setType(CardService.SelectionInputType.DROPDOWN)
+    .addItem('Read the last draft check', 'draft-status', true)
+    .addItem('Prepare receipt and registration drafts', 'draft-queue', false);
+  return CardService.newCardBuilder().addSection(CardService.newCardSection().addWidget(mode)).build();
+}
+
+function runDraftStep(event) {
+  return runStudioStep(() => {
+    const mode = studioString(event?.workflow?.actionInvocation?.inputs || {}, 'mode') || 'draft-status';
+    if (!['draft-status', 'draft-queue'].includes(mode)) throw new LedgerStepError('Choose a supported draft check.');
+    return { operation: mode };
+  });
+}
+
 function runLedgerStep(event) {
+  return runStudioStep(() => buildLedgerRequest(event?.workflow?.actionInvocation?.inputs || {}));
+}
+
+function runStudioStep(buildRequest) {
   try {
-    const inputs = event?.workflow?.actionInvocation?.inputs || {};
-    const result = requestLedgerBridge(buildLedgerRequest(inputs));
+    const result = requestLedgerBridge(buildRequest());
     const action = AddOnsResponseService.newReturnOutputVariablesAction()
       .setVariableDataMap({
         status: AddOnsResponseService.newVariableData().addStringValue(result.status),
@@ -128,6 +147,12 @@ function requestLedgerBridge(payload) {
     data = JSON.parse(content);
   } catch {
     throw new LedgerStepError('The Star Soccer ledger bridge did not return a valid result.');
+  }
+  if (payload.operation === 'draft-queue' || payload.operation === 'draft-status') {
+    if (!['ready', 'queued', 'checked', 'unavailable'].includes(data?.status))
+      throw new LedgerStepError('The draft check returned an unknown status.');
+    const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) ? value : null;
+    return { status: data.status, requestedAt: timestamp(data.requestedAt), completedAt: timestamp(data.completedAt) };
   }
   return projectLedgerResult(data);
 }

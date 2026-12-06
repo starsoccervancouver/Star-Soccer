@@ -26,3 +26,9 @@ Use the owner's Gmail starter with thread replies enabled. The first **Check Sta
 2. Use **Save verified parent email excerpts** with the original Email ID and the extracted fields. **Preview verified parent email excerpts** shows eligible fields without writing for a manual test.
 
 The Gmail worker handles structured inquiry forms. A registration with a blank coach-note field and an ordinary acknowledgment skip extraction. Notes go into **Email Intake → Parent email notes**, with the received time and exact Gmail source. Family timelines and owner Automation History link back to that source. A verified excerpt can fill an empty inquiry field when it belongs to the current intake message. The existing Gmail draft jobs keep their existing triggers.
+
+## Receipts and registration confirmations
+
+The owner's flow uses **On a schedule** every 15 minutes in Vancouver and the private **Prepare Star Soccer drafts** step. Choose **Read the last draft check** for a read-only test, or **Prepare receipt and registration drafts** to queue the existing mailbox worker. A successful queue request means the worker has accepted the work. Coach Desk's owner Gmail settings show the last completed check.
+
+The worker verifies the source, guardian, approved booking or incoming payment, prior Gmail drafts and sent mail. It uses the existing Review 05 template, Email Draft Log and per-record lock. A deposited Interac transfer can still trigger an immediate check. Cash receipts require a request. The usual background check takes over if Studio stops running. To stop Studio's scheduled requests, turn off this flow.

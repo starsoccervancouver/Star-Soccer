@@ -74,6 +74,49 @@ test('related reply matches the same sender and thread, keeps original message i
   assert.equal((await parentNoteAction(linked,input,{...read,sentIds:async()=>[sent]},emptyQueue)).status,'saved');
   assert.equal((await parentNoteAction(linked,input,read,emptyQueue)).status,'unchanged');
 });
+
+test('a reconciled Formspree note needs the original source, parent and reference, even on retries',async()=>{
+  const {parentEmailSource,parentNoteAction}=await moduleUnderTest;
+  const reference='SS-WEEKLY-EXAMPLE',note='Can we join the Friday drop-in';
+  const prose=note+', and how to pay the $30 CAD.';
+  const payload=form('Registration version: SS-WEEKLY-V2\nPlayer reference: '+reference+'\nParent email: '+sender+'\nNotes: '+prose);
+  const source=parentEmailSource(payload);
+  assert.equal(source.text,note);
+  const makeRow=(extra={})=>intake(id,{Kind:'Registration candidate',Source:'Gmail / Formspree registration reconciliation',
+    'Web client reference':reference,Review:'Matched',...extra});
+  const db=ledger([makeRow()]),read={source:async()=>source},request={messageId:id,operation:'prepare-note'};
+  assert.deepEqual(await parentNoteAction(db,request,read,emptyQueue),{status:'extract',passage:note});
+  const operation={messageId:id,operation:'save-note',details:{notes:note}};
+  assert.equal((await parentNoteAction(db,{...operation,operation:'preview-note'},read,emptyQueue)).status,'preview');
+  assert.equal(db.writes.length,0);
+  assert.equal((await parentNoteAction(db,operation,read,emptyQueue)).status,'saved');
+  assert.equal((await parentNoteAction(db,operation,read,emptyQueue)).status,'unchanged');
+  assert.equal(db.writes.length,1);
+  for(const extra of [{'Web client reference':''},{'Web client reference':'SS-WEEKLY-OTHER'},{'Parent email':'other@example.test'},
+    {Kind:'Question'},{Source:'Manual'},{Review:'Ignore'},{Review:'Duplicate'}]){
+    assert.equal((await parentNoteAction(ledger([makeRow(extra)]),operation,read,emptyQueue)).status,'skip');
+  }
+  const {safePassage}=await common;
+  assert.equal(safePassage('We paid $30 for Friday, and how do we pay the rest?'),'');
+});
+
+test('a reply may attach to a reconciled registration through its sent confirmation and matching form reference',async()=>{
+  const {parentNoteAction}=await moduleUnderTest;
+  const original='aaaa001122339955',sent='aaaa001122339956',reference='SS-CAMP-EXAMPLE';
+  const anchor=intake(original,{Source:'Gmail / Formspree registration reconciliation',Kind:'Registration candidate',
+    'Gmail thread ID':original,'Web client reference':reference});
+  const reg={fields:{'Source Gmail ID':original,'Confirmation Gmail ID':sent,'Parent email':sender,Reference:reference,Status:'Confirmed'}};
+  const text='Can we bring our own goalkeeper gloves?';
+  const read={source:async()=>({id,thread,received,kind:'parent',contact:sender,reply:true,text}),sentIds:async()=>[sent]};
+  const request={messageId:id,operation:'save-note',details:{notes:text}};
+  const mismatched=ledger([anchor],[{fields:{...reg.fields,Reference:'SS-CAMP-OTHER'}}]);
+  assert.equal((await parentNoteAction(mismatched,{...request,operation:'preview-note'},read,emptyQueue)).status,'pending');
+  assert.equal(mismatched.writes.length,0);
+  const db=ledger([anchor],[reg]);
+  assert.equal((await parentNoteAction(db,request,read,emptyQueue)).status,'saved');
+  assert.equal((await parentNoteAction(db,request,read,emptyQueue)).status,'unchanged');
+  assert.equal(db.writes.length,1);
+});
 test('Studio first and worker first converge, preserving human fields and ignoring unsupported claims',async()=>{
   const {parentNoteAction,replayParentDetails}=await moduleUnderTest;
   const rows=[],db=ledger(rows),src={id,thread,contact:sender,received,kind:'parent',firstContact:true,text:"My name is Pat Example. My son Riley loves Friday training."};

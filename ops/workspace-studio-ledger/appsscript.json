@@ -39,6 +39,23 @@
               "onConfigFunction": "configureLedgerStep",
               "onExecuteFunction": "runLedgerStep"
             }
+          },
+          {
+            "id": "starSoccerDraftCheck",
+            "state": "ACTIVE",
+            "name": "Prepare Star Soccer drafts",
+            "description": "Check approved registrations and verified Interac payments for branded Gmail drafts.",
+            "workflowAction": {
+              "inputs": [
+                { "id": "mode", "description": "Draft check", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "outputs": [
+                { "id": "status", "description": "Draft check status", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } },
+                { "id": "verifiedContext", "description": "Last draft check times", "cardinality": "SINGLE", "dataType": { "basicType": "STRING" } }
+              ],
+              "onConfigFunction": "configureDraftStep",
+              "onExecuteFunction": "runDraftStep"
+            }
           }
         ]
       }

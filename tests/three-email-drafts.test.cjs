@@ -37,8 +37,19 @@ async function setup(){
  const context={db,storage,mail,now:Date.parse(today+'T20:00:00Z')};
  const initial={...d,bookings:[],payments:[],enrollments:[]};
  await runDraftJob({...context,now:context.now-86400000,db:{...db,list:async n=>initial[n]}});
- return {d,map,drafts,delivered,messages,mail,run:()=>runDraftJob(context),get count(){return count;}};
+ return {d,map,drafts,delivered,messages,mail,run:(options={})=>runDraftJob({...context,...options}),get count(){return count;}};
 }
+test('Studio and the regular worker share one Gmail draft per receipt or registration',async()=>{
+ const s=await setup(),day=s.map.get('mail-drafts:renewal-day');
+ const check=()=>s.run({bookingMailOnly:true});
+ await check();await check();
+ const drafts=()=>s.d.draftLog.filter(r=>['Receipt','Confirmation'].includes(r.fields['Email kind'])).map(r=>r.fields['Gmail draft ID']);
+ const before=drafts();assert.equal(before.length,5);assert.equal(new Set(before).size,5);
+ assert.equal(s.map.get('mail-drafts:renewal-day'),day);
+ assert.equal(s.d.draftLog.some(r=>r.fields['Email kind']==='Renewal'),false);
+ assert.equal(s.d.draftLog.some(r=>r.fields['Email key']==='Receipt:cash'),false);
+ await s.run();await check();assert.deepEqual(drafts(),before);assert.equal(s.count,6);
+});
 test('Gmail accepted a draft but lost its response; recovery adopts the same draft',async()=>{
  const s=await setup(),create=s.mail.create;
  let interrupted=false;

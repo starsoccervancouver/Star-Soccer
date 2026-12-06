@@ -958,6 +958,10 @@
    const issue=state.error||(!state.connected&&fragment.get('gmail'));
    $('gmail-sync-status').textContent=(state.connected?'Connected. '+(state.lastCheck?'Last checked '+when(state.lastCheck)+'.':'First sync pending.'):'Awaiting Google authorization.')+(issue?' '+(mailErrors[issue]||'Sync needs attention: '+issue):'');
    $('gmail-sync-status').textContent+=state.labelFiling?' Verified Gmail labels enabled.'+(state.labelError?' Filing needs attention: '+state.labelError:state.labelCheckedAt?' Last checked '+when(state.labelCheckedAt)+'.':' First check pending.'):'';
+   if(state.studioDraftCheck?.requestedAt){
+    const check=state.studioDraftCheck;
+    $('gmail-sync-status').textContent+=(check.status==='queued'?' Studio draft check queued.':'')+(check.completedAt?' Studio last checked receipts and confirmations '+when(check.completedAt)+'.':'');
+   }
    $('gmail-sync-labels').dataset.on=String(!!state.labelFiling);$('gmail-sync-labels').textContent=state.labelFiling?'Pause verified Gmail labels':'Enable verified Gmail labels';
    $('gmail-sync-connect').textContent=state.connected?'Reconnect Gmail':'Connect Star Soccer Gmail';
    $('gmail-sync-disconnect').hidden=!state.connected;

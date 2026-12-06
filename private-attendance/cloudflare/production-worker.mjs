@@ -173,7 +173,7 @@ export class AttendanceCoordinator{
   const url=new URL(request.url);
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
    return handleStudioLedger(request,this.env,undefined,(config,token)=>airtableClient(config,token,createAirtableTransport()),
-    body=>deferStudioInquiry(this.ctx.storage,body),{...this.mail().parentNotes,queue:entry=>deferParentDetails(this.ctx.storage,entry)});
+    body=>deferStudioInquiry(this.ctx.storage,body),{...this.mail().parentNotes,queue:entry=>deferParentDetails(this.ctx.storage,entry)},this.mail().studioDrafts);
   }
   if(url.hostname===gmailHost){
    if(request.method!=='POST'||this.env.LIVE_AIRTABLE_WRITES!=='true')return disabled();

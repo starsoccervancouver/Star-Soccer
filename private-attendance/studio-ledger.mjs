@@ -175,7 +175,7 @@ export async function replayStudioInquiries(storage,db,now=Date.now(),readSentId
  }
 }
 
-export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent){
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent,drafts){
  const audience=env.STUDIO_LEDGER_AUDIENCE;
  if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
  if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
@@ -191,6 +191,15 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
   const text=await request.text();if(text.length>4096)return json({error:'INVALID_REQUEST'},413);
   body=JSON.parse(text);
  }catch{return json({error:'INVALID_REQUEST'},400);}
+ if(body?.operation==='draft-queue'||body?.operation==='draft-status'){
+  if(Object.keys(body).length!==1)return json({error:'INVALID_REQUEST'},400);
+  if(!drafts||env.LIVE_AIRTABLE_WRITES!=='true'||env.LIVE_EMAIL_SENDS!=='false')return json({error:'STUDIO_DRAFTS_DISABLED'},403);
+  try{
+   if(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+   const result=await drafts(body.operation);
+   return json(result,body.operation==='draft-queue'&&result.status==='unavailable'?503:200);
+  }catch{return json({error:'STUDIO_DRAFTS_UNAVAILABLE'},503);}
+ }
  if(typeof body?.messageId!=='string'||!gmailId.test(body.messageId)||!['lookup','preview','enrich','prepare-note','save-note','preview-note'].includes(body.operation)||
     body.details!==undefined&&(!body.details||typeof body.details!=='object'||Array.isArray(body.details)))return json({error:'INVALID_REQUEST'},400);
  if(['enrich','prepare-note','save-note','preview-note'].includes(body.operation)&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);

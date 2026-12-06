@@ -167,3 +167,44 @@ test('bridge requires pinned Google identity, denies writes by default, and refu
  assert.deepEqual(await result.json(),{status:'pending'});
  assert.equal(storage.entries.size,1);
 });
+
+test('Studio can only queue the existing draft-only worker for the live base and pinned owner',async()=>{
+ const {handleStudioLedger}=await modulePromise;
+ const env={STUDIO_LEDGER_AUDIENCE:'client',STUDIO_LEDGER_SUBJECT:'owner',AIRTABLE_TOKEN:'fixture',AIRTABLE_CONFIG:'{"baseId":"appnaG94HQpEaRios"}',LIVE_AIRTABLE_WRITES:'true',LIVE_EMAIL_SENDS:'false'};
+ const calls=[];
+ const run=(body,config=env,subject='owner')=>handleStudioLedger(new Request('https://example.test/studio-ledger',{
+  method:'POST',headers:{Authorization:'Bearer header.payload.signature','Content-Type':'application/json'},body:JSON.stringify(body)}),
+  config,async()=>({payload:{aud:'client',sub:subject,email:'romeo@starsoccer.ca',email_verified:true}}),
+  ()=>assert.fail('draft requests must not open a second ledger'),null,null,async op=>{calls.push(op);return {status:'queued'};});
+ const request={operation:'draft-queue'};
+ assert.equal((await run({...request,messageId:gmailId})).status,400);
+ assert.equal((await run({...request,to:'other@example.test'})).status,400);
+ assert.equal((await run(request,env,'other')).status,403);
+ assert.equal((await run(request,{...env,LIVE_EMAIL_SENDS:'true'})).status,403);
+ assert.equal((await run(request,{...env,AIRTABLE_CONFIG:'{"baseId":"staging"}'})).status,503);
+ assert.deepEqual(calls,[]);
+ assert.equal((await run({operation:'draft-status'})).status,200);
+ assert.equal((await run(request)).status,200);assert.deepEqual(calls,['draft-status','draft-queue']);
+});
+
+test('Studio retries share the quarter-hour request and the Gmail alarm recovers missed checks',async()=>{
+ const {studioDraftControl,studioDraftKey,draftRunDue}=await import('../private-attendance/studio-draft-check.mjs');
+ const now=Date.parse('2026-12-06T19:32:00Z'),day='2026-12-06',previous={sourcesChecked:true,renewals:day};
+ const map=new Map([['refresh',true],['filing:enabled',true],['mail-drafts:baseline:v1',{at:'2026-11-01'}]]);
+ let alarm=null;
+ const st={get:async k=>structuredClone(map.get(k)),put:async(k,v)=>map.set(k,structuredClone(v)),getAlarm:async()=>alarm,setAlarm:async t=>{alarm=t}};
+ assert.equal((await studioDraftControl(st,'draft-status',now)).status,'ready');assert.equal(alarm,null);
+ const queued=await studioDraftControl(st,'draft-queue',now);assert.equal(queued.status,'queued');
+ assert.deepEqual(await studioDraftControl(st,'draft-queue',now+2000),queued);assert.equal(alarm,now+1000);
+ const filled=map.get(studioDraftKey),opts={previous,now,last:now-8*60000,studio:filled,pollInterval:120000};
+ assert.equal(draftRunDue(opts),'booking-mail');
+ assert.equal(draftRunDue({...opts,last:now-1000}),'current');
+ assert.equal(draftRunDue({...opts,urgent:true}),'all');
+ assert.equal(draftRunDue({...opts,previous:{...previous,renewals:'2026-12-05'}}),'all');
+ const done={...filled,completedAt:now+4000,pendingAt:null};map.set(studioDraftKey,done);
+ assert.equal((await studioDraftControl(st,'draft-queue',now+5000)).status,'checked');
+ assert.equal(draftRunDue({...opts,studio:done} ),null);
+ assert.equal(draftRunDue({...opts,studio:done,now:now+21*60000}),'all');
+ map.set('filing:enabled',false);
+ assert.equal((await studioDraftControl(st,'draft-queue',now+30*60000)).status,'unavailable');
+});

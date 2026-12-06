@@ -220,10 +220,11 @@
   api('v1/ledger/query',query).then(result=>{
    if(revision!==ledgerRevision||tab!=='ledger')return;
    output.replaceChildren();
+   if(result.checkpointChecked)output.append(element('p','Ledger snapshot · '+new Date(result.checkpointChecked).toLocaleString()));
    if(ledgerTrail.length>1)output.append(action('Back',()=>{ledgerTrail.pop();showLedger(ledgerTrail.at(-1),true);}));
    if(result.tables){
     $('ledger-kind').replaceChildren(new Option('Upcoming and review',''),...result.tables.map(t=>new Option(t.kind,t.kind)));
-    output.append(action('Staging Books',()=>showLedger({view:'books'})));
+    output.append(action(result.checkpointChecked?'Ledger Books':'Staging Books',()=>showLedger({view:'books'})));
     if(result.outstanding?.length)group('Outstanding sessions',moneyRows(result.outstanding.slice(0,5)));
     group('Upcoming sessions',result.sessions);group('Open follow-ups',result.attention);
     if(result.issues)output.append(action('Review '+result.issues+' import findings',()=>showLedger({view:'issues'})));

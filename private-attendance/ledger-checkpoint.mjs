@@ -1,0 +1,50 @@
+import {createHash} from 'node:crypto';
+import {initializeLedger,ledgerQuery} from './native-ledger.mjs';
+
+// These are the only tables that can travel through the private migration binding.
+// Session cookies, staff auth, queued operations and connector credentials stay in place.
+const layout=[
+ ['ol_import','hash,base,checked,schema_json'],['ol_catalog','kind,source_id,expected'],
+ ['ol_record','id,kind,source_id,created,label,status,day,evidence'],['ol_link','origin,field,target'],
+ ['ol_money','record,field,cents'],['ol_finance','record,entry,cents'],['ol_issue','record,reason'],
+ ['ol_event','key,actor,action,time,record,payload']
+];
+const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const validCheckpoint=id=>typeof id==='string'&&/^[a-f0-9]{64}$/.test(id);
+export function exportCheckpoint(db){
+ const data=layout.map(([table,columns])=>{
+  const fields=columns.split(',');
+  return db.all('SELECT '+columns+' FROM '+table+' ORDER BY '+columns).map(row=>fields.map(f=>row[f]));
+ });
+ return {id:digest(data),data};
+}
+export function checkCheckpoint(db,id){
+ const copy=exportCheckpoint(db);
+ if(copy.id!==id)throw Error('Checkpoint verification failed');
+ const source=db.get('SELECT base,checked FROM ol_import');
+ if(source?.base!=='appnaG94HQpEaRios'||db.get('SELECT COUNT(*) n FROM ol_import').n!==1)throw Error('Unexpected ledger');
+ const tables=db.all('SELECT kind,expected,(SELECT COUNT(*) FROM ol_record r WHERE r.kind=c.kind) AS actual FROM ol_catalog c');
+ if(!tables.length||tables.some(t=>t.expected!==t.actual))throw Error('Incomplete ledger');
+ const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date(source.checked));
+ const books=ledgerQuery(db,{role:'owner'},{view:'books'},day);
+ return {id,checked:source.checked,tables:tables.length,records:copy.data[2].length,links:copy.data[3].length,
+  journal:copy.data[7].length,unpaid:books.owing.length,receipts:books.receipts.length,booksHash:digest(books)};
+}
+export function restoreCheckpoint(db,{id,data}){
+ if(!validCheckpoint(id)||!Array.isArray(data)||data.length!==layout.length||digest(data)!==id)throw Error('Invalid checkpoint');
+ initializeLedger(db);
+ return db.transaction(()=>{
+  if(!db.get('SELECT hash FROM ol_import')){
+   for(let i=0;i<layout.length;i++){
+    const [table,columns]=layout[i],count=columns.split(',').length;
+    const sql='INSERT INTO '+table+' ('+columns+') VALUES ('+Array(count).fill('?').join(',')+')';
+    if(!Array.isArray(data[i]))throw Error('Invalid table');
+    for(const row of data[i]){
+     if(!Array.isArray(row)||row.length!==count)throw Error('Invalid row');
+     db.run(sql,...row);
+    }
+   }
+  }
+  return checkCheckpoint(db,id);
+ });
+}

@@ -26,10 +26,12 @@ function normalize(value){
 
 // Read only the Books tables. Links and status come from the native ledger.
 // Source facts, including dated price agreements and pass assignments, stay intact.
-export function currentLedgerBooks(db,schema,today,statusFields){
-  const kinds=Object.values(names),args=kinds.map(()=>'?').join(',');
+export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
+  const kinds=[...Object.values(names),...extraTables],args=kinds.map(()=>'?').join(',');
   const definitions=new Map(schema.map(t=>[t.name,t.fields]));
   const records=new Map(),nativeIds=new Map(),tables={};
+  const contactEdits=new Map(db.all("SELECT record,payload FROM ol_event WHERE action='family-contact-updated' ORDER BY rowid")
+    .map(row=>[row.record,JSON.parse(row.payload).after]));
   for(const name of kinds){
     records.set(name,new Map());
     nativeIds.set(name,new Map());
@@ -40,6 +42,10 @@ export function currentLedgerBooks(db,schema,today,statusFields){
       if(f.type!=='multipleRecordLinks'&&raw[f.id]!=null)fields[f.name]=normalize(raw[f.id]);
     }
     if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
+    if(r.kind===names.families&&contactEdits.has(r.id)){
+      const {name,email,phone}=contactEdits.get(r.id);
+      Object.assign(fields,{'Guardian name':name,Email:email,Phone:phone});
+    }
     records.get(r.kind).set(r.source_id,fields);
     nativeIds.get(r.kind).set(r.source_id,r.id);
   }

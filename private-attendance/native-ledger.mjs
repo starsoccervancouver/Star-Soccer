@@ -8,7 +8,7 @@ const stable = value => Array.isArray(value) ? value.map(stable) : value && type
 export const canonical = value => JSON.stringify(stable(value));
 export const nativeId = (base, table, record) => digest(canonical([base, table, record])).slice(0,32);
 const selectName = value => typeof value === 'string' ? value : value?.name ?? '';
-const statusField = {'Payments':'Verification','Payment Allocations':'Review status','Bookings':'Booking status','Attendance':'Attendance status','Dated Attendance (internal)':'Session status','Follow-ups':'Status','Players':'Player status','Website Registrations':'Status','Recurring Enrollments':'Enrollment status','RSVP Reminders':'Send status','Email Intake':'Review','Email Draft Log':'Status'};
+export const statusField = {'Payments':'Verification','Payment Allocations':'Review status','Bookings':'Booking status','Attendance':'Attendance status','Dated Attendance (internal)':'Session status','Follow-ups':'Status','Players':'Player status','Website Registrations':'Status','Recurring Enrollments':'Enrollment status','RSVP Reminders':'Send status','Email Intake':'Review','Email Draft Log':'Status'};
 const dateField = {'Bookings':'Start date','Payments':'Payment date','Dated Attendance (internal)':'Date','Follow-ups':'Due date','Website Registrations':'Received at','Attendance':'Session date'};
 const requiredLinks = {'Players':['Family'],'Bookings':['Player','Family'],'Attendance':['Player','Session'],'Payment Allocations':['Payment','Booking'],'Recurring Enrollments':['Player','Weekly program'],'Player Coaching Notes':['Player']};
 export function initializeLedger(db) {

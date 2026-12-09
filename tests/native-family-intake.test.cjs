@@ -1,13 +1,19 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
+const {mkdtempSync,rmSync}=require('node:fs');
+const {tmpdir}=require('node:os');
+const {join}=require('node:path');
 
 test('Family, placement, roster, attendance and payment operations commit to the same native ledger',async()=>{
  const [{openStore},{importSnapshot,ledgerQuery},{createNativeFamilyOperations,nativeFamilyWorkflows},{nativeFamilyContacts},{createCoachHandler},{createCoachStore,OWNER_EMAIL}]=await Promise.all(
   ['sqlite-store','native-ledger','native-family-workflows','native-family-contact','coach-http','coach-store'].map(n=>import('../private-attendance/'+n+'.mjs')));
  const [{writeScannedLedgerEvent},{classifyMessage},{handleStudioLedger}]=await Promise.all(
   ['gmail-cloud','gmail-message','studio-ledger'].map(n=>import('../private-attendance/'+n+'.mjs')));
- const db=openStore(),day='2026-12-09',origin='https://attendance.starsoccer.ca';
+ const {createSharedNativeLedger}=await import('../private-attendance/shared-native-ledger.mjs');
+ const folder=mkdtempSync(join(tmpdir(),'star-native-shared-')),file=join(folder,'private.sqlite');
+ let db=openStore(file);
+ const day='2026-12-09',origin='https://attendance.starsoccer.ca';
  const sessions='Dated Attendance (internal)',campId='rec11111111111111',weeklyId='rec22222222222222';
  const links=(name,table,inverse)=>({id:name,name,type:'multipleRecordLinks',config:{linkedTableId:table,inverseLinkFieldId:inverse}});
  const table=(name,names,edges,rows=[])=>({name,id:name,primaryFieldId:names[0],expected:rows.length,records:rows,
@@ -20,7 +26,7 @@ test('Family, placement, roster, attendance and payment operations commit to the
     links('Family','Families','Players'),links('Website Registrations','Website Registrations','Player'),links('Bookings','Bookings','Player'),links('Attendance','Attendance','Player')]),
    table('Website Registrations',['Reference','Source Gmail ID','Received at','Parent email','Child','Requested option','Registration kind','Status','Age','Next session date','Processing notes','Camp session keys'],[
     links('Family','Families','Website Registrations'),links('Player','Players','Website Registrations'),links('Booking','Bookings','Website Registrations'),links('Attendance','Attendance','Website Registrations')]),
-   table('Bookings',['Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD','Start date','Covered dates','Accepted date','Family reference','Balance CAD','Due now CAD'],[
+   table('Bookings',['Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD','Start date','Covered dates','Accepted date','Family reference','Balance CAD','Due now CAD','Owner approved confirmation'],[
     links('Player','Players','Bookings'),links('Family','Families','Bookings'),links('First session',sessions,'Bookings'),links('Attendance','Attendance','Booking'),links('Website Registrations','Website Registrations','Booking'),
     links('Payment Allocations','Payment Allocations','Booking')]),
    table('Payments',['Payment reference','Source payment ID','Amount CAD','Direction','Method','Verification','Family reference','Payment date','Verified by','Evidence reference','Payment context'],[
@@ -34,7 +40,11 @@ test('Family, placement, roster, attendance and payment operations commit to the
     {id:weeklyId,createdTime:day,cellValuesByFieldId:{Session:'Fixture drop-in','Session status':'Confirmed',Date:day,'Session rate CAD':25}}
    ]),
    table('Email Intake',['Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID','Original message link','Next action',
-    'Parent email','Parent name','Player name','Requested training','Web client reference'],[links('Family','Families','Email Intake')])
+    'Parent email','Parent name','Player name','Requested training','Web client reference','Reply workflow','Gmail draft ID','Reply draft link','Parent email notes'],[links('Family','Families','Email Intake')]),
+   table('Email Draft Log',['Email key','Email kind','Source record','Status','Review detail','Recipient','Gmail draft ID','Gmail thread ID','Sent Gmail ID'],[]),
+   table('Email Templates',['Template','Version','HTML'],[],[{id:'template',createdTime:day,cellValuesByFieldId:{
+    Template:'Camp Email Master',Version:'REVIEW05 / Pro-D',HTML:'<img src="logo"><p>VANCOUVER · PRO-D CAMPS</p><p>Registration confirmed</p><h1>{{CAMP_TITLE}}</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p><p>Thanks,<br>Romeo</p><img src="signature">'
+   }}])
   ]});
   const coaches=createCoachStore({store:db}),actor=coaches.actor(OWNER_EMAIL);
   const placementOptions={placementSince:'2026-11-01T00:00:00Z',clock:()=>Date.parse('2026-11-19T18:00:00Z')};
@@ -99,8 +109,49 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.equal(count('Families'),3);
   assert.equal(count('Website Registrations'),3);
   const placement=message('a123456789abcd','new@example.invalid','pass','Fixture Player','Fixture Parent',true);
-  const nativePlacement=nativeFamilyWorkflows(db,()=>day,placementOptions);
-  const fromScanner=()=>writeScannedLedgerEvent(null,classifyMessage(placement,{},actor.email),{},nativePlacement.registrationEvent);
+  placement.internalDate=String(Date.parse('2026-11-19T17:00:00Z'));
+  const drafts=new Map(),owner='romeo@starsoccer.ca',inquiryId='a123456789abc0',original='<first-fixture@example.invalid>';
+  const inquiry={id:inquiryId,threadId:inquiryId,internalDate:placement.internalDate,labelIds:['INBOX'],payload:{
+   mimeType:'text/plain',body:{data:Buffer.from('My child is interested in Friday soccer training.').toString('base64url')},
+   headers:[{name:'From',value:'new@example.invalid'},{name:'To',value:owner},{name:'Subject',value:'Friday soccer inquiry'},{name:'Message-ID',value:original}]
+  }};
+  let mailClock=placementOptions.clock();
+  const mail={
+   registrationSource:async id=>id===placement.id?classifyMessage(placement,{},actor.email):null,
+   prior:async()=>false,findSent:async()=>null,getDraft:async id=>drafts.get(id),
+   async obsolete(id){assert.ok(drafts.has(id));return 'obsolete';},
+   async create(candidate){
+    assert.equal(candidate.to,'new@example.invalid');
+    const confirmation=candidate.kind==='Confirmation';
+    if(confirmation)assert.equal(drafts.size,0);
+    else{assert.equal(candidate.kind,'Receipt');assert.match(candidate.allocationHtml,/25\.00/);}
+    const draft={id:confirmation?'r-1000000':'r-3000000',message:{threadId:confirmation?'a123456789abc1':'a123456789abc3'}};
+    assert.ok(!drafts.has(draft.id));drafts.set(draft.id,draft);return draft;
+   }
+  };
+  const shared=()=>createSharedNativeLedger({db,today:()=>day,actorFor:email=>coaches.actor(email),...placementOptions,clock:()=>mailClock,mailbox:{
+   drafts:mail,connected:async()=>true,parentNotes:{
+   source:async id=>id===inquiryId?{id,thread:id,kind:'parent',contact:'new@example.invalid',received:new Date(Number(inquiry.internalDate)).toISOString(),
+    text:'My child is interested in Friday soccer training.'}:null
+  },inquiries:{
+   labels:{},owner,
+   async read(path){
+    if(path==='messages/'+inquiryId)return inquiry;
+    if(path==='threads/'+inquiryId)return {id:inquiryId,messages:[inquiry]};
+    if(path==='messages')return {messages:[]};
+    assert.fail('Unexpected mailbox read '+path);
+   },
+   async create(input){
+    assert.equal(input.threadId,inquiryId);
+    assert.match(Buffer.from(input.raw,'base64url').toString(),/In-Reply-To: <first-fixture@example.invalid>/);
+    const draft={id:'r-2000000',message:{id:'a123456789abc2',threadId:inquiryId}};
+    assert.equal(drafts.size,1);drafts.set(draft.id,draft);return draft;
+   }
+  }}});
+  const runtime=shared(),earlier=Date.parse('2026-11-19T16:00:00Z');
+  await runtime.queue.put('filing:enabled',true);
+  await runtime.queue.put('mail-drafts:baseline:v1',{at:new Date(earlier).toISOString(),bookings:[],payments:[]});
+  const fromScanner=()=>writeScannedLedgerEvent(null,classifyMessage(placement,{},actor.email),{},runtime.registration);
   await fromScanner();
   await fromScanner();
   assert.equal(count('Bookings'),1);
@@ -110,14 +161,33 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.equal((await roster()).added,1);
   assert.equal((await roster()).duplicate,true);
   const ledger=nativeFamilyWorkflows(db,()=>day);
-  const studio=async(authorize)=>handleStudioLedger(new Request(origin+'/workspace/api/studio-ledger',{
-   method:'POST',body:JSON.stringify({operation:'lookup',messageId:placement.id}),
+  const studio=async(authorize,input={operation:'lookup',messageId:placement.id},service=runtime)=>service.studio(new Request(origin+'/workspace/api/studio-ledger',{
+   method:'POST',body:JSON.stringify(input),
    headers:{'Content-Type':'application/json',...(authorize&&{Authorization:'Bearer '+'a'.repeat(30)})}
-  }),{STUDIO_LEDGER_AUDIENCE:'fixture',STUDIO_LEDGER_SUBJECT:'fixture-owner'},
-   async()=>({payload:{aud:'fixture',sub:'fixture-owner',email_verified:true,email:'romeo@starsoccer.ca'}}),
-   ()=>assert.fail('Studio unexpectedly read Airtable'),undefined,undefined,undefined,undefined,{run:ledger.studio});
+  }),{STUDIO_LEDGER_AUDIENCE:'fixture',STUDIO_LEDGER_SUBJECT:'fixture-owner',STUDIO_LEDGER_NOTES:'true',LIVE_EMAIL_SENDS:'false'},
+   async()=>({payload:{aud:'fixture',sub:'fixture-owner',email_verified:true,email:owner}}));
   assert.equal((await studio(false)).status,401);
   assert.equal((await (await studio(true)).json()).status,'pending');
+  const placed=db.get("SELECT id FROM ol_record WHERE kind='Bookings' AND label=?",'SS-CAMP-'+placement.id);
+  assert.ok(placed);
+  db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)',randomUUID(),owner,'directory-record-updated',new Date(earlier).toISOString(),placed.id,
+   JSON.stringify({fields:{'Owner approved confirmation':true}}));
+  assert.equal((await (await studio(true,{operation:'draft-queue'})).json()).status,'queued');
+  await runtime.drafts({queuedOnly:true});
+  const reopened=shared();
+  assert.equal((await (await studio(true,{operation:'draft-status'},reopened)).json()).status,'checked');
+  assert.equal(drafts.size,1);
+  await reopened.drafts();
+  assert.equal(drafts.size,1);
+  await runtime.records.save('intake',{'Message ID':inquiryId,'Gmail thread ID':inquiryId,'Parent email':'new@example.invalid',
+   Source:'Star Soccer Gmail',Kind:'Question',Review:'New'},{key:'Message ID'});
+  const note={operation:'save-note',messageId:inquiryId,details:{notes:'Friday soccer training'}};
+  assert.equal((await (await studio(true,note)).json()).status,'saved');
+  assert.equal((await (await studio(true,note)).json()).status,'unchanged');
+  const reply={operation:'reply-draft',messageId:inquiryId,replyBody:'Thanks for getting in touch.'};
+  assert.equal((await (await studio(true,reply)).json()).status,'drafted');
+  assert.equal((await (await studio(true,reply,reopened)).json()).status,'existing');
+  assert.equal(drafts.size,2);
   const seat=db.get("SELECT a.source_id FROM ol_record a JOIN ol_link l ON l.origin=a.id AND l.field='Session' JOIN ol_record s ON s.id=l.target WHERE a.kind='Attendance' AND s.source_id=?",weeklyId).source_id;
   const booking=db.get("SELECT b.id,b.source_id FROM ol_record b WHERE b.kind='Bookings' AND b.day=?",day);
   const mark={commandId:randomUUID(),attendanceId:seat,sessionId:weeklyId,playerId:player.id,status:'Present',expectedStatus:'Not marked'};
@@ -125,12 +195,17 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.equal((await ledger.attendance(actor,mark)).duplicate,true);
   const balance=field=>ledgerQuery(db,actor,{view:'record',id:booking.id},day).money.find(item=>item.field===field).cents;
   assert.equal(balance('Due now CAD'),2500);
-  const payment={id:randomUUID(),familyId:household.id,date:day,method:'Cash',reference:'',
+  const payment={id:randomUUID(),familyId:household.id,date:day,method:'E-transfer',reference:'FIXTURE2500',
    items:[{bookingId:booking.source_id,dueCents:2500,applyCents:2500}]};
   assert.equal((await ledger.payment(actor,payment)).saved,true);
   assert.equal((await ledger.payment(actor,payment)).alreadySaved,true);
   assert.equal(count('Payments'),1);
   assert.equal(balance('Due now CAD'),0);
+  mailClock=Date.parse(day+'T20:00:00Z');
+  assert.equal((await (await studio(true,{operation:'draft-queue'},reopened)).json()).status,'queued');
+  await reopened.drafts({queuedOnly:true});
+  assert.ok(drafts.has('r-3000000'));
+  assert.equal(drafts.size,3);
   await ledger.attendance(actor,{...mark,commandId:randomUUID(),status:'Absent',expectedStatus:'Present'});
   assert.equal(balance('Balance CAD'),-2500);
   await ledger.attendance(actor,{...mark,commandId:randomUUID(),expectedStatus:'Absent'});
@@ -139,7 +214,13 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.deepEqual((await api('families/link-player',move)).transferred,{bookings:2,payments:1});
   assert.deepEqual((await api('families/link-player',move)).transferred,{bookings:2,payments:1});
   assert.deepEqual((await api('family',{familyId:destination.id,view:'profile'})).family.players,['Fixture Player']);
-  assert.equal(count('Email Draft Log'),0);
+  assert.equal(count('Email Draft Log'),3);
   assert.equal(db.all('PRAGMA foreign_key_check').length,0);
- }finally{db.close();}
+  db.close();db=openStore(file);
+  const afterRestart=shared();
+  assert.equal((await (await studio(true,{operation:'draft-status'},afterRestart)).json()).status,'checked');
+  assert.equal((await (await studio(true,reply,afterRestart)).json()).status,'existing');
+  assert.equal(drafts.size,3);
+  assert.equal(db.get('PRAGMA integrity_check').integrity_check,'ok');
+ }finally{db.close();rmSync(folder,{recursive:true,force:true});}
 });

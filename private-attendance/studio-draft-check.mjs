@@ -10,9 +10,9 @@ export function studioDraftStatus(state){
 }
 
 // Calls and alarms run on the same serialized mailbox coordinator. A retry shares its original queue entry.
-export async function studioDraftControl(storage,operation,now){
+export async function studioDraftControl(storage,operation,now,connected){
  const state=await storage.get(studioDraftKey)||{};
- if(!await storage.get('refresh')||!await storage.get('filing:enabled')||!await storage.get('mail-drafts:baseline:v1')){
+ if(!(connected?await connected():await storage.get('refresh'))||!await storage.get('filing:enabled')||!await storage.get('mail-drafts:baseline:v1')){
   return {...studioDraftStatus(state),status:'unavailable'};
  }
  if(operation==='draft-status')return studioDraftStatus(state);

@@ -20,8 +20,9 @@ import {runStudioLedger} from './studio-ledger.mjs';
 
 const tables={families:'Families',players:'Players',registrations:'Website Registrations',intake:'Email Intake',
  sessions:'Dated Attendance (internal)',programs:'Session Dates',attendance:'Attendance',bookings:'Bookings',
- enrollments:'Recurring Enrollments',payments:'Payments',allocations:'Payment Allocations'};
-const additional=[tables.registrations,tables.intake,tables.programs,tables.enrollments];
+ enrollments:'Recurring Enrollments',payments:'Payments',allocations:'Payment Allocations',
+ draftLog:'Email Draft Log',templates:'Email Templates',suppression:'Newsletter Suppression'};
+const additional=[tables.registrations,tables.intake,tables.programs,tables.enrollments,tables.draftLog,tables.templates,tables.suppression];
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const emailFields=new Set(['Email','Secondary guardian email','Parent email']);
 const equal=(field,a,b)=>emailFields.has(field)&&typeof a==='string'&&typeof b==='string'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -46,6 +47,9 @@ function matches(filter){
  if(gmail)return row=>String(row.fields['Evidence reference']||'').toLowerCase().includes('gmail '+gmail[1]+';');
  const payment=/^FIND\('([A-Z0-9]+)',UPPER\(\{Source payment ID\}&' '&\{Payment reference\}&' '&\{Evidence reference\}\)\)>0$/.exec(filter);
  if(payment)return row=>['Source payment ID','Payment reference','Evidence reference'].map(key=>row.fields[key]||'').join(' ').toUpperCase().includes(payment[1]);
+ const notes=/^OR\(\{Message ID\}='([a-f0-9]{10,32})',\{Gmail thread ID\}='([a-f0-9]{10,32})',FIND\(' \| \1 \| ',\{Parent email notes\}\)>0\)$/i.exec(filter);
+ if(notes)return row=>row.fields['Message ID']===notes[1]||row.fields['Gmail thread ID']===notes[2]||
+  String(row.fields['Parent email notes']||'').includes(' | '+notes[1]+' | ');
  const or=filter.startsWith('OR(')&&filter.endsWith(')');
  const source=or?filter.slice(3,-1):filter,terms=[];
  const token=/(?:\{([^}]+)\}|(RECORD_ID\(\)))='((?:[^'\\]|\\['\\])*)'/y;
@@ -249,6 +253,13 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   studio(input){
    if(!['lookup','preview','enrich'].includes(input?.operation)||!/^[a-f0-9]{10,32}$/i.test(input?.messageId||''))deny('INVALID_REQUEST',400);
    return capture('service:studio','studio-'+input.operation,db=>runStudioLedger(db,input));
+  },
+  correspondence:{
+   list:(table,fields,filter)=>capture('service:correspondence','mail-read',db=>db.list(table,fields,filter)),
+   save(table,fields,options){
+    if(!['draftLog','registrations','intake'].includes(table))deny('ACCESS_DENIED',403);
+    return capture('service:correspondence','mail-update',db=>db.save(table,fields,options));
+   }
   },
   transfer(actor,input){
    const email=staff(actor);

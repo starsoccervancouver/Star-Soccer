@@ -196,17 +196,17 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
   if(typeof body.messageId!=='string'||!gmailId.test(body.messageId)||
      Object.keys(body).some(k=>!['messageId','operation',...(write?['replyBody']:[])].includes(k))||
      write&&(typeof body.replyBody!=='string'||!body.replyBody.trim()||body.replyBody.length>3000||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body.replyBody)))return json({error:'INVALID_REQUEST'},400);
-  if(!replies||env.LIVE_AIRTABLE_WRITES!=='true'||env.LIVE_EMAIL_SENDS!=='false')return json({error:'STUDIO_DRAFTS_DISABLED'},403);
+  if(!replies||env.LIVE_EMAIL_SENDS!=='false'||(native?native.correspondence!==true:env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_DRAFTS_DISABLED'},403);
   try{
-   if(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+   if(!native&&(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN))throw Error('WRONG_LEDGER');
    return json(await replies({operation:body.operation,messageId:body.messageId,...(write?{replyBody:body.replyBody.trim()}:{})}));
   }catch{return json({error:'STUDIO_INQUIRY_REPLY_UNAVAILABLE'},503);}
  }
  if(body?.operation==='draft-queue'||body?.operation==='draft-status'){
   if(Object.keys(body).length!==1)return json({error:'INVALID_REQUEST'},400);
-  if(!drafts||env.LIVE_AIRTABLE_WRITES!=='true'||env.LIVE_EMAIL_SENDS!=='false')return json({error:'STUDIO_DRAFTS_DISABLED'},403);
+  if(!drafts||env.LIVE_EMAIL_SENDS!=='false'||(native?native.correspondence!==true:env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_DRAFTS_DISABLED'},403);
   try{
-   if(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');
+   if(!native&&(JSON.parse(env.AIRTABLE_CONFIG).baseId!==baseId||!env.AIRTABLE_TOKEN))throw Error('WRONG_LEDGER');
    const result=await drafts(body.operation);
    return json(result,body.operation==='draft-queue'&&result.status==='unavailable'?503:200);
   }catch{return json({error:'STUDIO_DRAFTS_UNAVAILABLE'},503);}
@@ -215,7 +215,16 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
     body.details!==undefined&&(!body.details||typeof body.details!=='object'||Array.isArray(body.details)))return json({error:'INVALID_REQUEST'},400);
  if(native&&['lookup','preview','enrich'].includes(body.operation)){
    if(body.operation==='enrich'&&(env.STUDIO_LEDGER_NOTES!=='true'||native.writes!==true))return json({error:'STUDIO_WRITES_DISABLED'},403);
-   try{return json(await native.run(body));}catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
+   try{
+    const result=await native.run(body);
+    return json(body.operation==='enrich'&&result.status==='pending'&&deferInquiry?await deferInquiry(body):result);
+   }catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
+ }
+ if(native){
+  if(env.STUDIO_LEDGER_NOTES!=='true'||native.writes!==true)return json({error:'STUDIO_WRITES_DISABLED'},403);
+  if(!parent||!native.records)return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);
+  try{return json(await parentNoteAction(native.records,body,parent,parent.queue));}
+  catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
  }
  if(['enrich','prepare-note','save-note','preview-note'].includes(body.operation)&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
  try{

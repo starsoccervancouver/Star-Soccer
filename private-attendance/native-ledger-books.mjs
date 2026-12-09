@@ -30,8 +30,12 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
   const kinds=[...Object.values(names),...extraTables],args=kinds.map(()=>'?').join(',');
   const definitions=new Map(schema.map(t=>[t.name,t.fields]));
   const records=new Map(),nativeIds=new Map(),tables={};
-  const contactEdits=new Map(db.all("SELECT record,payload FROM ol_event WHERE action='family-contact-updated' ORDER BY rowid")
-    .map(row=>[row.record,JSON.parse(row.payload).after]));
+  const edits=new Map();
+  for(const row of db.all("SELECT record,action,payload FROM ol_event WHERE action IN ('family-contact-updated','directory-record-updated') ORDER BY rowid")){
+    const {after,fields}=JSON.parse(row.payload);
+    const patch=after?{'Guardian name':after.name,Email:after.email,Phone:after.phone}:fields;
+    edits.set(row.record,{...edits.get(row.record),...patch});
+  }
   for(const name of kinds){
     records.set(name,new Map());
     nativeIds.set(name,new Map());
@@ -42,10 +46,7 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
       if(f.type!=='multipleRecordLinks'&&raw[f.id]!=null)fields[f.name]=normalize(raw[f.id]);
     }
     if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
-    if(r.kind===names.families&&contactEdits.has(r.id)){
-      const {name,email,phone}=contactEdits.get(r.id);
-      Object.assign(fields,{'Guardian name':name,Email:email,Phone:phone});
-    }
+    Object.assign(fields,edits.get(r.id));
     records.get(r.kind).set(r.source_id,fields);
     nativeIds.get(r.kind).set(r.source_id,r.id);
   }

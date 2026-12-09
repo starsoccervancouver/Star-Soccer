@@ -20,8 +20,12 @@ function familyContactFields(db,family,definition){
  if(Object.values(fields).some(name=>!ids.has(name)))throw Error('Incomplete family contact schema');
  const raw=JSON.parse(family.evidence);
  const contact=Object.fromEntries(Object.entries(fields).map(([key,name])=>[key,raw[ids.get(name)]??'']));
- const latest=db.get("SELECT payload FROM ol_event WHERE record=? AND action='family-contact-updated' ORDER BY rowid DESC LIMIT 1",family.id);
- return latest?JSON.parse(latest.payload).after:contact;
+ for(const event of db.all("SELECT payload FROM ol_event WHERE record=? AND action IN ('family-contact-updated','directory-record-updated') ORDER BY rowid",family.id)){
+  const {after,fields:patch}=JSON.parse(event.payload);
+  if(after)Object.assign(contact,after);
+  else for(const [key,name] of Object.entries(fields))if(Object.hasOwn(patch,name))contact[key]=patch[name]??'';
+ }
+ return contact;
 }
 
 export function nativeFamilyContacts(db){

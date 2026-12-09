@@ -67,7 +67,7 @@ export function airtableClient(config, token, fetchFn=fetch) {
   };
 }
 import {formInquiryNote} from './parent-email-notes.mjs';
-export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,now=new Date()}={}) {
+export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,reviewFamilyMatch,now=new Date()}={}) {
   if(!event)return;
   const e=event;
   if(e.type==='private-session-reply')return recordPrivateSessionReply(db,e,readPrivateForm);
@@ -119,6 +119,10 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
   if((!e.form&&e.type!=='accepted-inquiry')||!e.contact||!e.child||!/^SS-[A-Z0-9-]{4,100}$/i.test(e.reference||''))return intake('Registration candidate','Needs clarification','Review this registration message and match it to a child and program.',summary);
   const matches=emailAcceptance?[]:await db.list('registrations',registrationFields, 'OR('+exact('Source Gmail ID',e.id)+','+exact('Reference',e.reference)+')');
   if(matches.length>1||matches.some(r=>(r.fields.Child&&normalize(r.fields.Child)!==normalize(e.child))||(r.fields['Parent email']&&r.fields['Parent email'].toLowerCase()!==e.contact)))return intake('Registration candidate','Needs clarification','Conflicting registration reference or identity. Review the existing entries.',summary);
+  if(reviewFamilyMatch&&await reviewFamilyMatch(db,e,families)){
+    const {Family:unconfirmed,...details}=summary;
+    return intake('Registration candidate','Needs clarification','Review the existing family and player before linking this registration.',details);
+  }
   let registration=matches[0], children=[];
   if(registration&&registration.fields['Source Gmail ID']===e.id&&e.playerHistory&&!registration.fields['Player history at registration'])await db.save('registrations',{'Player history at registration':e.playerHistory},{id:registration.id});
   const weekly=confirmedDraftFlow && ['SS-WEEKLY-V2','SS-PASS-V1'].includes(e.version)?weeklyRequest(e,await readPublished?.()):null;

@@ -38,7 +38,7 @@ const random=()=>randomBytes(32).toString('base64url');
 const same=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",'Permissions-Policy':'publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(self), geolocation=()'};
-export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyContact=null,familyPlayerLink=null,directoryCreate=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,saveOwnerDecision=null,gmailSync=null,parentReportEmail=null,findParentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
+export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,nativeLedger=null,ledgerReady=()=>!!nativeLedger,ledgerCorrection=null,sessionBooks=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyContact=null,familyPlayerLink=null,directoryCreate=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,saveOwnerDecision=null,gmailSync=null,parentReportEmail=null,findParentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
  origin=validateWorkspaceOrigin(origin);basePath=validateCoachPath(basePath);
  const preview = origin==='https://starsoccer.ca' && basePath==='/coachdesk' && googleAuth
    ? createOperationsPreview({cookieKey,origin,coaches,overview,familyLedger,clock}) : null;
@@ -94,6 +94,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(pending?.length)data.pendingAttendance=pending;
   if(!full)return data;
   return {...data,
+   ...(ledgerReady()&&actor.role==='owner'?{nativeLedgerAvailable:true}:{}),
    ...(familyFollowups&&data.profile.role==='owner'?{familyFollowupsAvailable:true}:{}),
    ...(sessionBooks&&(data.profile.role==='owner'||data.profile.role==='admin'&&data.profile.familyAccess===true)?{booksAvailable:true}:{}),
    ...(bookingPayments&&data.profile.role==='owner'?{paymentRecordingAvailable:true}:{}),
@@ -233,6 +234,18 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
    return json(200,{profile:result.profile,csrfToken:result.csrf,...balanceOpening(request,result.profile)},{'Set-Cookie':'__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'});
   }
   if(!signed)deny('SIGN_IN_REQUIRED',401);const actor=signed.actor;
+  if(path==='/workspace/api/v1/ledger/attendance'){
+   coaches.owner(actor);if(!ledgerCorrection)deny('NOT_FOUND',404);
+   if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
+   const input=await body(request,['key','id','expected','mark']);
+   return json(200,ledgerCorrection(currentSession(raw,signed).actor,input));
+  }
+  if(path==='/workspace/api/v1/ledger/query'){
+   coaches.owner(actor);if(!nativeLedger)deny('NOT_FOUND',404);
+   if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
+   const input=await body(request,['view','kind','id','search','status','after']);
+   const result=await nativeLedger(currentSession(raw,signed).actor,input); coaches.owner(currentSession(raw,signed).actor); return json(200,result);
+  }
   const inquiry=/^\/workspace\/api\/coach-inquiry\/([a-f0-9]{10,32})$/.exec(path);
   if(inquiry&&['GET','POST'].includes(request.method)){
    const mailbox=coachMailbox(actor);
@@ -873,7 +886,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/users/save'){const v=await body(request,['email','name','role','active','expectedVersion']);return json(200,{users:coaches.saveUser(actor,v)});}
   if(path==='/workspace/api/users/invite'){const v=await body(request,['email']);return json(200,auth.issueInvite(actor,v.email));}
   if(path==='/workspace/api/assign'){const v=await body(request,['email','sessionId','assigned']);coaches.requireSession(actor,v.sessionId);const data=await overview({});if(!data.sessions.some(s=>s.id===v.sessionId))deny('SESSION_NOT_FOUND',404);return json(200,coaches.assign(actor,v));}
-  if(path==='/workspace/api/legacy-notes'){await body(request,[]);if(!coaches.full(actor))deny();return json(200,{notes:await legacyNotes()});}
+  if(path==='/workspace/api/legacy-notes'){await body(request,[]);if(!coaches.full(actor))deny();const notes=await legacyNotes();if(!coaches.full(currentSession(raw,signed).actor))deny();return json(200,{notes});}
   if(path==='/workspace/api/attendance/status'){
    const {commandId}=await body(request,['commandId']);
    if(typeof commandId!=='string'||!/^[A-Za-z0-9_-]{16,100}$/.test(commandId))deny('INVALID_ATTENDANCE_CHANGE',400);

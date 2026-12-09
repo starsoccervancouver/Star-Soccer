@@ -10,5 +10,5 @@ export function coachReturnFragment(value){
  if(typeof value==='string'&&/^#view=reports&filter=(?:(?:inquiries|registrations|payments|other)&item=[\w-]{43}|inquiries&item=[a-f0-9]{10,32})$/.test(value))return value;
  if(typeof value==='string'&&/^#view=profiles&player=rec[A-Za-z0-9]{14}$/.test(value))return value;
  if(typeof value==='string'&&/^#view=books&balance=(family|player)-rec[A-Za-z0-9]{14}&receipt=rec[A-Za-z0-9]{14}$/.test(value))return value;
- return typeof value==='string'&&value.length<=180&&/^#view=(?:home|plan|profiles|families|books|reports|library|coaches|settings|team|activity|legacy)(?:&(?:family|balance|session|section|filter)=[A-Za-z0-9-]+){0,3}$/.test(value)?value:'';
+ return typeof value==='string'&&value.length<=180&&/^#view=(?:home|plan|profiles|families|books|ledger|reports|library|coaches|settings|team|activity|legacy)(?:&(?:family|balance|session|section|filter)=[A-Za-z0-9-]+){0,3}$/.test(value)?value:'';
 }

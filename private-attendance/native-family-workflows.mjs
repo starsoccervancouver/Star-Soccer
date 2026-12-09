@@ -1,15 +1,21 @@
 import {randomBytes,randomUUID} from 'node:crypto';
-import {deny} from './coach-store.mjs';
+import {CoachError,deny} from './coach-store.mjs';
 import {classifyMessage,normalize} from './gmail-message.mjs';
 import {syncLedgerEvent} from './gmail-ledger.mjs';
-import {addParentForUnlinkedPlayer} from './unlinked-player-parent.mjs';
+import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
 import {currentLedgerBooks} from './native-ledger-books.mjs';
 import {nativeId,statusField} from './native-ledger.mjs';
 import {nativeFamilyContacts} from './native-family-contact.mjs';
 import {createNativeFamilyReader} from './native-family-reader.mjs';
+import {createSessionRoster} from './coach-session-roster.mjs';
+import {planPlayerFamilyFinances} from './player-family-finances.mjs';
+import {touchesPayment} from './player-family-transfer.mjs';
 
-const tables={families:'Families',players:'Players',registrations:'Website Registrations',intake:'Email Intake'};
+const tables={families:'Families',players:'Players',registrations:'Website Registrations',intake:'Email Intake',
+ sessions:'Dated Attendance (internal)',programs:'Session Dates',attendance:'Attendance',bookings:'Bookings',
+ enrollments:'Recurring Enrollments',payments:'Payments',allocations:'Payment Allocations'};
+const additional=[tables.registrations,tables.intake,tables.programs,tables.enrollments];
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const emailFields=new Set(['Email','Secondary guardian email','Parent email']);
 const equal=(field,a,b)=>emailFields.has(field)&&typeof a==='string'&&typeof b==='string'?a.toLowerCase()===b.toLowerCase():a===b;
@@ -44,14 +50,14 @@ function matches(filter){
  return row=>terms.some(term=>term(row));
 }
 
-export function nativeFamilyWorkflows(db,today){
+export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clock=()=>Date.now()}={}){
  const source=db.get('SELECT base,schema_json FROM ol_import');
  const schema=JSON.parse(source.schema_json),byName=new Map(schema.map(t=>[t.name,t])),byId=new Map(schema.map(t=>[t.id,t]));
  const revision=()=>db.get('SELECT coalesce(max(rowid),0) AS n FROM ol_event').n;
  async function capture(actor,operation,work){
   const expected=revision();
-  const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,[tables.registrations,tables.intake]);
-  const changed=new Map();
+  const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,additional);
+  const changed=new Map(),commands=[];
   function mark(kind,id,row){
    const native=nativeIds.get(kind).get(id);
    if(!changed.has(native))changed.set(native,{kind,id,native,before:structuredClone(row)});
@@ -101,16 +107,21 @@ export function nativeFamilyWorkflows(db,today){
     return [...rows].map(([id,fields])=>({id,fields})).filter(matches(filter))
      .map(row=>({id:row.id,fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
    },
-   save
+   save,
+   saveMany:(name,rows,options)=>rows.map(row=>save(name,row,options)),
+   updateExisting:(name,ids,fields)=>ids.map(id=>save(name,fields,{id}))
   };
-  const result=await work(adapter);
+  const commandStore={get:db.get.bind(db),all:db.all.bind(db),run(sql,...args){
+   if(!sql.startsWith('CREATE TABLE'))commands.push([sql,...args]);
+  }};
+  const result=await work(adapter,commandStore);
   db.transaction(()=>{
    if(revision()!==expected)deny('LEDGER_CONFLICT',409);
    const time=new Date().toISOString();
    for(const {kind,id,native,before} of changed.values()){
     if(before)continue;
     const row=records.get(kind).get(id),definition=byName.get(kind),primary=definition.fields.find(f=>f.id===definition.primaryFieldId);
-    const day=String(row['Received at']||row['Received date']||'').slice(0,10);
+    const day=String(row['Received at']||row['Received date']||row['Start date']||row['Session date']||'').slice(0,10);
     db.run('INSERT INTO ol_record VALUES(?,?,?,?,?,?,?,?)',native,kind,id,time,String(row[primary.name]||id),row[statusField[kind]]||'',day,'{}');
    }
    for(const {kind,id,native,before} of changed.values()){
@@ -124,8 +135,12 @@ export function nativeFamilyWorkflows(db,today){
      }else patch[field.name]=row[field.name];
     }
     if(!Object.keys(patch).length&&before&&same(before,row))continue;
+    const status=statusField[kind];
+    if(status&&Object.hasOwn(patch,status))db.run('UPDATE ol_record SET status=? WHERE id=?',patch[status],native);
     db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'directory-record-updated',time,native,JSON.stringify({operation,fields:patch}));
    }
+   for(const [sql,...args] of commands)db.run(sql,...args);
+   if(commands.length&&operation.startsWith('roster-'))db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'roster-command',time,null,JSON.stringify({operation}));
   });
   return result;
  }
@@ -133,19 +148,75 @@ export function nativeFamilyWorkflows(db,today){
   if(actor?.role!=='owner'&&!(actor?.role==='admin'&&actor.familyAccess===true))deny('ACCESS_DENIED',403);
   return actor.email;
  }
+ const roster=(adapter,store)=>createSessionRoster({db:adapter,store,today,sessionRateField:'Session rate CAD'});
+ async function transfer(adapter,raw){
+  const move=validatePlayerFamilyLink(raw);
+  if(!move.expectedFamilyId||!move.familyId)return linkPlayerToExistingFamily(adapter,move);
+  const current=await readPlayerFamilyLink(adapter,move);
+  const player=db.get("SELECT id FROM ol_record WHERE kind='Players' AND source_id=?",move.playerId);
+  const receipt=db.get("SELECT payload FROM ol_event WHERE record=? AND action='family-transfer-completed' ORDER BY rowid DESC LIMIT 1",player.id);
+  if(current===move.familyId){
+   const prior=receipt&&JSON.parse(receipt.payload);
+   const transferred=prior?.move.expectedFamilyId===move.expectedFamilyId&&prior.move.familyId===move.familyId?prior.transferred:{bookings:0,payments:0};
+   return {playerId:move.playerId,familyId:move.familyId,changed:false,transferred};
+  }
+  if(current!==move.expectedFamilyId)deny('INCONSISTENT_FAMILY_LINK',409);
+  const plan=await planPlayerFamilyFinances(adapter,move);
+  if(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='booking_payment_commands'")&&
+     db.all('SELECT plan FROM booking_payment_commands WHERE done=0').some(row=>touchesPayment(JSON.parse(row.plan),move.playerId,plan))){
+   plan.issues.push({kind:'payment',reference:'Pending payment',reason:'Finish saving the pending payment for this player before moving their records.'});
+  }
+  if(plan.issues.length){
+   const error=new CoachError('FAMILY_TRANSFER_REVIEW',409);
+   error.issues=plan.issues;
+   throw error;
+  }
+  for(const table of ['bookings','payments','enrollments']){
+   const fields={Family:[move.familyId],...(table==='enrollments'?{}:{'Family reference':plan.familyReference})};
+   await adapter.updateExisting(table,plan[table],fields);
+  }
+  const verified=await planPlayerFamilyFinances(adapter,move,plan,true);
+  if(verified.issues.length||verified.evidence!==plan.evidence)deny('FAMILY_TRANSFER_REVIEW',409);
+  const result=await linkPlayerToExistingFamily(adapter,move,plan.familyReference);
+  return {...result,transferred:{bookings:plan.bookings.length,payments:plan.payments.length}};
+ }
  return {
   addParent:(actor,input)=>capture(staff(actor),'add-parent',db=>addParentForUnlinkedPlayer(db,input)),
   create:(actor,input)=>capture(staff(actor),'directory-create',db=>createDirectoryRecord(db,input)),
+  transfer(actor,input){
+   const email=staff(actor);
+   return capture(email,'family-transfer',async(adapter,store)=>{
+    const result=await transfer(adapter,input);
+    if(result.changed&&result.transferred){
+     const player=db.get("SELECT id FROM ol_record WHERE kind='Players' AND source_id=?",input.playerId);
+     store.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),email,'family-transfer-completed',
+      new Date().toISOString(),player.id,JSON.stringify({move:validatePlayerFamilyLink(input),transferred:result.transferred}));
+    }
+    return result;
+   });
+  },
+  roster(actor,operation,input){
+   if(actor?.role!=='owner')deny('OWNER_ONLY',403);
+   if(!['options','add','sync'].includes(operation))deny('INVALID_REQUEST',400);
+   roster(null,db);
+   return capture(actor.email,'roster-'+operation,(adapter,store)=>{
+    const service=roster(adapter,store);
+    if(operation==='add')return service.add(actor.email,input);
+    if(operation==='options')return service.options(input.sessionId);
+    return service.sync();
+   });
+  },
   registration(message,labels,ownerEmail){
    const event=classifyMessage(message,labels,ownerEmail);
    if(event?.type!=='registration'||event.sender!=='noreply@formspree.io'||!event.form)deny('UNVERIFIED_REGISTRATION',400);
-   return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch}));
+   return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch,
+    campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}));
   }
  };
 }
 
-export function createNativeFamilyOperations(db,today,actorFor){
- const workflow=nativeFamilyWorkflows(db,today),contacts=nativeFamilyContacts(db);
+export function createNativeFamilyOperations(db,today,actorFor,options){
+ const workflow=nativeFamilyWorkflows(db,today,options),contacts=nativeFamilyContacts(db);
  const familyLedger=createNativeFamilyReader(db,today);
  async function update(work){
   const result=await work();
@@ -156,6 +227,11 @@ export function createNativeFamilyOperations(db,today,actorFor){
   familyLedger,
   directoryCreate:(email,input)=>update(()=>workflow.create(actorFor(email),input)),
   familyContact:(email,input)=>update(()=>contacts.update(actorFor(email),input)),
+  familyPlayerLink:(email,input)=>update(()=>workflow.transfer(actorFor(email),input)),
+  sessionRoster(op,{actor,input}){
+   if(!['coach-roster-add','coach-roster-options'].includes(op))deny('INVALID_REQUEST',400);
+   return update(()=>workflow.roster(actorFor(actor),op==='coach-roster-add'?'add':'options',input));
+  },
   familyParentName:(email,input)=>update(async()=>{
    const actor=actorFor(email);
    if(!input.playerId)return contacts.addName(actor,input);

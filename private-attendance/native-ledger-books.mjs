@@ -45,8 +45,8 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
     for(const f of definitions.get(r.kind)||[]){
       if(f.type!=='multipleRecordLinks'&&raw[f.id]!=null)fields[f.name]=normalize(raw[f.id]);
     }
-    if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
     Object.assign(fields,edits.get(r.id));
+    if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
     records.get(r.kind).set(r.source_id,fields);
     nativeIds.get(r.kind).set(r.source_id,r.id);
   }
@@ -55,6 +55,14 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
     (fields[e.field]??=[]).push(e.target);
   }
   for(const [key,name] of Object.entries(names))tables[key]=Array.from(records.get(name),([id,fields])=>({id,fields}));
+  const attendanceById=records.get(names.attendance);
+  for(const {fields:b} of tables.bookings){
+    if(b['Billing basis'])continue;
+    const start=b['Start date'];
+    b['Billing basis']=start&&start<'2026-11-21'?'Historical':
+      b['Fixed-price package']||['Four consecutive sessions','Camp package'].includes(b['Booking type'])?'Pass or package':'Attendance';
+    b['Linked session count']=new Set((b.Attendance||[]).map(id=>one(attendanceById.get(id)?.Session)).filter(Boolean)).size;
+  }
   const visits=countBillableVisits(tables.attendance,records.get(names.bookings),records.get(names.sessions),today);
   const applied=verifiedAllocations(tables,records.get(names.bookings));
   projectBookings(tables.bookings,records.get(names.sessions),visits,applied,today);

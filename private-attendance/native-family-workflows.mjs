@@ -4,13 +4,19 @@ import {classifyMessage,normalize} from './gmail-message.mjs';
 import {syncLedgerEvent} from './gmail-ledger.mjs';
 import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
-import {currentLedgerBooks} from './native-ledger-books.mjs';
+import {currentLedgerBooks,projectCurrentBooks} from './native-ledger-books.mjs';
 import {nativeId,statusField} from './native-ledger.mjs';
 import {nativeFamilyContacts} from './native-family-contact.mjs';
 import {createNativeFamilyReader} from './native-family-reader.mjs';
 import {createSessionRoster} from './coach-session-roster.mjs';
 import {planPlayerFamilyFinances} from './player-family-finances.mjs';
 import {touchesPayment} from './player-family-transfer.mjs';
+import {validateAttendanceCommand} from './coach-attendance.mjs';
+import {prepareAttendedVisit} from './attendance-billing.mjs';
+import {checkAutomaticPassVisit} from './flexible-pass.mjs';
+import {createBookingPayments} from './booking-payments.mjs';
+import {readPaymentBooks} from './session-books.mjs';
+import {runStudioLedger} from './studio-ledger.mjs';
 
 const tables={families:'Families',players:'Players',registrations:'Website Registrations',intake:'Email Intake',
  sessions:'Dated Attendance (internal)',programs:'Session Dates',attendance:'Attendance',bookings:'Bookings',
@@ -19,6 +25,7 @@ const additional=[tables.registrations,tables.intake,tables.programs,tables.enro
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const emailFields=new Set(['Email','Secondary guardian email','Parent email']);
 const equal=(field,a,b)=>emailFields.has(field)&&typeof a==='string'&&typeof b==='string'?a.toLowerCase()===b.toLowerCase():a===b;
+const calculated=new Set(['formula','rollup','count','multipleLookupValues','autoNumber','createdTime','lastModifiedTime']);
 
 async function reviewFamilyMatch(db,event,families){
  if(families.length>1)return true;
@@ -33,6 +40,12 @@ async function reviewFamilyMatch(db,event,families){
 // registration capture path are supported here.
 function matches(filter){
  if(!filter)return ()=>true;
+ const prefix=/^LEFT\(\{Allocation ID\},(\d+)\)='([\w-]+)'$/.exec(filter);
+ if(prefix&&Number(prefix[1])===prefix[2].length)return row=>row.fields['Allocation ID']?.startsWith(prefix[2]);
+ const gmail=/^FIND\('gmail ([a-z0-9]+);',LOWER\(\{Evidence reference\}\)\)>0$/.exec(filter);
+ if(gmail)return row=>String(row.fields['Evidence reference']||'').toLowerCase().includes('gmail '+gmail[1]+';');
+ const payment=/^FIND\('([A-Z0-9]+)',UPPER\(\{Source payment ID\}&' '&\{Payment reference\}&' '&\{Evidence reference\}\)\)>0$/.exec(filter);
+ if(payment)return row=>['Source payment ID','Payment reference','Evidence reference'].map(key=>row.fields[key]||'').join(' ').toUpperCase().includes(payment[1]);
  const or=filter.startsWith('OR(')&&filter.endsWith(')');
  const source=or?filter.slice(3,-1):filter,terms=[];
  const token=/(?:\{([^}]+)\}|(RECORD_ID\(\)))='((?:[^'\\]|\\['\\])*)'/y;
@@ -58,6 +71,8 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   const expected=revision();
   const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,additional);
   const changed=new Map(),commands=[];
+  const created=new Map(db.all('SELECT source_id,created FROM ol_record').map(r=>[r.source_id,r.created]));
+  let changedSinceRead=false;
   function mark(kind,id,row){
    const native=nativeIds.get(kind).get(id);
    if(!changed.has(native))changed.set(native,{kind,id,native,before:structuredClone(row)});
@@ -74,6 +89,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    }else if(!rows.has(id))throw Error('Unknown native record');
    if(!id){
     id='rec'+randomBytes(7).toString('hex');
+    created.set(id,new Date(clock()).toISOString());
     nativeIds.get(kind).set(id,nativeId(source.base,definition.id,id));
     mark(kind,id,undefined);
     rows.set(id,{});
@@ -83,6 +99,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     const field=definition.fields.find(f=>f.name===name);
     if(!field)throw Error('Unknown directory field '+name);
     if(same(row[name],value))continue;
+    changedSinceRead=true;
     mark(kind,id,row);
     if(field.type==='multipleRecordLinks'){
      const peer=byId.get(field.config.linkedTableId),peerRows=records.get(peer?.name);
@@ -98,14 +115,18 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     }
     row[name]=structuredClone(value);
    }
-   return {id,fields:structuredClone(row)};
+   return {id,createdTime:created.get(id),fields:structuredClone(row)};
   }
   const adapter={
    list(name,fields,filter){
+    if(changedSinceRead){
+     projectCurrentBooks(records,today());
+     changedSinceRead=false;
+    }
     const rows=records.get(tables[name]);
     if(!rows)throw Error('Unsupported directory table');
     return [...rows].map(([id,fields])=>({id,fields})).filter(matches(filter))
-     .map(row=>({id:row.id,fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
+     .map(row=>({id:row.id,createdTime:created.get(row.id),fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
    },
    save,
    saveMany:(name,rows,options)=>rows.map(row=>save(name,row,options)),
@@ -127,6 +148,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    for(const {kind,id,native,before} of changed.values()){
     const row=records.get(kind).get(id),patch={};
     for(const field of byName.get(kind).fields){
+     if(calculated.has(field.type))continue;
      if(same(before?.[field.name],row[field.name]))continue;
      if(field.type==='multipleRecordLinks'){
       const peer=byId.get(field.config.linkedTableId);
@@ -140,7 +162,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'directory-record-updated',time,native,JSON.stringify({operation,fields:patch}));
    }
    for(const [sql,...args] of commands)db.run(sql,...args);
-   if(commands.length&&operation.startsWith('roster-'))db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'roster-command',time,null,JSON.stringify({operation}));
+   if(commands.length&&!changed.size&&operation!=='family-transfer')db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'ledger-command',time,null,JSON.stringify({operation}));
   });
   return result;
  }
@@ -149,6 +171,38 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   return actor.email;
  }
  const roster=(adapter,store)=>createSessionRoster({db:adapter,store,today,sessionRateField:'Session rate CAD'});
+ const payments=(adapter,store)=>createBookingPayments({store,db:adapter,today,
+  books:input=>readPaymentBooks(adapter.list,new Date(today()+'T12:00:00Z'),'America/Vancouver',input)});
+ function registrationEvent(event){
+  if(event?.type!=='registration'||event.sender!=='noreply@formspree.io'||!event.form)deny('UNVERIFIED_REGISTRATION',400);
+  return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch,
+   campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}));
+ }
+ async function attendance(adapter,store,actor,input){
+  const cmd=validateAttendanceCommand(input);
+  const [a]=await adapter.list('attendance',['Player','Session','Attendance status','Coverage state','Session date'],"RECORD_ID()='"+cmd.attendanceId+"'");
+  const [s]=await adapter.list('sessions',['Date','Session status','Weekly program'],"RECORD_ID()='"+cmd.sessionId+"'");
+  const exactly=(list,id)=>list?.length===1&&list[0]===id;
+  if(!a||!s||!exactly(a.fields.Player,cmd.playerId)||!exactly(a.fields.Session,cmd.sessionId)||
+    a.fields['Coverage state']!=='Active'||a.fields['Session date']!==s.fields.Date)deny('ATTENDANCE_IDENTITY_CHANGED',409);
+  if(s.fields['Session status']==='Cancelled'||cmd.status!=='Not marked'&&s.fields.Date>today())deny('SESSION_NOT_STARTED',409);
+  const key='native-attendance:'+cmd.commandId,payload=JSON.stringify(cmd),current=a.fields['Attendance status']||'Not marked';
+  const prior=db.get('SELECT actor,payload FROM ol_event WHERE key=?',key);
+  if(prior){
+   if(prior.actor!==actor||prior.payload!==payload)deny('COMMAND_CONFLICT',409);
+   return {saved:true,duplicate:true,status:current,...(current!==cmd.status&&{superseded:true})};
+  }
+  if(current!==cmd.expectedStatus)throw Object.assign(new CoachError('ATTENDANCE_CHANGED',409),{currentStatus:current});
+  if(cmd.status==='Present'){
+   const seats=(await adapter.list('attendance',['Player','Session','Coverage state'])).filter(row=>exactly(row.fields.Session,s.id)&&row.fields['Coverage state']==='Active');
+   const session={id:s.id,date:s.fields.Date,programId:s.fields['Weekly program']?.[0],players:seats.map(row=>({playerId:row.fields.Player?.[0]}))};
+   await prepareAttendedVisit(adapter,cmd,session,{holdWeeklyCharge:true,checkPassVisit:(db,args)=>checkAutomaticPassVisit(db,args,{now:new Date(clock())})});
+  }
+  await adapter.save('attendance',{'Attendance status':cmd.status},{id:a.id});
+  const record=db.get("SELECT id FROM ol_record WHERE kind='Attendance' AND source_id=?",a.id).id;
+  store.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)',key,actor,'attendance-correction',new Date(clock()).toISOString(),record,payload);
+  return {saved:true,status:cmd.status};
+ }
  async function transfer(adapter,raw){
   const move=validatePlayerFamilyLink(raw);
   if(!move.expectedFamilyId||!move.familyId)return linkPlayerToExistingFamily(adapter,move);
@@ -183,6 +237,19 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
  return {
   addParent:(actor,input)=>capture(staff(actor),'add-parent',db=>addParentForUnlinkedPlayer(db,input)),
   create:(actor,input)=>capture(staff(actor),'directory-create',db=>createDirectoryRecord(db,input)),
+  attendance(actor,input){
+   if(actor?.role!=='owner')deny('OWNER_ONLY',403);
+   return capture(actor.email,'attendance',(adapter,store)=>attendance(adapter,store,actor.email,input));
+  },
+  payment(actor,input){
+   if(actor?.role!=='owner')deny('OWNER_ONLY',403);
+   payments(null,db);
+   return capture(actor.email,'payment',(adapter,store)=>payments(adapter,store).save(actor.email,input));
+  },
+  studio(input){
+   if(!['lookup','preview','enrich'].includes(input?.operation)||!/^[a-f0-9]{10,32}$/i.test(input?.messageId||''))deny('INVALID_REQUEST',400);
+   return capture('service:studio','studio-'+input.operation,db=>runStudioLedger(db,input));
+  },
   transfer(actor,input){
    const email=staff(actor);
    return capture(email,'family-transfer',async(adapter,store)=>{
@@ -206,12 +273,8 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     return service.sync();
    });
   },
-  registration(message,labels,ownerEmail){
-   const event=classifyMessage(message,labels,ownerEmail);
-   if(event?.type!=='registration'||event.sender!=='noreply@formspree.io'||!event.form)deny('UNVERIFIED_REGISTRATION',400);
-   return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch,
-    campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}));
-  }
+  registrationEvent,
+  registration:(message,labels,ownerEmail)=>registrationEvent(classifyMessage(message,labels,ownerEmail))
  };
 }
 

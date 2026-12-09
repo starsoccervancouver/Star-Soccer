@@ -175,7 +175,7 @@ export async function replayStudioInquiries(storage,db,now=Date.now(),readSentId
  }
 }
 
-export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent,drafts,replies){
+export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger=airtableClient,deferInquiry,parent,drafts,replies,native){
  const audience=env.STUDIO_LEDGER_AUDIENCE;
  if(!audience||!env.STUDIO_LEDGER_SUBJECT)return json({error:'STUDIO_BRIDGE_DISABLED'},404);
  if(request.method!=='POST'||new URL(request.url).search||!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'INVALID_REQUEST'},400);
@@ -213,6 +213,10 @@ export async function handleStudioLedger(request,env,verify=jwtVerify,openLedger
  }
  if(typeof body?.messageId!=='string'||!gmailId.test(body.messageId)||!['lookup','preview','enrich','prepare-note','save-note','preview-note'].includes(body.operation)||
     body.details!==undefined&&(!body.details||typeof body.details!=='object'||Array.isArray(body.details)))return json({error:'INVALID_REQUEST'},400);
+ if(native&&['lookup','preview','enrich'].includes(body.operation)){
+   if(body.operation==='enrich'&&(env.STUDIO_LEDGER_NOTES!=='true'||native.writes!==true))return json({error:'STUDIO_WRITES_DISABLED'},403);
+   try{return json(await native.run(body));}catch{return json({error:'STUDIO_LEDGER_UNAVAILABLE'},503);}
+ }
  if(['enrich','prepare-note','save-note','preview-note'].includes(body.operation)&&(env.STUDIO_LEDGER_NOTES!=='true'||env.LIVE_AIRTABLE_WRITES!=='true'))return json({error:'STUDIO_WRITES_DISABLED'},403);
  try{
   const config=JSON.parse(env.AIRTABLE_CONFIG);if(config.baseId!==baseId||!env.AIRTABLE_TOKEN)throw Error('WRONG_LEDGER');

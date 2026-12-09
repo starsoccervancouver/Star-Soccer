@@ -2,6 +2,7 @@ import {buildSessionBooks,unpaidSessionRows} from './session-books.mjs';
 
 const names={sessions:'Dated Attendance (internal)',attendance:'Attendance',bookings:'Bookings',players:'Players',families:'Families',payments:'Payments',allocations:'Payment Allocations'};
 export const hasBookFields=kind=>Object.values(names).includes(kind);
+const derivedBookings=new WeakSet();
 const one=ids=>ids?.length===1?ids[0]:null;
 const amount=value=>Number.isFinite(value)?Math.round(value*100):null;
 const dollars=cents=>cents==null?null:cents/100;
@@ -54,20 +55,31 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
     const fields=records.get(e.kind).get(e.source_id);
     (fields[e.field]??=[]).push(e.target);
   }
+  return {records,tables:projectCurrentBooks(records,today),nativeIds};
+}
+
+export function projectCurrentBooks(records,today){
+  const tables={};
   for(const [key,name] of Object.entries(names))tables[key]=Array.from(records.get(name),([id,fields])=>({id,fields}));
   const attendanceById=records.get(names.attendance);
   for(const {fields:b} of tables.bookings){
-    if(b['Billing basis'])continue;
+    if(b['Billing basis']&&!derivedBookings.has(b))continue;
+    derivedBookings.add(b);
     const start=b['Start date'];
     b['Billing basis']=start&&start<'2026-11-21'?'Historical':
       b['Fixed-price package']||['Four consecutive sessions','Camp package'].includes(b['Booking type'])?'Pass or package':'Attendance';
     b['Linked session count']=new Set((b.Attendance||[]).map(id=>one(attendanceById.get(id)?.Session)).filter(Boolean)).size;
   }
+  for(const {fields:p} of tables.payments){
+    if(p['Verified signed CAD']!=null||!Number.isFinite(p['Amount CAD']))continue;
+    p['Verified signed CAD']=p.Verification==='Verified'&&p['Evidence reference']&&p['Verified by']&&['Incoming','Refund'].includes(p.Direction)?
+      (p.Direction==='Refund'?-1:1)*p['Amount CAD']:0;
+  }
   const visits=countBillableVisits(tables.attendance,records.get(names.bookings),records.get(names.sessions),today);
   const applied=verifiedAllocations(tables,records.get(names.bookings));
   projectBookings(tables.bookings,records.get(names.sessions),visits,applied,today);
   projectHouseholds(tables,records.get(names.families));
-  return {records,tables,nativeIds};
+  return tables;
 }
 
 function countBillableVisits(attendance,bookings,sessions,today){

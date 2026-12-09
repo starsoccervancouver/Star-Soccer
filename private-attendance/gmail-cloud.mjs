@@ -45,7 +45,12 @@ function open(value,secret) {
   const cipher=createDecipheriv('aes-256-gcm',key,iv);cipher.setAuthTag(tag);
   return Buffer.concat([cipher.update(data),cipher.final()]).toString('utf8');
 }
-export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
+export function writeScannedLedgerEvent(db,event,options,nativeRegistration){
+  if(nativeRegistration&&event?.type==='registration'&&event.form&&event.sender==='noreply@formspree.io')
+    return nativeRegistration(event);
+  return syncLedgerEvent(db,event,options);
+}
+export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration}={}) {
   const config=JSON.parse(env.AIRTABLE_CONFIG);
   const readPublished=publishedReader(fetchFn,clock);
   const ledger=airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
@@ -201,11 +206,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now}={}) {
             }
             const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
-            await syncLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
+            await writeScannedLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
               readPrivateForm:async id=>{
                 try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
                 catch(error){if(error.message==='GMAIL_404')return null;throw error;}
-              }});
+              }},nativeRegistration);
             processedDeposit=event?.type==='payment'&&event.verified;
         }
         }catch(err){

@@ -10,6 +10,32 @@
   }
   if(typeof module!=='undefined'&&module.exports){module.exports={event};return;}
   const queue=[];
+  const metaPixelId = '2265915340941446';
+  let campPixel;
+  let isWinterRegistration = false;
+  function startCampPixel() {
+    if (root.fbq) {
+      campPixel = root.fbq;
+    } else {
+      campPixel = function (...args) {
+        if (campPixel.callMethod) campPixel.callMethod(...args);
+        else campPixel.queue.push(args);
+      };
+      campPixel.queue = [];
+      campPixel.push = campPixel;
+      campPixel.loaded = true;
+      campPixel.version = '2.0';
+      root.fbq = campPixel;
+      root._fbq ||= campPixel;
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+      document.head.append(script);
+    }
+    campPixel('set', 'autoConfig', false, metaPixelId);
+    campPixel('init', metaPixelId);
+    campPixel('trackSingle', metaPixelId, 'PageView');
+  }
   async function track(name,detail){
     const value=event(name,detail);
     if(!value)return;
@@ -17,6 +43,10 @@
     if(queue.length>100)queue.shift();
     root.dispatchEvent(new CustomEvent('starsoccer:funnel',{detail:value}));
     if(value.event!=='submission_accepted')return;
+
+    if (campPixel && isWinterRegistration && value.program === 'camp' && ['week', 'dropin'].includes(value.kind)) {
+      try { campPixel('trackSingle', metaPixelId, 'CompleteRegistration'); } catch {}
+    }
 
     // Measurement errors must not affect the form's accepted state.
     try {
@@ -58,7 +88,12 @@
   function setup(){
     const file=location.pathname.split('/').pop();
     const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
-    if(!program)return;track('program_view',{program});
+    if(!program)return;
+    isWinterRegistration = winterWeeks.has(file);
+    if (file === 'camps.html' || isWinterRegistration) {
+      try { startCampPixel(); } catch { campPixel = undefined; }
+    }
+    track('program_view',{program});
     if(file==='camps.html') document.addEventListener('click',trackCampLink);
     const form=document.querySelector('#training-registration,#camp-registration,#private-inquiry,form[data-inquiry]');if(!form)return;
     let started=false;const start=()=>{if(!started){started=true;track('registration_start',{program});

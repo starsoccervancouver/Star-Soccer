@@ -7,7 +7,7 @@ test('conversion hooks expose categories without names, contacts, references or 
   assert.deepEqual(F.event('registration_start',{program:'camp',kind:'unknown'}),{event:'registration_start',program:'camp'});
 });
 
-test('only accepted weekly and camp registrations go to GA4 using category fields',()=>{
+test('GA4 only receives permitted accepted registration events and fields',()=>{
   const {readFileSync}=require('node:fs');
   const {runInNewContext}=require('node:vm');
   const calls=[];
@@ -20,12 +20,16 @@ test('only accepted weekly and camp registrations go to GA4 using category field
   window.StarFunnel.track('registration_start',{program:'weekly',kind:'dropin'});
   window.StarFunnel.track('submission_accepted',{program:'contact',kind:'inquiry'});
   window.StarFunnel.track('submission_accepted',{program:'camp',kind:'unknown'});
+  window.StarFunnel.track('submission_accepted',{program:'selectivo',kind:'inquiry'});
+  window.StarFunnel.track('submission_accepted',{program:'weekly',kind:'tryout'});
   assert.equal(calls.length,0);
   window.StarFunnel.track('submission_accepted',{program:'weekly',kind:'pass4',email:'private@example.invalid',reference:'SS-PRIVATE'});
   window.StarFunnel.track('submission_accepted',{program:'camp',kind:'week'});
+  window.StarFunnel.track('submission_accepted',{program:'selectivo',kind:'tryout',email:'guardian@example.test',reference:'private',date:'private'});
   assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
     ['event','registration_submission_accepted',{send_to:'G-RP4ZF0M5LN',program:'weekly',booking_type:'pass4'}],
     ['event','registration_submission_accepted',{send_to:'G-RP4ZF0M5LN',program:'camp',booking_type:'week'}],
+    ['event','selectivo_tryout_submission_accepted',{send_to:'G-RP4ZF0M5LN'}],
   ]);
   window.gtag=()=>{throw new Error('Analytics unavailable');};
   assert.doesNotThrow(()=>window.StarFunnel.track('submission_accepted',{program:'camp',kind:'dropin'}));

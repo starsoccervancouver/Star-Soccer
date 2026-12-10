@@ -3,9 +3,9 @@
 (function(root){
   'use strict';
   function event(name,detail={}){
-    if(!['program_view','registration_start','submission_accepted'].includes(name)||!['weekly','camp','private','contact'].includes(detail.program))return null;
+    if(!['program_view','registration_start','submission_accepted'].includes(name)||!['weekly','camp','private','contact','selectivo'].includes(detail.program))return null;
     const value={event:name,program:detail.program};
-    if(['dropin','pass4','week','inquiry'].includes(detail.kind))value.kind=detail.kind;
+    if(['dropin','pass4','week','inquiry','tryout'].includes(detail.kind))value.kind=detail.kind;
     return Object.freeze(value);
   }
   if(typeof module!=='undefined'&&module.exports){module.exports={event};return;}
@@ -20,6 +20,10 @@
 
     // Measurement errors must not affect the form's accepted state.
     try {
+      if(value.program==='selectivo' && value.kind==='tryout'){
+        root.gtag?.('event','selectivo_tryout_submission_accepted',{send_to:'G-RP4ZF0M5LN'});
+        return;
+      }
       if(value.program==='private' && value.kind==='inquiry'){
         const parameters={send_to:'G-RP4ZF0M5LN'};
         const ref=detail.reference;
@@ -57,7 +61,7 @@
   }
   function setup(){
     const file=location.pathname.split('/').pop();
-    const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
+    const program=({'selectivo.html':'selectivo','programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
     if(!program)return;track('program_view',{program});
     if(file==='camps.html') document.addEventListener('click',trackCampLink);
     const form=document.querySelector('#training-registration,#camp-registration,#private-inquiry,form[data-inquiry]');if(!form)return;

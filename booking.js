@@ -257,6 +257,7 @@
       busy=true;controls.forEach(([control])=>control.disabled=true);recovery.hidden=true;recovery.replaceChildren();inquiry.setAttribute('aria-busy','true');status(feedback,isSelectivo?'Submitting registration…':'Sending inquiry…');
       try {await send(data,inquiry);
         if(isSelectivo){
+          window.StarFunnel?.track('submission_accepted',{program:'selectivo',kind:'tryout'});
           status(feedback,inquiry.dataset.acknowledgement || 'Your tryout registration was submitted. The coaching team will follow up.');
           submit.textContent='Submitted';feedback.tabIndex=-1;feedback.focus();return;
         }

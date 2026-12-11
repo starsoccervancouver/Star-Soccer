@@ -1,6 +1,8 @@
 import {correctAttendance,stageIntake} from '../native-ledger-commands.mjs';
 import {initializeLedger,ledgerQuery} from '../native-ledger.mjs';
-import {checkCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
+import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
+import {draftHistoryFields,mailboxQueueHash,rehearseMailboxRestore} from '../mailbox-cutover.mjs';
+import {readMailboxQueue} from '../shared-ledger-queue.mjs';
 import {runWeeklyRsvp} from '../weekly-rsvp.mjs';
 import {searchAutomationHistory} from '../automation-history.mjs';
 import {durableSqliteStore} from './storage.mjs';
@@ -181,6 +183,21 @@ export class AttendanceCoordinator{
   const op=new URL(request.url).pathname,binding=this.env.ATTENDANCE_COORDINATOR;
   const named=name=>binding.idFromName(name).toString()===this.ctx.id.toString();
   const key='operations-ledger-checkpoint';
+  if(op==='/mailbox-rehearse'){
+   if(!named('private-gmail-ledger-v1'))return fail(403);
+   const {id}=await request.json();
+   if(!validCheckpoint(id)||!active(this.env))return fail(400);
+   const ledger=airtableClient(JSON.parse(this.env.AIRTABLE_CONFIG),this.env.AIRTABLE_TOKEN,createAirtableTransport());
+   const entries=await readMailboxQueue(this.ctx.storage);
+   const queueHash=mailboxQueueHash(entries);
+   const history=await ledger.list('draftLog',draftHistoryFields);
+   const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
+    .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});
+   const snapshot=await requestObject('operations-ledger-candidate-'+id,'copy-for-rehearsal',{id});
+   if(!snapshot.ok)return fail(503);
+   const copy=await snapshot.json();
+   return requestObject('operations-ledger-mailbox-rehearsal-'+id+'-'+queueHash,'verify-mailbox',{copy,entries,queueHash,history});
+  }
   if(op==='/activate'||op==='/status'){
    if(!named('single-private-writer-v1'))return fail(403);
    this.store.run('CREATE TABLE IF NOT EXISTS runtime_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
@@ -196,9 +213,18 @@ export class AttendanceCoordinator{
    return Response.json({current:id});
   }
   const input=await request.json(),id=input?.id;
+  if(op==='/verify-mailbox'){
+   if(!validCheckpoint(input.copy?.id)||!validCheckpoint(input.queueHash)||
+      !named('operations-ledger-mailbox-rehearsal-'+input.copy.id+'-'+input.queueHash))return fail(403);
+   return Response.json(await rehearseMailboxRestore(this.store,input));
+  }
   if(!validCheckpoint(id)||!['candidate','recovery'].some(slot=>named('operations-ledger-'+slot+'-'+id)))return fail(403);
   if(op==='/install')return Response.json(restoreCheckpoint(this.store,input));
   if(op==='/check')return Response.json(checkCheckpoint(this.store,id));
+  if(op==='/copy-for-rehearsal'){
+   checkCheckpoint(this.store,id);
+   return Response.json(exportCheckpoint(this.store));
+  }
   if(op==='/coaching-notes')return Response.json(importedCoachingNotes(this.store));
   if(op==='/query'){
    const imported=this.store.get('SELECT checked FROM ol_import');

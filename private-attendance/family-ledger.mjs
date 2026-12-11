@@ -30,7 +30,7 @@ function activeNamedPlayer(fields) {
 }
 const playerLinks = fields => Array.isArray(fields.Players) ? fields.Players : [];
 
-export function createFamilyLedger(read, {clock = Date.now} = {}) {
+export function createFamilyLedger(read, {clock = Date.now, readDirectoryPlayers} = {}) {
   let recentDirectory;
   async function related(table, ids, familyId) {
     if (ids === undefined) return [];
@@ -54,6 +54,7 @@ export function createFamilyLedger(read, {clock = Date.now} = {}) {
     if (cache.players) return cache.players;
     const ids = [...new Set(families.filter(({fields}) => !fields['Guardian name']?.trim())
       .flatMap(({fields}) => playerLinks(fields)).filter(id => typeof id === 'string' && recordId.test(id)))];
+    if(readDirectoryPlayers)return readDirectoryPlayers(directoryPlayerFields,ids);
     // One filtered lookup normally covers both children of unnamed families and players without a family record.
     const conditions = ['NOT({Family})', ...ids.slice(0, 100).map(id => "RECORD_ID()='" + id + "'")];
     const formula = ids.length ? 'OR(' + conditions.join(',') + ')' : conditions[0];

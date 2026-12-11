@@ -2,6 +2,7 @@ import {buildSessionBooks,unpaidSessionRows} from './session-books.mjs';
 
 const names={sessions:'Dated Attendance (internal)',attendance:'Attendance',bookings:'Bookings',players:'Players',families:'Families',payments:'Payments',allocations:'Payment Allocations'};
 export const hasBookFields=kind=>Object.values(names).includes(kind);
+const derivedBookings=new WeakSet();
 const one=ids=>ids?.length===1?ids[0]:null;
 const amount=value=>Number.isFinite(value)?Math.round(value*100):null;
 const dollars=cents=>cents==null?null:cents/100;
@@ -26,10 +27,16 @@ function normalize(value){
 
 // Read only the Books tables. Links and status come from the native ledger.
 // Source facts, including dated price agreements and pass assignments, stay intact.
-export function currentLedgerBooks(db,schema,today,statusFields){
-  const kinds=Object.values(names),args=kinds.map(()=>'?').join(',');
+export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
+  const kinds=[...Object.values(names),...extraTables],args=kinds.map(()=>'?').join(',');
   const definitions=new Map(schema.map(t=>[t.name,t.fields]));
   const records=new Map(),nativeIds=new Map(),tables={};
+  const edits=new Map();
+  for(const row of db.all("SELECT record,action,payload FROM ol_event WHERE action IN ('family-contact-updated','directory-record-updated') ORDER BY rowid")){
+    const {after,fields}=JSON.parse(row.payload);
+    const patch=after?{'Guardian name':after.name,Email:after.email,Phone:after.phone}:fields;
+    edits.set(row.record,{...edits.get(row.record),...patch});
+  }
   for(const name of kinds){
     records.set(name,new Map());
     nativeIds.set(name,new Map());
@@ -39,6 +46,7 @@ export function currentLedgerBooks(db,schema,today,statusFields){
     for(const f of definitions.get(r.kind)||[]){
       if(f.type!=='multipleRecordLinks'&&raw[f.id]!=null)fields[f.name]=normalize(raw[f.id]);
     }
+    Object.assign(fields,edits.get(r.id));
     if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
     records.get(r.kind).set(r.source_id,fields);
     nativeIds.get(r.kind).set(r.source_id,r.id);
@@ -47,12 +55,31 @@ export function currentLedgerBooks(db,schema,today,statusFields){
     const fields=records.get(e.kind).get(e.source_id);
     (fields[e.field]??=[]).push(e.target);
   }
+  return {records,tables:projectCurrentBooks(records,today),nativeIds};
+}
+
+export function projectCurrentBooks(records,today){
+  const tables={};
   for(const [key,name] of Object.entries(names))tables[key]=Array.from(records.get(name),([id,fields])=>({id,fields}));
+  const attendanceById=records.get(names.attendance);
+  for(const {fields:b} of tables.bookings){
+    if(b['Billing basis']&&!derivedBookings.has(b))continue;
+    derivedBookings.add(b);
+    const start=b['Start date'];
+    b['Billing basis']=start&&start<'2026-11-21'?'Historical':
+      b['Fixed-price package']||['Four consecutive sessions','Camp package'].includes(b['Booking type'])?'Pass or package':'Attendance';
+    b['Linked session count']=new Set((b.Attendance||[]).map(id=>one(attendanceById.get(id)?.Session)).filter(Boolean)).size;
+  }
+  for(const {fields:p} of tables.payments){
+    if(p['Verified signed CAD']!=null||!Number.isFinite(p['Amount CAD']))continue;
+    p['Verified signed CAD']=p.Verification==='Verified'&&p['Evidence reference']&&p['Verified by']&&['Incoming','Refund'].includes(p.Direction)?
+      (p.Direction==='Refund'?-1:1)*p['Amount CAD']:0;
+  }
   const visits=countBillableVisits(tables.attendance,records.get(names.bookings),records.get(names.sessions),today);
   const applied=verifiedAllocations(tables,records.get(names.bookings));
   projectBookings(tables.bookings,records.get(names.sessions),visits,applied,today);
   projectHouseholds(tables,records.get(names.families));
-  return {records,tables,nativeIds};
+  return tables;
 }
 
 function countBillableVisits(attendance,bookings,sessions,today){

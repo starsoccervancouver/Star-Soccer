@@ -26,7 +26,7 @@ function checkPlan(current,plan,move) {
   }
 }
 
-function touchesPayment(input,playerId,plan) {
+export function touchesPayment(input,playerId,plan) {
   return input.playerId===playerId || plan.payments.includes(input.receiptId) ||
     plan.bookings.includes(input.fromBookingId) || input.items?.some(item=>item.playerId===playerId || plan.bookings.includes(item.bookingId));
 }

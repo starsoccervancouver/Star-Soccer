@@ -8,7 +8,7 @@ const stable = value => Array.isArray(value) ? value.map(stable) : value && type
 export const canonical = value => JSON.stringify(stable(value));
 export const nativeId = (base, table, record) => digest(canonical([base, table, record])).slice(0,32);
 const selectName = value => typeof value === 'string' ? value : value?.name ?? '';
-const statusField = {'Payments':'Verification','Payment Allocations':'Review status','Bookings':'Booking status','Attendance':'Attendance status','Dated Attendance (internal)':'Session status','Follow-ups':'Status','Players':'Player status','Website Registrations':'Status','Recurring Enrollments':'Enrollment status','RSVP Reminders':'Send status','Email Intake':'Review','Email Draft Log':'Status'};
+export const statusField = {'Payments':'Verification','Payment Allocations':'Review status','Bookings':'Booking status','Attendance':'Attendance status','Dated Attendance (internal)':'Session status','Follow-ups':'Status','Players':'Player status','Website Registrations':'Status','Recurring Enrollments':'Enrollment status','RSVP Reminders':'Send status','Email Intake':'Review','Email Draft Log':'Status'};
 const dateField = {'Bookings':'Start date','Payments':'Payment date','Dated Attendance (internal)':'Date','Follow-ups':'Due date','Website Registrations':'Received at','Attendance':'Session date'};
 const requiredLinks = {'Players':['Family'],'Bookings':['Player','Family'],'Attendance':['Player','Session'],'Payment Allocations':['Payment','Booking'],'Recurring Enrollments':['Player','Weekly program'],'Player Coaching Notes':['Player']};
 export function initializeLedger(db) {
@@ -134,14 +134,18 @@ export function ledgerQuery(db,actor,input,today){
   const stored=db.get('SELECT evidence FROM ol_record WHERE id=?',id);
   const tables=schema(),definition=tables.find(t=>t.name===record.kind);
   const raw=JSON.parse(stored.evidence);
-  const fields=hasBookFields(record.kind)?currentLedgerBooks(db,tables,today,statusField).records.get(record.kind).get(record.source_id):{};
+  const edited=db.get("SELECT 1 FROM ol_event WHERE record=? AND action='directory-record-updated'",id);
+  const booksKind=hasBookFields(record.kind);
+  const fields=booksKind||edited?currentLedgerBooks(db,tables,today,statusField,booksKind?[]:[record.kind]).records.get(record.kind).get(record.source_id):{};
   const details=[];
   for(const f of definition.fields){
     if(isMoney(f)||f.name==='HTML'||!['singleLineText','multilineText','email','phoneNumber','singleSelect','date','dateTime','number','checkbox'].includes(f.type))continue;
     const value=f.name===statusField[record.kind]?record.status:Object.hasOwn(fields,f.name)?fields[f.name]:raw[f.id];
     if(value!=null)details.push({field:f.name,value:f.type==='singleSelect'?selectName(value):String(value)});
   }
-  const money=db.all('SELECT field,cents FROM ol_money WHERE record=? ORDER BY field',id).map(cell=>
-    Object.hasOwn(fields,cell.field)?{field:cell.field,cents:cents(typeof fields[cell.field]==='number'?fields[cell.field]:null)}:cell);
+  const storedMoney=new Map(db.all('SELECT field,cents FROM ol_money WHERE record=?',id).map(cell=>[cell.field,cell.cents]));
+  const money=definition.fields.filter(isMoney).map(({name:field})=>({field,
+    cents:Object.hasOwn(fields,field)?cents(typeof fields[field]==='number'?fields[field]:null):storedMoney.get(field)??null}))
+    .sort((a,b)=>a.field.localeCompare(b.field));
   return {record,details,finance:db.all('SELECT entry,cents FROM ol_finance WHERE record=?',id),money,items:links.slice(0,25),next:links.length>25?links[24].id:null};
 }

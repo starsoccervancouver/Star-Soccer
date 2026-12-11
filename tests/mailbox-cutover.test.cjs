@@ -1,0 +1,25 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+
+test('private mailbox rehearsal restores pending claims exactly and reports history differences',async()=>{
+ const {openStore}=await import('../private-attendance/sqlite-store.mjs');
+ const {importSnapshot}=await import('../private-attendance/native-ledger.mjs');
+ const {exportCheckpoint}=await import('../private-attendance/ledger-checkpoint.mjs');
+ const {mailboxQueueHash,rehearseMailboxRestore}=await import('../private-attendance/mailbox-cutover.mjs');
+ const source=openStore(),destination=openStore(),checked='2026-12-11T12:00:00Z';
+ const fields={'Email key':'Confirmation:fixture',Status:{name:'Draft'},'Gmail draft ID':'draft-fixture'};
+ try{
+  importSnapshot(source,{base:'appnaG94HQpEaRios',checked,tables:[{name:'Email Draft Log',id:'draft-log',
+   primaryFieldId:'Email key',expected:1,fields:Object.keys(fields).map(name=>({id:name,name,type:name==='Status'?'singleSelect':'singleLineText'})),
+   records:[{id:'existing',createdTime:checked,cellValuesByFieldId:fields}]}]});
+  const entries=[['scan',{cursor:'a'}],['mail-drafts:lock:Confirmation:fixture',{phase:'requested'}],['q:pending',true]];
+  const history=[{id:'existing',fields:{...fields,Status:'Sent'}},{id:'new',fields:{...fields,Status:'Draft'}}];
+  const request={copy:exportCheckpoint(source),entries,queueHash:mailboxQueueHash(entries),history};
+  const result=await rehearseMailboxRestore(destination,request);
+  assert.equal(result.queuedRecords,3);
+  assert.deepEqual(result.history,{live:2,imported:1,missing:1,changed:1,extra:0,duplicateKeys:1,duplicateDraftIds:1,duplicateSentIds:0});
+  assert.deepEqual(await rehearseMailboxRestore(destination,request),result);
+  await assert.rejects(()=>rehearseMailboxRestore(destination,{...request,entries:[]}),/checksum mismatch/);
+  assert.equal(destination.get('SELECT count(*) AS n FROM ledger_queue').n,3);
+ }finally{source.close();destination.close();}
+});

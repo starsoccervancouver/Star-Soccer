@@ -11,6 +11,10 @@ export class LedgerMigration extends WorkerEntrypoint{
   return post(this.env,'operations-ledger-'+slot+'-'+copy.id,'install',copy);
  }
  async status(){return post(this.env,'single-private-writer-v1','status',{});}
+ async rehearseMailbox(id){
+  if(!validCheckpoint(id))throw Error('Invalid checkpoint');
+  return post(this.env,'private-gmail-ledger-v1','mailbox-rehearse',{id});
+ }
  async activate(id,previous){
   if(!validCheckpoint(id)||!(previous===null||validCheckpoint(previous)))throw Error('Invalid checkpoint');
   const candidate=await post(this.env,'operations-ledger-candidate-'+id,'check',{id});

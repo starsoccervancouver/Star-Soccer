@@ -49,7 +49,6 @@ module.exports = async function checkSelectivo(browser, base) {
     }
     await page.setViewportSize({width:375,height:812});
     const dates = form.getByLabel('Tryout date');
-    assert.equal(await dates.locator('option').count(),4);
     assert.equal(await dates.locator('option').count(), 2);
     await dates.selectOption({label:'Sunday, December 20 · 1:30 p.m. · Kitsilano Turf'});
     await submit.click();

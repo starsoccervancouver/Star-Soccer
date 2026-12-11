@@ -49,8 +49,8 @@ module.exports = async function checkSelectivo(browser, base) {
     }
     await page.setViewportSize({width:375,height:812});
     const dates = form.getByLabel('Tryout date');
-    assert.equal(await dates.locator('option').count(),4);
-    await dates.selectOption({label:'Both sessions'});
+    assert.equal(await dates.locator('option').count(), 2);
+    await dates.selectOption({label:'Sunday, December 20 · 1:30 p.m. · Kitsilano Turf'});
     await submit.click();
     assert.equal(await form.evaluate(el => el.checkValidity()),false);
     assert.equal(requests.length,0);
@@ -74,7 +74,7 @@ module.exports = async function checkSelectivo(browser, base) {
     assert.deepEqual(await page.evaluate(()=>window.StarFunnel.events()),[]);
     const intake = requests.at(-1);
     assert.equal(intake['Player birth year'],'2014');
-    assert.match(intake['Requested tryout'],/December 13.*1:30.*Kitsilano Turf.*December 20.*1:30.*Kitsilano Turf/);
+    assert.match(intake['Requested tryout'],/December 20.*1:30.*Kitsilano Turf/);
     assert.ok(intake['Requested option'].includes(intake['Requested tryout']));
     assert.equal(intake['Tryout contact acknowledgement'],'Yes');
     assert.equal(intake['Registration version'],undefined);

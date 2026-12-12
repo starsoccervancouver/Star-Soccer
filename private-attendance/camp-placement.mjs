@@ -150,5 +150,5 @@ export async function placeCampRegistration(db, {event, registration, family, pl
     'Processing notes': confirmationId ? 'Owner confirmation recorded from Gmail. Payment is recorded separately.' : 'Player placed on the verified dated roster. Owner confirmation draft pending.',
     ...(weekly?{}:{'Camp session keys': request.slots.map(slot => slot.key).join('; ')})
   }, {id: registration.id});
-  return {placed: true, message: confirmationId ? 'Parent confirmation recorded and player placed on the camp roster.' : 'Player placed on the roster. Review the confirmation draft.'};
+  return {placed: true, message: confirmationId ? 'Parent confirmation recorded and player placed on the camp roster.' : 'Player placed on the roster. Check Automation History for confirmation status.'};
 }

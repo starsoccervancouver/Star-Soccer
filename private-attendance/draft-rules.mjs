@@ -68,14 +68,14 @@ function allocation(d,row,pid,fid){
     a['Review status']!=='Verified allocation'||!(cents(a['Applied CAD'])>0)||cents(a['Amount CAD'])!==cents(a['Applied CAD']))return null;
  return {b,amount:cents(a['Applied CAD'])};
 }
-export function confirmation(d,row,today){
+export function confirmation(d,row,today,{automaticForm=false}={}){
  return item('Confirmation',row,({key})=>{
   const b=row.fields,bid=row.id,fid=single(b.Family),pid=single(b.Player);
   const regs=d.registrations.filter(r=>r.fields.Booking?.includes(bid)&&r.fields.Status!=='Declined');
   if(regs.length>1)fail('Resolve competing registrations on this booking.');
   const reg=regs[0],r=reg?.fields;
 
-  if(!accepted(b))return {obsolete:'Booking is no longer owner-accepted.'};
+  if(!(accepted(b)||automaticForm&&b['Booking status']==='Accepted'))return {obsolete:'Booking is no longer accepted.'};
   if(!r || single(r.Booking)!==bid || !pid || single(r.Player)!==pid || !fid || single(r.Family)!==fid) return {sourceReview:confirmationSourceReview};
   const name=player(d,pid,fid),to=guardian(d,fid,r['Parent email']);
   if(r?.['Confirmation Gmail ID'])return {existingSent:r['Confirmation Gmail ID'],registration:reg.id,to};

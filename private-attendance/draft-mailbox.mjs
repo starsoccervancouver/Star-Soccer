@@ -45,9 +45,17 @@ export function draftMailbox({read,fetchFn,access,owner}){
   if((await search(where+quote(tag))).length)return true;
   const exactBooking=where+quote(c.lookup),queries=[exactBooking];
   const since=Date.parse(c.registeredAt);
-  for(const guardian of c.guardianEmails||[c.to])queries.push(where+'to:'+guardian+' {subject:confirm subject:registration} '+quote(c.child)+' '+
-    (Number.isFinite(since)?'after:'+Math.floor(since/1000-86400):quote(c.acceptedDate)));
   const dates=c.sourceSessions?.map(session=>session.Date);
+  const firstDate=c.acceptedDate;
+  const dateTerms=/^\d{4}-\d{2}-\d{2}$/.test(firstDate||'')?
+   [firstDate,...['long','short'].map(month=>new Intl.DateTimeFormat('en-US',{month,day:'numeric',timeZone:'UTC'})
+    .format(new Date(firstDate+'T12:00:00Z')))].map(quote).join(' '):'';
+  for(const guardian of c.guardianEmails||[c.to]){
+   const target=where+'to:'+guardian+' '+quote(c.child)+' ';
+   const received=Number.isFinite(since)?' after:'+Math.floor(since/1000-86400):'';
+   queries.push(target+'{subject:confirm subject:registration}'+(received||' '+quote(firstDate)));
+   if(dateTerms)queries.push(target+'subject:"Star Soccer" {'+dateTerms+'}'+received);
+  }
   for(const query of queries){
    let token;
    do{

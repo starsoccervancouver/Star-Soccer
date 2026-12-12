@@ -215,6 +215,20 @@ test('a manually accepted roster placement needs its booking-specific source, in
  s.d.payments.find(r=>r.id==='transfer').fields.Verification='Verified';await s.run();await s.run();
  assert.equal(keys().filter(x=>x==='Confirmation:Unpaid').length,1);assert.equal(keys().filter(x=>x==='Receipt:transfer').length,1);
 });
+test('a fresh exact Formspree booking drafts without a separate owner checkbox',async t=>{
+ for(const mode of ['matched','unverified','older'])await t.test(mode,async()=>{
+  const s=await setup(),booking=s.d.bookings[1],registration=s.d.registrations[1];
+  booking.fields['Source booking ID']='gmail-weekly:'+registration.fields.Reference;
+  if(mode==='unverified')s.messages.get('100000000001').payload.headers[2].value='mx.google.com; dmarc=fail header.from=formspree.io';
+  if(mode==='older')s.map.set('mail-drafts:auto-formspree-since:v1',Date.parse(today+'T19:00:00Z'));
+  await s.run({bookingMailOnly:true});await s.run({bookingMailOnly:true});
+  const drafts=[...s.drafts.values()].filter(d=>d.c.key==='Confirmation:Unpaid');
+  const entry=s.d.draftLog.find(r=>r.fields['Email key']==='Confirmation:Unpaid');
+  assert.equal(drafts.length,mode==='matched'?1:0);
+  assert.equal(entry?.fields.Status,{matched:'Draft',unverified:'Review',older:undefined}[mode]);
+ });
+});
+
 test('the original Formspree submission must match the exact booking before Gmail can create its draft',async t=>{
  const mismatches=[
   ['no source message',s=>s.messages.delete('100000000001')],
@@ -267,21 +281,22 @@ test('an exact prior confirmation draft or sent message blocks a duplicate, whil
  const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
  const {marker}=await import('../private-attendance/draft-rules.mjs');
  const recipient='owner@example.test',fresh='SS-TEST-UNPAID',earlier='SS-TEST-EARLIER';
- for(const {label,reference,bodyReference,expected,to=recipient} of [
+ for(const {label,reference,bodyReference,subject,expected,to=recipient} of [
   {label:'DRAFT',reference:fresh,expected:0},{label:'SENT',reference:fresh,expected:0},
   {label:'SENT',reference:fresh,to:'previous-guardian@example.test',expected:0},
   {label:'SENT',reference:'SS-TEST-SIBLING',bodyReference:fresh,to:'co-guardian@example.test',expected:0},
   {label:'DRAFT',reference:'',to:'co-guardian@example.test',expected:0},
+  {label:'SENT',reference:'',subject:'Star Soccer: example Sunday drop-in',expected:0},
   {label:'SENT',reference:earlier,expected:1},{label:'DRAFT',reference:earlier,expected:1}
  ])await t.test(label+' for '+reference+' to '+to,async()=>{
   const s=await setup(),referenceMarker=marker('Confirmation:Unpaid');
   s.d.families[0].fields['Secondary guardian email']='co-guardian@example.test';
   s.mail.prior=draftMailbox({read:async(path,params)=>{
    if(path==='messages/existing')return {id:'existing',labelIds:[label],payload:{headers:[
-    {name:'To',value:to},{name:'Subject',value:'Star Soccer registration confirmed | '+reference}]}};
+    {name:'To',value:to},{name:'Subject',value:subject??'Star Soccer registration confirmed | '+reference}]}};
    assert.equal(path,'messages');
    const query=new Map(params).get('q');
-   const hit=query.includes('"'+reference+'"')||bodyReference&&query.includes('"'+bodyReference+'"')||query.includes('Example Unpaid')&&query.includes('subject:confirm');
+   const hit=query.includes('"'+reference+'"')||bodyReference&&query.includes('"'+bodyReference+'"')||query.includes('Example Unpaid')&&query.includes(subject?'subject:"Star Soccer"':'subject:confirm');
    // The prior message was written by hand and has no automatic marker.
    const sameRecipient=!query.includes(' to:')||query.includes('to:'+to);
    return {messages:hit&&sameRecipient&&!query.includes(referenceMarker)?[{id:'existing'}]:[]};

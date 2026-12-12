@@ -6,6 +6,7 @@ import {confirmationSourceReview,matchesFormspreeBooking} from './confirmation-d
 const snapshot=c=>createHash('sha256').update(JSON.stringify([c.to,c.subject,c.html])).digest('hex');
 const previouslyVerified=p=>p.Verification==='Verified'&&p.Direction==='Incoming';
 const sourceKey='mail-drafts:baseline:v1';
+const formspreeSinceKey='mail-drafts:auto-formspree-since:v1';
 const mailKey=k=>'mail-drafts:lock:'+k;
 const actionable=new Set(['Draft','Creating','Review']);
 const trashReview='The Gmail draft was moved to Trash. No sent copy was verified. Review the original before taking action.';
@@ -18,9 +19,28 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
  if(!first)await storage.put(sourceKey,baseline);
  const logs=new Map(data.draftLog.map(r=>[r.fields['Email key'],r]));
  const candidates=[];
+ // Start with the last successful scan so registrations arriving between
+ // deployment and the first scan can qualify without replaying old bookings.
+ let formspreeSince=await storage.get(formspreeSinceKey);
+ if(formspreeSince==null){
+  const last=await storage.get('confirmation:last');
+  formspreeSince=Math.max(Date.parse(baseline.at),Number.isFinite(last)?last:now);
+  await storage.put(formspreeSinceKey,formspreeSince);
+ }
+ const sourceBookings=data.bookings.filter(({fields:b})=>b['Booking status']==='Accepted'&&
+  /^gmail-(camp|weekly):/.test(b['Source booking ID']||'')&&b['Start date']>=today);
+ const automatic=new Set();
+ if(sourceBookings.length){
+  data.registrations=await db.list('registrations',draftFields.registrations);
+  const sourceIds=new Set(sourceBookings.map(r=>r.id));
+  for(const {fields:r} of data.registrations){
+   if(r.Booking?.length===1&&sourceIds.has(r.Booking[0])&&Date.parse(r['Received at'])>=formspreeSince)
+    automatic.add(r.Booking[0]);
+  }
+ }
  const open=(kind,id)=>{const r=logs.get(kind+':'+id);return r&&actionable.has(r.fields.Status);};
  for(const r of data.bookings){
-  if(open('Confirmation',r.id)||accepted(r.fields)&&!baseline.bookings.includes(r.id)&&!logs.has('Confirmation:'+r.id))candidates.push(['Confirmation',r]);
+  if(open('Confirmation',r.id)||(accepted(r.fields)||automatic.has(r.id))&&!baseline.bookings.includes(r.id)&&!logs.has('Confirmation:'+r.id))candidates.push(['Confirmation',r]);
  }
  for(const r of data.payments){
   // Cash receipts are prepared manually on request.
@@ -59,7 +79,7 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
   let firstError;
   for(const [kind,r,expiry] of candidates){
    let c;
-   if(kind==='Confirmation')c=confirmation(data,r,today);
+   if(kind==='Confirmation')c=confirmation(data,r,today,{automaticForm:automatic.has(r.id)});
    if(kind==='Receipt')c=receipt(data,r,today);
    if(kind==='Renewal')c=renewal(data,r,expiry,today);
    if(kind==='Renewal'&&expiry==='unknown'&&!coverageDay(r.fields['Approved coverage expiry'])){c.review='Confirm the approved coverage expiry.';delete c.obsolete;}

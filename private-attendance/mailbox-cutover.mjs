@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {createSharedLedgerQueue} from './shared-ledger-queue.mjs';
+import {createSharedLedgerQueue,readMailboxQueue} from './shared-ledger-queue.mjs';
 import {checkCheckpoint,restoreCheckpoint} from './ledger-checkpoint.mjs';
 
 export const draftHistoryFields=['Email key','Status','Gmail draft ID','Sent Gmail ID','Gmail thread ID','Recipient','Source record'];
@@ -30,8 +30,8 @@ export async function rehearseMailboxRestore(db,{copy,entries,queueHash,history}
  const queue=createSharedLedgerQueue(db);
  queue.restore(entries);
  queue.restore(entries);
- const stored=await queue.list({limit:entries.length+1});
- if(stored.size!==entries.length||mailboxQueueHash(stored)!==queueHash)throw Error('Restored mailbox queue differs');
+ const stored=await readMailboxQueue(queue);
+ if(stored.length!==entries.length||mailboxQueueHash(stored)!==queueHash)throw Error('Restored mailbox queue differs');
  const fields=JSON.parse(db.get('SELECT schema_json FROM ol_import').schema_json)
   .find(table=>table.name==='Email Draft Log')?.fields;
  if(!fields)throw Error('Ledger checkpoint has no draft history');
@@ -40,5 +40,5 @@ export async function rehearseMailboxRestore(db,{copy,entries,queueHash,history}
   return {id:row.source_id,fields:Object.fromEntries(fields.filter(field=>draftHistoryFields.includes(field.name))
    .map(field=>[field.name,raw[field.id]?.name??raw[field.id]]))};
  });
- return {records:check.records,queuedRecords:stored.size,queueHash,history:compareDraftHistory(history,imported)};
+ return {records:check.records,queuedRecords:stored.length,queueHash,history:compareDraftHistory(history,imported)};
 }

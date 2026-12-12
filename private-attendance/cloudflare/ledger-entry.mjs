@@ -1,5 +1,6 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {validCheckpoint} from '../ledger-checkpoint.mjs';
+import {randomBytes} from 'node:crypto';
 export {default,AttendanceCoordinator} from './production-worker.mjs';
 
 // Named entrypoint for a Cloudflare account operator's service binding only.
@@ -14,6 +15,15 @@ export class LedgerMigration extends WorkerEntrypoint{
  async rehearseMailbox(id){
   if(!validCheckpoint(id))throw Error('Invalid checkpoint');
   return post(this.env,'private-gmail-ledger-v1','mailbox-rehearse',{id});
+ }
+ async rehearseWorkers(id){
+  const mailbox=await this.rehearseMailbox(id);
+  const probe=randomBytes(16).toString('hex'),result={mailbox};
+  for(const role of ['coach','mailbox','studio']){
+   const instance=role==='coach'?'single-private-writer-v1':'private-gmail-ledger-v1';
+   result[role+'Connection']=await post(this.env,instance,'shared-worker-relay',{id,queueHash:mailbox.queueHash,role,probe});
+  }
+  return result;
  }
  async activate(id,previous){
   if(!validCheckpoint(id)||!(previous===null||validCheckpoint(previous)))throw Error('Invalid checkpoint');

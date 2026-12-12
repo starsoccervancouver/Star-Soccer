@@ -50,10 +50,10 @@ export function writeScannedLedgerEvent(db,event,options,nativeRegistration){
     return nativeRegistration(event);
   return syncLedgerEvent(db,event,options);
 }
-export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration}={}) {
+export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration,nativeLedger,nativeEvent}={}) {
   const config=JSON.parse(env.AIRTABLE_CONFIG);
   const readPublished=publishedReader(fetchFn,clock);
-  const ledger=airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
+  const ledger=nativeLedger||airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
   const campPlacementSince=config.exclusiveWriter===true&&config.tables.sessions&&config.tables.attendance
     ? env.CAMP_AUTO_PLACE_SINCE?.trim() : undefined;
   async function token(grant){
@@ -206,11 +206,13 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
             }
             const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
-            await writeScannedLedgerEvent(writer,event,{campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
+            const options={campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
               readPrivateForm:async id=>{
                 try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
                 catch(error){if(error.message==='GMAIL_404')return null;throw error;}
-              }},nativeRegistration);
+              }};
+            if(nativeEvent)await nativeEvent(event,options);
+            else await writeScannedLedgerEvent(writer,event,options,nativeRegistration);
             processedDeposit=event?.type==='payment'&&event.verified;
         }
         }catch(err){

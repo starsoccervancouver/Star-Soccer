@@ -3,6 +3,7 @@ import {initializeLedger,ledgerQuery} from '../native-ledger.mjs';
 import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
 import {draftHistoryFields,mailboxQueueHash,rehearseMailboxRestore} from '../mailbox-cutover.mjs';
 import {readMailboxQueue} from '../shared-ledger-queue.mjs';
+import {checkSharedWorker,rehearsalName} from '../shared-worker-check.mjs';
 import {runWeeklyRsvp} from '../weekly-rsvp.mjs';
 import {searchAutomationHistory} from '../automation-history.mjs';
 import {durableSqliteStore} from './storage.mjs';
@@ -183,6 +184,21 @@ export class AttendanceCoordinator{
   const op=new URL(request.url).pathname,binding=this.env.ATTENDANCE_COORDINATOR;
   const named=name=>binding.idFromName(name).toString()===this.ctx.id.toString();
   const key='operations-ledger-checkpoint';
+  const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
+   .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});
+  if(op==='/shared-worker-relay'||op==='/shared-worker-check'){
+   const input=await request.json();
+   const {id,queueHash,role,probe}=input;
+   if(!validCheckpoint(id)||!validCheckpoint(queueHash)||!/^[a-f0-9]{32}$/.test(probe||'')||
+      !['coach','mailbox','studio'].includes(role))return fail(400);
+   const target=rehearsalName(id,queueHash);
+   if(op==='/shared-worker-relay'){
+    if(!named(role==='coach'?'single-private-writer-v1':'private-gmail-ledger-v1'))return fail(403);
+    return requestObject(target,'shared-worker-check',input);
+   }
+   if(!named(target))return fail(403);
+   return Response.json(await checkSharedWorker(this.store,input));
+  }
   if(op==='/mailbox-rehearse'){
    if(!named('private-gmail-ledger-v1'))return fail(403);
    const {id}=await request.json();
@@ -191,12 +207,10 @@ export class AttendanceCoordinator{
    const entries=await readMailboxQueue(this.ctx.storage);
    const queueHash=mailboxQueueHash(entries);
    const history=await ledger.list('draftLog',draftHistoryFields);
-   const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
-    .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});
    const snapshot=await requestObject('operations-ledger-candidate-'+id,'copy-for-rehearsal',{id});
    if(!snapshot.ok)return fail(503);
    const copy=await snapshot.json();
-   return requestObject('operations-ledger-mailbox-rehearsal-'+id+'-'+queueHash,'verify-mailbox',{copy,entries,queueHash,history});
+   return requestObject(rehearsalName(id,queueHash),'verify-mailbox',{copy,entries,queueHash,history});
   }
   if(op==='/activate'||op==='/status'){
    if(!named('single-private-writer-v1'))return fail(403);
@@ -215,7 +229,7 @@ export class AttendanceCoordinator{
   const input=await request.json(),id=input?.id;
   if(op==='/verify-mailbox'){
    if(!validCheckpoint(input.copy?.id)||!validCheckpoint(input.queueHash)||
-      !named('operations-ledger-mailbox-rehearsal-'+input.copy.id+'-'+input.queueHash))return fail(403);
+      !named(rehearsalName(input.copy.id,input.queueHash)))return fail(403);
    return Response.json(await rehearseMailboxRestore(this.store,input));
   }
   if(!validCheckpoint(id)||!['candidate','recovery'].some(slot=>named('operations-ledger-'+slot+'-'+id)))return fail(403);

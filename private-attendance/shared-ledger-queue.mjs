@@ -36,8 +36,8 @@ export function createSharedLedgerQueue(db,{schedule}={}){
    await this.put('ledger-queue:alarm',at);
    await schedule?.(at);
   },
-  async list({prefix='',limit=1000}={}){
-   const rows=db.all('SELECT key,value FROM ledger_queue WHERE substr(key,1,?)=? ORDER BY key LIMIT ?',prefix.length,prefix,limit);
+  async list({prefix='',startAfter='',limit=1000}={}){
+   const rows=db.all('SELECT key,value FROM ledger_queue WHERE substr(key,1,?)=? AND key>? ORDER BY key LIMIT ?',prefix.length,prefix,startAfter,limit);
    return new Map(rows.map(row=>[row.key,JSON.parse(row.value)]));
   },
   async transaction(work){

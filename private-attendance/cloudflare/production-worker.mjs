@@ -1,7 +1,7 @@
 import {correctAttendance,stageIntake} from '../native-ledger-commands.mjs';
 import {initializeLedger,ledgerQuery} from '../native-ledger.mjs';
 import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
-import {draftHistoryFields,mailboxQueueHash,rehearseMailboxRestore} from '../mailbox-cutover.mjs';
+import {draftHistoryFields,mailboxQueueHash,pendingLedgerWrites,rehearseMailboxRestore} from '../mailbox-cutover.mjs';
 import {readMailboxQueue} from '../shared-ledger-queue.mjs';
 import {checkSharedWorker,rehearsalName} from '../shared-worker-check.mjs';
 import {createNativeWorkerRouting,usesNativeWriter} from '../native-worker-routing.mjs';
@@ -202,6 +202,22 @@ export class AttendanceCoordinator{
   const key='operations-ledger-checkpoint';
   const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
    .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});
+  if(op==='/handoff-status'){
+   const role=named('single-private-writer-v1')?'coach':named('private-gmail-ledger-v1')?'mailbox':null;
+   if(!role)return fail(403);
+   return Response.json(pendingLedgerWrites(this.store,role));
+  }
+  if(op==='/prepare-writer'){
+   if(!named('private-gmail-ledger-v1')||usesNativeWriter(this.env)||this.env.LIVE_AIRTABLE_WRITES!=='true')return fail(403);
+   const {id,queueHash}=await request.json();
+   if(!validCheckpoint(id)||!validCheckpoint(queueHash))return fail(400);
+   const snapshot=await requestObject('operations-ledger-candidate-'+id,'copy-for-rehearsal',{id});
+   if(!snapshot.ok)return fail(503);
+   const copy=await snapshot.json(),entries=await readMailboxQueue(this.ctx.storage);
+   if(mailboxQueueHash(entries)!==queueHash)return fail(409);
+   const prepared=restoreCheckpoint(this.store,copy,{prepareWriter:true});
+   return Response.json({prepared,queueEntries:entries.length,pending:pendingLedgerWrites(this.store,'mailbox')});
+  }
   if(op==='/shared-worker-relay'||op==='/shared-worker-check'){
    const input=await request.json();
    const {id,queueHash,role,probe}=input;

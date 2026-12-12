@@ -50,6 +50,17 @@ const workspaceVisualAssets={
  '/workspace/assets/manrope-OFL.txt':{body:workspaceManropeLicense,type:'text/plain; charset=utf-8'},
  '/workspace/assets/instrument-serif-OFL.txt':{body:workspaceInstrumentSerifLicense,type:'text/plain; charset=utf-8'}
 };
+function coordinatorFailureCategory(error){
+ const message=typeof error?.message==='string'?error.message:'';
+ if(/(?:exceed|limit|quota)/i.test(message)&&/(?:sqlite|storage|row|durable object|write)/i.test(message))return 'storage-limit';
+ if(/(?:sqlite|sql_?error|no such table|no such column|database)/i.test(message))return 'sqlite-error';
+ if(/(?:internal error|reset|overloaded|disconnected)/i.test(message))return 'runtime-unavailable';
+ if(error instanceof SyntaxError)return 'invalid-json-or-syntax';
+ if(error instanceof ReferenceError)return 'reference-error';
+ if(error instanceof TypeError)return 'type-error';
+ if(/^[A-Z_]{1,60}$/.test(message))return 'application-configuration';
+ return 'unknown';
+}
 const disabled=()=>new Response(JSON.stringify({error:'attendance_service_not_activated',draftOnly:true}),{status:503,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex'}});
 const active=env=>env.ATTENDANCE_MODE==='live'&&env.LIVE_EMAIL_SENDS==='false'&&env.OWNER_APPROVED==='true'&&env.ADMIN_KEY&&env.COOKIE_KEY&&env.AIRTABLE_TOKEN&&env.AIRTABLE_CONFIG&&
  (!usesNativeWriter(env)||env.LIVE_AIRTABLE_WRITES==='false');
@@ -139,6 +150,9 @@ export class AttendanceCoordinator{
   }
   return run.catch(error=>{
    const id=requestId(),failure=logFailure(error,id,'coordinator');
+   if(failure.code==='SERVICE_UNAVAILABLE')console.warn(JSON.stringify({
+    event:'coach_coordinator_unavailable',requestId:id,stage:this.startupStage||'request',category:coordinatorFailureCategory(error)
+   }));
    return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});
   });
  }
@@ -291,6 +305,7 @@ export class AttendanceCoordinator{
   if(!active(this.env))return disabled();
   const url=new URL(request.url);
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
+   this.startupStage='studio-connection';
    const native=this.nativeWriter();
    return handleStudioLedger(request,this.env,undefined,(config,token)=>airtableClient(config,token,createAirtableTransport()),
     body=>deferStudioInquiry(this.ctx.storage,body),{...this.mail().parentNotes,queue:entry=>deferParentDetails(this.ctx.storage,entry)},this.mail().studioDrafts,this.mail().studioReplies,
@@ -379,7 +394,9 @@ export class AttendanceCoordinator{
    }
   }
   if(!this.handler){
+   this.startupStage='storage-schema';
    initializeStore(this.store);this.store.run('CREATE TABLE IF NOT EXISTS runtime_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
+   this.startupStage='service-configuration';
    const env=this.env,config=JSON.parse(env.AIRTABLE_CONFIG),identity=deploymentIdentity(env),origin=identity.origin,airtableFetch=createAirtableTransport();
    // Reusable deployments expose the coach workspace only. Parent messages and
    // payment/program copy need their own club review before those routes can be reused.
@@ -422,6 +439,7 @@ export class AttendanceCoordinator{
     const pendingAttendanceSync=env.COACH_DASHBOARD_ENABLED==='true'?Number(this.store.get("SELECT COUNT(*) AS total FROM coach_attendance_commands WHERE state='pending'")?.total||0):0;
     return {...snapshot,sessions,attendanceWritesEnabled:native||env.LIVE_AIRTABLE_WRITES==='true',pendingAttendanceSync,pendingSync:this.service.listOutbox().length+this.service.listPreferences().length+pendingAttendanceSync};
    };
+   this.startupStage='coach-services';
    const coachEnabled=env.COACH_DASHBOARD_ENABLED==='true';let coachAuth=null;
    if(coachEnabled){const coaches=createCoachStore({store:this.store,ownerEmail:identity.ownerEmail,ownerName:identity.ownerName});coachAuth=createCoachAuth({store:this.store,coaches,origin,rpName:clubConfig.name+' Coach Desk'});
     const billingDb=airtableClient(config,env.AIRTABLE_TOKEN,airtableFetch);
@@ -540,9 +558,11 @@ export class AttendanceCoordinator{
      this.mainCoachHandler=createCoachHandler({nativeLedger,ledgerReady,ledgerCorrection,coaches,passVisits,parentReportEmail,findParentReportEmail,automationHistory,readOwnerWorkflows,saveOwnerDecision,timeZone:clubConfig.timeZone,attention,familyFollowups,gmailSync,auth:mainAuth,origin:mainOrigin,basePath,googleAuth:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?createCoachGoogleAuth({store:this.store,coaches,auth:mainAuth,origin:mainOrigin,basePath,clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET}):null,cookieKey:env.COOKIE_KEY,overview:ownerData,familyLedger:reader.familyLedger,sessionBooks:reader.sessionBooks,bookingPayments,sessionRoster,familyParentName,familyPlayerLink,directoryCreate,familyContact,bookOutcome,attendance,legacyNotes,updateAttendance:overviewCache.updateAttendance,assets:{}});
     }
    }
+   this.startupStage='request-handler';
    const liveHTML=html.replace(/<p class="demo-note">[\s\S]*?<\/p>/,'');
    this.handler=createProductionHandler({service:this.service,origin,adminKey:env.ADMIN_KEY,cookieKey:env.COOKIE_KEY,refreshRoster,flush,ownerAuth,ownerData,legacyOwnerEnabled:!coachEnabled,coachBootstrap:coachAuth?()=>coachAuth.bootstrapOwner():null,assets:{'/email-preview':{body:emailPreview,type:'text/html; charset=utf-8'},'/assets/email-preview.js':{body:emailPreviewJS,type:'text/javascript; charset=utf-8'},'/overview':{body:overview,type:'text/html; charset=utf-8'},'/assets/overview.css':{body:overviewCSS,type:'text/css; charset=utf-8'},'/assets/overview.js':{body:overviewJS,type:'text/javascript; charset=utf-8'},'/':{body:landing,type:'text/html; charset=utf-8'},'/respond':{body:liveHTML,type:'text/html; charset=utf-8'},'/assets/app.css':{body:css,type:'text/css; charset=utf-8'},'/assets/parent.js':{body:parentJS,type:'text/javascript; charset=utf-8'},'/assets/logo.svg':{body:logo,type:'image/svg+xml'}}});
   }
+  this.startupStage=null;
   if(this.mainCoachHandler&&new URL(request.url).origin===this.env.COACH_MAIN_ORIGIN)return this.mainCoachHandler(request,writeAccepted);
   if(this.coachHandler&&new URL(request.url).pathname.startsWith('/workspace'))return this.coachHandler(request,writeAccepted);
   if(this.coachOnly&&!['/assets/app.css','/assets/logo.svg'].includes(new URL(request.url).pathname))return new Response(null,{status:new URL(request.url).pathname==='/'?303:404,headers:{...(new URL(request.url).pathname==='/'?{Location:'/workspace'}:{}),'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});

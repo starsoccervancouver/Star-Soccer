@@ -5,7 +5,7 @@ test('private mailbox rehearsal restores pending claims exactly and reports hist
  const {openStore}=await import('../private-attendance/sqlite-store.mjs');
  const {importSnapshot}=await import('../private-attendance/native-ledger.mjs');
  const {exportCheckpoint}=await import('../private-attendance/ledger-checkpoint.mjs');
- const {mailboxQueueHash,rehearseMailboxRestore}=await import('../private-attendance/mailbox-cutover.mjs');
+ const {mailboxQueueHash,matchingMailboxHistory,pendingLedgerWrites,rehearseMailboxRestore}=await import('../private-attendance/mailbox-cutover.mjs');
  const {checkSharedWorker}=await import('../private-attendance/shared-worker-check.mjs');
  const source=openStore(),destination=openStore(),checked='2026-12-11T12:00:00Z';
  const fields={'Email key':'Confirmation:fixture',Status:{name:'Draft'},'Gmail draft ID':'draft-fixture'};
@@ -23,6 +23,11 @@ test('private mailbox rehearsal restores pending claims exactly and reports hist
   const result=await rehearseMailboxRestore(destination,request);
   assert.equal(result.queuedRecords,3);
   assert.deepEqual(result.history,{live:2,imported:1,missing:1,changed:1,extra:0,duplicateKeys:1,duplicateDraftIds:1,duplicateSentIds:0});
+  assert.equal(matchingMailboxHistory(result.history),false);
+  assert.equal(matchingMailboxHistory({live:1,imported:1,missing:0,changed:0,extra:0,duplicateKeys:0,duplicateDraftIds:0,duplicateSentIds:0}),true);
+  destination.run('CREATE TABLE booking_payment_commands(done INTEGER, private_payload TEXT)');
+  destination.run('INSERT INTO booking_payment_commands VALUES (0,?),(1,?)','pending fixture','finished fixture');
+  assert.deepEqual(pendingLedgerWrites(destination,'mailbox'),{paymentWrites:1,rosterWrites:0,familyTransfers:0});
   assert.deepEqual(await rehearseMailboxRestore(destination,request),result);
   const worker={probe:'a'.repeat(32),queueHash:request.queueHash};
   await assert.rejects(()=>checkSharedWorker(destination,{...worker,role:'mailbox'}),/out of sequence/);

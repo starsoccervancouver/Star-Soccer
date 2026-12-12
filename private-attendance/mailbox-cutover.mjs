@@ -10,6 +10,28 @@ function canonical(value){
 }
 const hash=value=>createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 export const mailboxQueueHash=entries=>hash([...entries].sort(([a],[b])=>a<b?-1:a>b?1:0));
+const pendingByCoordinator={
+ coach:{
+  attendanceWrites:['coach_attendance_commands',"state='pending'"],
+  attendanceIntents:['coach_attendance_saves','outcome IS NULL'],
+  paymentIntents:['coach_pending_payments','1'],
+  rsvpResponses:['outbox',"state='pending'"],
+  rsvpPreferences:['preference_deliveries',"state='pending'"]
+ },
+ mailbox:{
+  paymentWrites:['booking_payment_commands','done=0'],
+  rosterWrites:['coach_roster_commands','result IS NULL'],
+  familyTransfers:['player_family_transfers','done=0']
+ }
+};
+export function pendingLedgerWrites(db,coordinator){
+ return Object.fromEntries(Object.entries(pendingByCoordinator[coordinator]).map(([kind,[table,condition]])=>{
+  const exists=db.get("SELECT 1 AS present FROM sqlite_master WHERE type='table' AND name=?",table);
+  return [kind,exists?db.get('SELECT count(*) AS n FROM '+table+' WHERE '+condition).n:0];
+ }));
+}
+export const matchingMailboxHistory=history=>history.live===history.imported&&
+ ['missing','changed','extra','duplicateKeys','duplicateDraftIds','duplicateSentIds'].every(key=>history[key]===0);
 export function compareDraftHistory(source,stage){
  const clean=rows=>new Map(rows.map(({id,fields})=>[id,hash(draftHistoryFields.map(name=>fields[name]??null))]));
  const a=clean(source),b=clean(stage);

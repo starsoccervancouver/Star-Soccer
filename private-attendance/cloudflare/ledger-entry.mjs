@@ -1,5 +1,6 @@
 import {WorkerEntrypoint} from 'cloudflare:workers';
 import {validCheckpoint} from '../ledger-checkpoint.mjs';
+import {matchingMailboxHistory} from '../mailbox-cutover.mjs';
 import {randomBytes} from 'node:crypto';
 export {default,AttendanceCoordinator} from './production-worker.mjs';
 
@@ -24,6 +25,19 @@ export class LedgerMigration extends WorkerEntrypoint{
    result[role+'Connection']=await post(this.env,instance,'shared-worker-relay',{id,queueHash:mailbox.queueHash,role,probe});
   }
   return result;
+ }
+ async handoffStatus(){
+  return {coach:await post(this.env,'single-private-writer-v1','handoff-status',{}),
+   mailbox:await post(this.env,'private-gmail-ledger-v1','handoff-status',{})};
+ }
+ async prepareWriter(id){
+  if(!validCheckpoint(id))throw Error('Invalid checkpoint');
+  const candidate=await post(this.env,'operations-ledger-candidate-'+id,'check',{id});
+  const recovery=await post(this.env,'operations-ledger-recovery-'+id,'check',{id});
+  if(candidate.id!==id||JSON.stringify(candidate)!==JSON.stringify(recovery))throw Error('Restore difference');
+  const verified=await this.rehearseWorkers(id);
+  if(!matchingMailboxHistory(verified.mailbox.history)||!verified.studioConnection.sharedWritesConfirmed)throw Error('Verification failed');
+  return post(this.env,'private-gmail-ledger-v1','prepare-writer',{id,queueHash:verified.mailbox.queueHash});
  }
  async activate(id,previous){
   if(!validCheckpoint(id)||!(previous===null||validCheckpoint(previous)))throw Error('Invalid checkpoint');

@@ -16,6 +16,7 @@ LIVE_AIRTABLE_WRITES = "true"
 LIVE_EMAIL_SENDS = "false"`;
 test('release configuration preserves the existing activation and rejects email sending or changed targets',async()=>{
  const {validateReleaseConfig}=await import('../scripts/release-coach-desk.mjs');validateReleaseConfig(config);
+ assert.throws(()=>validateReleaseConfig(config+'\nLEDGER_DATA_PROVIDER = "native"'),/verified cutover deployment/);
  for(const changed of [config.replace('LIVE_EMAIL_SENDS = "false"','LIVE_EMAIL_SENDS = "true"'),config.replace('/coachdesk','/other'),config.replace('star-soccer-private-attendance','new-worker'),config+'\nLIVE_EMAIL_SENDS = "false"',config+'\n[env.production]'])assert.throws(()=>validateReleaseConfig(changed));
 });
 test('release defaults to build/check only and refuses dirty or divergent source before deployment',async()=>{

@@ -15,6 +15,7 @@ export function validateReleaseConfig(source){
   const key=section+match[1];if(values.has(key))throw Error('Duplicate release setting');values.set(key,match[2].replace(/\s+#.*$/,'').trim());
  }
  const expected={name:'"star-soccer-private-attendance"',main:'"production-worker.mjs"',workers_dev:'false',preview_urls:'false','[build]command':'"node build-assets.mjs"','[vars]COACH_MAIN_ORIGIN':'"https://starsoccer.ca"','[vars]COACH_MAIN_PATH':'"/coachdesk"','[vars]COACH_MAIN_SIGNIN_READY':'"true"','[vars]COACH_DASHBOARD_ENABLED':'"true"','[vars]ATTENDANCE_MODE':'"live"','[vars]OWNER_APPROVED':'"true"','[vars]LIVE_AIRTABLE_WRITES':'"true"','[vars]LIVE_EMAIL_SENDS':'"false"'};
+ if(values.get('[vars]LEDGER_DATA_PROVIDER')?.match(/^["']native["']$/))throw Error('Native ledger requires a verified cutover deployment');
  for(const [key,value]of Object.entries(expected))if(values.get(key)!==value)throw Error('Release configuration does not match the approved deployment');
  if(source.includes('[env.')||source.includes('[[env.'))throw Error('Environment overrides require separate review');
 }

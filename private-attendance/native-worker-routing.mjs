@@ -1,0 +1,43 @@
+import {CoachError} from './coach-store.mjs';
+import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
+
+export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
+
+// The mailbox coordinator owns the SQL connection. The workspace authorizes
+// the staff session before forwarding only the resolved actor and command.
+export function createNativeWorkerRouting(db,today,options){
+ const flows=nativeFamilyWorkflows(db,today,options);
+ const family=createNativeFamilyOperations(db,today,actor=>actor,options);
+ const commands={
+  'family-parent-name':({actor,input})=>family.familyParentName(actor,input),
+  'family-player-link':({actor,input})=>family.familyPlayerLink(actor,input),
+  'family-contact':({actor,input})=>family.familyContact(actor,input),
+  'directory-create':({actor,input})=>family.directoryCreate(actor,input),
+  'coach-roster-options':({actor,input})=>flows.roster(actor,'options',input),
+  'coach-roster-add':({actor,input})=>flows.roster(actor,'add',input),
+  'coach-roster-sync':()=>flows.roster({role:'owner',email:'service:roster'},'sync'),
+  'attendance-save':({actor,input})=>flows.attendance(actor,input),
+  'rsvp-project':({event})=>flows.projectRsvp(event),
+  'rsvp-opt-out':({event,targets})=>flows.projectPreference(event,targets),
+  'record-booking-payment':({actor,input})=>flows.payment(actor,input),
+  'pending-booking-payments':()=>flows.pendingPayments(),
+  'receipt-allocation-options':({actor,input})=>flows.paymentOptions(actor,input),
+  'books-outcome':({actor,input})=>flows.outcome(actor,input),
+  'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
+  'family-transfer-active':()=>({active:false}),
+  'ledger-rows':({table,fields,ids,filter})=>{
+   if(!Array.isArray(fields)||fields.length>300||fields.some(f=>typeof f!=='string')||
+      ids!=null&&(!Array.isArray(ids)||ids.length>100||ids.some(id=>!/^rec[A-Za-z0-9]{14}$/.test(id))))throw new CoachError('INVALID_REQUEST',400);
+   if(ids?.length===0)return [];
+   const terms=ids?.map(id=>"RECORD_ID()='"+id+"'");
+   return flows.mailboxLedger.list(table,fields,terms?.length?(terms.length===1?terms[0]:'OR('+terms.join(',')+')'):filter);
+  }
+ };
+ return {studio:flows.studio,ledger:flows.mailboxLedger,mailboxEvent:flows.mailboxEvent,
+  handles:op=>Object.hasOwn(commands,op),
+  async call(op,payload){
+   if(!Object.hasOwn(commands,op))throw new CoachError('NOT_FOUND',404);
+   return commands[op](payload);
+  }
+ };
+}

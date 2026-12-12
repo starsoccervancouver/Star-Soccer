@@ -86,9 +86,10 @@ export const readFields={
  enrollments:['Enrollment status','Billing approval','Player','Family','Effective from','Effective until','Billing schedule','Weekly program','Weekly attendance email preference'],
  registrations:['Registration kind']
 };
-export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedContacts={},timeZone='America/Vancouver',fetchFn=fetch,clock=()=>new Date()}={}){
- if(!/^app[A-Za-z0-9]{14}$/.test(baseId)||!token||!tableMap||Object.keys(readFields).some(name=>!/^tbl[A-Za-z0-9]{14}$/.test(tableMap[name]||'')))throw new Error('PRIVATE_AIRTABLE_CONFIGURATION_REQUIRED');
+export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedContacts={},timeZone='America/Vancouver',fetchFn=fetch,clock=()=>new Date(),nativeRead}={}){
+ if(!/^app[A-Za-z0-9]{14}$/.test(baseId)||(!nativeRead&&!token)||!tableMap||Object.keys(readFields).some(name=>!/^tbl[A-Za-z0-9]{14}$/.test(tableMap[name]||'')))throw new Error('PRIVATE_AIRTABLE_CONFIGURATION_REQUIRED');
  async function read(name, fields = readFields[name], ids = null, filter = null) {
+  if(nativeRead)return nativeRead(name,fields,ids,filter);
   const rows = [], seen = new Set(), offsets = new Set();
   const table = tableMap[name] || ({payments:'Payments', allocations:'Payment Allocations',intake:'Email Intake'}[name]) || name;
   const url = new URL('https://api.airtable.com/v0/' + baseId + '/' + encodeURIComponent(table));

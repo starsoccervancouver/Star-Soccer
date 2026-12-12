@@ -43,10 +43,16 @@ export function checkCheckpoint(db,id){
  return {id,checked:source.checked,tables:tables.length,records:copy.data[2].length,links:copy.data[3].length,
   journal:copy.data[7].length,unpaid:books.owing.length,receipts:books.receipts.length,booksHash:digest(books)};
 }
-export function restoreCheckpoint(db,{id,data}){
+export function restoreCheckpoint(db,{id,data},{prepareWriter=false}={}){
  if(!validCheckpoint(id)||!Array.isArray(data)||data.length!==layout.length||digest(data)!==id)throw Error('Invalid checkpoint');
  initializeLedger(db);
+ if(prepareWriter)db.run('CREATE TABLE IF NOT EXISTS prepared_checkpoint (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL)');
  return db.transaction(()=>{
+  if(prepareWriter&&db.get('SELECT hash FROM ol_import')){
+   const previous=db.get('SELECT id FROM prepared_checkpoint WHERE slot=1')?.id;
+   if(!previous||exportCheckpoint(db).id!==previous)throw Error('Writable ledger contains changes');
+   if(previous!==id)for(const [table] of [...layout].reverse())db.run('DELETE FROM '+table);
+  }
   if(!db.get('SELECT hash FROM ol_import')){
    for(let i=0;i<layout.length;i++){
     const [table,columns]=layout[i],count=columns.split(',').length;
@@ -58,6 +64,8 @@ export function restoreCheckpoint(db,{id,data}){
     }
    }
   }
-  return checkCheckpoint(db,id);
+  const verified=checkCheckpoint(db,id);
+  if(prepareWriter)db.run('INSERT OR REPLACE INTO prepared_checkpoint(slot,id) VALUES(1,?)',id);
+  return verified;
  });
 }

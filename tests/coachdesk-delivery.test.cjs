@@ -30,6 +30,28 @@ test('the public entry document is compressed without transforming or caching pr
   assert.equal(serveCoachAssets(new Request(url+'/api/bootstrap',{headers:{'Accept-Encoding':'br'}})),null);
  }
 });
+test('saved and search links strip query parameters only at exact public Coach Desk entries',async()=>{
+ const {serveCoachAssets}=await import('../private-attendance/cloudflare/coach-assets.mjs');
+ const {publicCoachBuilds}=await import('../private-attendance/cloudflare/assets.generated.mjs');
+ for(const [base,build] of Object.entries(publicCoachBuilds)){
+  const origin=base==='/workspace'?'https://attendance.starsoccer.ca':'https://starsoccer.ca';
+  const query='?utm_source=google&gclid=saved&next=https%3A%2F%2Fother.test%2F';
+  for(const path of [base,base+'/'])for(const method of ['GET','HEAD']){
+   const response=serveCoachAssets(new Request(origin+path+query+'#view=books',{method}));
+   assert.equal(response.status,302);
+   assert.equal(response.headers.get('Location'),base,'No query or fragment override');
+   assert.equal(response.headers.get('Cache-Control'),'no-store');
+   assert.equal(response.headers.get('Referrer-Policy'),'no-referrer');
+   assert.equal(response.headers.has('Set-Cookie'),false);
+   assert.equal(await response.text(),'');
+   assert.equal(serveCoachAssets(new Request(origin+base,{method})).status,200);
+  }
+  for(const path of [base+'-extra',base+'//',base+'/api/bootstrap',base+'/api/auth/google/callback',build.jsPath,build.cssPath]){
+   assert.equal(serveCoachAssets(new Request(origin+path+query)),null);
+  }
+  assert.equal(serveCoachAssets(new Request(origin+base+query,{method:'POST'})),null);
+ }
+});
 test('script and stylesheet downloads serve precompressed variants on both Coach Desk entries',async()=>{
  const {serveCoachAssets}=await import('../private-attendance/cloudflare/coach-assets.mjs');
  const {publicCoachBuilds}=await import('../private-attendance/cloudflare/assets.generated.mjs');
@@ -66,6 +88,8 @@ test('public bundles bypass the coordinator; private APIs and parent routes reta
  let calls=0;const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',ADMIN_KEY:'preview',COOKIE_KEY:'preview',AIRTABLE_TOKEN:'preview',AIRTABLE_CONFIG:'{}',COACH_DASHBOARD_ENABLED:'true',COACH_MAIN_ORIGIN:'https://starsoccer.ca',COACH_MAIN_PATH:'/coachdesk',COACH_MAIN_SIGNIN_READY:'true',ATTENDANCE_COORDINATOR:{idFromName:()=>1,get:()=>({fetch:()=>{calls++;return new Response('private',{headers:{'Cache-Control':'no-store'}});}})}};
  const expectedMark=require('node:fs').readFileSync(require('node:path').join(__dirname,'../private-attendance/web/coach-desk-mark.svg'),'utf8');
  for(const [origin,base]of [['https://starsoccer.ca','/coachdesk'],['https://attendance.starsoccer.ca','/workspace']]){
+  const saved=await worker.fetch(new Request(origin+base+'?utm_source=google'),env);
+  assert.equal(saved.status,302);assert.equal(saved.headers.get('location'),base);
   const page=await worker.fetch(new Request(origin+base),env);assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store, no-transform');const html=await page.text();assert.equal((html.match(/<script[^>]+src=/g)||[]).length,1);assert.equal((html.match(/rel="stylesheet"/g)||[]).length,1);assert(html.includes(builds[base].jsPath));
   const logos = [...html.matchAll(/<img data-club-logo src="([^"]+)"/g)].map(match => match[1]);
   assert.equal(logos.length, 3,'Sign-in, opening Overview and workspace use the club logo');

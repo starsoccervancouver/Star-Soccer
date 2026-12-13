@@ -84,6 +84,7 @@
   if(!response.ok){
    if(response.status===401&&flow===generation&&!path.startsWith('auth/'))showLogin();
    const e=new Error(v.message||'That action could not be completed.');e.code=v.error;e.status=response.status;
+   if(path==='bootstrap'&&e.code==='WORKSPACE_DAILY_LIMIT'&&Number.isSafeInteger(v.resetAt))e.resetAt=v.resetAt;
    if(path==='attendance'&&e.code==='ATTENDANCE_CHANGED'&&['Present','Absent','Not marked'].includes(v.currentStatus))e.currentStatus=v.currentStatus;
    if(path==='family-parent-name'&&Array.isArray(v.candidates))e.candidates=v.candidates;
    if(path==='families/link-player'&&flow===generation){
@@ -266,16 +267,43 @@
  function printRoster(){const current=session();if(!current||saveBusy||loadingDesk)return;const sheet=$('print-roster-sheet');sheet.replaceChildren();sheet.append(node('p',club.name.toUpperCase()+' · PRIVATE COACH ROSTER','eyebrow'),node('h1',day(current.date)+' · '+current.date),node('p',current.time+' · '+current.location),node('p','Expected: '+current.expected+' · Reserved: '+current.capacityUsed+' / '+current.capacity+' · Roster read '+when(data.observedAt)));const table=node('table'),head=node('thead'),header=node('tr'),body=node('tbody');for(const label of ['Player','Session preparation','Coach-marked attendance'])header.append(node('th',label));head.append(header);for(const player of current.players){const row=node('tr');row.append(node('td',player.name),node('td',player.status||'Not yet asked'),node('td',player.actualAttendance||'Not marked'));body.append(row);}table.append(head,body);sheet.append(table,node('p','Parent replies help prepare the session. Physical attendance is recorded separately by the coach.','small'));if(!current.players.length)sheet.append(node('p','No named players are recorded for this session.'));document.body.classList.add('printing-roster');try{window.print();}catch{clearPrintRoster();notice('The print dialog could not open. Please try again in your browser.',true);}}
  function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Use the Google account approved by '+club.name+'.':enroll?'Choose this device or your phone to save your passkey.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for Coach Desk. Try again with your approved Google account.',true);}}
  function showSignedInRecovery(){$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;$('google-signin').hidden=true;$('passkey-options').hidden=true;$('signin-form').hidden=true;$('enroll-options').hidden=true;$('signin-recovery').hidden=false;$('passkey-security-copy').hidden=true;$('signin-title').textContent='Your sign-in worked';$('signin-copy').textContent='You are signed in. The roster could not load yet. Retry below to open Coach Desk.';}
- async function signInWithGoogle(){
+ let retryTimer,openingSignIn=false;
+ function showUnavailable(error){
+  clearTimeout(retryTimer);
+  showSignedInRecovery();
+  $('global-error').hidden=true;
+  $('access-copy').hidden=true;
+  $('signin-title').textContent='Coach Desk is temporarily unavailable';
+  const wait=error.resetAt-Date.now();
+  if(wait>0&&wait<=86460000){
+   const at=new Intl.DateTimeFormat(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(error.resetAt);
+   $('signin-copy').textContent='The daily database limit resets '+at+'. Leave this page open and we’ll try again then.';
+   retryTimer=setTimeout(()=>openWorkspace(),wait+3000);
+  }else{
+   $('signin-copy').textContent='We couldn’t reach Coach Desk to check your sign-in. Please try again shortly.';
+  }
+ }
+ async function signInWithGoogle(automatic=false){
   const button=$('google-signin-button');button.disabled=true;$('global-error').hidden=true;
   try{
-   const b=await api('bootstrap');csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;
+   if(!automatic){
+    const b=await api('bootstrap');csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;
+    if(b.profile){profile=b.profile;button.disabled=false;return loadDesk();}
+   }
    if(!googleEnabled)throw Error('Google sign-in is not available yet. Please try again shortly.');
-   const returnFragment=window.CoachNavigation?.signInFragment();
-   const result=await api('auth/google/start',returnFragment?{returnFragment}:{}),url=new URL(result.url);
+   const returnFragment=window.CoachNavigation?.signInFragment()??window.CoachInitialRoute;
+   const options=returnFragment?{returnFragment}:{};
+   if(automatic)options.automatic=true;
+   const result=await api('auth/google/start',options),url=new URL(result.url);
    if(url.origin!=='https://accounts.google.com'||url.pathname!=='/o/oauth2/v2/auth'||url.username||url.password||url.hash)throw Error('The sign-in destination could not be verified. Please try again.');
-   location.assign(url.href);
-  }catch(e){notice(e.message||'Google sign-in could not start. Please try again.',true);button.disabled=false;}
+   if(automatic)location.replace(url.href);
+   else location.assign(url.href);
+  }catch(e){
+   button.disabled=false;
+   if(e.status>=500||e instanceof TypeError)return showUnavailable(e);
+   if(automatic)return showLogin();
+   notice(e.message||'Google sign-in could not start. Please try again.',true);
+  }
  }
  function passkeyError(e,method){if(e.name==='NotAllowedError')return method==='phone'?'Your phone did not complete setup. Enable Bluetooth on your phone and computer, then try again in a normal Edge, Chrome or Safari browser. No USB security key is required.':'Your device did not complete sign-in. Try again with your device PIN, fingerprint or face, or choose Use my phone during setup. Open the page in a normal Edge, Chrome or Safari browser.';if(e.name==='NotSupportedError')return 'This browser or device cannot use that passkey option. Try Use my phone, or open the setup link in a normal Edge, Chrome or Safari browser. No USB security key is required.';if(e.name==='InvalidStateError')return 'A passkey may already be set up on this device. Choose Already set up? Sign in instead, or try your registered passkey.';return e.message;}
  async function authenticate(enroll,method='device'){$('global-error').hidden=true;const buttons=[$('enroll-button'),$('enroll-phone-button'),$('signin-button'),$('existing-signin-button')];buttons.forEach(b=>b.disabled=true);try{if(!window.PublicKeyCredential||!window.SimpleWebAuthnBrowser)throw Error('Passkeys need a supported browser. Open this setup link in a normal Edge, Chrome or Safari browser. You can use your device or phone; no USB security key is required.');const bootstrap=await api('bootstrap');csrf=bootstrap.csrfToken;let result;if(enroll){const challenge=await api('auth/register-options',{token:enrollment,method}),response=await SimpleWebAuthnBrowser.startRegistration({optionsJSON:challenge.options});result=await api('auth/register-finish',{challengeId:challenge.challengeId,response},false,opensOverview());enrollment=null;}else{const challenge=await api('auth/login-options',{email:$('signin-email').value.trim()}),response=await SimpleWebAuthnBrowser.startAuthentication({optionsJSON:challenge.options});result=await api('auth/login-finish',{challengeId:challenge.challengeId,response},false,opensOverview());}csrf=result.csrfToken;profile=result.profile;await loadDesk(false,null,result.balanceSnapshot,result.paymentRecordingAvailable);}catch(e){notice(passkeyError(e,enroll?method:null),true);}finally{buttons.forEach(b=>b.disabled=false);}}
@@ -4576,7 +4604,7 @@
  document.querySelectorAll('[data-session-view]').forEach(button=>button.addEventListener('click',()=>setWorkspaceView(button.dataset.sessionView)));
  window.addEventListener('coach:workspace-view',event=>setWorkspaceView(event.detail?.view));
  window.addEventListener('coach:note-folder',event=>{const v=event.detail||{};let accepted=false;if(typeof v.resolve!=='function')return;if(saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||tab!=='plan')return v.resolve(false);if(v.playerId!==''&&!groupRows().some(s=>s.players.some(p=>p.playerId===v.playerId)))return v.resolve(false);if(noteDirty()&&!confirm('Change player folders and discard the unsaved note?'))return v.resolve(false);stopDictation();noteFolder=v.playerId;resetNote();$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;renderSelector();renderNotes();publishCoachContext();v.resolve(true);});
- $('google-signin-button').addEventListener('click',signInWithGoogle);document.querySelectorAll('#navigation button[data-tab]').forEach(b=>b.addEventListener('click',()=>{if(tab==='profiles'&&b.dataset.tab==='profiles'&&window.CoachProfiles?.currentPlayer()){if(window.CoachProfiles.openPlayer(''))window.dispatchEvent(new Event('coach:profile-selection'));}else go(b.dataset.tab);}));$('signin-form').addEventListener('submit',e=>{e.preventDefault();authenticate(false);});$('enroll-button').addEventListener('click',()=>authenticate(true,'device'));$('enroll-phone-button').addEventListener('click',()=>authenticate(true,'phone'));$('existing-signin-button').addEventListener('click',()=>{enrollment=null;showLogin();});$('retry-workspace').addEventListener('click',async()=>{const b=$('retry-workspace');b.disabled=true;try{const bootstrap=await api('bootstrap');csrf=bootstrap.csrfToken;profile=bootstrap.profile;if(profile)await loadDesk();else showLogin();}catch(e){notice(e.message,true);}finally{b.disabled=false;}});$('logout').addEventListener('click',async()=>{if(saveBusy||loadingDesk||tacticsBusy()||plannerBusy())return;if((noteDirty()||planDirty()||tacticsDirty()||plannerDirty()||taskDirty())&&!confirm('Sign out and discard unsaved changes?'))return;stopDictation();try{await api('logout',{});enrollment=null;tab=preferences.start;showLogin();const b=await api('bootstrap');csrf=b.csrfToken;}catch(e){notice(e.message,true);}});$('session').addEventListener('change',()=>{if(!allowSessionChange($('session').value)){$('session').value=selected;return;}selected=$('session').value;resetNote();resetRosterFilters();render();});$('show-all').addEventListener('change',()=>{const before=!$('show-all').checked,next=chosenSessions().some(s=>s.id===selected)?selected:chosenSessions()[0]?.id||'';if(!allowSessionChange(next)){$('show-all').checked=before;return;}if(next!==selected){resetNote();resetRosterFilters();}render();});$('attendance-upcoming').addEventListener('click',()=>setAttendanceView('upcoming'));$('attendance-past').addEventListener('click',()=>setAttendanceView('past'));$('attendance-past-day').addEventListener('change',()=>setAttendanceView('past',$('attendance-past-day').value));$('attendance-slot').addEventListener('change',()=>chooseAttendanceSession($('attendance-slot').value));$('attendance-history').addEventListener('change',()=>chooseAttendanceSession($('attendance-history').value));$('refresh').addEventListener('click',()=>loadDesk(true));$('go-attendance').addEventListener('click',()=>openCoachingSession(selected,'attendance'));$('go-plan').addEventListener('click',()=>openCoachingSession(selected,'plan'));$('note-form').addEventListener('submit',saveNote);$('note-cancel').addEventListener('click',()=>{if(noteUncertain&&!confirm('Clear this unverified draft? Refresh the roster and review the notes before adding it again.'))return;resetNote();renderNotes();});$('note-search').addEventListener('input',renderNotes);$('note-category-filter').addEventListener('change',renderNotes);$('note-review-filter').addEventListener('change',renderNotes);document.querySelectorAll('[data-task-filter]').forEach(b=>b.addEventListener('click',()=>{if(saveBusy||loadingDesk)return;taskView=b.dataset.taskFilter;renderTasks();}));$('roster-search').addEventListener('input',renderAttendance);$('roster-status-filter').addEventListener('change',renderAttendance);$('print-roster').addEventListener('click',printRoster);$('roster-search-clear').addEventListener('click',()=>{$('roster-search').value='';renderAttendance();$('roster-search').focus();});$('plan-form').addEventListener('submit',savePlan);$('task-form').addEventListener('submit',saveTask);$('user-form').addEventListener('submit',saveUser);$('user-cancel').addEventListener('click',resetUser);$('load-legacy').addEventListener('click',loadLegacy);$('export-notes').addEventListener('click',exportNotes);
+ $('google-signin-button').addEventListener('click',()=>signInWithGoogle());document.querySelectorAll('#navigation button[data-tab]').forEach(b=>b.addEventListener('click',()=>{if(tab==='profiles'&&b.dataset.tab==='profiles'&&window.CoachProfiles?.currentPlayer()){if(window.CoachProfiles.openPlayer(''))window.dispatchEvent(new Event('coach:profile-selection'));}else go(b.dataset.tab);}));$('signin-form').addEventListener('submit',e=>{e.preventDefault();authenticate(false);});$('enroll-button').addEventListener('click',()=>authenticate(true,'device'));$('enroll-phone-button').addEventListener('click',()=>authenticate(true,'phone'));$('existing-signin-button').addEventListener('click',()=>{enrollment=null;showLogin();});$('retry-workspace').addEventListener('click',openWorkspace);$('logout').addEventListener('click',async()=>{if(saveBusy||loadingDesk||tacticsBusy()||plannerBusy())return;if((noteDirty()||planDirty()||tacticsDirty()||plannerDirty()||taskDirty())&&!confirm('Sign out and discard unsaved changes?'))return;stopDictation();try{await api('logout',{});enrollment=null;tab=preferences.start;showLogin();const b=await api('bootstrap');csrf=b.csrfToken;}catch(e){notice(e.message,true);}});$('session').addEventListener('change',()=>{if(!allowSessionChange($('session').value)){$('session').value=selected;return;}selected=$('session').value;resetNote();resetRosterFilters();render();});$('show-all').addEventListener('change',()=>{const before=!$('show-all').checked,next=chosenSessions().some(s=>s.id===selected)?selected:chosenSessions()[0]?.id||'';if(!allowSessionChange(next)){$('show-all').checked=before;return;}if(next!==selected){resetNote();resetRosterFilters();}render();});$('attendance-upcoming').addEventListener('click',()=>setAttendanceView('upcoming'));$('attendance-past').addEventListener('click',()=>setAttendanceView('past'));$('attendance-past-day').addEventListener('change',()=>setAttendanceView('past',$('attendance-past-day').value));$('attendance-slot').addEventListener('change',()=>chooseAttendanceSession($('attendance-slot').value));$('attendance-history').addEventListener('change',()=>chooseAttendanceSession($('attendance-history').value));$('refresh').addEventListener('click',()=>loadDesk(true));$('go-attendance').addEventListener('click',()=>openCoachingSession(selected,'attendance'));$('go-plan').addEventListener('click',()=>openCoachingSession(selected,'plan'));$('note-form').addEventListener('submit',saveNote);$('note-cancel').addEventListener('click',()=>{if(noteUncertain&&!confirm('Clear this unverified draft? Refresh the roster and review the notes before adding it again.'))return;resetNote();renderNotes();});$('note-search').addEventListener('input',renderNotes);$('note-category-filter').addEventListener('change',renderNotes);$('note-review-filter').addEventListener('change',renderNotes);document.querySelectorAll('[data-task-filter]').forEach(b=>b.addEventListener('click',()=>{if(saveBusy||loadingDesk)return;taskView=b.dataset.taskFilter;renderTasks();}));$('roster-search').addEventListener('input',renderAttendance);$('roster-status-filter').addEventListener('change',renderAttendance);$('print-roster').addEventListener('click',printRoster);$('roster-search-clear').addEventListener('click',()=>{$('roster-search').value='';renderAttendance();$('roster-search').focus();});$('plan-form').addEventListener('submit',savePlan);$('task-form').addEventListener('submit',saveTask);$('user-form').addEventListener('submit',saveUser);$('user-cancel').addEventListener('click',resetUser);$('load-legacy').addEventListener('click',loadLegacy);$('export-notes').addEventListener('click',exportNotes);
  document.querySelectorAll('[data-settings-tab]').forEach(button=>button.addEventListener('click',()=>go(button.dataset.settingsTab)));
  $('open-profile').addEventListener('click',()=>{go('settings');if(tab==='settings')$('page-title').scrollIntoView({block:'start',behavior:'auto'});});
  $('preferences-form').addEventListener('submit',event=>event.preventDefault());
@@ -4590,7 +4618,13 @@
  $('navigation').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;const buttons=[...$('navigation').querySelectorAll('button')].filter(button=>!button.hidden&&!button.disabled&&button.getClientRects().length),index=buttons.indexOf(document.activeElement);if(index<0)return;event.preventDefault();const target=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(['ArrowLeft','ArrowUp'].includes(event.key)?-1:1)+buttons.length)%buttons.length;buttons[target].focus();buttons[target].scrollIntoView({block:'nearest',inline:'nearest'});});
  const requestedView=fragment.get('view');if([...startViews,'settings'].includes(requestedView))tab=requestedView;
  $('attendance-past-day').replaceChildren(new Option('All days','all'),...trainingDays.map(d=>new Option(d.label,String(d.number))));
- (async()=>{
+ async function openWorkspace(){
+  if(openingSignIn)return;
+  openingSignIn=true;
+  clearTimeout(retryTimer);
+  $('retry-workspace').disabled=true;
+  $('access-copy').hidden=false;
+  $('global-error').hidden=true;
   const early=window.CoachOverviewBootstrap,flow=generation;
   delete window.CoachOverviewBootstrap;
   try{
@@ -4599,7 +4633,10 @@
     await api('bootstrap',undefined,!enrollment,overview,'',!enrollment?openingRosterMode():'');
    csrf=b.csrfToken;googleEnabled=!!b.googleEnabled;profile=b.profile;
    if(profile&&!enrollment)await loadDesk(false,b.desk,b.balanceSnapshot,b.paymentRecordingAvailable);
+   else if(!enrollment&&googleEnabled&&b.resumeGoogle&&!googleFailure&&!fragment.has('google-interactive'))await signInWithGoogle(true);
    else showLogin();
-  }catch(e){showLogin();notice(e.message,true);}
- })();
+  }catch(e){showUnavailable(e);}
+  finally{openingSignIn=false;$('retry-workspace').disabled=false;}
+ }
+ openWorkspace();
 })();

@@ -15,6 +15,7 @@ import {validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {requestId,logFailure,mailConnectionError} from './coach-diagnostics.mjs';
 import {validateWorkspaceOrigin} from './deployment-config.mjs';
 import {validateCoachPath,normalizeCoachPath,coachReturnFragment} from './coach-path.mjs';
+import {googleReturnSeconds} from './coach-google-auth.mjs';
 import {createOperationsPreview,previewCookie} from './operations-preview.mjs';
 function bookReviewKey(row){
  if(row.status!=='review'||!(row.bookingId||row.attendanceId||row.paymentId||row.familyId))return null;
@@ -43,6 +44,12 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
  const preview = origin==='https://starsoccer.ca' && basePath==='/coachdesk' && googleAuth
    ? createOperationsPreview({cookieKey,origin,coaches,overview,familyLedger,clock}) : null;
  const sign=v=>createHmac('sha256',cookieKey).update(v).digest('base64url'),rates=new Map();
+ const returnName='__Host-ss_google_return';
+ const returnCookie=value=>returnName+'='+(value||'')+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+(value?googleReturnSeconds:0);
+ const forgetGoogle=response=>{
+  response.headers.append('Set-Cookie',returnCookie(null));
+  return response;
+ };
 
  function currentSession(raw,initial){
   const fresh=auth.session(raw);
@@ -199,7 +206,33 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(isGoogleCallback){
    if(!googleAuth||request.method!=='GET')deny('NOT_FOUND',404);
    const cleared='__Host-ss_google_flow=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
-   try{const allowed=['state','code','scope','authuser','prompt','hd','error','error_description','iss'];if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1)||url.search.length>16000||url.searchParams.has('error'))deny('GOOGLE_CALLBACK_QUERY_REJECTED',401);const result=await googleAuth.finish({code:url.searchParams.get('code'),state:url.searchParams.get('state'),browser:cookie(request,'__Host-ss_google_flow')});const h=new Headers({...headers,Location:basePath+coachReturnFragment(result.returnFragment)});h.append('Set-Cookie',cleared);h.append('Set-Cookie','__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200');return new Response(null,{status:303,headers:h});}catch(e){logFailure(e,id,'google-signin');const h=new Headers({...headers,'X-Request-ID':id,Location:basePath+'#google-error'});h.append('Set-Cookie',cleared);return new Response(null,{status:303,headers:h});}
+   const state=url.searchParams.get('state');
+   const callbackHeaders=fragment=>{
+    const h=new Headers({...headers,Location:basePath+fragment});
+    h.append('Set-Cookie',cleared);
+    return h;
+   };
+   try{
+    const allowed=['state','code','scope','authuser','prompt','hd','error','error_description','iss'];
+    if([...url.searchParams.keys()].some(k=>!allowed.includes(k)||url.searchParams.getAll(k).length!==1)||url.search.length>16000)deny('GOOGLE_CALLBACK_QUERY_REJECTED',401);
+    const flow={state,browser:cookie(request,'__Host-ss_google_flow'),resume:cookie(request,returnName)};
+    if(url.searchParams.has('error')){
+     if(!state?.startsWith('auto.')||url.searchParams.has('code'))deny('GOOGLE_CALLBACK_QUERY_REJECTED',401);
+     const route=coachReturnFragment(googleAuth.cancelResume?.(flow));
+     return forgetGoogle(new Response(null,{status:303,headers:callbackHeaders(route||'#google-interactive')}));
+    }
+    const result=await googleAuth.finish({...flow,code:url.searchParams.get('code')});
+    const h=callbackHeaders(coachReturnFragment(result.returnFragment));
+    h.append('Set-Cookie','__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200');
+    h.append('Set-Cookie',returnCookie(result.googleReturn));
+    return new Response(null,{status:303,headers:h});
+   }catch(e){
+    const automatic=state?.startsWith('auto.');
+    if(!automatic||!url.searchParams.has('error'))logFailure(e,id,'google-signin');
+    const h=callbackHeaders(automatic?'#google-interactive':'#google-error');
+    h.set('X-Request-ID',id);
+    return forgetGoogle(new Response(null,{status:303,headers:h}));
+   }
   }
   if(request.method==='GET'&&assets[path])return new Response(assets[path].body,{headers:{...headers,'Content-Type':assets[path].type}});
   if(!path.startsWith('/workspace/api/'))deny('NOT_FOUND',404);
@@ -217,7 +250,8 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
      logFailure(error,id,'desk-prefetch');
     }
    }
-   return json(200,{profile:desk?.profile||session?.actor||null,csrfToken:session?.csrf||browser.csrf,googleEnabled:!!googleAuth,draftOnly:true,...opening,...(desk?{desk}:{})},extra);
+   const resumeGoogle=!session&&googleAuth?.canResume?.(cookie(request,returnName));
+   return json(200,{profile:desk?.profile||session?.actor||null,csrfToken:session?.csrf||browser.csrf,googleEnabled:!!googleAuth,draftOnly:true,...(resumeGoogle?{resumeGoogle:true}:{}),...opening,...(desk?{desk}:{})},extra);
   }
   if(request.method==='POST'){
    if(request.headers.get('origin')!==origin||request.headers.get('sec-fetch-site')&&request.headers.get('sec-fetch-site')!=='same-origin'||!signed&&!a||!same(request.headers.get('x-csrf-token'),signed?.csrf||a?.csrf))deny('CSRF_FAILED',403);
@@ -225,13 +259,21 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path.startsWith('/workspace/api/auth/')){
    if(!a)deny('SIGN_IN_EXPIRED',401);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);let result;
-   if(path==='/workspace/api/auth/google/start'){if(!googleAuth)deny('GOOGLE_UNAVAILABLE',503);const {returnFragment}=await body(request,['returnFragment']);const browser=random(),v=await googleAuth.start({browser,returnFragment:coachReturnFragment(returnFragment)});return json(200,{url:v.url},{'Set-Cookie':'__Host-ss_google_flow='+browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});}
+   if(path==='/workspace/api/auth/google/start'){
+    if(!googleAuth)deny('GOOGLE_UNAVAILABLE',503);
+    const {returnFragment,automatic=false}=await body(request,['returnFragment','automatic']);
+    if(typeof automatic!=='boolean')deny('INVALID_REQUEST',400);
+    const resume=automatic?cookie(request,returnName):null;
+    if(automatic&&(signed||!resume||!googleAuth.canResume?.(resume)))deny('GOOGLE_SIGN_IN_EXPIRED',401);
+    const browser=random(),v=await googleAuth.start({browser,returnFragment:coachReturnFragment(returnFragment),resume});
+    return json(200,{url:v.url},{'Set-Cookie':'__Host-ss_google_flow='+browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});
+   }
    if(path.endsWith('/register-options')){const v=await body(request,['token','method']);return json(200,await auth.registrationOptions({...v,browser:a.browser}));}
    if(path.endsWith('/register-finish')){const v=await body(request,['challengeId','response']);result=await auth.verifyRegistration({...v,browser:a.browser});}
    else if(path.endsWith('/login-options')){const v=await body(request,['email']);return json(200,await auth.loginOptions({address:v.email,browser:a.browser}));}
    else if(path.endsWith('/login-finish')){const v=await body(request,['challengeId','response']);result=await auth.verifyLogin({...v,browser:a.browser});}
    else deny('NOT_FOUND',404);
-   return json(200,{profile:result.profile,csrfToken:result.csrf,...balanceOpening(request,result.profile)},{'Set-Cookie':'__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'});
+   return forgetGoogle(json(200,{profile:result.profile,csrfToken:result.csrf,...balanceOpening(request,result.profile)},{'Set-Cookie':'__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'}));
   }
   if(!signed)deny('SIGN_IN_REQUIRED',401);const actor=signed.actor;
   if(path==='/workspace/api/v1/ledger/attendance'){
@@ -808,7 +850,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/users'&&request.method==='GET')return json(200,{users:coaches.users(actor),credentials:auth.credentialSummary(actor)});
   if(path==='/workspace/api/coaching-team'&&request.method==='GET')return json(200,{coaches:coaches.coachingTeam(actor)});
   if(request.method!=='POST')deny('NOT_FOUND',404);
-  if(path==='/workspace/api/logout'){await body(request,[]);auth.logout(raw);return json(200,{signedOut:true},{'Set-Cookie':'__Host-ss_staff=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'});}
+  if(path==='/workspace/api/logout'){await body(request,[]);auth.logout(raw);return forgetGoogle(json(200,{signedOut:true},{'Set-Cookie':'__Host-ss_staff=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'}));}
   if(path==='/workspace/api/coaching-team/notes'){const v=await body(request,['email']);return json(200,{notes:coaches.coachingNotes(actor,v.email)});}
   if(path==='/workspace/api/refresh'){
    await body(request,[]);familyLedger?.invalidateDirectory?.();sessionBooks?.invalidate?.({keepLastChecked:true});

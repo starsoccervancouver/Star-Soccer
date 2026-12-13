@@ -1,6 +1,84 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
 const modules=Promise.all([import('../private-attendance/sqlite-store.mjs'),import('../private-attendance/coach-store.mjs'),import('../private-attendance/coach-google-auth.mjs'),import('jose')]);
 let keyPromise;
+test('automatic Google return requires a fresh token from exactly the previous active subject',async t=>{
+ const x=await setup(t);
+ const finish=(flow,resume)=>x.google.finish({state:flow.state,code:flow.code,browser:x.browser,resume});
+ const manual=await finish(await x.prepare()),resume=manual.googleReturn;
+ assert.match(resume,/^\d{13}\.[\w-]{43}$/);
+ assert.equal(x.google.canResume(resume),false,'No immediate callback loop');
+ x.advance(12*3600000);
+ assert.equal(x.google.canResume(resume),true);
+ assert.equal(x.google.canResume(resume.slice(0,-2)+'**'),false);
+ await assert.rejects(x.prepare({},{resume:'forged'}),/GOOGLE_SIGN_IN_EXPIRED/);
+ await assert.rejects(x.prepare({},{resume,operationsPreview:true}),/GOOGLE_SIGN_IN_EXPIRED/);
+ const route='#view=books',auto=await x.prepare({},{resume,returnFragment:route});
+ assert.equal(auto.url.searchParams.get('prompt'),'none');
+ assert.equal(auto.url.searchParams.get('login_hint'),auto.claims.sub);
+ assert(!auto.url.href.includes(resume));assert(!auto.url.href.includes('books'));
+ assert.equal(x.sessions.length,1,'A remembered browser alone cannot authorize a session');
+ await assert.rejects(finish(auto,undefined),/GOOGLE_SIGN_IN_EXPIRED/);
+ const verified=await finish(auto,resume);
+ assert.equal(verified.returnFragment,route);assert.equal(x.sessions.length,2);
+ await assert.rejects(finish(auto,resume),/GOOGLE_SIGN_IN_EXPIRED/);
+ const cancelled=await x.prepare({},{resume,returnFragment:route});
+ const flow={state:cancelled.state,browser:x.browser,resume};
+ assert.throws(()=>x.google.cancelResume({...flow,browser:'w'.repeat(43)}),/GOOGLE_SIGN_IN_EXPIRED/);
+ assert.equal(x.google.cancelResume(flow),route);
+ await assert.rejects(finish(cancelled,resume),/GOOGLE_SIGN_IN_EXPIRED/);
+ const alternate={email:'coach@fixture.test',hd:'fixture.test',sub:'other-fixture-subject'};
+ x.coaches.saveUser(x.owner,{email:alternate.email,name:'Other account',role:'coach'});
+ await assert.rejects(finish(await x.prepare(alternate,{resume}),resume),/GOOGLE_ACCOUNT_CHANGED/);
+ assert.equal(x.sessions.length,2);
+ const linked=await finish(await x.prepare(alternate));
+ x.advance(120000);
+ assert.equal(x.google.canResume(linked.googleReturn),true);
+ const beforeRevocation=await x.prepare(alternate,{resume:linked.googleReturn});
+ x.coaches.saveUser(x.owner,{email:alternate.email,name:'Other account',role:'coach',active:false,expectedVersion:1});
+ assert.equal(x.google.canResume(linked.googleReturn),false);
+ await assert.rejects(finish(beforeRevocation,linked.googleReturn),/GOOGLE_SIGN_IN_EXPIRED/);
+ x.advance(30*86400000);
+ assert.equal(x.google.canResume(resume),false);
+});
+
+test('the host-only Google preference stays private and clears on sign-out or failed return',async t=>{
+ const x=await setup(t);
+ const [{createCoachAuth},{createCoachHandler}]=await Promise.all([
+  import('../private-attendance/coach-auth.mjs'),import('../private-attendance/coach-http.mjs')]);
+ const {store,coaches}=x,origin='https://attendance.starsoccer.ca';
+ const auth=createCoachAuth({store,coaches,origin,clock:x.now});
+ const first=await x.prepare();
+ const googleAuth={...x.google,finish:async options=>{
+  const result=await x.google.finish(options);
+  return {...result,...auth.createVerifiedSession(result.profile.email)};
+ }};
+ const handler=createCoachHandler({auth,coaches,origin,googleAuth,clock:x.now,assets:{},cookieKey:'fixture-only-'.repeat(4)});
+ const api=(path,cookie,body,csrf)=>handler(new Request(origin+'/workspace/api/'+path,{method:body?'POST':'GET',
+  headers:{cookie,origin,'Content-Type':'application/json','X-CSRF-Token':csrf||''},body:JSON.stringify(body)}));
+ const callback=await api('auth/google/callback?state='+first.state+'&code='+first.code,'__Host-ss_google_flow='+x.browser);
+ const cookies=callback.headers.getSetCookie(),pick=name=>cookies.find(c=>c.startsWith(name+'=')).split(';')[0];
+ const staff=pick('__Host-ss_staff'),marker=pick('__Host-ss_google_return');
+ assert.match(cookies.find(c=>c.startsWith(marker)),/Path=\/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000/);
+ assert(!marker.includes(x.owner.email));assert(!marker.includes(first.claims.sub));
+ x.advance(120000);
+ const signed=await (await api('bootstrap',staff+'; '+marker)).json();
+ assert(!signed.resumeGoogle);assert.equal(signed.profile.email,x.owner.email);
+ const anon=await api('bootstrap',marker),b=await anon.json();
+ assert.equal(b.resumeGoogle,true);assert.equal(b.profile,null);
+ assert(!JSON.stringify(b).includes(marker.split('=')[1]));
+ const browser=anon.headers.get('set-cookie').split(';')[0];
+ assert.equal((await api('auth/google/start',browser,{automatic:true},b.csrfToken)).status,401);
+ const start=await api('auth/google/start',browser+'; '+marker,{automatic:true},b.csrfToken);
+ const destination=new URL((await start.json()).url);
+ assert.equal(destination.searchParams.get('prompt'),'none');
+ const refused=await api('auth/google/callback?error=interaction_required&state='+destination.searchParams.get('state'),marker);
+ assert.equal(refused.headers.get('location'),'/workspace#google-interactive');
+ const cleared=res=>res.headers.getSetCookie().some(c=>/^__Host-ss_google_return=;.*Max-Age=0/.test(c));
+ assert(cleared(refused));
+ const out=await api('logout',staff+'; '+marker,{},signed.csrfToken);
+ assert(cleared(out));assert.equal(auth.session(staff.split('=')[1]),null);
+});
+
 test('sign-in restores the requested Coach Desk page and expires its private route with the flow',async t=>{
  const x=await setup(t),fragment='#view=families&family=rec00000000000001';
  const first=await x.prepare({},{returnFragment:fragment});
@@ -59,7 +137,7 @@ test('operations preview requires a linked owner and never creates a staff sessi
 });
 async function setup(t){const [{openStore},{createCoachStore,OWNER_EMAIL},{createCoachGoogleAuth,GOOGLE_COACH_REDIRECT},jose]=await modules;keyPromise??=jose.generateKeyPair('RS256');const keys=await keyPromise,store=openStore();t.after(()=>store.close());const coaches=createCoachStore({store}),owner=coaches.actor(OWNER_EMAIL),clientId='test-client.apps.googleusercontent.com',clientSecret='fixture-secret-not-live',browser='b'.repeat(43);let now=Date.now(),responseToken='',calls=[],sessions=[],networkFailure=false;
  const google=createCoachGoogleAuth({store,coaches,auth:{createVerifiedSession:address=>{sessions.push(address);return {profile:coaches.actor(address),token:'fixture-session'};}},clientId,clientSecret,clock:()=>now,keyResolver:keys.publicKey,fetchFn:async(url,options)=>{assert.equal(url,'https://oauth2.googleapis.com/token');assert.equal(options.redirect,'manual');assert.equal(options.method,'POST');calls.push(new URLSearchParams(options.body));if(networkFailure)throw Error('fixture network failure');return new Response(JSON.stringify({id_token:responseToken,access_token:'unused-secret'}),{status:200});}});
- async function prepare(overrides={},opts={}){const flow=google.start({browser,operationsPreview:opts.operationsPreview,returnFragment:opts.returnFragment}),url=new URL(flow.url),seconds=Math.floor(now/1000),claims={iss:'https://accounts.google.com',aud:clientId,sub:'fixture-owner-subject',iat:seconds,exp:seconds+3600,nonce:url.searchParams.get('nonce'),email:OWNER_EMAIL,email_verified:true,...overrides};responseToken=await new jose.SignJWT(claims).setProtectedHeader({alg:opts.alg||'RS256'}).sign(opts.key||keys.privateKey);return {...flow,url,claims,code:'fixture-google-code'};}
+ async function prepare(overrides={},opts={}){const flow=google.start({browser,resume:opts.resume,operationsPreview:opts.operationsPreview,returnFragment:opts.returnFragment}),url=new URL(flow.url),seconds=Math.floor(now/1000),claims={iss:'https://accounts.google.com',aud:clientId,sub:'fixture-owner-subject',iat:seconds,exp:seconds+3600,nonce:url.searchParams.get('nonce'),email:OWNER_EMAIL,email_verified:true,...overrides};responseToken=await new jose.SignJWT(claims).setProtectedHeader({alg:opts.alg||'RS256'}).sign(opts.key||keys.privateKey);return {...flow,url,claims,code:'fixture-google-code'};}
  return {store,coaches,owner,google,clientId,clientSecret,browser,sessions,calls,prepare,redirect:GOOGLE_COACH_REDIRECT,advance:ms=>{now+=ms;},token:value=>{responseToken=value;},networkFailure:()=>{networkFailure=true;},now:()=>now};}
 
 test('Google code flow uses exact redirect, minimal scopes, nonce/state and PKCE, with hashed state/browser storage',async t=>{const x=await setup(t),flow=await x.prepare(),params=flow.url.searchParams,row=x.store.get('SELECT * FROM staff_google_flows');assert.equal(flow.url.origin,'https://accounts.google.com');assert.equal(params.get('redirect_uri'),x.redirect);assert.equal(params.get('scope'),'openid email');assert.equal(params.get('access_type'),'online');assert.equal(params.get('prompt'),null);assert.equal(params.get('response_type'),'code');assert.equal(params.get('code_challenge_method'),'S256');assert(!JSON.stringify(row).includes(flow.state));assert(!JSON.stringify(row).includes(x.browser));const result=await x.google.finish({code:flow.code,state:flow.state,browser:x.browser});assert.equal(result.profile.role,'owner');assert.equal(x.sessions.length,1);assert.equal(x.calls[0].get('redirect_uri'),x.redirect);assert.equal(x.calls[0].get('client_secret'),x.clientSecret);assert.equal(createHash('sha256').update(x.calls[0].get('code_verifier')).digest('base64url'),params.get('code_challenge'));assert.equal(x.store.all('SELECT * FROM staff_google_flows').length,0);assert.equal(x.store.get('SELECT subject FROM staff_google_accounts').subject,flow.claims.sub);});

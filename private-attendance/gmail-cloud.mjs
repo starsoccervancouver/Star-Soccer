@@ -28,6 +28,7 @@ const calendarScope='https://www.googleapis.com/auth/calendar.events.readonly';
 const calendarWriteScope='https://www.googleapis.com/auth/calendar.events.owned';
 const labelScope='https://www.googleapis.com/auth/gmail.modify';
 const root='https://gmail.googleapis.com/gmail/v1/users/me/';
+const pendingConfirmationKey='mail-drafts:confirmation-pending';
 const pollInterval=120000, retryDelay=300000, googleToken='https://oauth2.googleapis.com/token';
 const random=()=>randomBytes(32).toString('base64url');
 const hash=s=>createHash('sha256').update(s).digest('base64url');
@@ -207,6 +208,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
             const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
             const options={campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
+              queueConfirmation:()=>storage.put(pendingConfirmationKey,true),
               readPrivateForm:async id=>{
                 try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
                 catch(error){if(error.message==='GMAIL_404')return null;throw error;}
@@ -238,12 +240,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
       const filingPending=filing?await filing.step():false;
       const previousDraftCheck=await storage.get('mail-drafts:report');
       const studio=await storage.get(studioDraftKey),last=await storage.get('mail-drafts:last')||0;
-      const run=filing&&draftRunDue({now:clock(),last,previous:previousDraftCheck,studio,urgent:processedDeposit||previousSend,pollInterval});
+      const registrationPending=await storage.get(pendingConfirmationKey);
+      const draftError=await storage.get('confirmation:error');
+      const run=filing&&draftRunDue({now:clock(),last,previous:previousDraftCheck,studio,
+        urgent:processedDeposit||previousSend,registrationPending,draftError,pollInterval});
       if(run){
         try{
           let completedAt=last;
           if(run!=='current'){
-            const partial=run==='booking-mail'&&!await storage.get('confirmation:error');
+            const partial=run==='booking-mail'&&!draftError;
             const report=await runDraftJob({db:ledger,storage,mail,now:clock(),bookingMailOnly:partial});
             await storage.put('mail-drafts:report',partial?{...previousDraftCheck,...report}:report);
             if(previousSend&&await storage.get('mail-drafts:recent-send')===previousSend)await storage.delete('mail-drafts:recent-send');
@@ -251,6 +256,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
             await storage.put('mail-drafts:last',completedAt);
             await storage.put('confirmation:last',completedAt);
             await storage.delete('confirmation:error');
+            if(registrationPending)await storage.delete(pendingConfirmationKey);
           }
           if(studio?.pendingAt!=null)await storage.put(studioDraftKey,{...studio,pendingAt:null,completedAt});
         }catch(error){

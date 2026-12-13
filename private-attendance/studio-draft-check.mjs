@@ -28,13 +28,15 @@ export async function studioDraftControl(storage,operation,now,connected){
  return studioDraftStatus(state);
 }
 
-export function draftRunDue({now,last,previous,studio,urgent,pollInterval}){
+export function draftRunDue({now,last,previous,studio,urgent,registrationPending,draftError,pollInterval}){
  const elapsed=now-last;
  const studioActive=studio?.requestedAt!=null&&now-studio.requestedAt<quarter+5*60000;
  const fallback=studioActive?quarter+5*60000:quarter;
  if(urgent||!previous?.sourcesChecked||previous.renewals!==localDay(now)||
    elapsed>=(previous.waitingRenewal?pollInterval:fallback))return 'all';
+ if(registrationPending)return 'booking-mail';
  if(studio?.pendingAt==null)return null;
+ if(draftError)return 'all';
  // A deposit may already have completed this sweep just before a Studio tick.
  return last&&elapsed<90000?'current':'booking-mail';
 }

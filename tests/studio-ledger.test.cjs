@@ -219,11 +219,14 @@ test('Studio retries share the quarter-hour request and the Gmail alarm recovers
  const filled=map.get(studioDraftKey),opts={previous,now,last:now-8*60000,studio:filled,pollInterval:120000};
  assert.equal(draftRunDue(opts),'booking-mail');
  assert.equal(draftRunDue({...opts,last:now-1000}),'current');
+ assert.equal(draftRunDue({...opts,last:now-1000,registrationPending:true}),'booking-mail');
+ assert.equal(draftRunDue({...opts,last:now-1000,draftError:'GMAIL_503'}),'all');
  assert.equal(draftRunDue({...opts,urgent:true}),'all');
  assert.equal(draftRunDue({...opts,previous:{...previous,renewals:'2026-12-05'}}),'all');
  const done={...filled,completedAt:now+4000,pendingAt:null};map.set(studioDraftKey,done);
  assert.equal((await studioDraftControl(st,'draft-queue',now+5000)).status,'checked');
  assert.equal(draftRunDue({...opts,studio:done} ),null);
+ assert.equal(draftRunDue({...opts,studio:done,registrationPending:true}),'booking-mail');
  assert.equal(draftRunDue({...opts,studio:done,now:now+21*60000}),'all');
  map.set('filing:enabled',false);
  assert.equal((await studioDraftControl(st,'draft-queue',now+30*60000)).status,'unavailable');

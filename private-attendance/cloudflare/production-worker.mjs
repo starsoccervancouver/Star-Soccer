@@ -84,7 +84,41 @@ export default {async fetch(request,env){
  const id=env.ATTENDANCE_COORDINATOR.idFromName('single-private-writer-v1');return env.ATTENDANCE_COORDINATOR.get(id).fetch(request);
 }};
 export class AttendanceCoordinator{
- constructor(ctx,env){this.ctx=ctx;this.env=env;this.tail=Promise.resolve();this.store=durableSqliteStore(ctx.storage);}
+ constructor(ctx,env){this.ctx=ctx;this.env=this.baseEnv=env;this.tail=Promise.resolve();this.store=durableSqliteStore(ctx.storage);}
+ liveRole(){
+  const binding=this.baseEnv.ATTENDANCE_COORDINATOR;
+  if(!this.ctx.id||!binding?.idFromName)return null;
+  if(binding.idFromName('single-private-writer-v1').toString()===this.ctx.id.toString())return 'coach';
+  if(binding.idFromName('private-gmail-ledger-v1').toString()===this.ctx.id.toString())return 'mailbox';
+  return null;
+ }
+ async loadCutover(){
+  if(this.cutover===undefined&&this.liveRole())this.applyCutover(await this.ctx.storage.get('ledger-cutover')||null);
+  return this.cutover;
+ }
+ applyCutover(state){
+  this.cutover=state;
+  this.env=state?.phase==='native'?{...this.baseEnv,LEDGER_DATA_PROVIDER:'native',LIVE_AIRTABLE_WRITES:'false'}:this.baseEnv;
+  this.handler=this.coachHandler=this.mainCoachHandler=this.mailSync=this.nativeRouting=this.weeklyRsvp=undefined;
+ }
+ async saveCutover(state){
+  if(state)await this.ctx.storage.put('ledger-cutover',state);
+  else await this.ctx.storage.delete('ledger-cutover');
+  this.applyCutover(state);
+ }
+ async cutoverPaused(state){
+  if(state?.phase!=='paused')return false;
+  if(Date.now()-state.pausedAt<300000)return true;
+  if(this.liveRole()==='mailbox')return false;
+  // An interrupted preparation expires. Once the writer is active, the
+  // workspace stays paused until it can also use the native ledger.
+  try{
+   const binding=this.baseEnv.ATTENDANCE_COORDINATOR;
+   const writer=binding.get(binding.idFromName('private-gmail-ledger-v1'));
+   const result=await writer.fetch('https://ledger-migration.internal/cutover',{method:'POST',body:'{"action":"status"}'});
+   return !result.ok||(await result.json()).phase!=='airtable';
+  }catch{return true;}
+ }
  schedule(action,displayRead=false,bookRead=false){
   // Payment preflight checks Airtable independently of read-only Books displays.
   if(bookRead)this.paymentStart??=this.tail;
@@ -189,8 +223,13 @@ export class AttendanceCoordinator{
   return this.rosterManager;
  }
  alarm(){
-  if(!active(this.env)||!usesNativeWriter(this.env)&&this.env.LIVE_AIRTABLE_WRITES!=='true')return;
   return this.schedule(async()=>{
+   const cutover=await this.loadCutover();
+   if(await this.cutoverPaused(cutover)){
+    await this.ctx.storage.setAlarm(Date.now()+60000);
+    return;
+   }
+   if(!active(this.env)||!usesNativeWriter(this.env)&&this.env.LIVE_AIRTABLE_WRITES!=='true')return;
    if(await this.ctx.storage.get('weekly-rsvp-scheduler')){
     await this.ctx.storage.setAlarm(Date.now()+3600000);
     if(!this.handler)await this.handle(new Request(STAR_SOCCER_ORIGIN+'/health'));
@@ -216,20 +255,67 @@ export class AttendanceCoordinator{
   const key='operations-ledger-checkpoint';
   const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
    .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});
+  if(op==='/cutover'){
+   const role=this.liveRole();
+   if(!role)return fail(403);
+   const stored=await this.loadCutover();
+   const state=stored?.phase==='paused'&&!await this.cutoverPaused(stored)?null:stored;
+   const {action,token,id}=await request.json();
+   if(action==='status')return Response.json({phase:state?.phase||'airtable',checkpoint:state?.checkpoint||null,pending:pendingLedgerWrites(this.store,role)});
+   if(!/^[a-f0-9]{32}$/.test(token||''))return fail(400);
+   if(action==='pause'){
+    if(state&&!(state.token===token&&state.phase==='paused'))return fail(409);
+    if(!state){
+     if(Object.values(pendingLedgerWrites(this.store,role)).some(Boolean))return fail(409);
+     await this.saveCutover({phase:'paused',token,pausedAt:Date.now()});
+    }
+    return Response.json({pausedAt:this.cutover.pausedAt});
+   }
+   if(!state||state.token!==token)return fail(409);
+   if(action==='abort'&&state.phase==='paused'){
+    if(role==='coach'){
+     const mailbox=await requestObject('private-gmail-ledger-v1','cutover',{action:'status'});
+     if(!mailbox.ok||(await mailbox.json()).phase==='native')return fail(409);
+    }
+    await this.saveCutover(null);
+    return Response.json({phase:'airtable'});
+   }
+   if(action!=='enable'||!validCheckpoint(id))return fail(400);
+   if(state.phase==='native')return state.checkpoint===id?Response.json({phase:'native',checkpoint:id}):fail(409);
+   if(Object.values(pendingLedgerWrites(this.store,role)).some(Boolean))return fail(409);
+   if(role==='mailbox'){
+    if(state.checkpoint!==id||this.store.get('SELECT id FROM prepared_checkpoint WHERE slot=1')?.id!==id)return fail(409);
+    checkCheckpoint(this.store,id);
+   }else{
+    const mailbox=await requestObject('private-gmail-ledger-v1','cutover',{action:'status'});
+    if(!mailbox.ok)return fail(503);
+    const writer=await mailbox.json();
+    if(writer.phase!=='native'||writer.checkpoint!==id)return fail(409);
+    if(this.store.get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runtime_state'"))
+     this.store.run("DELETE FROM runtime_state WHERE key='unpaid-overview'");
+   }
+   await this.saveCutover({...state,phase:'native',checkpoint:id});
+   return Response.json({phase:'native',checkpoint:id});
+  }
   if(op==='/handoff-status'){
    const role=named('single-private-writer-v1')?'coach':named('private-gmail-ledger-v1')?'mailbox':null;
    if(!role)return fail(403);
    return Response.json(pendingLedgerWrites(this.store,role));
   }
   if(op==='/prepare-writer'){
+   const state=await this.loadCutover();
    if(!named('private-gmail-ledger-v1')||usesNativeWriter(this.env)||this.env.LIVE_AIRTABLE_WRITES!=='true')return fail(403);
-   const {id,queueHash}=await request.json();
+   const {id,queueHash,token}=await request.json();
    if(!validCheckpoint(id)||!validCheckpoint(queueHash))return fail(400);
    const snapshot=await requestObject('operations-ledger-candidate-'+id,'copy-for-rehearsal',{id});
    if(!snapshot.ok)return fail(503);
    const copy=await snapshot.json(),entries=await readMailboxQueue(this.ctx.storage);
    if(mailboxQueueHash(entries)!==queueHash)return fail(409);
+   const paused=await this.cutoverPaused(state);
+   if(token&&(!paused||state.token!==token||Date.parse(copy.data[0]?.[0]?.[2])<state.pausedAt))return fail(409);
+   if(paused&&!token)return fail(409);
    const prepared=restoreCheckpoint(this.store,copy,{prepareWriter:true});
+   if(token)await this.saveCutover({...state,checkpoint:id});
    return Response.json({prepared,queueEntries:entries.length,pending:pendingLedgerWrites(this.store,'mailbox')});
   }
   if(op==='/shared-worker-relay'||op==='/shared-worker-check'){
@@ -302,6 +388,7 @@ export class AttendanceCoordinator{
  }
  async handle(request,writeAccepted){
   if(new URL(request.url).origin==='https://ledger-migration.internal')return this.ledgerMaintenance(request);
+  if(await this.cutoverPaused(await this.loadCutover()))return disabled();
   if(!active(this.env))return disabled();
   const url=new URL(request.url);
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
@@ -544,9 +631,10 @@ export class AttendanceCoordinator{
    const readOwnerWorkflows=gmailSync?payload=>gmailSync('owner-workflows',payload):null;
    this.ledgerCheckpoint=this.store.get("SELECT value FROM runtime_state WHERE key='operations-ledger-checkpoint'")?.value||null;
    const stage=env.NATIVE_LEDGER_STAGE==='true';
-   const ledgerReady=()=>!!this.ledgerCheckpoint||stage;
+   const ledgerReady=()=>native||!!this.ledgerCheckpoint||stage;
    const nativeLedger=async(actor,input)=>{
     if(actor.role!=='owner')throw new CoachError('OWNER_ONLY',403);
+    if(native)return ledgerCall('ledger-query',{actor,input});
     if(this.ledgerCheckpoint)return this.readCheckpoint('query',input);
     if(!stage)throw new CoachError('NOT_FOUND',404);
     return ledgerQuery(this.nativeStore??=initializeLedger(this.store),actor,input,new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date()));

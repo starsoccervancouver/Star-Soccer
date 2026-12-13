@@ -81,11 +81,27 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
  const source=db.get('SELECT base,schema_json FROM ol_import');
  const schema=JSON.parse(source.schema_json),byName=new Map(schema.map(t=>[t.name,t])),byId=new Map(schema.map(t=>[t.id,t]));
  const revision=()=>db.get('SELECT coalesce(max(rowid),0) AS n FROM ol_event').n;
+ const createdTimes=()=>new Map(db.all('SELECT source_id,created FROM ol_record').map(r=>[r.source_id,r.created]));
+ function listRows(records,created,name,fields,filter){
+  const rows=records.get(tables[name]);
+  if(!rows)throw Error('Unsupported directory table');
+  return [...rows].map(([id,fields])=>({id,fields})).filter(matches(filter))
+   .map(row=>({id:row.id,createdTime:created.get(row.id),fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
+ }
+ let snapshot;
+ function listCurrent(name,fields,filter){
+  const version=revision(),day=today();
+  if(snapshot?.version!==version||snapshot?.day!==day){
+   const {records}=currentLedgerBooks(db,schema,day,statusField,additional);
+   snapshot={version,day,records,created:createdTimes()};
+  }
+  return listRows(snapshot.records,snapshot.created,name,fields,filter);
+ }
  async function capture(actor,operation,work){
   const expected=revision();
   const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,additional);
   const changed=new Map(),commands=[];
-  const created=new Map(db.all('SELECT source_id,created FROM ol_record').map(r=>[r.source_id,r.created]));
+  const created=createdTimes();
   let changedSinceRead=false;
   function mark(kind,id,row){
    const native=nativeIds.get(kind).get(id);
@@ -137,10 +153,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
      projectCurrentBooks(records,today());
      changedSinceRead=false;
     }
-    const rows=records.get(tables[name]);
-    if(!rows)throw Error('Unsupported directory table');
-    return [...rows].map(([id,fields])=>({id,fields})).filter(matches(filter))
-     .map(row=>({id:row.id,createdTime:created.get(row.id),fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
+    return listRows(records,created,name,fields,filter);
    },
    save,
    saveMany:(name,rows,options)=>rows.map(row=>save(name,row,options)),
@@ -338,7 +351,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    });
   },
   mailboxLedger:{
-   list:(name,fields,filter)=>capture('service:mailbox','mail-list',db=>db.list(name,fields,filter)),
+   list:async(name,fields,filter)=>listCurrent(name,fields,filter),
    save:(name,fields,options)=>capture('service:mailbox','mail-save',db=>db.save(name,fields,options)),
    saveMany:(name,rows,options)=>capture('service:mailbox','mail-save-many',db=>db.saveMany(name,rows,options)),
    updateExisting:(name,ids,fields)=>capture('service:mailbox','mail-update',db=>db.updateExisting(name,ids,fields))

@@ -30,14 +30,45 @@ export class LedgerMigration extends WorkerEntrypoint{
   return {coach:await post(this.env,'single-private-writer-v1','handoff-status',{}),
    mailbox:await post(this.env,'private-gmail-ledger-v1','handoff-status',{})};
  }
- async prepareWriter(id){
+ async prepareWriter(id,token){
   if(!validCheckpoint(id))throw Error('Invalid checkpoint');
   const candidate=await post(this.env,'operations-ledger-candidate-'+id,'check',{id});
   const recovery=await post(this.env,'operations-ledger-recovery-'+id,'check',{id});
   if(candidate.id!==id||JSON.stringify(candidate)!==JSON.stringify(recovery))throw Error('Restore difference');
   const verified=await this.rehearseWorkers(id);
   if(!matchingMailboxHistory(verified.mailbox.history)||!verified.studioConnection.sharedWritesConfirmed)throw Error('Verification failed');
-  return post(this.env,'private-gmail-ledger-v1','prepare-writer',{id,queueHash:verified.mailbox.queueHash});
+  const result=await post(this.env,'private-gmail-ledger-v1','prepare-writer',{id,queueHash:verified.mailbox.queueHash,token});
+  return {...result,verification:verified};
+ }
+ async cutoverStatus(){
+  return {coach:await this.#cutover('single-private-writer-v1','status'),
+   mailbox:await this.#cutover('private-gmail-ledger-v1','status')};
+ }
+ async pauseCutover(token){
+  const coach=await this.#cutover('single-private-writer-v1','pause',token);
+  try{
+   const mailbox=await this.#cutover('private-gmail-ledger-v1','pause',token);
+   return {pausedAt:Math.max(coach.pausedAt,mailbox.pausedAt)};
+  }catch(error){
+   await this.abortCutover(token);
+   throw error;
+  }
+ }
+ async abortCutover(token){
+  const current=await this.cutoverStatus();
+  if(current.coach.phase==='native'||current.mailbox.phase==='native')throw Error('The native ledger is already writable');
+  if(current.mailbox.phase==='paused')await this.#cutover('private-gmail-ledger-v1','abort',token);
+  if(current.coach.phase==='paused')await this.#cutover('single-private-writer-v1','abort',token);
+  return this.cutoverStatus();
+ }
+ async enableNative(id,token){
+  if(!validCheckpoint(id)||!/^[a-f0-9]{32}$/.test(token||''))throw Error('Invalid cutover');
+  await this.#cutover('private-gmail-ledger-v1','enable',token,id);
+  await this.#cutover('single-private-writer-v1','enable',token,id);
+  return this.cutoverStatus();
+ }
+ async #cutover(instance,action,token,id){
+  return post(this.env,instance,'cutover',{action,token,id});
  }
  async activate(id,previous){
   if(!validCheckpoint(id)||!(previous===null||validCheckpoint(previous)))throw Error('Invalid checkpoint');

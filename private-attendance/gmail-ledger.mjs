@@ -67,7 +67,7 @@ export function airtableClient(config, token, fetchFn=fetch) {
   };
 }
 import {formInquiryNote} from './parent-email-notes.mjs';
-export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,reviewFamilyMatch,now=new Date()}={}) {
+export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraftFlow=false,readPublished,trackConfirmation=false,readPrivateForm,reviewFamilyMatch,queueConfirmation,now=new Date()}={}) {
   if(!event)return;
   const e=event;
   if(e.type==='private-session-reply')return recordPrivateSessionReply(db,e,readPrivateForm);
@@ -180,8 +180,12 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
       return intake('Registration candidate','Matched','Player linked. Check capacity and send the first camp confirmation.',{...summary,Family:[family.id]});
     }
     const placement=await placeCampRegistration(db,{event:e,registration,family,player,now,weekly});
+    if(placement.placed && confirmedDraftFlow)await queueConfirmation?.();
     return intake('Registration candidate',placement.placed?'Matched':'Needs clarification',placement.message,{...summary,...(family?{Family:[family.id]}:{})});
   }
+  if(campFlow && confirmedDraftFlow && registration.fields['Source Gmail ID']===e.id &&
+     registration.fields.Status==='Expected' && registration.fields.Booking?.length===1 &&
+     !registration.fields['Confirmation Gmail ID'])await queueConfirmation?.();
   const linked=registration.fields.Player?.length===1&&registration.fields.Family?.length===1;
   return intake('Registration candidate',linked?'Matched':'Needs clarification',linked?'Registration captured. Review placement and availability.':'Verify the player and family before linking this registration.',{...summary,...(family?{Family:[family.id]}:{})});
 }

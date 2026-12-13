@@ -32,24 +32,24 @@
     const dropin=kind()==='dropin';days.hidden=!dropin;
     document.body.classList.toggle('camp-dropin-mode',dropin);
     const fullDay=slot.value==='both',sessionTime=C.selectedSlots(slot.value).map(session=>session.time).join(' & ');
-    const dayRate=fullDay?'$120 per day for both sessions':'$60 per 3-hour session';
-    days.querySelector('p').textContent=dayRate+'.'+(C.getWeek(week).freeDate?' Christmas Day is free.':'');
+    const slotPrice=C.catalog.dropInPrice,dayPrice=slotPrice*(fullDay?2:1);
+    const dayRate=T.money(dayPrice)+(fullDay?' per day for both sessions':' per 3-hour session');
+    days.querySelector('p').textContent=dayRate+'.';
     form.querySelector('[data-quick-camp-time]').textContent=sessionTime+(fullDay?' · Supervised lunch included':'');
     summary.querySelector('[data-camp-time]').textContent=sessionTime;
     summary.querySelector('[data-camp-lunch]').textContent=fullDay?'Supervised lunch included, noon–12:30. Bring a packed lunch.':'Lunch supervision is included when a player books both daily sessions.';
     dayGrid.querySelectorAll('input').forEach(el=>{
-      const free=el.value===C.getWeek(week).freeDate,price=free?0:slot.value==='both'?120:60;
-      el.setAttribute('aria-label',T.prettyDate(el.value)+' · '+(free?'Christmas gift, free':T.money(price)+' for '+(slot.value==='both'?'both sessions':'one session')));
-      el.closest('label').querySelector('small').textContent=free?'Free':T.money(price);
-      try{C.quote({week,kind:'dropin',slot:slot.value,date:el.value,age:C.catalog.minAge});el.disabled=false;}catch{el.disabled=true;el.checked=false;}
+      el.setAttribute('aria-label',T.prettyDate(el.value)+' · '+T.money(dayPrice)+' for '+(fullDay?'both sessions':'one session'));
+      el.closest('label').querySelector('small').textContent=T.money(dayPrice);
+      try{C.quoteRegistration({week,kind:'dropin',slot:slot.value,date:el.value,age:C.catalog.minAge});el.disabled=false;}catch{el.disabled=true;el.checked=false;}
     });
     const playerCount=family?.count()||1;
     form.querySelector('[data-camp-price-unit]').textContent=playerCount>1?'total for '+playerCount+' players':dropin?'per player':'per player / week';
     datesList.replaceChildren();
     try{
-      const q=C.quote({...value(),age:C.catalog.minAge});summary.querySelector('[data-camp-price]').textContent=T.money(q.price*playerCount)+' CAD';form.querySelector('[data-camp-total]').textContent=T.money(q.price*playerCount)+' CAD';
+      const q=C.quoteRegistration({...value(),age:C.catalog.minAge});summary.querySelector('[data-camp-price]').textContent=T.money(q.price*playerCount)+' CAD';form.querySelector('[data-camp-total]').textContent=T.money(q.price*playerCount)+' CAD';
       const alternative=C.packageAlternative({...value(),age:C.catalog.minAge});
-      if(alternative){saving.hidden=false;savingText.textContent='Save '+T.money(alternative.savings)+' per player with the full-week package: '+T.money(alternative.price)+' CAD for all five days'+(C.getWeek(week).freeDate?', including Christmas Friday.':'.');}
+      if(alternative){saving.hidden=false;savingText.textContent='Save '+T.money(alternative.savings)+' per player with the full-week package: '+T.money(alternative.price)+' CAD for all five days'+(C.getWeek(week).freeDate?', including Christmas Day at no extra charge.':'.');}
       const comparisonPrice=q.separatePrice??q.standardPrice,packageSaving=comparisonPrice===null?0:comparisonPrice-q.price;
       form.querySelector('[data-camp-comparison]').textContent=q.separatePrice===null?'':'Booked separately';
       form.querySelector('[data-camp-standard]').setAttribute('aria-label',q.separatePrice===null?'Standard package price':'Morning and afternoon weekly packages booked separately');
@@ -61,10 +61,10 @@
         info.hidden=false;
         info.querySelector('[data-camp-info-price]').textContent=T.money(q.price*playerCount)+' CAD';
         info.querySelector('[data-camp-info-package]').textContent=q.label+(playerCount>1?' · '+playerCount+' players':'');
-        info.querySelector('[data-camp-info-savings]').textContent=dropin?q.sessions.filter(s=>s.date!==C.getWeek(week).freeDate).length+' paid sessions × $60'+(q.dates.includes(C.getWeek(week).freeDate)?' · Christmas Friday free':''):(q.separatePrice===null?'Standard ':'Morning + afternoon separately: ')+T.money(comparisonPrice*playerCount)+' · Save '+T.money(packageSaving*playerCount);
+        info.querySelector('[data-camp-info-savings]').textContent=dropin?q.sessions.length+' sessions × '+T.money(slotPrice):(q.separatePrice===null?'Standard ':'Morning + afternoon separately: ')+T.money(comparisonPrice*playerCount)+' · Save '+T.money(packageSaving*playerCount);
       }
       q.dates.forEach(d=>{const li=document.createElement('li');li.textContent=T.prettyDate(d)+' · '+q.time;datesList.append(li);});
-      summary.querySelector('[data-camp-payment]').textContent=q.price===0?'This Christmas Friday booking is free. Your place still needs coach confirmation.':T.paymentInstructions(playerCount);
+      summary.querySelector('[data-camp-payment]').textContent=T.paymentInstructions(playerCount);
       submit.disabled=false;
       feedback.hidden=true;
     }catch(error){
@@ -75,7 +75,7 @@
         if(dropin){
           info.querySelector('[data-camp-info-price]').textContent='Choose days';
           info.querySelector('[data-camp-info-package]').textContent='Your total covers only the days you choose.';
-          info.querySelector('[data-camp-info-savings]').textContent=dayRate+(C.getWeek(week).freeDate?' · Christmas Friday free':'');
+          info.querySelector('[data-camp-info-savings]').textContent=dayRate;
         }
       }
       summary.querySelector('[data-camp-price]').textContent='Choose a valid option';form.querySelector('[data-camp-total]').textContent='Choose a valid date and option';
@@ -94,7 +94,7 @@
   slot.addEventListener('change',()=>{reference='';});
   family=window.StarFamilyRegistration.mount(form,{minAge:C.catalog.minAge,maxAge:C.catalog.maxAge,onChange:update});
   form.addEventListener('input',e=>{if(e.target.setCustomValidity)e.target.setCustomValidity('');});update();
-  function receiptText(q){return ['Star Soccer winter camp registration request','Family reference: '+reference,...family.players().map((p,i)=>'Player '+(i+1)+' reference: '+p.reference),'Camp: '+q.weekName,'Option: '+q.label,'Dates: '+q.dates.map(T.prettyDate).join('; '),'Time: '+q.time,'Location: Kitsilano Turf','Ages: 5–14','Players: '+family.count(),'Total for all players: '+T.money(q.price*family.count())+' CAD',q.lunch?'Supervised lunch: noon–12:30 included. Bring a packed lunch.':'', 'A place is confirmed by the coaching team; form-service acceptance is not a reservation.',q.price===0?'This Christmas Friday option is free.':T.paymentInstructions(family.count())].filter(Boolean).join('\n');}
+  function receiptText(q){return ['Star Soccer winter camp registration request','Family reference: '+reference,...family.players().map((p,i)=>'Player '+(i+1)+' reference: '+p.reference),'Camp: '+q.weekName,'Option: '+q.label,'Dates: '+q.dates.map(T.prettyDate).join('; '),'Time: '+q.time,'Location: Kitsilano Turf','Ages: 5–14','Players: '+family.count(),'Total for all players: '+T.money(q.price*family.count())+' CAD',q.lunch?'Supervised lunch: noon–12:30 included. Bring a packed lunch.':'', 'A place is confirmed by the coaching team; form-service acceptance is not a reservation.',T.paymentInstructions(family.count())].filter(Boolean).join('\n');}
   function showReceipt(q){
     receipt.hidden=false;receipt.replaceChildren();
     const h=document.createElement('h2');h.textContent='Camp registration submitted';
@@ -110,15 +110,18 @@
     event.preventDefault();if(busy||family.players().some(p=>p.state==='accepted')||waitingToRetry())return;
     form.querySelectorAll('input[type="text"][required]').forEach(el=>el.setCustomValidity(el.value.trim()?'':'Please enter a value.'));
     update();if(!family.validate())return;
-    let q;try{q=C.quote(value());}catch(error){status(error.message,true);return;}
+    let q;try{q=C.quoteRegistration(value());}catch(error){status(error.message,true);return;}
     if(form.elements.namedItem('_honey').value){status('Unable to send. Please email the coaching team.',true);return;}
     const players=family.players();
-    try{players.forEach(player=>C.quote({...value(),age:player.age}));}catch(error){status(error.message,true);return;}
+    try{players.forEach(player=>C.quoteRegistration({...value(),age:player.age}));}catch(error){status(error.message,true);return;}
     if(!reference)reference=window.StarFamilyRegistration.reference('SS-FAMILY-');
     const data=new FormData(form);const fields={'_subject':'Star Soccer winter camp request | '+q.weekName,'_template':'table','_captcha':'false','_replyto':data.get('email'),'Training':'Winter camps · '+q.weekName+' · '+q.time,'Booking type':q.label,'Covered dates':q.dates.join(', '),'Camp session keys':q.sessions.map(s=>s.key).join('; '),'Location':q.location,'Price CAD':String(q.price),'Lunch supervision':q.lunch?'Included noon–12:30':'Not required for one daily session','Client reference':reference,'Catalog version':C.catalog.version};
     fields._subject='Star Soccer camp registration | '+q.weekName+' | '+reference;
     fields._url='https://starsoccer.ca/'+location.pathname.split('/').pop();
-    fields['Registration version']=q.kind==='dropin'?'SS-CAMP-DROPIN-V1':'SS-CAMP-V2';fields['Camp week ID']=q.week;fields['Camp slot']=q.slot;fields['Camp booking kind']=q.kind;
+    // Older intake workers must review the revised Dec. 25 quotes instead of applying the old giveaway.
+    const revisedDropIn=q.dates.includes(C.getWeek(week).freeDate);
+    fields['Registration version']=q.kind==='week'?'SS-CAMP-V2':revisedDropIn?'SS-CAMP-DROPIN-V2':'SS-CAMP-DROPIN-V1';
+    fields['Camp week ID']=q.week;fields['Camp slot']=q.slot;fields['Camp booking kind']=q.kind;
     Object.entries(fields).forEach(([k,v])=>data.set(k,v));data.set('Camp week',q.weekName);data.set('Referral source',T.referralSource(form.elements.namedItem('Referral source').value));
     window.StarCampaignSource?.append(data);
     const payloads=players.map(player=>{

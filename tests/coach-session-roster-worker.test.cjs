@@ -71,6 +71,18 @@ test('live coordinator cutover keeps Airtable until the prepared ledger is verif
  assert.equal((await (await move(mailbox,'status')).json()).phase,'native');
 });
 
+test('an interrupted writer preparation expires without switching providers',async t=>{
+ const {AttendanceCoordinator}=await import('../private-attendance/cloudflare/production-worker.mjs');
+ const id='private-gmail-ledger-v1',storage=makeStorage(t);
+ await storage.put('ledger-cutover',{phase:'paused',token:'0'.repeat(32),pausedAt:Date.now()-301000});
+ const worker=new AttendanceCoordinator({id,storage},{ATTENDANCE_COORDINATOR:{idFromName:name=>name}});
+ const move=async action=>worker.fetch(new Request('https://ledger-migration.internal/cutover',
+  {method:'POST',body:JSON.stringify({action,token:'1'.repeat(32)})}));
+ assert.equal((await (await move('status')).json()).phase,'airtable');
+ assert.equal((await move('pause')).status,200);
+ assert.equal((await (await move('status')).json()).phase,'paused');
+});
+
 test('permanent roster sync has its own retrying alarm and updates the workspace cache',async t=>{
  const [{AttendanceCoordinator},{gmailHost}]=await Promise.all([
   import('../private-attendance/cloudflare/production-worker.mjs'),import('../private-attendance/gmail-cloud.mjs')

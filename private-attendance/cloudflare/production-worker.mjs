@@ -106,6 +106,19 @@ export class AttendanceCoordinator{
   else await this.ctx.storage.delete('ledger-cutover');
   this.applyCutover(state);
  }
+ async cutoverPaused(state){
+  if(state?.phase!=='paused')return false;
+  if(Date.now()-state.pausedAt<300000)return true;
+  if(this.liveRole()==='mailbox')return false;
+  // An interrupted preparation expires. Once the writer is active, the
+  // workspace stays paused until it can also use the native ledger.
+  try{
+   const binding=this.baseEnv.ATTENDANCE_COORDINATOR;
+   const writer=binding.get(binding.idFromName('private-gmail-ledger-v1'));
+   const result=await writer.fetch('https://ledger-migration.internal/cutover',{method:'POST',body:'{"action":"status"}'});
+   return !result.ok||(await result.json()).phase!=='airtable';
+  }catch{return true;}
+ }
  schedule(action,displayRead=false,bookRead=false){
   // Payment preflight checks Airtable independently of read-only Books displays.
   if(bookRead)this.paymentStart??=this.tail;
@@ -212,7 +225,7 @@ export class AttendanceCoordinator{
  alarm(){
   return this.schedule(async()=>{
    const cutover=await this.loadCutover();
-   if(cutover?.phase==='paused'){
+   if(await this.cutoverPaused(cutover)){
     await this.ctx.storage.setAlarm(Date.now()+60000);
     return;
    }
@@ -245,7 +258,8 @@ export class AttendanceCoordinator{
   if(op==='/cutover'){
    const role=this.liveRole();
    if(!role)return fail(403);
-   const state=await this.loadCutover();
+   const stored=await this.loadCutover();
+   const state=stored?.phase==='paused'&&!await this.cutoverPaused(stored)?null:stored;
    const {action,token,id}=await request.json();
    if(action==='status')return Response.json({phase:state?.phase||'airtable',checkpoint:state?.checkpoint||null,pending:pendingLedgerWrites(this.store,role)});
    if(!/^[a-f0-9]{32}$/.test(token||''))return fail(400);
@@ -297,8 +311,9 @@ export class AttendanceCoordinator{
    const copy=await snapshot.json(),entries=await readMailboxQueue(this.ctx.storage);
    if(mailboxQueueHash(entries)!==queueHash)return fail(409);
    const state=await this.loadCutover();
-   if(token&&(state?.phase!=='paused'||state.token!==token||Date.parse(copy.data[0]?.[0]?.[2])<state.pausedAt))return fail(409);
-   if(state?.phase==='paused'&&!token)return fail(409);
+   const paused=await this.cutoverPaused(state);
+   if(token&&(!paused||state.token!==token||Date.parse(copy.data[0]?.[0]?.[2])<state.pausedAt))return fail(409);
+   if(paused&&!token)return fail(409);
    const prepared=restoreCheckpoint(this.store,copy,{prepareWriter:true});
    if(token)await this.saveCutover({...state,checkpoint:id});
    return Response.json({prepared,queueEntries:entries.length,pending:pendingLedgerWrites(this.store,'mailbox')});
@@ -373,7 +388,7 @@ export class AttendanceCoordinator{
  }
  async handle(request,writeAccepted){
   if(new URL(request.url).origin==='https://ledger-migration.internal')return this.ledgerMaintenance(request);
-  if((await this.loadCutover())?.phase==='paused')return disabled();
+  if(await this.cutoverPaused(await this.loadCutover()))return disabled();
   if(!active(this.env))return disabled();
   const url=new URL(request.url);
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){

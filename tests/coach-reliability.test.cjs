@@ -77,6 +77,32 @@ test('transport retries network failures only for GET and never repeats uncertai
  for(const fail of [async()=>{throw Error('Connection lost');},async()=>new Response('',{status:429})]){let patches=0;const patch=createAirtableTransport({intervalMs:0,fetchFn:async()=>{patches++;return fail();},sleep:async()=>assert.fail('PATCH must not retry')});try{await patch('fictional',{method:'PATCH'});}catch{}assert.equal(patches,1);}
 });
 
+test('bootstrap distinguishes a confirmed daily database limit from other outages without disclosing details',async t=>{
+ const {AttendanceCoordinator}=await import('../private-attendance/cloudflare/production-worker.mjs');
+ const logs=[];t.mock.method(console,'warn',entry=>logs.push(entry));
+ const id='single-private-writer-v1',host='https://starsoccer.ca';
+ for(const type of ['written','read','unknown']){
+  const message=type==='unknown'?'storage limit, unknown source':'Exceeded allowed rows '+type+' in Durable Objects free tier';
+  const storage={get:async()=>{throw Error(message+' private-detail');},sql:{exec(){assert.fail('No legacy fallback');}},transactionSync(){}};
+  const coordinator=new AttendanceCoordinator({id,storage},{COACH_MAIN_ORIGIN:host,ATTENDANCE_COORDINATOR:{idFromName:n=>n}});
+  const response=await coordinator.fetch(new Request(host+'/coachdesk/api/bootstrap')),result=await response.json();
+  assert.equal(response.status,503);assert.equal(response.headers.get('Cache-Control'),'no-store');
+  assert(!JSON.stringify([result,logs]).includes('private-detail'));
+  const callback=await coordinator.fetch(new Request(host+'/coachdesk/api/auth/google/callback?code=fixture-code&state=fixture-state'));
+  assert.equal(callback.status,303);
+  assert.equal(callback.headers.get('Location'),'/coachdesk#google-interactive');
+  assert.equal(callback.headers.get('Referrer-Policy'),'no-referrer');
+  assert.equal(callback.headers.get('Set-Cookie'),null);
+  if(type==='unknown'){
+   assert.equal(result.error,'SERVICE_UNAVAILABLE');assert.equal(result.resetAt,undefined);assert.equal(response.headers.get('Retry-After'),null);
+  }else{
+   assert.equal(result.error,'WORKSPACE_DAILY_LIMIT');
+   assert.equal(result.resetAt%86400000,0);assert(result.resetAt>Date.now());
+   assert(Number(response.headers.get('Retry-After'))>0);
+  }
+ }
+});
+
 test('API diagnostics correlate errors without exposing exception, URL, token or contact details',async t=>{
  const {createCoachHandler}=await import('../private-attendance/coach-http.mjs');const logs=[];t.mock.method(console,'warn',value=>logs.push(value));
  const secret='person@example.test https://example.test/callback?token=fictional-secret',handler=createCoachHandler({coaches:{},auth:{session:()=>({actor})},cookieKey:'fictional-key',assets:{},overview:async()=>{throw Object.assign(Error(secret),{code:'PRIVATE_TOKEN',status:401});}});

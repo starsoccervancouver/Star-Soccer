@@ -52,6 +52,8 @@ const workspaceVisualAssets={
 };
 function coordinatorFailureCategory(error){
  const message=typeof error?.message==='string'?error.message:'';
+ const daily=message.match(/exceeded allowed rows (written|read) in Durable Objects free tier/i);
+ if(daily)return daily[1].toLowerCase()==='written'?'daily-writes':'daily-reads';
  if(/(?:exceed|limit|quota)/i.test(message)&&/(?:sqlite|storage|row|durable object|write)/i.test(message))return 'storage-limit';
  if(/(?:sqlite|sql_?error|no such table|no such column|database)/i.test(message))return 'sqlite-error';
  if(/(?:internal error|reset|overloaded|disconnected)/i.test(message))return 'runtime-unavailable';
@@ -187,10 +189,22 @@ export class AttendanceCoordinator{
    run=this.schedule(()=>this.handle(request),displayRead,displayRead&&post&&route==='session-books');
   }
   return run.catch(error=>{
-   const id=requestId(),failure=logFailure(error,id,'coordinator');
+   const id=requestId(),failure=logFailure(error,id,'coordinator'),category=coordinatorFailureCategory(error);
    if(failure.code==='SERVICE_UNAVAILABLE')console.warn(JSON.stringify({
-    event:'coach_coordinator_unavailable',requestId:id,stage:this.startupStage||'request',category:coordinatorFailureCategory(error)
+    event:'coach_coordinator_unavailable',requestId:id,stage:this.startupStage||'request',category
    }));
+   // A storage failure before the OAuth handler must not strand the browser
+   // on a JSON error page with a one-time Google code still in the address.
+   if(failure.status===503&&get&&route==='auth/google/callback'){
+    return new Response(null,{status:303,headers:{Location:base+'#google-interactive','Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
+   }
+   if(failure.status===503&&route==='bootstrap'&&['daily-writes','daily-reads'].includes(category)){
+    const now=Date.now(),resetAt=(Math.floor(now/86400000)+1)*86400000;
+    return Response.json({error:'WORKSPACE_DAILY_LIMIT',requestId:id,retryable:true,resetAt,
+     message:'Coach Desk has reached its daily database limit.'},{status:503,headers:{
+      'Cache-Control':'no-store','X-Request-ID':id,'Retry-After':String(Math.ceil((resetAt-now)/1000))
+     }});
+   }
    return new Response(JSON.stringify({error:failure.code,message:'The workspace is temporarily unavailable. Please try again.',requestId:id,retryable:failure.retryable}),{status:failure.status,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Request-ID':id}});
   });
  }

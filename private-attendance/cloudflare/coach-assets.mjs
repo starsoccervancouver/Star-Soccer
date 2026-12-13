@@ -20,10 +20,13 @@ function preferredEncoding(request){
 export function createCoachAssetServer(assets,builds,hashes){
  const decoded=new Map();
  return request=>{
-  const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method)||url.search)return null;
+  const url=new URL(request.url);if(!['GET','HEAD'].includes(request.method))return null;
   const base=url.pathname==='/coachdesk'||url.pathname.startsWith('/coachdesk/')?'/coachdesk':'/workspace',build=builds[base];
   let file,hash,compressed,immutable=false;
   const entry=url.pathname===base||url.pathname===base+'/';
+  // Search links may add tracking parameters. Use a fixed local destination
+  // without a fragment so the browser retains its private Coach Desk route.
+  if(url.search)return entry?new Response(null,{status:302,headers:{...security,Location:base,'Cache-Control':'no-store'}}):null;
   if(entry){
    // This document contains only public UI. Preserve no-transform to keep analytics injection off.
    file={body:build.html,type:'text/html; charset=utf-8'};compressed=build.encodedHTML;

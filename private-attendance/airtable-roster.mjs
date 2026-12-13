@@ -159,7 +159,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
    }
    return read(name,fields);
   };
-  return readSessionBooks(readForBooks,clock(),timeZone,{baseId,bookings:tableMap.bookings,outcomes:true});
+  return readSessionBooks(readForBooks,clock(),timeZone,{baseId,bookings:tableMap.bookings,outcomes:true,native:!!nativeRead});
  },()=>clock().getTime(),summaryStore);
  const sessionBooks=options=>booksReader(options);
  const paymentBooks=payment=>readPaymentBooks((name,fields)=>read(name,booksFields(name,fields)),clock(),timeZone,payment);

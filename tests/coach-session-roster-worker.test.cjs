@@ -64,6 +64,7 @@ test('live coordinator cutover keeps Airtable until the prepared ledger is verif
  assert.equal((await move(mailbox,'enable',copy.id)).status,200);
  assert.equal((await move(coach,'abort')).status,409);
  assert.equal((await move(coach,'enable',copy.id)).status,200);
+ delete env.AIRTABLE_TOKEN;
  spawn(mailbox,storage);
  const records=await list();
  assert.equal(records.status,200);

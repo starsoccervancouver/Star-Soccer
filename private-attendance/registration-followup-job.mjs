@@ -16,6 +16,8 @@ const fields={
 };
 const mailId=id=>typeof id==='string'&&/^[a-f0-9]{10,32}$/i.test(id);
 const single=v=>Array.isArray(v)&&v.length===1?v[0]:null;
+const notExcluded=status=>!['Declined','Cancelled'].includes(status);
+const eligibleRegistration=r=>r['Player history at registration']==='First-time verified'&&r.Booking?.length>0&&notExcluded(r.Status);
 const safeHeader=new Set(['from','to','subject','message-id','references','in-reply-to','authentication-results','auto-submitted','list-id']);
 function message(m){
   if(!mailId(m.id)||!mailId(m.threadId)||!Array.isArray(m.labelIds)||!Number.isFinite(Number(m.internalDate))||!m.payload?.headers)throw Error('Incomplete Gmail message');
@@ -42,8 +44,14 @@ async function clear(storage,p){
   for(;;){const rows=await storage.list({prefix:p,limit:100});if(!rows.size)return;await storage.delete([...rows.keys()]);}
 }
 export function createFollowupJob({storage,ledger,read,config,clock=Date.now}){
+  const paged=typeof ledger.listPage==='function';
   async function build(cached){
-    const page=(table,selected,filter,offset)=>cached(['table',table,filter||'',offset||''],()=>ledger.listPage(table,selected,filter,offset));
+    const page=(table,selected,filter,offset)=>cached([paged?'table':'native-table',table,filter||'',offset||''],async()=>{
+      if(paged)return ledger.listPage(table,selected,filter,offset);
+      if(!filter)return {records:await ledger.list(table,selected)};
+      const rows=await ledger.list(table,['Booking','Player history at registration','Status']);
+      return {records:rows.filter(r=>eligibleRegistration(r.fields))};
+    });
     const shortlist=await page('registrations',['Booking'],eligible);
     if(!Array.isArray(shortlist.records))throw Error('Incomplete eligibility page');
     const profile=await cached(['profile'],()=>read('profile',[]));
@@ -62,7 +70,7 @@ export function createFollowupJob({storage,ledger,read,config,clock=Date.now}){
       }while(offset);
     }
     const booked=new Map(snap.bookings.map(r=>[r.id,r])), families=new Map(snap.families.map(r=>[r.id,r]));
-    const active=snap.registrations.filter(r=>r['Player history at registration']==='First-time verified'&&!['Declined','Cancelled'].includes(r.Status)&&booked.has(single(r.Booking))&&!['Cancelled','Completed','Declined'].includes(booked.get(single(r.Booking))['Booking status']));
+    const active=snap.registrations.filter(r=>eligibleRegistration(r)&&booked.has(single(r.Booking))&&!['Cancelled','Completed','Declined'].includes(booked.get(single(r.Booking))['Booking status']));
     if(!active.length)return {items:[],eligibleBookings:0};
     const fingerprint=digest(profile.historyId+JSON.stringify(snap));
     const previous=await storage.get('rf:evidence');

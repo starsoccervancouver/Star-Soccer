@@ -35,6 +35,9 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),http
   await page.getByRole('heading',{name:'Upcoming sessions'}).waitFor();
   await page.selectOption('#ledger-kind','Players');await page.fill('#ledger-search','Players 7');await page.getByRole('button',{name:'Apply filters'}).click();
   await page.getByRole('button',{name:'Synthetic Players 7',exact:true}).click();await page.getByRole('heading',{name:'Linked records'}).waitFor();
+  assert.match(new URL(page.url()).hash,/^#view=ledger&record=[a-f0-9]{32}$/);
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.getByRole('heading',{name:'Synthetic Players 7',exact:true}).waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   console.log(JSON.stringify({device:label,rows:600,coldDeskMs:Math.round(ready-start),openLedgerMs:Math.round(open-ready),coldThroughLedgerMs:Math.round(open-start)}));
   await context.close();

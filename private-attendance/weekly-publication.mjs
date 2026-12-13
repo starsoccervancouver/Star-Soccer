@@ -10,9 +10,10 @@ export const catalogPath='/coachdesk/api/catalog-preview';
 const audience='https://starsoccer.ca'+catalogPath;
 const published='https://starsoccer.ca/program-catalog.json';
 const columns=['Program','Day','Time','Venue','Capacity','Drop-in CAD','Four dates CAD'];
+const datedColumns=['Date','Weekly program','Time','Capacity','Venue','Coach','Session status','Attendance','Expected headcount (owner reported)'];
 const response=(body,status)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Robots-Tag':'noindex'}});
 
-export async function preview(request,env,verify=jwtVerify,fetchFn=fetch) {
+export async function preview(request,env,verify=jwtVerify,fetchFn=fetch,nativeRead) {
   if(request.method!=='GET'||request.url!==audience)return response({error:'Invalid catalog request'},400);
   const auth=request.headers.get('Authorization')||'';
   if(!auth.startsWith('Bearer '))return response({error:'Release identity required'},401);
@@ -22,16 +23,11 @@ export async function preview(request,env,verify=jwtVerify,fetchFn=fetch) {
        payload.workflow_ref!==repository+'/.github/workflows/deploy-pages.yml@refs/heads/main' ||
        !['schedule','workflow_dispatch','push'].includes(payload.event_name))return response({error:'Release identity required'},403);
   } catch {return response({error:'Release identity required'},403);}
-  let stage='Airtable weekly program read';
+  let stage='Weekly program read';
   try {
-    const url=new URL('https://api.airtable.com/v0/appnaG94HQpEaRios/tblbakKBakPnt0zbU');
-    for(const field of columns)url.searchParams.append('fields[]',field);
-    const read=await fetchFn(url,{headers:{Authorization:'Bearer '+env.AIRTABLE_TOKEN},redirect:'manual',signal:AbortSignal.timeout(15000)});
-    if(!read.ok)throw Error('Ledger unavailable');
-    const data=await read.json();
-    if(data.offset)throw Error('Unexpected catalog size');
+    const records=nativeRead?await nativeRead('programs',columns):await readPrograms(env.AIRTABLE_TOKEN,fetchFn);
     stage='Weekly program validation';
-    const projected=offers.feed(offers.fromLedger(training.catalog,data.records));
+    const projected=offers.feed(offers.fromLedger(training.catalog,records));
     stage='Published catalog comparison';
     const previous=await fetchFn(published,{redirect:'manual',signal:AbortSignal.timeout(10000)});
     if(!previous.ok)throw Error('Cannot compare the current offer');
@@ -41,19 +37,34 @@ export async function preview(request,env,verify=jwtVerify,fetchFn=fetch) {
       const old=live.sessions.find(row=>row.id===next.id);
       if(!old)throw Error('Missing published program');
       if(old.time!==next.time||old.capacity!==next.capacity||old.venue!==next.venue){
-        changes.set(data.records.find(r=>r.fields.Day===next.day).id,next);
+        changes.set(records.find(r=>r.fields.Day===next.day).id,next);
       }
     }
     stage='Future dated session check';
-    if(changes.size)await checkDatedSessions(changes,env.AIRTABLE_TOKEN,fetchFn);
+    if(changes.size){
+      const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date());
+      const sessions=nativeRead?(await nativeRead('sessions',datedColumns)).filter(({fields})=>
+        fields.Date>=today&&['Planned','Confirmed'].includes(fields['Session status'])):
+        await readDatedSessions(today,env.AIRTABLE_TOKEN,fetchFn);
+      checkDatedSessions(changes,sessions);
+    }
     return response(projected,200);
   }catch{return response({error:stage+' failed. Check the weekly programs and linked dated sessions.'},422);}
 }
 
-async function checkDatedSessions(changes,token,fetchFn){
+async function readPrograms(token,fetchFn){
+  const url=new URL('https://api.airtable.com/v0/appnaG94HQpEaRios/tblbakKBakPnt0zbU');
+  for(const field of columns)url.searchParams.append('fields[]',field);
+  const response=await fetchFn(url,{headers:{Authorization:'Bearer '+token},redirect:'manual',signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw Error('Ledger unavailable');
+  const data=await response.json();
+  if(data.offset)throw Error('Unexpected catalog size');
+  return data.records;
+}
+
+async function readDatedSessions(today,token,fetchFn){
   const url=new URL('https://api.airtable.com/v0/appnaG94HQpEaRios/tblcJQZMT2JKEUS2B');
-  for(const name of ['Date','Weekly program','Time','Capacity','Venue','Coach','Session status','Attendance','Expected headcount (owner reported)'])url.searchParams.append('fields[]',name);
-  const today=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date());
+  for(const name of datedColumns)url.searchParams.append('fields[]',name);
   url.searchParams.set('filterByFormula',`AND({Date}>='${today}',OR({Session status}='Planned',{Session status}='Confirmed'))`);
   const sessions=[],offsets=new Set();
   for(;;){
@@ -65,6 +76,10 @@ async function checkDatedSessions(changes,token,fetchFn){
     if(offsets.has(page.offset)||offsets.size>=49)throw Error('Incomplete dated sessions');
     offsets.add(page.offset);url.searchParams.set('offset',page.offset);
   }
+  return sessions;
+}
+
+function checkDatedSessions(changes,sessions){
   for(const row of sessions){
     const fields=row.fields;
     const links=fields['Weekly program']||[],offer=links.map(id=>changes.get(id)).find(Boolean);

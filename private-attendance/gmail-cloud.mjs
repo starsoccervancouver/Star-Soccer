@@ -51,10 +51,12 @@ export function writeScannedLedgerEvent(db,event,options,nativeRegistration){
     return nativeRegistration(event);
   return syncLedgerEvent(db,event,options);
 }
-export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration,nativeLedger,nativeEvent}={}) {
+export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration,nativeLedger,nativeEvent,nativeLink}={}) {
   const config=JSON.parse(env.AIRTABLE_CONFIG);
   const readPublished=publishedReader(fetchFn,clock);
   const ledger=nativeLedger||airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
+  const followupLinks=report=>nativeLink&&report?.items?
+    {...report,items:report.items.map(item=>({...item,bookingUrl:nativeLink(item.bookingUrl)}))}:report;
   const campPlacementSince=config.exclusiveWriter===true&&config.tables.sessions&&config.tables.attendance
     ? env.CAMP_AUTO_PLACE_SINCE?.trim() : undefined;
   async function token(grant){
@@ -380,6 +382,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
           action:retry.error+' after '+retry.attempts+' attempts. Check the linked message and ledger before making changes.',
           link:'https://mail.google.com/mail/u/'+encodeURIComponent(await storage.get('ownerAddress')||STAR_SOCCER_OWNER)+'/#all/'+encodeURIComponent(key.slice(6))});
       }
+      if(nativeLink){
+        const links=rows=>rows.forEach(row=>{row.link=nativeLink(row.link);});
+        links(result.items);links(result.closeout);links(controls.receipts);links(controls.camps);
+        for(const test of controls.tests)links(test.records);
+      }
       return result;
     }
     if(op==='family-followups'||op==='preview-family-followups'){
@@ -388,14 +395,14 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
       if(op==='preview-family-followups'){
         const grant=await token({grant_type:'refresh_token',refresh_token:open(encrypted,env.COOKIE_KEY)});
         const report=await checkFollowups(grant.access_token,true);
-        return {enabled:followupEnabled,...report};
+        return {enabled:followupEnabled,...followupLinks(report)};
       }
       if(!followupEnabled)return {enabled:false,state:'off'};
       const report=await storage.get('rf:report');
       if(await storage.get('rf:start'))return {enabled:true,state:'checking'};
       if(!report||(report.state==='ready'&&report.lastScheduledAt==null))return {enabled:true,state:'checking'};
       if(report.state!=='ready'||clock()-report.checkedAt>3900000)return {enabled:true,state:'unavailable'};
-      return {enabled:true,...report};
+      return {enabled:true,...followupLinks(report)};
     }
     if(op==='attention'&&payload.action==='match-analysis-source'){
       const context=await reportContext();

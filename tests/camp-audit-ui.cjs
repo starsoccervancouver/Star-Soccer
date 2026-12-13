@@ -60,7 +60,7 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       const weeks=['christmas','boxing'].map(camps.getWeek);
       const prices=['price','fullDayPrice'].flatMap(field=>weeks.map(week=>'$'+week[field]));
       assert.deepEqual(await section.locator('tbody td').allTextContents(),[...prices,'$60','$60']);
-      assert.match(await section.locator('.camp-comparison-dropin').textContent(),/Christmas Day is free\./);
+      assert.match(await section.locator('.camp-comparison-dropin').textContent(),/Christmas Day is free with a Week 1 package\./);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
       await section.getByRole('link',{name:/Week 2 Dec/}).click();
       assert.equal(new URL(page.url()).hash,'#winter-week-2');

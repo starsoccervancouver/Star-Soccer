@@ -258,6 +258,13 @@ function sessionGroups(sessions) {
   return result;
 }
 
+function bookingLink(source,id){
+  if(!/^rec[A-Za-z0-9]{14}$/.test(id))return;
+  if(source.native)return 'https://starsoccer.ca/coachdesk#view=books&balance=booking-'+id;
+  if(/^app[A-Za-z0-9]{14}$/.test(source.baseId)&&/^tbl[A-Za-z0-9]{14}$/.test(source.bookings))
+    return 'https://airtable.com/'+source.baseId+'/'+source.bookings+'/'+id;
+}
+
 export function buildSessionBooks(tables, today, source = {}) {
   if (!validDate(today)) throw Error('SESSION_BOOKS_DATE_REQUIRED');
   const sessions = fieldIndex(tables.sessions), players = fieldIndex(tables.players), bookings = fieldIndex(tables.bookings);
@@ -436,10 +443,9 @@ export function buildSessionBooks(tables, today, source = {}) {
         cents(available)>0 && !receipts.familyIssues.has(row.familyId) && !receipts.playerIssues.has(row.playerId))
         row.advanceAvailable=available;
       if (row.status === 'review') review(row, booking, issue || 'Confirm the player’s attendance before collecting this charge.');
-      if (row.status === 'due') {
-        if (/^app[A-Za-z0-9]{14}$/.test(source.baseId) && /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(bookingId)) {
-          row.bookingUrl = 'https://airtable.com/' + source.baseId + '/' + source.bookings + '/' + bookingId;
-        }
+      if(row.status==='due'){
+        const url=bookingLink(source,bookingId);
+        if(url)row.bookingUrl=url;
       }
       rows.push(row);
     }
@@ -531,9 +537,10 @@ export function buildSessionBooks(tables, today, source = {}) {
         bySeat.get([m.playerId,m.sessionId].join('/')).length===1 && (!row.attendanceId||m.attendanceId===row.attendanceId));
       if(editable.length)row.attendanceOptions=editable.map(m=>({id:m.attendanceId,sessionId:m.sessionId,date:m.session.Date,time:m.session.Time,status:m.a['Attendance status']||'Not marked'}));
     }
-    if(source.outcomes && row.status==='review' && /^app[A-Za-z0-9]{14}$/.test(source.baseId) &&
-        /^tbl[A-Za-z0-9]{14}$/.test(source.bookings) && /^rec[A-Za-z0-9]{14}$/.test(row.bookingId))
-      row.reviewUrl='https://airtable.com/'+source.baseId+'/'+source.bookings+'/'+row.bookingId;
+    if(source.outcomes&&row.status==='review'){
+      const url=bookingLink(source,row.bookingId);
+      if(url)row.reviewUrl=url;
+    }
     if (dropInsWithPassConflict.has(row.bookingId) || row.status !== 'review' && !(row.status === 'upcoming' && row.attendanceStatus === 'Absent')) continue;
     if (booking && (isPackage(booking) || booking['Billing basis'] === 'Pass or package' ||
         links(booking['Payment Allocations']).length || ['Balance CAD','Verified applied CAD','Due now CAD','Upcoming booked CAD']

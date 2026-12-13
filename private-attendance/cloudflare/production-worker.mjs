@@ -62,10 +62,10 @@ function coordinatorFailureCategory(error){
  return 'unknown';
 }
 const disabled=()=>new Response(JSON.stringify({error:'attendance_service_not_activated',draftOnly:true}),{status:503,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex'}});
-const active=env=>env.ATTENDANCE_MODE==='live'&&env.LIVE_EMAIL_SENDS==='false'&&env.OWNER_APPROVED==='true'&&env.ADMIN_KEY&&env.COOKIE_KEY&&env.AIRTABLE_TOKEN&&env.AIRTABLE_CONFIG&&
- (!usesNativeWriter(env)||env.LIVE_AIRTABLE_WRITES==='false');
+const configured=env=>env.ATTENDANCE_MODE==='live'&&env.LIVE_EMAIL_SENDS==='false'&&env.OWNER_APPROVED==='true'&&env.ADMIN_KEY&&env.COOKIE_KEY&&env.AIRTABLE_CONFIG;
+const active=env=>configured(env)&&(usesNativeWriter(env)?env.LIVE_AIRTABLE_WRITES==='false':!!env.AIRTABLE_TOKEN);
 export default {async fetch(request,env){
- if(!active(env))return disabled();
+ if(!configured(env))return disabled();
  const url=new URL(request.url),legacyOrigin=env.COACH_ORIGIN||STAR_SOCCER_ORIGIN,main=env.COACH_MAIN_ORIGIN==='https://starsoccer.ca'&&env.COACH_MAIN_PATH==='/coachdesk';
  if(url.origin!==legacyOrigin&&(!main||url.origin!==env.COACH_MAIN_ORIGIN))return new Response(null,{status:404});
  if(url.origin===env.COACH_MAIN_ORIGIN&&url.pathname!=='/coachdesk'&&!url.pathname.startsWith('/coachdesk/'))return new Response(null,{status:404});
@@ -74,7 +74,11 @@ export default {async fetch(request,env){
   const ledger=env.ATTENDANCE_COORDINATOR.get(env.ATTENDANCE_COORDINATOR.idFromName('private-gmail-ledger-v1'));
   return ledger.fetch(request);
  }
- if(main&&url.origin===env.COACH_MAIN_ORIGIN&&url.pathname===catalogPath)return preview(request,env);
+ if(main&&url.origin===env.COACH_MAIN_ORIGIN&&url.pathname===catalogPath){
+  if(request.method!=='GET'||url.search||!(request.headers.get('Authorization')||'').startsWith('Bearer '))return preview(request,env);
+  const ledger=env.ATTENDANCE_COORDINATOR.get(env.ATTENDANCE_COORDINATOR.idFromName('private-gmail-ledger-v1'));
+  return ledger.fetch(request);
+ }
  // Keep the new entry usable until Google has the exact new callback registered.
  if(url.origin===env.COACH_MAIN_ORIGIN&&env.COACH_MAIN_SIGNIN_READY!=='true'){
   if(['GET','HEAD'].includes(request.method)&&['/coachdesk','/coachdesk/'].includes(url.pathname)&&!url.search)return new Response(null,{status:302,headers:{Location:legacyOrigin+'/workspace','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex'}});
@@ -203,7 +207,7 @@ export class AttendanceCoordinator{
  }
  mail(){
   const native=this.nativeWriter();
-  return this.mailSync??=createCloudMail(this.ctx.storage,this.env,native?{nativeLedger:native.ledger,nativeEvent:native.mailboxEvent}:undefined);
+  return this.mailSync??=createCloudMail(this.ctx.storage,this.env,native?{nativeLedger:native.ledger,nativeEvent:native.mailboxEvent,nativeLink:native.link}:undefined);
  }
  familyWriter(){
   if(!this.familyChanges){
@@ -333,6 +337,8 @@ export class AttendanceCoordinator{
   }
   if(op==='/mailbox-rehearse'){
    if(!named('private-gmail-ledger-v1'))return fail(403);
+   await this.loadCutover();
+   if(usesNativeWriter(this.env))return fail(409);
    const {id}=await request.json();
    if(!validCheckpoint(id)||!active(this.env))return fail(400);
    const ledger=airtableClient(JSON.parse(this.env.AIRTABLE_CONFIG),this.env.AIRTABLE_TOKEN,createAirtableTransport());
@@ -391,6 +397,10 @@ export class AttendanceCoordinator{
   if(await this.cutoverPaused(await this.loadCutover()))return disabled();
   if(!active(this.env))return disabled();
   const url=new URL(request.url);
+  if(url.origin===this.env.COACH_MAIN_ORIGIN&&url.pathname===catalogPath){
+   return preview(request,this.env,undefined,undefined,usesNativeWriter(this.env)?
+    (table,fields)=>this.nativeWriter().ledger.list(table,fields):undefined);
+  }
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
    this.startupStage='studio-connection';
    const native=this.nativeWriter();
@@ -529,8 +539,9 @@ export class AttendanceCoordinator{
    this.startupStage='coach-services';
    const coachEnabled=env.COACH_DASHBOARD_ENABLED==='true';let coachAuth=null;
    if(coachEnabled){const coaches=createCoachStore({store:this.store,ownerEmail:identity.ownerEmail,ownerName:identity.ownerName});coachAuth=createCoachAuth({store:this.store,coaches,origin,rpName:clubConfig.name+' Coach Desk'});
-    const billingDb=airtableClient(config,env.AIRTABLE_TOKEN,airtableFetch);
-    const automationHistory=config.baseId==='appnaG94HQpEaRios'?query=>searchAutomationHistory(billingDb,query):null;
+    const billingDb=native?null:airtableClient(config,env.AIRTABLE_TOKEN,airtableFetch);
+    const automationHistory=config.baseId==='appnaG94HQpEaRios'?
+     (native?query=>ledgerCall('ledger-automation-history',{query}):query=>searchAutomationHistory(billingDb,query)):null;
     const bookOutcome=native?async(decision,bookingId,attendanceId)=>{
      try{return await ledgerCall('books-outcome',{actor:coaches.actor(identity.ownerEmail),input:{decision,bookingId,attendanceId}});}
      finally{this.invalidateRoster();}
@@ -564,7 +575,7 @@ export class AttendanceCoordinator{
     }:null;
     const attendance=native?{save:(actor,input)=>ledgerCall('attendance-save',{actor,input})}:
      createCoachAttendance({store:this.store,coaches,prepareVisit,writesEnabled:env.LIVE_AIRTABLE_WRITES==='true',timeZone:clubConfig.timeZone,baseId:config.baseId,tableId:config.tables.attendance,token:env.AIRTABLE_TOKEN,...(config.coachAttendanceFields?{fieldMap:config.coachAttendanceFields}:{}),fetchFn:airtableFetch});
-    const legacyNotes=async()=>{if(this.ledgerCheckpoint)return this.readCheckpoint('coaching-notes');const table=config.tables.coachingNotes||'Player Coaching Notes';if(typeof table!=='string'||!table.trim()||table.length>100)throw Error('INVALID_COACH_NOTES_TARGET');const url=new URL('https://api.airtable.com/v0/'+config.baseId+'/'+encodeURIComponent(table));const names=['Player profile','Technical notes','Game intelligence notes','Physical & coordination notes','Confidence & teamwork notes','Next coaching priority','Session-specific observation'];for(const name of names)url.searchParams.append('fields[]',name);let offset,rows=[],seen=new Set();do{if(seen.has(offset))throw Error('AIRTABLE_OFFSET_REPEAT');seen.add(offset);if(offset)url.searchParams.set('offset',offset);const r=await airtableFetch(url,{headers:{Authorization:'Bearer '+env.AIRTABLE_TOKEN},redirect:'manual',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('AIRTABLE_READ_FAILED');const body=await r.json();rows.push(...body.records);offset=body.offset;if(rows.length>10000)throw Error('AIRTABLE_PAGE_LIMIT');}while(offset);return rows.filter(r=>names.slice(1).some(k=>r.fields[k])).map(r=>({id:r.id,title:r.fields['Player profile'],fields:Object.fromEntries(names.slice(1).map(k=>[k,r.fields[k]||'']))}));};
+    const legacyNotes=async()=>{if(native)return ledgerCall('ledger-coaching-notes');if(this.ledgerCheckpoint)return this.readCheckpoint('coaching-notes');const table=config.tables.coachingNotes||'Player Coaching Notes';if(typeof table!=='string'||!table.trim()||table.length>100)throw Error('INVALID_COACH_NOTES_TARGET');const url=new URL('https://api.airtable.com/v0/'+config.baseId+'/'+encodeURIComponent(table));const names=['Player profile','Technical notes','Game intelligence notes','Physical & coordination notes','Confidence & teamwork notes','Next coaching priority','Session-specific observation'];for(const name of names)url.searchParams.append('fields[]',name);let offset,rows=[],seen=new Set();do{if(seen.has(offset))throw Error('AIRTABLE_OFFSET_REPEAT');seen.add(offset);if(offset)url.searchParams.set('offset',offset);const r=await airtableFetch(url,{headers:{Authorization:'Bearer '+env.AIRTABLE_TOKEN},redirect:'manual',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('AIRTABLE_READ_FAILED');const body=await r.json();rows.push(...body.records);offset=body.offset;if(rows.length>10000)throw Error('AIRTABLE_PAGE_LIMIT');}while(offset);return rows.filter(r=>names.slice(1).some(k=>r.fields[k])).map(r=>({id:r.id,title:r.fields['Player profile'],fields:Object.fromEntries(names.slice(1).map(k=>[k,r.fields[k]||'']))}));};
       const gmailSync=!this.coachOnly&&(native||env.LIVE_AIRTABLE_WRITES==='true')&&env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?async(op,payload={})=>{
       const target=env.ATTENDANCE_COORDINATOR.get(env.ATTENDANCE_COORDINATOR.idFromName('private-gmail-ledger-v1'));
       const response=await target.fetch('https://'+gmailHost+'/'+op,{method:'POST',body:JSON.stringify(payload)});

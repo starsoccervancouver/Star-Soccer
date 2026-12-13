@@ -44,6 +44,10 @@ test('Family, placement, roster, attendance and payment operations commit to the
    table('Email Intake',['Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID','Original message link','Next action',
     'Parent email','Parent name','Player name','Requested training','Web client reference','Reply workflow','Gmail draft ID','Reply draft link','Parent email notes'],[links('Family','Families','Email Intake')]),
    table('Email Draft Log',['Email key','Email kind','Source record','Status','Review detail','Recipient','Gmail draft ID','Gmail thread ID','Sent Gmail ID'],[]),
+   table('Player Coaching Notes',['Player profile','Technical notes','Game intelligence notes','Physical & coordination notes',
+    'Confidence & teamwork notes','Next coaching priority','Session-specific observation'],[],[
+     {id:'rec33333333333333',createdTime:day,cellValuesByFieldId:{'Player profile':'Fixture player','Technical notes':'Fixture note'}}
+    ]),
    table('Email Templates',['Template','Version','HTML'],[],[{id:'template',createdTime:day,cellValuesByFieldId:{
     Template:'Camp Email Master',Version:'REVIEW05 / Pro-D',HTML:'<img src="logo"><p>VANCOUVER · PRO-D CAMPS</p><p>Registration confirmed</p><h1>{{CAMP_TITLE}}</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p><p>Thanks,<br>Romeo</p><img src="signature">'
    }}])
@@ -53,6 +57,8 @@ test('Family, placement, roster, attendance and payment operations commit to the
    preferenceFields:{player:'Player',family:'Family',preference:'Preference',updatedAt:'Preference updated at'}};
   const flow=createNativeFamilyOperations(db,()=>day,email=>coaches.actor(email),placementOptions),contacts=nativeFamilyContacts(db);
   const native=createNativeWorkerRouting(db,()=>day,placementOptions);
+  const [oldNote]=await native.call('ledger-coaching-notes',{});
+  assert.equal(oldNote.fields['Technical notes'],'Fixture note');
   const reader=createRosterReader({baseId:'app12345678901234',tableMap:Object.fromEntries(Object.keys(readFields).map((name,i)=>[name,'tbl'+String(i).padStart(14,'0')])),
    nativeRead:(table,fields,ids,filter)=>native.call('ledger-rows',{table,fields,ids,filter}),fetchFn:()=>assert.fail('Unexpected Airtable request')});
   const nativeFamily=operation=>(email,input)=>native.call(operation,{actor:coaches.actor(email),input});
@@ -92,6 +98,8 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.equal(count('Email Intake'),1);
   const {family:detail}=await api('family',{familyId:household.id,view:'profile'});
   assert.equal(detail.email,'new@example.invalid');
+  const history=await native.call('ledger-automation-history',{query:'new@example.invalid'});
+  assert(history.results.some(item=>item.lines.some(line=>line.startsWith('Ledger registration'))));
   assert.deepEqual(detail.players,['Fixture Player']);
   await flow.registration(message('STALE','old@example.invalid'),{},actor.email);
   assert.equal(count('Email Intake'),2);

@@ -30,6 +30,29 @@ test('only the release workflow can read the validated projection',async()=>{
   assert.equal((await preview(request,{},async()=>({payload:identity}),read)).status,422);
   assert.equal(reads,1);
 });
+test('the release projection reads weekly programs and verifies changed dated sessions without Airtable',async()=>{
+  const {preview,catalogPath}=await import('../private-attendance/weekly-publication.mjs');
+  const request=new Request('https://starsoccer.ca'+catalogPath,{headers:{Authorization:'Bearer demo'}});
+  const repo='starsoccervancouver/Star-Soccer';
+  const identity={repository:repo,repository_id:'1212934215',ref:'refs/heads/main',workflow_ref:repo+'/.github/workflows/deploy-pages.yml@refs/heads/main',event_name:'schedule'};
+  const ids={friday:'rec2dr5blWfbUeKRJ',wednesday:'recBRLXGi3g2PQoYH',thursday:'recNjQKMyCzF9ZEht',tuesday:'recOz7gTPK1ktkwYE',sunday:'recn6TfY6xqogcjjZ'};
+  const programs=published.sessions.map(s=>({id:ids[s.id],fields:{Program:s.program,Day:s.day,Time:s.time,Venue:s.venue,Capacity:s.capacity,'Drop-in CAD':s.dropin,'Four dates CAD':s.pass4}}));
+  const friday=programs.find(r=>r.id===ids.friday);
+  friday.fields.Capacity--;
+  const dated={id:'fixture',fields:{Date:'2099-12-18','Session status':'Planned','Weekly program':[friday.id],...friday.fields}};
+  const reads=[],native=async table=>{reads.push(table);return table==='programs'?programs:[dated];};
+  const fetchFn=async url=>{
+    assert.equal(url,'https://starsoccer.ca/program-catalog.json');
+    return Response.json(published);
+  };
+  const project=()=>preview(request,{},async()=>({payload:identity}),fetchFn,native);
+  const allowed=await project();
+  assert.equal(allowed.status,200);
+  assert.equal((await allowed.json()).sessions.find(s=>s.id==='friday').capacity,friday.fields.Capacity);
+  assert.deepEqual(reads,['programs','sessions']);
+  dated.fields.Capacity++;
+  assert.equal((await project()).status,422);
+});
 test('a venue move updates the card, home and locations while an unpublished price stays out of quotes',()=>{
   const {artifacts}=require('../scripts/publish-weekly-catalog.cjs');
   const rows=structuredClone(published.sessions);

@@ -1,6 +1,8 @@
 import {CoachError} from './coach-store.mjs';
 import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
-import {ledgerQuery} from './native-ledger.mjs';
+import {ledgerQuery,nativeId} from './native-ledger.mjs';
+import {importedCoachingNotes} from './ledger-checkpoint.mjs';
+import {searchAutomationHistory} from './automation-history.mjs';
 
 export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
 
@@ -9,6 +11,8 @@ export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
 export function createNativeWorkerRouting(db,today,options){
  const flows=nativeFamilyWorkflows(db,today,options);
  const family=createNativeFamilyOperations(db,today,actor=>actor,options);
+ const {base,schema_json}=db.get('SELECT base,schema_json FROM ol_import');
+ const sourceTables=new Set(JSON.parse(schema_json).map(t=>t.id));
  const commands={
   'family-parent-name':({actor,input})=>family.familyParentName(actor,input),
   'family-player-link':({actor,input})=>family.familyPlayerLink(actor,input),
@@ -26,7 +30,9 @@ export function createNativeWorkerRouting(db,today,options){
   'books-outcome':({actor,input})=>flows.outcome(actor,input),
   'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
   'family-transfer-active':()=>({active:false}),
-  'ledger-query':({actor,input})=>ledgerQuery(db,actor,input,today()),
+  'ledger-query':({actor,input})=>({...ledgerQuery(db,actor,input,today()),live:true}),
+  'ledger-coaching-notes':()=>importedCoachingNotes(db),
+  'ledger-automation-history':({query})=>searchAutomationHistory(flows.mailboxLedger,query,'Ledger'),
   'ledger-rows':({table,fields,ids,filter})=>{
    if(!Array.isArray(fields)||fields.length>300||fields.some(f=>typeof f!=='string')||
       ids!=null&&(!Array.isArray(ids)||ids.length>100||ids.some(id=>!/^rec[A-Za-z0-9]{14}$/.test(id))))throw new CoachError('INVALID_REQUEST',400);
@@ -36,6 +42,12 @@ export function createNativeWorkerRouting(db,today,options){
   }
  };
  return {studio:flows.studio,ledger:flows.mailboxLedger,mailboxEvent:flows.mailboxEvent,
+  link(url){
+   const match=/^https:\/\/airtable\.com\/(app[A-Za-z0-9]{14})\/(tbl[A-Za-z0-9]{14})(?:\/(rec[A-Za-z0-9]{14}))?$/.exec(url);
+   if(!match||match[1]!==base)return url;
+   const [, ,table,record]=match;
+   return 'https://starsoccer.ca/coachdesk#view=ledger'+(record&&sourceTables.has(table)?'&record='+nativeId(base,table,record):'');
+  },
   handles:op=>Object.hasOwn(commands,op),
   async call(op,payload){
    if(!Object.hasOwn(commands,op))throw new CoachError('NOT_FOUND',404);

@@ -1,5 +1,6 @@
 import {CoachError} from './coach-store.mjs';
 import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
+import {ledgerQuery} from './native-ledger.mjs';
 
 export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
 
@@ -25,6 +26,7 @@ export function createNativeWorkerRouting(db,today,options){
   'books-outcome':({actor,input})=>flows.outcome(actor,input),
   'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
   'family-transfer-active':()=>({active:false}),
+  'ledger-query':({actor,input})=>ledgerQuery(db,actor,input,today()),
   'ledger-rows':({table,fields,ids,filter})=>{
    if(!Array.isArray(fields)||fields.length>300||fields.some(f=>typeof f!=='string')||
       ids!=null&&(!Array.isArray(ids)||ids.length>100||ids.some(id=>!/^rec[A-Za-z0-9]{14}$/.test(id))))throw new CoachError('INVALID_REQUEST',400);

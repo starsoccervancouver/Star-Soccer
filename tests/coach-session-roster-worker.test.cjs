@@ -15,9 +15,61 @@ function makeStorage(t){
    transactionSync(fn){db.exec('BEGIN IMMEDIATE');try{const r=fn();db.exec('COMMIT');return r;}catch(e){db.exec('ROLLBACK');throw e;}},
    async get(key){return values.get(key);},
    async put(key,value){values.set(key,value);},
+   async delete(key){values.delete(key);},
+   async list({prefix='',startAfter='',limit=1000}={}){
+    return new Map([...values].filter(([key])=>key.startsWith(prefix)&&key>startAfter).sort().slice(0,limit));
+   },
    async setAlarm(value){this.nextAlarm=value;}
   };
  }
+
+test('live coordinator cutover keeps Airtable until the prepared ledger is verified and survives a restart',async t=>{
+ const [{AttendanceCoordinator},{importSnapshot},{exportCheckpoint},{gmailHost}]=await Promise.all([
+  import('../private-attendance/cloudflare/production-worker.mjs'),import('../private-attendance/native-ledger.mjs'),
+  import('../private-attendance/ledger-checkpoint.mjs'),import('../private-attendance/gmail-cloud.mjs')
+ ]);
+ const workers=new Map();
+ const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'true',
+  ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_TOKEN:'fictional',AIRTABLE_CONFIG:'{}',
+  ATTENDANCE_COORDINATOR:{idFromName:name=>name,get:name=>({fetch:(input,options)=>workers.get(name).fetch(input instanceof Request?input:new Request(input,options))})}};
+ const coach='single-private-writer-v1',mailbox='private-gmail-ledger-v1',storage=makeStorage(t);
+ const spawn=(id,store=makeStorage(t))=>{const worker=new AttendanceCoordinator({id,storage:store},env);workers.set(id,worker);return worker;};
+ const workspace=spawn(coach),writer=spawn(mailbox,storage);
+ const post=(target,route,body)=>workers.get(target).fetch(new Request('https://ledger-migration.internal/'+route,{method:'POST',body:JSON.stringify(body)}));
+ const token='0'.repeat(32),move=(target,action,id)=>post(target,'cutover',{action,token,id});
+ workspace.store.run('CREATE TABLE coach_pending_payments(id TEXT)');
+ workspace.store.run("INSERT INTO coach_pending_payments VALUES ('pending')");
+ assert.equal((await move(coach,'pause')).status,409);
+ workspace.store.run('DELETE FROM coach_pending_payments');
+ assert.equal((await move(coach,'pause')).status,200);
+ assert.equal((await move(mailbox,'pause')).status,200);
+ const list=()=>workers.get(mailbox).fetch(new Request('https://'+gmailHost+'/ledger-rows',{method:'POST',
+  body:JSON.stringify({table:'families',fields:['Family']})}));
+ assert.equal((await list()).status,503);
+ assert.equal((await move(coach,'abort')).status,200);
+ assert.equal((await move(coach,'pause')).status,200);
+ const checked=new Date(Date.now()+1000).toISOString();
+ const source=spawn('fixture-source');
+ importSnapshot(source.store,{base:'appnaG94HQpEaRios',checked,tables:[{id:'families',name:'Families',
+  fields:[{id:'name',name:'Family',type:'singleLineText'}],primaryFieldId:'name',expected:1,
+  records:[{id:'rec00000000000001',createdTime:checked,cellValuesByFieldId:{name:'Fictional family'}}]}]});
+ const copy=exportCheckpoint(source.store);
+ const {mailboxQueueHash}=await import('../private-attendance/mailbox-cutover.mjs');
+ const candidate='operations-ledger-candidate-'+copy.id;
+ spawn(candidate);
+ assert.equal((await post(candidate,'install',copy)).status,200);
+ assert.equal((await move(mailbox,'enable',copy.id)).status,409);
+ assert.equal((await post(mailbox,'prepare-writer',{id:copy.id,token,queueHash:mailboxQueueHash([])})).status,200);
+ assert.equal((await move(coach,'enable',copy.id)).status,409);
+ assert.equal((await move(mailbox,'enable',copy.id)).status,200);
+ assert.equal((await move(coach,'abort')).status,409);
+ assert.equal((await move(coach,'enable',copy.id)).status,200);
+ spawn(mailbox,storage);
+ const records=await list();
+ assert.equal(records.status,200);
+ assert.equal((await records.json())[0].fields.Family,'Fictional family');
+ assert.equal((await (await move(mailbox,'status')).json()).phase,'native');
+});
 
 test('permanent roster sync has its own retrying alarm and updates the workspace cache',async t=>{
  const [{AttendanceCoordinator},{gmailHost}]=await Promise.all([

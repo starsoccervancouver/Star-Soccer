@@ -303,6 +303,7 @@ export class AttendanceCoordinator{
    return Response.json(pendingLedgerWrites(this.store,role));
   }
   if(op==='/prepare-writer'){
+   const state=await this.loadCutover();
    if(!named('private-gmail-ledger-v1')||usesNativeWriter(this.env)||this.env.LIVE_AIRTABLE_WRITES!=='true')return fail(403);
    const {id,queueHash,token}=await request.json();
    if(!validCheckpoint(id)||!validCheckpoint(queueHash))return fail(400);
@@ -310,7 +311,6 @@ export class AttendanceCoordinator{
    if(!snapshot.ok)return fail(503);
    const copy=await snapshot.json(),entries=await readMailboxQueue(this.ctx.storage);
    if(mailboxQueueHash(entries)!==queueHash)return fail(409);
-   const state=await this.loadCutover();
    const paused=await this.cutoverPaused(state);
    if(token&&(!paused||state.token!==token||Date.parse(copy.data[0]?.[0]?.[2])<state.pausedAt))return fail(409);
    if(paused&&!token)return fail(409);

@@ -69,6 +69,8 @@ test('live coordinator cutover keeps Airtable until the prepared ledger is verif
  assert.equal(records.status,200);
  assert.equal((await records.json())[0].fields.Family,'Fictional family');
  assert.equal((await (await move(mailbox,'status')).json()).phase,'native');
+ spawn(mailbox,storage);
+ assert.equal((await post(mailbox,'prepare-writer',{id:copy.id,queueHash:mailboxQueueHash([])})).status,403);
 });
 
 test('an interrupted writer preparation expires without switching providers',async t=>{

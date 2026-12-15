@@ -347,6 +347,18 @@
 </div>
 <button id="books-refresh" class="secondary" type="button" aria-label="Refresh books">Refresh</button>
 </div>
+<details id="books-export" hidden>
+<summary>Export CSV</summary>
+<form id="books-export-form">
+<div class="payment-fields">
+<label>From<input id="books-export-start" type="date" required></label>
+<label>Through<input id="books-export-end" type="date" required></label>
+</div>
+<p class="small">Vancouver dates. Bookings use their start date. Payments and allocations use the receipt date. Balances reflect today's ledger.</p>
+<button type="submit" id="books-export-download" class="secondary">Download CSV</button>
+<p id="books-export-status" class="small" role="status"></p>
+</form>
+</details>
 <p id="books-sync-status" class="desk-read-status" role="status" hidden></p>
 <div class="books-tools">
 <label>Search <input id="books-search" type="search" aria-label="Search by family, player or session" placeholder="Name, session"></label>

@@ -3073,3 +3073,7 @@ div.book-review-actions { margin:.3rem 0 .7rem 1.55rem; gap:.35rem; }
 #ledger-output p {margin:.25rem 0;white-space:pre-line}
 #ledger-output .ledger-group {display:grid;gap:.4rem;background:var(--desk-surface);border:1px solid var(--desk-line);border-radius:14px;padding:1rem}
 #ledger-output button {min-height:44px;text-align:start;white-space:normal}
+
+#books-export { margin-top: 14px; }
+#books-export summary { cursor: pointer; }
+#books-export form { margin-top: 12px; }

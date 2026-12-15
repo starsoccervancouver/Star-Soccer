@@ -50,3 +50,22 @@ test('cancelled camp distinguishes active dates from void ones and saves afterno
  d.registrations[0].fields.Status='Declined';assert.equal(current().camps.length,0);
  d.attendance[0].fields['Coverage state']='Active';assert.equal(current().camps[0].active,1);
 });
+test('linking an authenticated Interac notice appends only evidence on one existing verified receipt',async()=>{
+ const {attachReceiptNotice}=await import('../private-attendance/owner-review-tools.mjs');
+ const id='rec11111111111111',message='1aabcdef12345678';
+ const event={id:message,type:'payment',verified:true,ref:'EXAMPLE1',amount:260};
+ const fields={'Payment reference':'INTERAC-EXAMPLE1','Source payment ID':'INTERAC-EXAMPLE1',
+  'Evidence reference':'EXAMPLE1','Amount CAD':260,Verification:'Verified',Direction:'Incoming',Method:'E-transfer','Verified by':'owner'};
+ const receipts=[{id,fields}],writes=[];
+ const ledger={list:async()=>receipts,save:async(table,patch,options)=>{writes.push({table,patch,options});Object.assign(fields,patch);}};
+ await assert.rejects(attachReceiptNotice(ledger,id,{...event,verified:false}));
+ await assert.rejects(attachReceiptNotice(ledger,id,{...event,amount:30}));
+ await assert.rejects(attachReceiptNotice(ledger,'rec22222222222222',event));
+ receipts.push({id:'rec33333333333333',fields:{'Evidence reference':'Gmail '+message}});
+ await assert.rejects(attachReceiptNotice(ledger,id,event));
+ receipts.pop();
+ assert.equal(writes.length,0);
+ assert.deepEqual(await attachReceiptNotice(ledger,id,event),{saved:true,changed:true});
+ assert.deepEqual(await attachReceiptNotice(ledger,id,event),{saved:true,changed:false});
+ assert.deepEqual(writes,[{table:'payments',patch:{'Evidence reference':'EXAMPLE1\nGmail '+message+'; Interac EXAMPLE1'},options:{id}}]);
+});

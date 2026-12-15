@@ -124,3 +124,25 @@ export async function recordDecision(storage,input,controls,actor){
   return {saved:true};
  });
 }
+
+export async function attachReceiptNotice(ledger, receiptId, event){
+ if(!/^rec[A-Za-z0-9]{14}$/.test(receiptId)||event?.type!=='payment'||event.verified!==true||
+  !/^[a-f0-9]{16}$/i.test(event.id)||!/^[a-z0-9]{6,24}$/i.test(event.ref)||!Number.isFinite(event.amount)||event.amount<=0)
+  throw Error('Verify the deposited Interac message first');
+ const key='INTERAC-'+event.ref.toUpperCase(),message=event.id.toUpperCase();
+ const fields=['Payment reference','Source payment ID','Evidence reference','Amount CAD','Method','Direction','Verification','Verified by'];
+ const rows=await ledger.list('payments',fields);
+ const matches=rows.filter(({fields:p})=>[p['Payment reference'],p['Source payment ID']].some(value=>String(value||'').toUpperCase()===key));
+ const receipt=matches[0],p=receipt?.fields;
+ if(matches.length!==1||receipt.id!==receiptId||!receiptEligible(p)||!p['Verified by']||!Number.isFinite(p['Amount CAD'])||
+  Math.round(p['Amount CAD']*100)!==Math.round(event.amount*100))throw Error('The verified receipt does not uniquely match this transfer');
+ const tokens=value=>String(value||'').toUpperCase().split(/[^A-Z0-9]+/);
+ if(rows.some(r=>r.id!==receiptId&&['Evidence reference','Source payment ID','Payment reference'].some(f=>tokens(r.fields[f]).includes(message))))
+  throw Error('The Gmail message is already linked to another receipt');
+ const evidence=String(p['Evidence reference']||'');
+ const linked=[...evidence.matchAll(/\bGmail ([a-f0-9]{12,32})\b/gi)].map(m=>m[1].toUpperCase());
+ if(linked.some(id=>id!==message))throw Error('This receipt already has a different Gmail notice');
+ if(linked.includes(message))return {saved:true,changed:false};
+ await ledger.save('payments',{'Evidence reference':[evidence,'Gmail '+event.id.toLowerCase()+'; Interac '+event.ref].filter(Boolean).join('\n')},{id:receiptId});
+ return {saved:true,changed:true};
+}

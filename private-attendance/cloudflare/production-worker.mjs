@@ -69,7 +69,10 @@ const configured=env=>env.ATTENDANCE_MODE==='live'&&env.LIVE_EMAIL_SENDS==='fals
 const active=env=>configured(env)&&(usesNativeWriter(env)?env.LIVE_AIRTABLE_WRITES==='false':!!env.AIRTABLE_TOKEN);
 export default {
  async scheduled(event,env){
-  if(env.NATIVE_LEDGER_BACKUP!=='true'||event.cron!==nativeBackupCron)return;
+  const verification=event.cron===env.NATIVE_LEDGER_BACKUP_VERIFY_CRON&&
+   event.scheduledTime<Date.parse(env.NATIVE_LEDGER_BACKUP_VERIFY_UNTIL)&&
+   Date.parse(env.NATIVE_LEDGER_BACKUP_VERIFY_UNTIL)-event.scheduledTime<=3600000;
+  if(env.NATIVE_LEDGER_BACKUP!=='true'||event.cron!==nativeBackupCron&&!verification)return;
   try{
    const binding=env.ATTENDANCE_COORDINATOR;
    const result=await binding.get(binding.idFromName('private-gmail-ledger-v1')).fetch(

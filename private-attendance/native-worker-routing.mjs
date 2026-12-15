@@ -1,6 +1,8 @@
+import {buildBooksCsv,booksCsvRange} from './books-csv.mjs';
+import {currentLedgerBooks} from './native-ledger-books.mjs';
 import {CoachError} from './coach-store.mjs';
 import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
-import {ledgerQuery,nativeId} from './native-ledger.mjs';
+import {ledgerQuery,nativeId,statusField} from './native-ledger.mjs';
 import {importedCoachingNotes} from './ledger-checkpoint.mjs';
 import {searchAutomationHistory} from './automation-history.mjs';
 
@@ -12,7 +14,8 @@ export function createNativeWorkerRouting(db,today,options){
  const flows=nativeFamilyWorkflows(db,today,options);
  const family=createNativeFamilyOperations(db,today,actor=>actor,options);
  const {base,schema_json}=db.get('SELECT base,schema_json FROM ol_import');
- const sourceTables=new Set(JSON.parse(schema_json).map(t=>t.id));
+ const schema=JSON.parse(schema_json);
+ const sourceTables=new Set(schema.map(t=>t.id));
  const commands={
   'family-parent-name':({actor,input})=>family.familyParentName(actor,input),
   'family-player-link':({actor,input})=>family.familyPlayerLink(actor,input),
@@ -30,6 +33,11 @@ export function createNativeWorkerRouting(db,today,options){
   'books-outcome':({actor,input})=>flows.outcome(actor,input),
   'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
   'family-transfer-active':()=>({active:false}),
+  'books-csv':({actor,input})=>{
+   if(actor?.role!=='owner')throw new CoachError('OWNER_ONLY',403);
+   const range=booksCsvRange(input),day=today();
+   return {csv:buildBooksCsv(currentLedgerBooks(db,schema,day,statusField).tables,day,range)};
+  },
   'ledger-query':({actor,input})=>({...ledgerQuery(db,actor,input,today()),live:true}),
   'ledger-coaching-notes':()=>importedCoachingNotes(db),
   'ledger-automation-history':({query})=>searchAutomationHistory(flows.mailboxLedger,query,'Ledger'),

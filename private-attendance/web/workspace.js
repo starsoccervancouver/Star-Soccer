@@ -251,7 +251,7 @@
   event.preventDefault();ledgerTrail=[];
   const kind=$('ledger-kind').value;showLedger(kind?{view:'list',kind,search:$('ledger-search').value.trim(),status:$('ledger-status').value.trim()}:{view:'overview'});
  });
- function clearPrivate(){resetLedger();for(const id of ['player-create','family-create'])$(id).querySelector('form')?.reset();sessionAssessmentCues=[];for(const panel of ['team','activity','legacy'])resetSettingsRead(panel);rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;dateControls=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();clearPendingAttendance();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
+ function clearPrivate(){resetLedger();$('books-export').hidden=true;$('books-export').open=false;$('books-export-form').reset();$('books-export-status').textContent='';for(const id of ['player-create','family-create'])$(id).querySelector('form')?.reset();sessionAssessmentCues=[];for(const panel of ['team','activity','legacy'])resetSettingsRead(panel);rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;dateControls=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();clearPendingAttendance();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
  const planKeys=['focus','warmup','technical','game','equipment','reflection'];
  const planActivityFingerprint=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
  let planSaveState='idle',rosterLoadFailed=false;
@@ -2647,6 +2647,7 @@
   item.append(heading,list);return item;
  }
  function renderBooks(keepAccounts=false){
+  showBooksExport();
   if(!canViewBooks()||tab!=='books'||!booksRows)return;
   const filter=$('books-filter').value,query=$('books-search').value.trim().toLocaleLowerCase();
   const credit=booksMode==='unapplied';
@@ -3641,6 +3642,36 @@
  });
  $('opening-roster-retry').addEventListener('click',()=>loadDesk());
  $('books-refresh').addEventListener('click',()=>loadBooks());
+ function showBooksExport(){
+  const box=$('books-export');
+  box.hidden=profile?.role!=='owner'||data?.booksExportAvailable!==true;
+  if(box.hidden)return;
+  const current=today();
+  $('books-export-start').value||=current.slice(0,8)+'01';
+  $('books-export-end').value||=current;
+ }
+ $('books-export-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(profile?.role!=='owner'||data?.booksExportAvailable!==true)return;
+  const status=$('books-export-status'),button=$('books-export-download');
+  const startDate=$('books-export-start').value,endDate=$('books-export-end').value,flow=generation;
+  if(!startDate||!endDate||startDate>endDate){status.textContent='Choose an end date on or after the start date.';return;}
+  button.disabled=true;
+  status.textContent='Preparing CSV…';
+  try{
+   const response=await fetch('/workspace/api/books-csv',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify({startDate,endDate})});
+   if(!response.ok)await readResponse(response,'books-csv',flow);
+   if(!response.headers.get('Content-Type')?.startsWith('text/csv'))throw Error('The export was unavailable. Please try again.');
+   const blob=await response.blob();
+   if(flow!==generation||profile?.role!=='owner')return;
+   const url=URL.createObjectURL(blob),link=document.createElement('a');
+   link.href=url;link.download='coach-desk-books-'+startDate+'-to-'+endDate+'.csv';link.click();
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+   status.textContent='CSV downloaded.';
+  }catch(error){if(flow===generation)status.textContent=error.message;}
+  finally{button.disabled=false;}
+ });
  $('selected-balance-retry').addEventListener('click',()=>loadBooks());
  function filterBooks(){booksLimit=booksPageSize;renderBooks();}
  function chooseBooksMode(mode){

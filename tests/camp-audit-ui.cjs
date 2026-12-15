@@ -49,21 +49,33 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
     const requestData=page=>page.evaluate(()=>window.fixtureRequests);
     async function failStatus(page,pattern){await page.locator('#camp-status').filter({hasText:pattern}).waitFor();}
     async function check(label,fn){await fn();checks++;console.log('PASS '+label);}
-    await check('the opening camp comparison fits a phone and matches both booking catalogs',async()=>{
+    await check('the opening camp chooser fits a phone and preserves both booking paths',async()=>{
       const camps=require('../winter-camps.js');
       const page=await context.newPage();
       await page.setViewportSize({width:320,height:844});
       await page.goto(origin+'/camps.html');
-      const section=page.locator('.camp-comparison');
-      assert.equal(await page.getByRole('heading',{level:1}).textContent(),'Winter Soccer Camps in Vancouver');
-      assert.match(await section.textContent(),/Kitsilano Turf in Vancouver for ages 5–14/);
+      const chooser=page.locator('.camp-chooser');
+      assert.equal(await page.getByRole('heading',{level:1}).textContent(),'Youth Soccer Camps in Vancouver');
+      assert.equal(await page.getByRole('link',{name:/Pro-D Day camp/i}).count(),0);
       const weeks=['christmas','boxing'].map(camps.getWeek);
-      const prices=['price','fullDayPrice'].flatMap(field=>weeks.map(week=>'$'+week[field]));
-      assert.deepEqual(await section.locator('tbody td').allTextContents(),[...prices,'$60','$60']);
-      assert.match(await section.locator('.camp-comparison-dropin').textContent(),/Christmas Day is free with a Week 1 package\./);
+      for(const [index,week] of weeks.entries()){
+        const number=index+1;
+        const card=chooser.locator('#winter-week-'+number);
+        const route=index===0?'christmas-camp-registration.html':'boxing-camp-registration.html';
+        assert.match(await card.textContent(),/Kitsilano Turf · Ages 5–14/);
+        assert.deepEqual(await card.locator('dd').allTextContents(),['$'+week.price,'$'+week.fullDayPrice,'$60']);
+        assert.equal(await card.getByRole('link',{name:'Choose Week '+number}).getAttribute('href'),route);
+        assert.equal(await card.getByRole('link',{name:/Book a drop-in/}).getAttribute('href'),route+'?kind=dropin');
+        assert.match(await card.locator('.camp-confirmation').textContent(),/confirm your place by email before payment/);
+      }
+      assert.match(await chooser.locator('#winter-week-1-title').textContent(),/Dec 21–25, 2026/);
+      assert.match(await chooser.locator('#winter-week-2-title').textContent(),/Dec 28, 2026–Jan 1, 2027/);
+      assert.match(await chooser.locator('#winter-week-1 .camp-card-highlight').textContent(),/Christmas Day is included/);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
-      await section.getByRole('link',{name:/Week 2 Dec/}).click();
-      assert.equal(new URL(page.url()).hash,'#winter-week-2');
+      assert.equal(await page.locator('.camp-chooser + .camp-learning').count(),1);
+      await chooser.getByRole('link',{name:/Book a drop-in.*Week 2/}).click();
+      assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
+      assert.equal(await page.locator('[name="Booking option"][value="dropin"]').isChecked(),true);
       await page.close();
     });
 

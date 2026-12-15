@@ -5,6 +5,7 @@ import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint
 import {draftHistoryFields,mailboxQueueHash,pendingLedgerWrites,rehearseMailboxRestore} from '../mailbox-cutover.mjs';
 import {readMailboxQueue} from '../shared-ledger-queue.mjs';
 import {checkSharedWorker,rehearsalName} from '../shared-worker-check.mjs';
+import {authorizedSearchHq,readSearchHqLedger,searchHqLedgerPath} from '../search-hq-ledger.mjs';
 import {createNativeWorkerRouting,usesNativeWriter} from '../native-worker-routing.mjs';
 import {runWeeklyRsvp} from '../weekly-rsvp.mjs';
 import {searchAutomationHistory} from '../automation-history.mjs';
@@ -90,7 +91,8 @@ export default {
  if(url.origin!==legacyOrigin&&(!main||url.origin!==env.COACH_MAIN_ORIGIN))return new Response(null,{status:404});
  if(url.origin===env.COACH_MAIN_ORIGIN&&url.pathname!=='/coachdesk'&&!url.pathname.startsWith('/coachdesk/'))return new Response(null,{status:404});
  if(url.origin===legacyOrigin&&(url.pathname==='/coachdesk'||url.pathname.startsWith('/coachdesk/')))return new Response(null,{status:404});
- if(url.origin===legacyOrigin&&url.pathname===studioLedgerPath){
+ if(url.origin===legacyOrigin&&[studioLedgerPath,searchHqLedgerPath].includes(url.pathname)){
+  if(url.pathname===searchHqLedgerPath&&!authorizedSearchHq(request,env.SEARCH_HQ_LEDGER_READ_KEY))return new Response(null,{status:401,headers:{"Cache-Control":"no-store"}});
   const ledger=env.ATTENDANCE_COORDINATOR.get(env.ATTENDANCE_COORDINATOR.idFromName('private-gmail-ledger-v1'));
   return ledger.fetch(request);
  }
@@ -438,6 +440,9 @@ export class AttendanceCoordinator{
   if(url.origin===this.env.COACH_MAIN_ORIGIN&&url.pathname===catalogPath){
    return preview(request,this.env,undefined,undefined,usesNativeWriter(this.env)?
     (table,fields)=>this.nativeWriter().ledger.list(table,fields):undefined);
+  }
+  if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===searchHqLedgerPath){
+   return readSearchHqLedger(request,this.env.SEARCH_HQ_LEDGER_READ_KEY,()=>this.nativeWriter());
   }
   if(url.origin===(this.env.COACH_ORIGIN||STAR_SOCCER_ORIGIN)&&url.pathname===studioLedgerPath){
    this.startupStage='studio-connection';

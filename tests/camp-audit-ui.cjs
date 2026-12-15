@@ -75,7 +75,7 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       assert.equal(await page.locator('.camp-chooser + .camp-learning').count(),1);
       await chooser.getByRole('link',{name:/Book a drop-in.*Week 2/}).click();
       assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
-      assert.equal(await page.locator('[name="Booking option"][value="dropin"]').isChecked(),true);
+      await page.locator('[name="Booking option"][value="dropin"]:checked').waitFor();
       await page.close();
     });
 

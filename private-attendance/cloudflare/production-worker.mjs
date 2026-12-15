@@ -1,3 +1,4 @@
+import {nativeBackupCron,nativeBackupRoute,storeLedgerBackup} from '../ledger-backup.mjs';
 import {correctAttendance,stageIntake} from '../native-ledger-commands.mjs';
 import {initializeLedger,ledgerQuery} from '../native-ledger.mjs';
 import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
@@ -66,7 +67,21 @@ function coordinatorFailureCategory(error){
 const disabled=()=>new Response(JSON.stringify({error:'attendance_service_not_activated',draftOnly:true}),{status:503,headers:{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex'}});
 const configured=env=>env.ATTENDANCE_MODE==='live'&&env.LIVE_EMAIL_SENDS==='false'&&env.OWNER_APPROVED==='true'&&env.ADMIN_KEY&&env.COOKIE_KEY&&env.AIRTABLE_CONFIG;
 const active=env=>configured(env)&&(usesNativeWriter(env)?env.LIVE_AIRTABLE_WRITES==='false':!!env.AIRTABLE_TOKEN);
-export default {async fetch(request,env){
+export default {
+ async scheduled(event,env){
+  if(env.NATIVE_LEDGER_BACKUP!=='true'||event.cron!==nativeBackupCron)return;
+  try{
+   const binding=env.ATTENDANCE_COORDINATOR;
+   const result=await binding.get(binding.idFromName('private-gmail-ledger-v1')).fetch(
+    'https://ledger-migration.internal'+nativeBackupRoute,{method:'POST',body:JSON.stringify({scheduledTime:event.scheduledTime})});
+   if(!result.ok)throw Error('NATIVE_LEDGER_BACKUP_FAILED');
+   console.log(JSON.stringify({event:'native_ledger_backup_verified',...await result.json()}));
+  }catch{
+   console.error('native_ledger_backup_failed');
+   throw Error('NATIVE_LEDGER_BACKUP_FAILED');
+  }
+ },
+ async fetch(request,env){
  if(!configured(env))return disabled();
  const url=new URL(request.url),legacyOrigin=env.COACH_ORIGIN||STAR_SOCCER_ORIGIN,main=env.COACH_MAIN_ORIGIN==='https://starsoccer.ca'&&env.COACH_MAIN_PATH==='/coachdesk';
  if(url.origin!==legacyOrigin&&(!main||url.origin!==env.COACH_MAIN_ORIGIN))return new Response(null,{status:404});
@@ -270,6 +285,12 @@ export class AttendanceCoordinator{
   if(request.method!=='POST')return fail(405);
   const op=new URL(request.url).pathname,binding=this.env.ATTENDANCE_COORDINATOR;
   const named=name=>binding.idFromName(name).toString()===this.ctx.id.toString();
+  if(op===nativeBackupRoute){
+   if(this.env.NATIVE_LEDGER_BACKUP!=='true'||this.liveRole()!=='mailbox'||(await this.loadCutover())?.phase!=='native')return fail(404);
+   const {scheduledTime}=await request.json();
+   return Response.json(await storeLedgerBackup({db:this.store,storage:this.ctx.storage,
+    bucket:this.env.NATIVE_LEDGER_BACKUPS,secret:this.env.NATIVE_LEDGER_BACKUP_KEY,scheduledTime}));
+  }
   const key='operations-ledger-checkpoint';
   const requestObject=(instance,path,data)=>binding.get(binding.idFromName(instance))
    .fetch('https://ledger-migration.internal/'+path,{method:'POST',body:JSON.stringify(data)});

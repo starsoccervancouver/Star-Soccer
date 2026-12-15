@@ -31,19 +31,20 @@ export function exportCheckpoint(db){
  });
  return {id:digest(data),data};
 }
-export function checkCheckpoint(db,id){
+export function checkCheckpoint(db,id,{liveDay}={}){
  const copy=exportCheckpoint(db);
  if(copy.id!==id)throw Error('Checkpoint verification failed');
  const source=db.get('SELECT base,checked FROM ol_import');
  if(source?.base!=='appnaG94HQpEaRios'||db.get('SELECT COUNT(*) n FROM ol_import').n!==1)throw Error('Unexpected ledger');
  const tables=db.all('SELECT kind,expected,(SELECT COUNT(*) FROM ol_record r WHERE r.kind=c.kind) AS actual FROM ol_catalog c');
- if(!tables.length||tables.some(t=>t.expected!==t.actual))throw Error('Incomplete ledger');
- const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date(source.checked));
+ if(!tables.length||!liveDay&&tables.some(t=>t.expected!==t.actual))throw Error('Incomplete ledger');
+ if(liveDay&&(!/^\d{4}-\d{2}-\d{2}$/.test(liveDay)||db.get('PRAGMA foreign_key_check')))throw Error('Invalid live snapshot');
+ const day=liveDay||new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date(source.checked));
  const books=ledgerQuery(db,{role:'owner'},{view:'books'},day);
  return {id,checked:source.checked,tables:tables.length,records:copy.data[2].length,links:copy.data[3].length,
   journal:copy.data[7].length,unpaid:books.owing.length,receipts:books.receipts.length,booksHash:digest(books)};
 }
-export function restoreCheckpoint(db,{id,data},{prepareWriter=false}={}){
+export function restoreCheckpoint(db,{id,data},{prepareWriter=false,liveDay}={}){
  if(!validCheckpoint(id)||!Array.isArray(data)||data.length!==layout.length||digest(data)!==id)throw Error('Invalid checkpoint');
  initializeLedger(db);
  if(prepareWriter)db.run('CREATE TABLE IF NOT EXISTS prepared_checkpoint (slot INTEGER PRIMARY KEY CHECK(slot=1), id TEXT NOT NULL)');
@@ -64,7 +65,7 @@ export function restoreCheckpoint(db,{id,data},{prepareWriter=false}={}){
     }
    }
   }
-  const verified=checkCheckpoint(db,id);
+  const verified=checkCheckpoint(db,id,{liveDay});
   if(prepareWriter)db.run('INSERT OR REPLACE INTO prepared_checkpoint(slot,id) VALUES(1,?)',id);
   return verified;
  });

@@ -138,6 +138,7 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   const legacyPrivate=!version&&fields['landing page path']==='/program-private-small-group.html'&&fields['training format']==='private'&&sender==='noreply@formspree.io';
   const privateForm=isForm && (version==='SS-PRIVATE-V1'||legacyPrivate) && privateReference.test(reference||'') &&
     subject.toLowerCase()==='star soccer private coaching inquiry' && contact;
+  const originalSource=campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown';
   const attribution = {};
   if(isForm&&known || privateForm){
     if(campaign.visitPattern.test(fields['visit id']||''))attribution['Visit ID']=fields['visit id'];
@@ -150,11 +151,12 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   if(privateForm)return {...meta,type:'private-inquiry',form:true,reference:reference.toUpperCase(),contact,
     guardian:fields['parent name'],option:fields.format,referral:fields['referral source'],excerpt:limit(fields.goals||'').slice(0,360),attribution,
     playerCount:fields.players,playerAge:fields['player ages'],child,
-    originalSource:campaign.channels.includes(fields['original traffic source'])?fields['original traffic source']:'Unknown'};
+    originalSource};
   return {...meta,type:registration?'registration':'inquiry',form:isForm&&known,websiteInquiry:!!websiteInquiry,contact,
     guardian:fields['parent name']||fields['guardian name']||(websiteInquiry?fields.name?.slice(0,100):undefined),child,reference,
     version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,
     option:fields['requested option']||fields['booking type']||fields.camp||fields.training||(websiteInquiry?fields.topic?.slice(0,100):undefined),
+    ...(isForm && /^SS-(?:CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/.test(version)?{originalSource}:{}),
     sessionId:fields['session id'],quotedPrice:fields['price cad'],campId:fields['camp id'],campWeek:fields['camp week id'],campSlot:fields['camp slot'],campKeys:fields['camp session keys'],attribution,
     training:fields.training||fields.camp,dates:fields['covered dates']||fields['session date']||fields['expected start date'],referral:fields['referral source'],
     ...(isForm&&known&&registration?{registrationNotes:registrationNarrative(body)}:{}),

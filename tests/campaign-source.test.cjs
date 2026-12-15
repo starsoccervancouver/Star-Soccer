@@ -142,3 +142,31 @@ test('registrations retain a random visit ID across pages and retries until expi
   assert.equal(page.append(data).has('Visit ID'),false);
   assert.notEqual(open('/registration.html').append(data).get('Visit ID'),id);
 });
+
+test('camp forms carry the first entry and classify Google Search conservatively',()=>{
+  const js=fs.readFileSync(require.resolve('../campaign-source.js'),'utf8');
+  for(const [referrer,source] of [['https://www.google.ca/search?q=kids+soccer','Google organic'],
+    ['https://www.google.ca/','Google referral (unverified)'],['','Unknown']]){
+    const storage=memory(),visit='76543210-1111-4111-8111-123456789012';
+    const page=(pathname,ref)=>{const window={location:{pathname,search:'',origin:'https://starsoccer.ca'},
+      document:{referrer:ref},performance:{getEntriesByType:()=>[{type:'navigate'}]},
+      sessionStorage:storage,crypto:{randomUUID:()=>visit}};
+      vm.runInNewContext(js,{window,URL,URLSearchParams,Date:{now:clock}});
+      return window.StarCampaignSource;
+    };
+    page('/camps.html',referrer);
+    for(const [pathname,label,version] of [
+      ['/christmas-camp-registration.html','Registration version','SS-CAMP-V2'],
+      ['/boxing-camp-registration.html','Registration version','SS-CAMP-DROPIN-V1'],
+      ['/pro-d-camp-registration.html','Intake version','SS-DAY-CAMP-V1']
+    ]){
+      const form=new FormData();
+      form.set('Registration reference','SS-CAMP-FIXTURE');
+      form.set(label,version);
+      page(pathname,'https://starsoccer.ca/camps.html').append(form);
+      assert.equal(form.get('Landing page path'),'/camps.html');
+      assert.equal(form.get('Visit ID'),visit);
+      assert.equal(form.get('Original traffic source'),source);
+    }
+  }
+});

@@ -137,11 +137,12 @@
     } catch { return null; }
   }
   const landing=readLanding(Date.now());
+  const campVersion=/^SS-(?:CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/;
+  const sourceAt=(age)=>age>=0 && age<maxAge && channels.includes(landing?.source)?landing.source:'Unknown';
   root.StarCampaignSource=Object.freeze({appendPrivate(data) {
     this.append(data);
     const age=landing?Date.now()-landing.time:maxAge;
-    const source=age>=0 && age<maxAge && channels.includes(landing?.source)?landing.source:'Unknown';
-    data.set('Original traffic source',source);
+    data.set('Original traffic source',sourceAt(age));
     return data;
   },append(data) {
     campaign.append(data);
@@ -150,6 +151,8 @@
       data.set('Landing page path',landing.path);
     else data.delete('Landing page path');
     const registration=data.has('Client reference') || data.has('Registration reference');
+    const version=data.get('Registration version') || data.get('Intake version') || '';
+    if(registration && campVersion.test(version)) data.set('Original traffic source',sourceAt(age));
     if(registration && age>=0 && age<maxAge && landing && visitPattern.test(landing.visitId))
       data.set('Visit ID',landing.visitId);
     else data.delete('Visit ID');

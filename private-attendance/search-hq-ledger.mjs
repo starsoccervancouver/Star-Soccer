@@ -12,7 +12,7 @@ const views = {
  players: ['tblvGmg4TgTzKzxx9',['Attendance']],
  attendance: ['tbliDdm4ZHEtbZM31',['Attendance status','Session date','Session']],
  sessions: ['tblcJQZMT2JKEUS2B',['Weekly program']],
- bookings: [bookings,['Family','Player','Booking status','Start date','Charge review','Charge CAD','Verified applied CAD']],
+ bookings: [bookings,['Family','Player','Booking status','Start date','Charge review','Charge CAD','Verified applied CAD','Original landing page','Original traffic source','Original visit ID']],
  payments: ['tblF3FEKz8Bza5CEJ',['Family','Method','Direction','Verification']],
  allocations: ['tblJZ6DOvJMLf7AB6',['Payment','Booking','Review status','Applied CAD']],
  privateBookings: [bookings,['Booking reference','Booking type','Booking status','Accepted date','Original traffic source','Original landing page','Original visit ID','Original private inquiry']],

@@ -3,7 +3,7 @@ import {recordPrivateEvent} from './private-booking.mjs';
 import {recordPrivateSessionReply} from './private-session-reply.mjs';
 import {createHash} from 'node:crypto';
 import {normalize} from './gmail-message.mjs';
-import {campRequest, campVersions, placeCampRegistration,weeklyRequest} from './camp-placement.mjs';
+import {campRequest, campVersions, placeCampRegistration,weeklyRequest,campVisitFields,campVisitColumns,preserveCampVisit} from './camp-placement.mjs';
 import {wasReturnedToReceipt} from './receipt-returns.mjs';
 
 const defaults = {draftLog:'Email Draft Log',enrollments:'Recurring Enrollments',programs:'Session Dates',suppression:'Newsletter Suppression',sessions:'Dated Attendance (internal)',attendance:'Attendance',families:'Families',players:'Players',bookings:'Bookings',payments:'Payments',allocations:'Payment Allocations',intake:'Email Intake',registrations:'Website Registrations',templates:'Email Templates',staff:'Staff',expenses:'Business Expenses',attribution:'Registration Attribution'};
@@ -15,7 +15,7 @@ const words = (source,term) => !!term && (' '+normalize(source)+' ').includes(' 
 const one = (links,id) => links?.length===1&&links[0]===id;
 const depositedBy = 'Star Soccer owner via Gmail Deposited label';
 const afterCutover = (received,since) => typeof since==='string'&&Date.parse(received)>=Date.parse(since);
-const registrationFields=['Reference','Source Gmail ID','Received at','Parent email','Family','Child','Player','Booking','Status','Age','Registration kind','Camp session keys','Confirmation Gmail ID','Player history at registration'];
+const registrationFields=['Reference','Source Gmail ID','Received at','Parent email','Family','Child','Player','Booking','Status','Age','Registration kind','Camp session keys','Confirmation Gmail ID','Player history at registration','Landing page path','Visit ID'];
 export function airtableClient(config, token, fetchFn=fetch) {
   async function request(url,options={}) {
     const res=await fetchFn(url,{...options,redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}});
@@ -73,7 +73,7 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
   if(e.type==='private-session-reply')return recordPrivateSessionReply(db,e,readPrivateForm);
   if(e.type==='private-inquiry'||e.type==='private-confirmation')return recordPrivateEvent(db,e);
   if(['camp-confirmation','registration-confirmation'].includes(e.type)){
-    if(e.type==='camp-confirmation'&&afterCutover(e.received,campPlacementSince))await recordCampConfirmation(db,e,campPlacementSince,now);
+    if(e.type==='camp-confirmation'&&afterCutover(e.received,campPlacementSince))await recordCampConfirmation(db,e,campPlacementSince,now,readPrivateForm);
     if(trackConfirmation&&!(e.type==='camp-confirmation'&&afterCutover(e.received,campPlacementSince))){
       const matches=await db.list('registrations',['Reference','Parent email','Received at','Player history at registration','Confirmation Gmail ID','Status','Booking','Player','Family'],exact('Reference',e.reference));
       const r=matches[0],f=r?.fields;
@@ -205,13 +205,28 @@ async function hasVerifiedDeposit(db,playerId,familyId) {
     f.Verification==='Verified'&&f['Verified by']===depositedBy&&/^INTERAC-/.test(f['Source payment ID']||''));
 }
 
-async function recordCampConfirmation(db,confirmation,since,now) {
+async function recordCampConfirmation(db,confirmation,since,now,readOriginalForm) {
   const records=await db.list('registrations',registrationFields,exact('Reference',confirmation.reference));
   const row=records[0], f=row?.fields;
   if(records.length!==1||!afterCutover(f['Received at'],since)||Date.parse(confirmation.received)<Date.parse(f['Received at'])||
      f['Parent email']?.toLowerCase()!==confirmation.contact||!campVersions.includes(f['Registration kind'])||
      f['Confirmation Gmail ID']||!['Processing','Expected'].includes(f.Status)||f.Family?.length!==1||f.Player?.length!==1)return;
+  const original=readOriginalForm && f['Source Gmail ID'] ? await readOriginalForm(f['Source Gmail ID']) : null;
+  const originalMatches=original?.form && original.type==='registration' && original.id===f['Source Gmail ID'] &&
+    original.reference?.toUpperCase()===f.Reference?.toUpperCase() && original.contact===confirmation.contact &&
+    original.version===f['Registration kind'] && Date.parse(original.received)<=Date.parse(confirmation.received);
+  const attribution=Object.fromEntries(['Landing page path','Visit ID'].map(key=>
+    [key,f[key] || (originalMatches ? original.attribution?.[key] : undefined)]));
+  const consistent=originalMatches && Object.entries(attribution).every(([key,value])=>
+    !value || !original.attribution?.[key] || original.attribution[key]===value);
+  const visit={version:f['Registration kind'],attribution,originalSource:consistent?original.originalSource:undefined};
   if(f.Status==='Expected'&&f.Booking?.length===1){
+    const bookings=await db.list('bookings',['Source booking ID','Booking reference','Player','Family','Booking status',...campVisitColumns],
+      exact('Source booking ID','gmail-camp:'+f.Reference));
+    const booking=bookings.find(b=>b.id===f.Booking[0] && b.fields['Source booking ID']==='gmail-camp:'+f.Reference &&
+      b.fields['Booking reference']===f.Reference && ['Accepted','Completed'].includes(b.fields['Booking status']) &&
+      one(b.fields.Player,f.Player[0]) && one(b.fields.Family,f.Family[0]));
+    if(booking) await preserveCampVisit(db,booking,campVisitFields(visit));
     await db.save('registrations',{Status:'Confirmed','Confirmation Gmail ID':confirmation.id,
       'Processing notes':'Owner confirmation recorded from Gmail. Payment is recorded separately.'},{id:row.id});
     return;
@@ -219,7 +234,7 @@ async function recordCampConfirmation(db,confirmation,since,now) {
   const keys=(f['Camp session keys']||'').split('; ').filter(Boolean);
   const dates=[...new Set(keys.map(key=>key.split(':')[1]).filter(Boolean))];
   const slots=new Set(keys.map(key=>key.split(':')[0].split('-').at(-1)));
-  const event={id:f['Source Gmail ID'],reference:f.Reference,received:f['Received at'],version:f['Registration kind'],
+  const event={id:f['Source Gmail ID'],reference:f.Reference,received:f['Received at'],...visit,
     age:String(f.Age),campId:keys.length===1&&keys[0]==='SS-20261120-KITS-PROD'?'pro-d-2026-11-20':undefined,
     dates:f['Registration kind']==='SS-DAY-CAMP-V1'?'2026-11-20':dates.join(', '),campKeys:keys.join('; '),
     campWeek:keys[0]?.split('-')[1],campSlot:slots.size===2?'both':[...slots][0]};

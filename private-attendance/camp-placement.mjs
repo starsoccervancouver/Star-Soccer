@@ -2,6 +2,7 @@ import training from '../training.js';
 import historicalPrograms from './weekly-programs.json' with {type:'json'};
 import currentReview from '../program-catalog.json' with {type:'json'};
 import winterCamps from '../winter-camps.js';
+import campaign from '../campaign-source.js';
 import {sessionTimes, vancouverInstant} from './airtable-roster.mjs';
 import {assignmentConflict} from './schedule-conflicts.mjs';
 
@@ -13,6 +14,26 @@ const split = (value, separator) => (value || '').split(separator).map(item => i
 const sameSet = (a, b) => a.length === b.length && new Set(a).size === a.length && a.every(x => b.includes(x));
 const review = reason => ({placed: false, message: reason});
 const open = new Set(['Planned', 'Confirmed']);
+export const campVisitColumns=['Original landing page','Original traffic source','Original visit ID'];
+
+export function campVisitFields(event) {
+  if (!campVersions.includes(event?.version)) return {};
+  const path=event.attribution?.['Landing page path'], visit=event.attribution?.['Visit ID'];
+  const source=campaign.channels.includes(event.originalSource) ? event.originalSource : 'Unknown';
+  return {
+    ...(campaign.isLandingPath(path)?{'Original landing page':path}:{}),
+    ...(campaign.visitPattern.test(visit || '')?{'Original visit ID':visit}:{}),
+    ...(path || visit || source!=='Unknown'?{'Original traffic source':source}:{})
+  };
+}
+
+export async function preserveCampVisit(db,booking,fields) {
+  const known=value=>Boolean(value && value!=='Unknown');
+  if (Object.entries(fields).some(([key,value])=>known(value) && known(booking.fields[key]) && booking.fields[key]!==value)) return;
+  const patch=Object.fromEntries(Object.entries(fields).filter(([key,value])=>
+    !known(booking.fields[key]) && booking.fields[key]!==value));
+  if (Object.keys(patch).length) await db.save('bookings',patch,{id:booking.id});
+}
 
 export function campRequest(event, now) {
   if (!/^\d{1,2}$/.test(event.age || '')) return;
@@ -68,7 +89,7 @@ export async function placeCampRegistration(db, {event, registration, family, pl
   if (!request) return review('Check the camp dates, time slots and age eligibility before placing.');
 
   const source = (weekly?'gmail-weekly:':sourcePrefix) + event.reference;
-  const bookings = await db.list('bookings', ['Source booking ID', 'Booking reference','Player', 'Family', 'Booking status', 'Covered dates', 'Start date']);
+  const bookings = await db.list('bookings', ['Source booking ID', 'Booking reference','Player', 'Family', 'Booking status', 'Covered dates', 'Start date',...campVisitColumns]);
   const own = bookings.filter(row => row.fields['Source booking ID'] === source);
   const existing = own[0];
   if (bookings.some(row=>row.id!==existing?.id&&row.fields['Booking reference']===event.reference)||own.length > 1 || existing && (
@@ -130,7 +151,10 @@ export async function placeCampRegistration(db, {event, registration, family, pl
 
   // The mail coordinator serializes placement. Stable keys let it resume after
   // an uncertain API response without rewriting attendance already on the roster.
+  const visit=campVisitFields(event);
+  if(existing) await preserveCampVisit(db,existing,visit);
   const booking = existing || await db.save('bookings', {
+    ...visit,
     ...(weekly?.termsVersion?{Notes:'Weekly catalog '+weekly.termsVersion+'. '+(request.pass?'Four consecutive dates':'Single date')+'. Agreed CAD '+request.price+'. '+request.venue+'.'}:{}),
     'Source booking ID': source, 'Booking reference': event.reference, Player: [player.id], Family: [family.id],
     'Booking type': event.version==='SS-CAMP-V2'?'Camp package':request.pass?'Four consecutive sessions':'Drop-in', 'Booking status': 'Accepted', 'Charge review': 'Agreed', 'Charge CAD': request.price,

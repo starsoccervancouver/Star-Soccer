@@ -89,7 +89,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
  async function readDesk(raw,initial,{refresh=false,lastChecked=false,full=true}={}){
   let roster,session;
   // Recheck even on an upstream failure so an expired sign-in cannot retain the previous roster.
-  try{roster=await overview({refresh,...(lastChecked?{lastChecked:true}:{})});}
+  try{
+   const options={refresh,...(lastChecked?{lastChecked:true}:{})};
+   roster=await (coaches.programmes?overview(options,initial.actor):overview(options));
+  }
   finally{session=currentSession(raw,initial);}
   const {actor}=session;
   const data=coaches.scope(actor,roster);
@@ -100,8 +103,10 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   const pending=coaches.pendingAttendance?.(actor,data.sessions);
   if(pending?.length)data.pendingAttendance=pending;
   if(!full)return data;
+  const ledgerMode=actor.role==='owner'&&ledgerReady();
   return {...data,
-   ...(ledgerReady()&&actor.role==='owner'?{nativeLedgerAvailable:true}:{}),
+   ...(ledgerMode?{nativeLedgerAvailable:true,...(ledgerMode==='native'?{nativeLedgerLive:true}:{})}:{}),
+   ...(automationHistory&&actor.role==='owner'?{automationHistoryAvailable:true}:{}),
    ...(familyFollowups&&data.profile.role==='owner'?{familyFollowupsAvailable:true}:{}),
    ...(sessionBooks&&(data.profile.role==='owner'||data.profile.role==='admin'&&data.profile.familyAccess===true)?{booksAvailable:true}:{}),
    ...(booksExport&&actor.role==='owner'?{booksExportAvailable:true}:{}),
@@ -162,8 +167,15 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
  }
 
  function anon(request){const raw=cookie(request,'__Host-ss_coach_browser');if(!raw)return null;const p=raw.split('.');if(p.length!==3||!/^\d{13}$/.test(p[1])||+p[1]<=clock()||+p[1]>clock()+1800000||!/^[A-Za-z0-9_-]{43}$/.test(p[0])||!same(p[2],sign('staff-browser:'+p[0]+'.'+p[1])))return null;return {browser:p[0],csrf:sign('staff-csrf:'+raw)};}
- async function body(request,allowed){if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))deny('INVALID_CONTENT_TYPE',415);const reader=request.body?.getReader();if(!reader)deny('INVALID_REQUEST',400);const parts=[];let size=0;for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>64000){await reader.cancel();deny('REQUEST_TOO_LARGE',413);}parts.push(value);}let v;try{v=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{deny('INVALID_JSON',400);}if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))deny('INVALID_REQUEST',400);return v;}
+ async function parseBody(request,allowed){if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))deny('INVALID_CONTENT_TYPE',415);const reader=request.body?.getReader();if(!reader)deny('INVALID_REQUEST',400);const parts=[];let size=0;for(;;){const {value,done}=await reader.read();if(done)break;size+=value.byteLength;if(size>64000){await reader.cancel();deny('REQUEST_TOO_LARGE',413);}parts.push(value);}let v;try{v=JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{deny('INVALID_JSON',400);}if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!allowed.includes(k)))deny('INVALID_REQUEST',400);return v;}
  return async (request,writeAccepted)=>{
+  let recheck;
+  const body=coaches.programmes?async (req,keys)=>{
+   const input=await parseBody(req,keys);
+   // Staff may lose access while a slow phone is still uploading a change.
+   recheck?.();
+   return input;
+  }:parseBody;
   const id=requestId();
   const json=(status,body,extra={})=>{
    const payload=status>=400 && Object.hasOwn(assessmentMessages,body?.error) ? {...body,message:assessmentMessages[body.error]} : body;
@@ -270,13 +282,57 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
     return json(200,{url:v.url},{'Set-Cookie':'__Host-ss_google_flow='+browser+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=600'});
    }
    if(path.endsWith('/register-options')){const v=await body(request,['token','method']);return json(200,await auth.registrationOptions({...v,browser:a.browser}));}
+   if(coaches.recovery && path==='/workspace/api/auth/recover-options'){
+    if(signed)deny();
+    const {code}=await body(request,['code']);
+    return json(200,await coaches.recovery.options({code,browser:a.browser}));
+   }
    if(path.endsWith('/register-finish')){const v=await body(request,['challengeId','response']);result=await auth.verifyRegistration({...v,browser:a.browser});}
+   else if(coaches.recovery && path==='/workspace/api/auth/recover-finish'){
+    if(signed)deny();
+    const input=await body(request,['challengeId','response']);
+    result=await coaches.recovery.finish({...input,browser:a.browser});
+   }
    else if(path.endsWith('/login-options')){const v=await body(request,['email']);return json(200,await auth.loginOptions({address:v.email,browser:a.browser}));}
    else if(path.endsWith('/login-finish')){const v=await body(request,['challengeId','response']);result=await auth.verifyLogin({...v,browser:a.browser});}
    else deny('NOT_FOUND',404);
    return forgetGoogle(json(200,{profile:result.profile,csrfToken:result.csrf,...balanceOpening(request,result.profile)},{'Set-Cookie':'__Host-ss_staff='+result.token+'; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200'}));
   }
   if(!signed)deny('SIGN_IN_REQUIRED',401);const actor=signed.actor;
+  if(coaches.programmes)recheck=()=>currentSession(raw,signed);
+  if(coaches.recovery && path.startsWith('/workspace/api/recovery/')){
+   if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
+   coaches.owner(actor);
+   const route=path.slice('/workspace/api/recovery/'.length);
+   const start=route==='authorize';
+   const input=await body(request,start?['action','email']:['challengeId','response','email']);
+   const action=start?input.action:route;
+   if(!['issue','replace','backup'].includes(action))deny('NOT_FOUND',404);
+   if(action==='replace' ? typeof input.email!=='string'||input.email.length>254 : input.email!==undefined)
+    deny('INVALID_REQUEST',400);
+   if(action==='backup'&&!coaches.downloadBackup)deny('BACKUP_DISABLED',409);
+   // Bind this single passkey assertion to the existing owner session, target
+   // and action. It cannot be exchanged for an ordinary sign-in or vice versa.
+   const purpose='step-up:'+createHash('sha256').update(JSON.stringify([action,actor.email,input.email||'',raw])).digest('hex');
+   if(start)return json(200,await auth.loginOptions({address:actor.email,browser:raw},purpose));
+   const {actor:verified}=await auth.verifyLogin({challengeId:input.challengeId,response:input.response,browser:raw},purpose);
+   const current=currentSession(raw,signed).actor;
+   if(verified.email!==current.email || verified.sessionVersion!==current.sessionVersion)deny();
+   coaches.owner(current);
+   if(action==='issue')return json(200,coaches.recovery.issue(current));
+   if(action==='replace')return json(200,coaches.recovery.replace(current,{email:input.email}));
+   const result=await coaches.downloadBackup(current);
+   coaches.owner(currentSession(raw,signed).actor);
+   return json(200,result);
+  }
+  if(coaches.programmes && actor.role==='admin'){
+   // This applies only to the standalone academy. A regular administrator
+   // can browse the desk but cannot write through any of its staff routes.
+   const route=path.slice('/workspace/api/'.length);
+   if(!actor.familyAccess && !['desk','refresh','session','logout','coaching-team','coaching-team/notes',
+     'drills/list','resources/list','diagrams/list','programmes','programmes/registrations','roster-options'].includes(route))deny();
+   if(['users','users/save','users/invite','assign','audit','sessions/create'].includes(route))deny('OWNER_ONLY');
+  }
   if(path==='/workspace/api/v1/ledger/attendance'){
    coaches.owner(actor);if(!ledgerCorrection)deny('NOT_FOUND',404);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
@@ -516,9 +572,17 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path==='/workspace/api/automation-history'&&request.method==='POST'){
    coaches.owner(actor);if(!automationHistory)deny('NOT_FOUND',404);
-   const {query}=await body(request,['query']);
-   if(typeof query!=='string'||query.trim().length<3||query.length>200)deny('INVALID_SEARCH',400);
-   return json(200,await automationHistory(query));
+   const {query,kind,id}=await body(request,['query','kind','id']);
+   const record=kind!==undefined||id!==undefined;
+   if(record){
+    if(ledgerReady()!=='native'||query!==undefined||!['bookings','payments'].includes(kind)||typeof id!=='string'||
+      !/^(?:rec[A-Za-z0-9]{14}|[a-f0-9]{32})$/.test(id))deny('INVALID_SEARCH',400);
+   }else if(typeof query!=='string'||query.trim().length<3||query.length>200)deny('INVALID_SEARCH',400);
+   const current=currentSession(raw,signed).actor;
+   coaches.owner(current);
+   const result=await automationHistory(query,current,record?{kind,id}:undefined);
+   coaches.owner(currentSession(raw,signed).actor);
+   return json(200,result);
   }
   if(path==='/workspace/api/owner-review-decision'&&request.method==='POST'){
    coaches.owner(actor);if(!saveOwnerDecision)deny('NOT_FOUND',404);
@@ -859,7 +923,62 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/audit'&&request.method==='GET')return json(200,{events:coaches.audit(actor)});
   if(path==='/workspace/api/users'&&request.method==='GET')return json(200,{users:coaches.users(actor),credentials:auth.credentialSummary(actor)});
   if(path==='/workspace/api/coaching-team'&&request.method==='GET')return json(200,{coaches:coaches.coachingTeam(actor)});
+  if(coaches.programmes && path==='/workspace/api/programmes' && request.method==='GET'){
+   if(!coaches.full(actor))deny('OWNER_ONLY');
+   return json(200,coaches.programmes.list(actor));
+  }
   if(request.method!=='POST')deny('NOT_FOUND',404);
+  if(coaches.markCampAttendance && path==='/workspace/api/camp-attendance'){
+   const input=await body(request,['requestId','sessionId','playerId','attendanceId','expectedVersion','status']);
+   return json(200,coaches.markCampAttendance(currentSession(raw,signed).actor,input));
+  }
+  if(coaches.rosterEditor && path.startsWith('/workspace/api/roster-')){
+   const action=path.slice('/workspace/api/roster-'.length);
+   const keys=new Map([
+    ['options',['sessionId']],
+    ['add',['sessionId','requestId','name','age','playerId']],
+    ['remove',['sessionId','requestId','attendanceId','playerId','expectedVersion']],
+    ['restore',['sessionId','requestId','attendanceId','playerId','expectedVersion']]
+   ]).get(action);
+   if(!keys)deny('NOT_FOUND',404);
+   const input=await body(request,keys);
+   return json(200,coaches.rosterEditor[action](currentSession(raw,signed).actor,input));
+  }
+  if(coaches.programmes && path.startsWith('/workspace/api/programmes/')){
+   const action=path.slice('/workspace/api/programmes/'.length);
+   const authorize=current=>{
+    if(action==='registrations'&&coaches.full(current))return;
+    if(['payments','record-payment','draft'].includes(action)&&current.role==='admin'&&current.familyAccess)return;
+    coaches.owner(current);
+   };
+   authorize(actor);
+   const keys=new Map([
+     ['save',['id','expectedVersion','requestId','terms']],
+     ['preview',['id','expectedVersion']],
+     ['publish',['id','expectedVersion','requestId']],
+     ['withdraw',['id','expectedVersion','requestId']],
+     ['registrations',['id']],
+     ['draft',['programmeId','bookingId']],
+     ['retry-draft',['programmeId','bookingId']],
+     ['payments',['programmeId','bookingId']],
+     ['record-payment',['programmeId','bookingId','requestId','expectedVersion','amountCents','method']],
+     ['void-payment',['programmeId','bookingId','requestId','expectedVersion','paymentId','reason']],
+     ['resolve',['programmeId','id','decision']]
+   ]).get(action);
+   if(!keys)deny('NOT_FOUND',404);
+   const input=await body(request,keys);
+   const fresh=currentSession(raw,signed).actor;
+   authorize(fresh);
+   return json(200,coaches.programmes[action](fresh,input));
+  }
+  // Opt-in for independently provisioned workspaces. The ordinary session,
+  // CSRF, request size and rate checks above also apply to this command.
+  if(path==='/workspace/api/sessions/create'&&coaches.createDatedSession){
+   const input=await body(request,['requestId','title','date','startTime','endTime','venue','capacity']);
+   const fresh=currentSession(raw,signed).actor;
+   coaches.owner(fresh);
+   return json(200,coaches.createDatedSession(fresh,input));
+  }
   if(path==='/workspace/api/logout'){await body(request,[]);auth.logout(raw);return forgetGoogle(json(200,{signedOut:true},{'Set-Cookie':'__Host-ss_staff=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0'}));}
   if(path==='/workspace/api/coaching-team/notes'){const v=await body(request,['email']);return json(200,{notes:coaches.coachingNotes(actor,v.email)});}
   if(path==='/workspace/api/refresh'){
@@ -937,7 +1056,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/drills/archive'){const v=await body(request,['id','expectedVersion']);return json(200,coaches.archiveDrill(actor,v));}
   if(path==='/workspace/api/users/save'){const v=await body(request,['email','name','role','active','expectedVersion']);return json(200,{users:coaches.saveUser(actor,v)});}
   if(path==='/workspace/api/users/invite'){const v=await body(request,['email']);return json(200,auth.issueInvite(actor,v.email));}
-  if(path==='/workspace/api/assign'){const v=await body(request,['email','sessionId','assigned']);coaches.requireSession(actor,v.sessionId);const data=await overview({});if(!data.sessions.some(s=>s.id===v.sessionId))deny('SESSION_NOT_FOUND',404);return json(200,coaches.assign(actor,v));}
+  if(path==='/workspace/api/assign'){const v=await body(request,['email','sessionId','assigned']);coaches.requireSession(actor,v.sessionId);const data=await overview({},actor);if(!data.sessions.some(s=>s.id===v.sessionId))deny('SESSION_NOT_FOUND',404);return json(200,coaches.assign(actor,v));}
   if(path==='/workspace/api/legacy-notes'){await body(request,[]);if(!coaches.full(actor))deny();const notes=await legacyNotes();if(!coaches.full(currentSession(raw,signed).actor))deny();return json(200,{notes});}
   if(path==='/workspace/api/attendance/status'){
    const {commandId}=await body(request,['commandId']);

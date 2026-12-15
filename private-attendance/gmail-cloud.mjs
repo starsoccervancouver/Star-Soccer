@@ -2,7 +2,7 @@ import {coachReply} from './coach-reply.mjs';
 import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
-import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,receiptEligible,attachReceiptNotice} from './owner-review-tools.mjs';
+import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,attachReceiptNotice} from './owner-review-tools.mjs';
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
 import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
@@ -55,8 +55,23 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
   const config=JSON.parse(env.AIRTABLE_CONFIG);
   const readPublished=publishedReader(fetchFn,clock);
   const ledger=nativeLedger||airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
-  const followupLinks=report=>nativeLink&&report?.items?
-    {...report,items:report.items.map(item=>({...item,bookingUrl:nativeLink(item.bookingUrl)}))}:report;
+  function followupLinks(report){
+    if(!nativeLink||!report?.items?.length)return report;
+    // A scheduled mailbox check can predate an allocation or cancellation.
+    // Consult only its exact bookings in the current club projection.
+    const current=nativeLedger?.reportProjection?.();
+    const items=[];
+    for(const item of report.items){
+      const bookingId=item.bookingId||/^new-player-followup:(rec[A-Za-z0-9]{14})$/.exec(item.key)?.[1];
+      if(current){
+        const booking=current.records.get('Bookings').get(bookingId);
+        if(!booking||['Cancelled','Completed','Declined'].includes(booking['Booking status'])||booking['Verified applied CAD']>0)continue;
+      }
+      const bookingUrl=nativeLink(item.bookingUrl);
+      items.push({...item,bookingId,bookingUrl:bookingUrl?.includes('#view=ledger&record=')?bookingUrl:undefined});
+    }
+    return {...report,items};
+  }
   const campPlacementSince=config.exclusiveWriter===true&&config.tables.sessions&&config.tables.attendance
     ? env.CAMP_AUTO_PLACE_SINCE?.trim() : undefined;
   async function token(grant){
@@ -282,13 +297,23 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
   async function reportContext() {
     const encrypted=await storage.get('refresh');
     if(!encrypted){reportWindow=null;throw Error('GOOGLE_RECONNECT');}
-    if(reportWindow?.encrypted===encrypted && reportWindow.until>clock())return reportWindow;
+    if(reportWindow?.encrypted===encrypted && reportWindow.until>clock()){
+      // A Books save can arrive between two reads in the same Gmail window.
+      // Invalidate the rendered rows without renewing the OAuth grant.
+      const revision=ledger.projectionVersion?.();
+      if(revision!==reportWindow.revision){
+        reportWindow.pages.clear();
+        reportWindow.tables.clear();
+        reportWindow.revision=revision;
+      }
+      return reportWindow;
+    }
     const grant=await token({grant_type:'refresh_token',refresh_token:open(encrypted,env.COOKIE_KEY)});
     const ttl=Math.min(30000,(grant.expires_in??3600)*1000);
     const tables=new Map();
-    const reportLedger={async list(name,fields){
+    const reportLedger={reportProjection:ledger.reportProjection,async list(name,fields,filter){
       // Reconcile each new payments page against the current receipt ledger.
-      if(name!=='intake'&&name!=='registrations')return ledger.list(name,fields);
+      if(filter||name!=='intake'&&name!=='registrations')return ledger.list(name,fields,filter);
       const key=JSON.stringify([name,fields]);
       if(tables.has(key))return tables.get(key).rows;
       for(const entry of tables.values()){
@@ -300,7 +325,8 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
       tables.set(key,{name,fields,rows});
       return rows;
     }};
-    reportWindow={encrypted,access:grant.access_token,until:clock()+ttl,ledger:reportLedger,pages:new Map()};
+    reportWindow={encrypted,access:grant.access_token,until:clock()+ttl,ledger:reportLedger,pages:new Map(),
+      tables,revision:ledger.projectionVersion?.()};
     return reportWindow;
   }
   const completions=reportCompletions(storage,env.COOKIE_KEY);
@@ -467,10 +493,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
           catch{return filtered;} // The archive stays available if Airtable cannot supply its optional notes.
         }
         const decisions=payload.kind==='other'?await storage.list({prefix:reviewPrefix+'payment:'}):new Map();
-        const receipts=[...decisions.values()].some(d=>d.value==='link')?await context.ledger.list('payments',['Verification','Direction','Method']):[];
-        const verified=new Set(receipts.filter(r=>receiptEligible(r.fields)).map(r=>r.id));
-        const handledNotices=new Set([...decisions].filter(([,d])=>d.value==='link'&&verified.has(d.receiptId)||d.value==='accounted').map(([key])=>key.slice((reviewPrefix+'payment:').length)));
-        const value=await attentionPage({handledNotices,ledger:context.ledger,read,labels,mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals,allowStudioInquiryNotes},payload.kind,payload.cursor);
+        const handledNotices=new Set(),reopenedNotices=new Set(),paymentLinks=new Map();
+        for(const [key,decision] of decisions){
+          const id=key.slice((reviewPrefix+'payment:').length);
+          if(decision.value==='accounted')handledNotices.add(id);
+          if(decision.value==='review')reopenedNotices.add(id);
+          if(decision.value==='link')paymentLinks.set(id,decision.receiptId);
+        }
+        const value=await attentionPage({handledNotices,reopenedNotices,paymentLinks,ledger:context.ledger,read,labels,
+          mailbox:await storage.get('ownerAddress')||STAR_SOCCER_OWNER,now:clock(),allowOwnerApprovals,allowStudioInquiryNotes},payload.kind,payload.cursor);
         if(context.pages.size<128)context.pages.set(key,value);
         return includePage(value);
       }catch(error){

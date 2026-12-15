@@ -5,6 +5,7 @@ import {syncLedgerEvent} from './gmail-ledger.mjs';
 import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
 import {currentLedgerBooks,projectCurrentBooks} from './native-ledger-books.mjs';
+import {timelineIndex,activityForWrite} from './correspondence-timing.mjs';
 import {nativeId,statusField} from './native-ledger.mjs';
 import {nativeFamilyContacts} from './native-family-contact.mjs';
 import {createNativeFamilyReader} from './native-family-reader.mjs';
@@ -89,15 +90,20 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    .map(row=>({id:row.id,createdTime:created.get(row.id),fields:Object.fromEntries(fields.filter(key=>Object.hasOwn(row.fields,key)).map(key=>[key,structuredClone(row.fields[key])]))}));
  }
  let snapshot;
- function listCurrent(name,fields,filter){
+ function getCurrentProjection(){
   const version=revision(),day=today();
   if(snapshot?.version!==version||snapshot?.day!==day){
-   const {records}=currentLedgerBooks(db,schema,day,statusField,additional);
-   snapshot={version,day,records,created:createdTimes()};
+   const activity=timelineIndex();
+   const {records,nativeIds}=currentLedgerBooks(db,schema,day,statusField,additional,activity);
+   snapshot={version,day,records,nativeIds,activity,created:createdTimes()};
   }
+  return snapshot;
+ }
+ function listCurrent(name,fields,filter){
+  const snapshot=getCurrentProjection();
   return listRows(snapshot.records,snapshot.created,name,fields,filter);
  }
- async function capture(actor,operation,work){
+ async function capture(actor,operation,work,mailEvent){
   const expected=revision();
   const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,additional);
   const changed=new Map(),commands=[];
@@ -107,7 +113,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    const native=nativeIds.get(kind).get(id);
    if(!changed.has(native))changed.set(native,{kind,id,native,before:structuredClone(row)});
   }
-  function save(name,input,{id,key}={}){
+  function save(name,input,{id,key,activity}={}){
    const kind=tables[name],definition=byName.get(kind),rows=records.get(kind);
    if(!rows||!definition)throw Error('Unsupported directory table');
    const fields=Object.fromEntries(Object.entries(input).filter(([,v])=>v!==undefined&&v!==null&&v!==''));
@@ -145,6 +151,8 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     }
     row[name]=structuredClone(value);
    }
+   const change=changed.get(nativeIds.get(kind).get(id));
+   if(activity && change && ['draftLog','registrations','intake'].includes(name))change.activity=activity;
    return {id,createdTime:created.get(id),fields:structuredClone(row)};
   }
   const adapter={
@@ -165,14 +173,14 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   const result=await work(adapter,commandStore);
   db.transaction(()=>{
    if(revision()!==expected)deny('LEDGER_CONFLICT',409);
-   const time=new Date().toISOString();
+   const time=new Date(clock()).toISOString();
    for(const {kind,id,native,before} of changed.values()){
     if(before)continue;
     const row=records.get(kind).get(id),definition=byName.get(kind),primary=definition.fields.find(f=>f.id===definition.primaryFieldId);
-    const day=String(row['Received at']||row['Received date']||row['Start date']||row['Session date']||'').slice(0,10);
+    const day=String(row['Payment date']||row['Received at']||row['Received date']||row['Start date']||row['Session date']||'').slice(0,10);
     db.run('INSERT INTO ol_record VALUES(?,?,?,?,?,?,?,?)',native,kind,id,time,String(row[primary.name]||id),row[statusField[kind]]||'',day,'{}');
    }
-   for(const {kind,id,native,before} of changed.values()){
+   for(const {kind,id,native,before,activity} of changed.values()){
     const row=records.get(kind).get(id),patch={};
     for(const field of byName.get(kind).fields){
      if(calculated.has(field.type))continue;
@@ -186,7 +194,8 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     if(!Object.keys(patch).length&&before&&same(before,row))continue;
     const status=statusField[kind];
     if(status&&Object.hasOwn(patch,status))db.run('UPDATE ol_record SET status=? WHERE id=?',patch[status],native);
-    db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'directory-record-updated',time,native,JSON.stringify({operation,fields:patch}));
+    const timing=activityForWrite({kind,patch,before,activity,mailEvent,time});
+    db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'directory-record-updated',time,native,JSON.stringify({operation,fields:patch,activity:timing}));
    }
    for(const [sql,...args] of commands)db.run(sql,...args);
    if(commands.length&&!changed.size&&operation!=='family-transfer')db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'ledger-command',time,null,JSON.stringify({operation}));
@@ -203,7 +212,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
  function registrationEvent(event){
   if(event?.type!=='registration'||event.sender!=='noreply@formspree.io'||!event.form)deny('UNVERIFIED_REGISTRATION',400);
   return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch,
-   campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}));
+   campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}),event);
  }
  async function attendance(adapter,store,actor,input){
   const cmd=validateAttendanceCommand(input);
@@ -308,7 +317,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   mailboxEvent(event,options){
    if(!event)return;
    const verified=event.type==='registration'&&event.form&&event.sender==='noreply@formspree.io';
-   return capture('service:mailbox','scanner-event',db=>syncLedgerEvent(db,event,{...options,...(verified?{reviewFamilyMatch}:{})}));
+   return capture('service:mailbox','scanner-event',db=>syncLedgerEvent(db,event,{...options,...(verified?{reviewFamilyMatch}:{})}),event);
   },
   projectRsvp(input){
    const event=validateMirrorEvent(input),identity=[event.attendanceId,event.playerId,event.sessionId];
@@ -350,8 +359,14 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     return {delivered:true};
    });
   },
+  currentRecords:()=>getCurrentProjection().records,
+  nativeHistory:getCurrentProjection,
   mailboxLedger:{
    list:async(name,fields,filter)=>listCurrent(name,fields,filter),
+   projectionVersion:()=>revision()+':'+today(),
+   // Internal read model for Reports. Reuse the existing correspondence
+   // indexes within this club and revision. Never send the projection to clients.
+   reportProjection:getCurrentProjection,
    save:(name,fields,options)=>capture('service:mailbox','mail-save',db=>db.save(name,fields,options)),
    saveMany:(name,rows,options)=>capture('service:mailbox','mail-save-many',db=>db.saveMany(name,rows,options)),
    updateExisting:(name,ids,fields)=>capture('service:mailbox','mail-update',db=>db.updateExisting(name,ids,fields))

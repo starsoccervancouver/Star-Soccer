@@ -50,7 +50,13 @@ async function check(browser,entry,{hash='',saved,early,profile=null,failed=fals
    assert(await amount.isEditable());
    assert.equal(await amount.inputValue(),'25.00');
    await amount.fill('10.00');assert.equal(await amount.inputValue(),'10.00');
-  }else if(failed)await page.getByText('Account check unavailable',{exact:true}).waitFor();
+  }else if(failed){
+   // The recovery page owns the copy. It must never echo the service message.
+   await page.getByText('Coach Desk is temporarily unavailable',{exact:true}).waitFor();
+   assert(await page.locator('#retry-workspace').isEnabled());
+   assert(await page.locator('#app').isHidden());
+   assert.equal(await page.getByText('Account check unavailable',{exact:true}).count(),0);
+  }
   else await page.locator('#login').waitFor();
   assert.equal(requests.length,1,'The initial response is consumed exactly once');
   const headers=requests[0];

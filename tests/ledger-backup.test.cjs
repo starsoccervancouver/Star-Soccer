@@ -47,6 +47,34 @@ test('scheduled native backup round trips current records and pending email work
  assert.equal(unused.get("SELECT name FROM sqlite_master WHERE name='ol_import'"),undefined);
 });
 
+test('restoring preserves consecutive edits in commit order even when journal keys sort backwards',async t=>{
+ const {openStore}=await import('../private-attendance/sqlite-store.mjs');
+ const {importSnapshot,nativeId}=await import('../private-attendance/native-ledger.mjs');
+ const {nativeFamilyContacts}=await import('../private-attendance/native-family-contact.mjs');
+ const {captureLedgerBackup,restoreLedgerBackup}=await import('../private-attendance/ledger-backup.mjs');
+ const {exportCheckpoint}=await import('../private-attendance/ledger-checkpoint.mjs');
+ const {snapshot,rec}=require('./daily-payment-fixture.cjs');
+ for(const name of ['Pine','Lake']){
+  const db=openStore(),copy=openStore(),secret=randomBytes(32).toString('base64url');
+  t.after(()=>{db.close();copy.close();});
+  const seed=snapshot(name);
+  // This ledger format pins one schema. All records and storage here are in memory.
+  seed.base='appnaG94HQpEaRios';
+  seed.tables[0].fields.push(...['Email','Phone'].map(id=>({name:id,id,type:'singleLineText'})));
+  importSnapshot(db,seed);
+  const row=nativeId(seed.base,'Families',rec(1)),actor={role:'owner'};
+  for(const [key,value] of [['z','first'],['a','latest']]){
+   const after={name:name+' Guardian',email:value+'@'+name.toLowerCase()+'.test',phone:''};
+   db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)',key,'fixture','family-contact-updated','2026-12-15T09:01:02.000Z',row,JSON.stringify({after}));
+  }
+  const before=nativeFamilyContacts(db).read(actor,rec(1));
+  const bytes=await captureLedgerBackup({db,storage:{get:async()=>undefined,list:async()=>new Map()},secret});
+  await restoreLedgerBackup({db:copy,bytes,secret});
+  assert.deepEqual(nativeFamilyContacts(copy).read(actor,rec(1)),before);
+  assert.deepEqual(exportCheckpoint(copy),exportCheckpoint(db));
+ }
+});
+
 test('only the configured schedule can call the private mailbox backup and it exposes no public route',async()=>{
  const {default:worker}=await import('../private-attendance/cloudflare/production-worker.mjs');
  const {nativeBackupCron}=await import('../private-attendance/ledger-backup.mjs');

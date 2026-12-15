@@ -16,7 +16,9 @@ for(const native of [false,true])test('hourly generation checks replies and resu
   for(let i=0;i<25;i++){const job=createFollowupJob({storage,ledger,read,config:{baseId:'appnaG94HQpEaRios',tables:{}},clock:()=>now});calls=0;const result=await job.step();assert(calls<=6);if(result.state!=='checking')return result;}
   throw Error('Check did not finish');
  }
- const first=await finish();assert.equal(first.state,'ready');assert.equal(first.items[0].label,'Follow up with family');
+ const first=await finish();assert.equal(first.state,'ready');assert.equal(first.items[0].label,'Check for a reply');
+ assert.equal(first.items[0].bookingId,bid);
+ assert.match(first.items[0].reason,/24 hours after confirmation/);
  assert.equal(first.items[0].bookingUrl,'https://airtable.com/appnaG94HQpEaRios/tblVsKHnBZMlxYavr/'+bid);
  assert.deepEqual(await finish(),first);assert.equal(calls,0);
  now+=3600000;h='101';msgs.push(message('11ab000000000003',['INBOX'],parent,STAR_SOCCER_OWNER,now-1000));assert.deepEqual((await finish()).items,[]);

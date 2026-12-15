@@ -1,7 +1,8 @@
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {accepted,verified,localDay,coverageDay,confirmation,receipt,renewal,draftFields,marker} from './draft-rules.mjs';
-import {trashedDraft} from './draft-mailbox.mjs';
+import {trashedDraft,managedReference} from './draft-mailbox.mjs';
+import {gmailInstant} from './correspondence-timing.mjs';
 import {confirmationSourceReview,matchesFormspreeBooking} from './confirmation-drafts.mjs';
 const snapshot=c=>createHash('sha256').update(JSON.stringify([c.to,c.subject,c.html])).digest('hex');
 const previouslyVerified=p=>p.Verification==='Verified'&&p.Direction==='Incoming';
@@ -94,15 +95,15 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
  const waitingRenewal=candidates.some(([kind,r,expiry])=>kind==='Renewal'&&coverageDay(r.fields['Approved coverage expiry'])===expiry&&expiry>=today&&!['Sent','Obsolete'].includes(logs.get('Renewal:'+r.id+':'+expiry)?.fields.Status));
  return {activated:baseline.at,checked:new Date(now).toISOString(),renewals:today,sourcesChecked:preflight||new Date(now).toISOString(),waitingRenewal};
 }
-// Gmail may assign a different Message-ID at send time. Require the managed
-// subject reference, a unique persisted intent, the original recipient and a
-// consumed draft before accepting the immutable SENT message as evidence.
+// Gmail may assign a different Message-ID at send time. Require a managed
+// reference, a unique persisted intent, the original recipient and a consumed
+// draft before accepting the immutable SENT message as evidence.
 export async function observeDraftSend({message,db,storage,mail,owner}){
  const labels=message?.labelIds||[];
  if(!labels.includes('SENT')||labels.includes('DRAFT')||!message.id)return false;
  const rawSubject=message.payload?.headers?.find(h=>h.name.toLowerCase()==='subject')?.value||'';
  const subject=rawSubject.replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,v)=>Buffer.from(v,'base64').toString('utf8'));
- const reference=subject.match(/\bSSMAIL-[0-9a-f]{22}\b/i)?.[0]?.toLowerCase();
+ const reference=managedReference(message,owner);
  if(!reference)return false;
  const logs=await db.list('draftLog',draftFields.draftLog);
  const matches=logs.filter(({fields:f})=>{
@@ -114,10 +115,12 @@ export async function observeDraftSend({message,db,storage,mail,owner}){
  });
  if(matches.length!==1)return false;
  const old=matches[0].fields,key=old['Email key'];
- if(!actionable.has(old.Status)||!old['Gmail draft ID']||!old.Recipient)return false;
+ if(!actionable.has(old.Status)||!old['Gmail draft ID']||!old.Recipient||
+   managedReference(message,owner,old.Recipient)!==reference||
+   logs.some(({fields:f})=>f['Sent Gmail ID']===message.id || f['Email key']!==key&&f['Gmail draft ID']===old['Gmail draft ID']))return false;
  const intent=await storage.get(mailKey(key));
  if(intent?.draftId!==old['Gmail draft ID']||intent.to!==old.Recipient)return false;
- if(!await mail.sent(message.id,old.Recipient))return false;
+ if(await mail.sent(message.id,old.Recipient)!==message.id)return false;
  const draft=await mail.getDraft(intent.draftId,{threadId:old['Gmail thread ID']||intent.thread,key});
  if(draft&&(!trashedDraft(draft)||/^\s*(?:re|fw|fwd):/i.test(subject)||!subject.toLowerCase().trim().endsWith(reference)))return false;
  const c={key,kind:old['Email kind'],source:old['Source record']};
@@ -127,25 +130,26 @@ export async function observeDraftSend({message,db,storage,mail,owner}){
   if(regs.length>1||regs.some(r=>r.fields.Booking.length!==1))return false;
   c.registration=regs[0]?.id;
  }
- await processDraft({c,old,db,storage,mail,observedSentId:message.id});
- return true;
+ return !!await processDraft({c,old,db,storage,mail,observedSentId:message.id,observedSentAt:gmailInstant(message.internalDate)});
 }
-export async function processDraft({c,old,db,storage,mail,observedSentId,activatedAt}){
+export async function processDraft({c,old,db,storage,mail,observedSentId,observedSentAt,activatedAt,clock=Date.now}){
  if(old.Status==='Sent')return;
  const lock=mailKey(c.key),state=await storage.get(lock);
- async function save(status,detail='',extra={}){
+ async function save(status,detail='',extra={},activity){
   const values={'Email key':c.key,'Email kind':c.kind,'Source record':c.source,Status:status,'Review detail':detail||'—',...extra};
   if(Object.entries(values).every(([k,v])=>old[k]===v))return;
-  await db.save('draftLog',values,{key:'Email key'});
+  await db.save('draftLog',values,{key:'Email key',activity});
+  return status==='Sent';
  }
  async function sent(id){
+  const activity={sentAt:mail.sentTime?.(id)||(id===observedSentId?observedSentAt:undefined)};
   if(c.registration){
    const rows=await db.list('registrations',['Confirmation Gmail ID'],"RECORD_ID()='"+c.registration+"'");
    const f=rows.find(r=>r.id===c.registration)?.fields;
    if(!f||f['Confirmation Gmail ID']&&f['Confirmation Gmail ID']!==id)return save('Review','The registration links a different sent message.');
-   if(!f['Confirmation Gmail ID'])await db.save('registrations',{'Confirmation Gmail ID':id},{id:c.registration});
+   if(!f['Confirmation Gmail ID'])await db.save('registrations',{'Confirmation Gmail ID':id},{id:c.registration,activity});
   }
-  return save('Sent','Verified in Star Soccer Gmail Sent.',{'Sent Gmail ID':id});
+  return save('Sent','Verified in Gmail Sent.',{'Sent Gmail ID':id},activity);
  }
  const draftId=old['Gmail draft ID']||state?.draftId;
  if(c.existingSent&&!draftId){
@@ -189,7 +193,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,activat
    if(result==='trashed')return save('Review',trashReview,extra);
    return save('Obsolete',withdrawn,extra);
   }
-  return save('Draft',c.detail,extra);
+  return save('Draft',c.detail,extra,state?.activity);
  }
  if(c.obsolete){if(old.Status||c.kind==='Renewal')return save('Obsolete',c.obsolete);return;}
  if(c.sourceReview||c.review)return save('Review',c.sourceReview||c.review);
@@ -221,7 +225,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,activat
   const message=c.manual&&mail.manualReceipt?await mail.manualReceipt(c):null;
   if(message){
    const linked=await db.list('draftLog',['Email key','Sent Gmail ID'],"{Sent Gmail ID}='"+message.id+"'");
-   if(linked.every(r=>r.fields['Email key']===c.key))return save('Sent','Verified the existing receipt in Gmail Sent.',{'Sent Gmail ID':message.id,'Gmail thread ID':message.threadId,Recipient:c.to});
+   if(linked.every(r=>r.fields['Email key']===c.key))return save('Sent','Verified the existing receipt in Gmail Sent.',{'Sent Gmail ID':message.id,'Gmail thread ID':message.threadId,Recipient:c.to},{sentAt:gmailInstant(message.internalDate)});
   }
   return save('Review','Related drafts or sent messages already exist. Check Gmail for the original.');
  }
@@ -242,7 +246,10 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,activat
   throw error;
  }
  if(!d?.id)throw Error('GMAIL_DRAFT_UNCERTAIN');
- await storage.put(lock,{to:c.to,draftId:d.id,thread:d.message?.threadId,signature:snapshot(c),
+ // The original creation response is authoritative. Never date a first draft
+ // from a subsequent edit, discovery of a historical draft, or a sent message.
+ const activity={firstDraftAt:gmailInstant(d.message?.internalDate),draftObservedAt:new Date(clock()).toISOString()};
+ await storage.put(lock,{to:c.to,draftId:d.id,thread:d.message?.threadId,signature:snapshot(c),activity,
   ...(c.kind==='Receipt'?{allocationHtml:c.allocationHtml,receiptFamily:c.receiptFamily}:{})});
- await save('Draft',c.detail,{Recipient:c.to,'Gmail draft ID':d.id,...(d.message?.threadId?{'Gmail thread ID':d.message.threadId}:{})});
+ await save('Draft',c.detail,{Recipient:c.to,'Gmail draft ID':d.id,...(d.message?.threadId?{'Gmail thread ID':d.message.threadId}:{})},activity);
 }

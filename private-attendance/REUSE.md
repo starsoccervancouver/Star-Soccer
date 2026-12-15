@@ -10,31 +10,27 @@ The same-origin `club-config.js` is generated at build time. Staff information i
 
 ## Prepare a separate source starter
 
-From the original repository, create a public JSON file with the new club’s settings, then run:
+Run `pnpm install --frozen-lockfile` in the source repository for the allowlisted helper build. The destination must be new, outside this repository and under an existing real directory. Use only a public brand file for the intended club.
 
 ```sh
 node scripts/export-coach-desk.mjs /absolute/path/new-club /absolute/path/club-config.json
 ```
 
-The destination must be new, outside the existing source, with an existing real parent directory. The export reads an explicit source allowlist and creates a manifest. It never traverses private folders. It excludes operating records, outputs, Git history, live configs, generated bundles, credentials, `.wrangler`, and installed dependencies. The new starter has a generic logo and placeholder identity defaults. It refuses activation until an explicit new origin and owner identity are configured. Its Worker name is distinct, and all activation/write flags remain disabled.
-
-The reusable package includes coach notes, shared plans, staff roles, dated rosters, manual physical-attendance commands, and UI tools. **Star Soccer’s parent email templates, program prices, payment messages, marketing site and incoming-email workflow are not part of the reusable product.** Parent response and parent-admin routes are disabled for custom origins and permanently disabled in exported starters. A future parent workflow needs its own club-specific review, consent, contact verification and tests.
+The exporter copies an explicit list of source files and generates a manifest with SHA-256 hashes. It writes a new inactive Worker configuration and local club logo. It excludes live configuration, private data, snapshots, operator mailboxes, production adapters, prices, generated assets, dependencies, Git history and credentials. A starter is an independent source release. Re-export into a new directory to review upgrades, then diff before changing any existing installation.
 
 ## Provision a new club
 
-1. Create a separate repository and a distinct Cloudflare Worker with a **new SQLite Durable Object namespace**. The binding must point to the new Worker’s `AttendanceCoordinator`; never use `script_name` to bind to Star Soccer. Do not copy any database, credentials, staff sessions or operational config from another club.
-2. Create a separate Airtable base matching the schema expected by `airtable-roster.mjs` and `coach-attendance.mjs`, or deliberately implement and test another roster adapter. The current adapter still requires linked families, players, dated sessions, accepted coverage, verified contacts and the documented field names. This is not an arbitrary spreadsheet importer.
-3. Set server-only `COACH_ORIGIN` to the exact HTTPS workspace origin, `COACH_OWNER_EMAIL` to the new owner’s exact approved email, and `COACH_OWNER_NAME` to their chosen display name. Owner configuration must match an existing database owner; changing it does not transfer ownership and instead fails closed. Do not reuse old session cookies or passkeys across domains.
-4. Provision fresh `AIRTABLE_TOKEN`, `AIRTABLE_CONFIG`, `ADMIN_KEY`, and `COOKIE_KEY` as private secrets. Keep the roster write-approval evidence scoped to the new base, table, allowed fields, dates and exclusive writer. Capacity remains 20 per dated session. Missing or expired approval must be resolved explicitly, not bypassed.
-5. Create the new club’s Google OAuth client with only `openid email`, registering exactly `COACH_ORIGIN/workspace/api/auth/google/callback`. Provision its private `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Approve the owner/test users in Google and in Coach Desk; no unknown email can become an owner by signing in. Retain explicit Google account allowlists and role checks.
-6. Install dependencies with the lockfile; run the included tests and build. Run role-isolation, mobile, duplicate-write, timezone and provider-sign-in checks in a non-production environment. Use fictional fixtures only. Confirm the new deployment cannot access any other club’s base or namespace.
-7. Review the resulting domain, schema, initial owner, source diff and funding limits with the new owner before setting activation flags. Parent emailing stays disabled. The export does not deploy or create cloud credentials.
+Follow [the independent setup guide](STARTER.md) for the complete local demonstration and deployment checklist.
+
+A new installation has its own origin, Worker, SQLite Durable Object namespace, approved owner and one-time passkey setup. No Airtable account, cutover checkpoint, Google OAuth client, imported schema, roster token or snapshot is required. Owners can create private sessions, publish branded camp pages and assign approved coaches to individual dates. A coach sees only assigned sessions. The optional parent registration form books a package once and covers each selected date. Owner review handles uncertain matches. The fictional preview enables intake and one local unsent draft per new accepted parent booking. Exports keep PARENT_REGISTRATION_ENABLED and CONFIRMATION_DRAFTS disabled. See [the setup and review guide](STARTER.md). The independent pilot records attendance per date and offline cash or e-transfer payments per accepted booking. Owners and super admins can manage roster exceptions and record payments. Owners alone can void payments. Regular admins have read-only access without financial fields. Assigned coaches can correct and clear attendance. No external payment service, scheduler or email transport is enabled.
 
 ## Existing Star Soccer deployment
 
-Do not change its Worker name, Durable Object migration/namespace, Google redirect, approved owner or protected Airtable mapping. Its unset new identity variables deliberately retain the established Star Soccer defaults. Its existing parent routes remain available. No data migration is required for the branding and coaching-tool release.
+The original live service uses its own Worker and native routing after a verified import and cutover. Its operator tools, identity defaults, passkeys, Google access, provider credentials, mailbox coordinator, jobs and rollout procedure belong to that deployment. Keep those resources separate. Never point the new configuration at an existing namespace. No production migration follows from exporting this starter.
 
-The new club’s public site can link directly to `/workspace` on its own coach domain. Keep public marketing pages outside this private application’s deployment, just as Star Soccer’s main site links to Coach Desk. Source edits and live deployment remain separate, reviewable steps.
+## Shared application reference
+
+The following sections describe the wider shared application and historical feature work. The independent Worker explicitly allows only the routes in [starter-worker.mjs](cloudflare/starter-worker.mjs). See the pilot audit for its tested features and remaining gaps.
 
 
 ## Tactics and animated drill setups
@@ -63,7 +59,7 @@ The planner keeps an in-progress session available, clears stale plan content wh
 
 Coaches can copy an accessible session's tactics setup into a new unsaved setup without changing its source. The run sheet compares activity timers with the recorded session length and warns when unsaved plan edits are missing from field or print views. These changes use existing authenticated routes and records: no database or Airtable migration, new credentials, attendance changes, capacity changes or email activation is required.
 
-The source-only starter includes the four audit browser suites and their shared fixture assets. After installing dependencies and Chromium (`pnpm exec playwright install chromium`), run `pnpm test:audit:browser` alongside the existing unit, planner, settings and tactics checks. All browser scenarios use fictional data and intercepted requests; no production account or connection is needed.
+The full audit browser suites and fixture assets are in the original repository. The independent package includes its own mobile passkey and session journey in `tests/starter-browser.cjs`.
 
 ## Focused planning and reusable drills
 
@@ -73,7 +69,7 @@ The drill archive uses an additive `coach_drills` table and author index in the 
 
 Suggestions use explicit practice-topic keywords in the already authorized group or selected player's notes. History requires a verified program ID plus matching weekday, time and venue; unmapped sessions use only their own notes. Matching saved drills are offered before original starter ideas. Suggestions explain the topic match and require a coach to add them; they are not assessments or automatic training decisions. No notes go to a third-party AI service or into a shared plan through a suggestion. The archive editor prompts coaches to keep reusable descriptions free of player names or private observations. In-memory drafts, library data and note matching state clear on sign-out or account changes.
 
-The source-only export includes this empty archive schema and its backend, focused-planner and browser privacy tests. Its hosting flags remain disabled for a new club, and no live Star Soccer data or configuration is copied.
+The starter initializes a fresh archive and includes generic drill and tactics checks. The original repository retains the broader planning and browser privacy suites.
 
 ## Recurring groups and player folders
 

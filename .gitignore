@@ -24,5 +24,8 @@ private-attendance/coach-interface-plan.json
 .env*
 
 *.dpapi
+*.cdesk
+*.cdkeys
+*.unlock
 
 *.pending

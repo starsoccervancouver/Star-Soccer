@@ -1,0 +1,33 @@
+.academy-schedule { margin-bottom: 16px; min-width: 0; }
+.academy-schedule .academy-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.academy-schedule :is(h2,p) { margin: 0; }
+.academy-schedule .academy-row > div { min-width: 0; overflow-wrap: anywhere; }
+.academy-schedule .academy-row button { flex: none; min-height: 44px; width: auto; }
+.academy-schedule form { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px 0; }
+.academy-schedule form :is(label,input) { min-width: 0; width: 100%; }
+.academy-schedule form button { grid-column: 1/-1; min-height: 46px; }
+.academy-schedule [role=status]:not(:empty) { margin: 10px 0; color: var(--desk-gold); }
+.academy-list .academy-row, .academy-list summary { border-top: 1px solid #ffffff24; padding-block: 12px; }
+.academy-list summary { cursor: pointer; }
+.academy-list { margin-top: 16px; }
+.academy-list .academy-row { flex-wrap: wrap; }
+.academy-list .academy-roster { flex: 1 0 100%; min-width: 0; max-width: 100%; }
+.academy-assigned { min-width: 0; margin-bottom: 16px; overflow-wrap: anywhere; }
+.academy-assigned p { margin: 0; }
+.academy-list .academy-roster summary { color: var(--desk-gold); font-size: 14px; font-weight: 750; border: none; min-height: 44px; }
+.academy-list .academy-player { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 15px; text-align: left; padding: 11px 0; overflow-wrap: anywhere; }
+.academy-player + .academy-player { border-top: 1px solid var(--desk-line); }
+.academy-player > span:first-child { font-weight: 750; }
+.academy-list .academy-mark-status { margin: 0 0 0 auto; font-size: 12px; font-weight: 700; color: var(--desk-muted); }
+.academy-list .academy-mark-error { flex-basis: 100%; color: var(--desk-amber); }
+.academy-list .academy-mark-buttons { display: grid; flex-basis: 100%; gap: 6px; grid-template-columns: 1fr 1fr .82fr; margin-top: 5px; }
+.academy-list .academy-player button { min-height: 44px; min-width: 0; padding: 6px; border-radius: 10px; font-size: 14px; }
+.academy-list .academy-mark-buttons [aria-pressed=true]:disabled { opacity: 1; color: var(--desk-green); background: var(--desk-success-soft); border-color: currentColor; }
+.academy-list .academy-mark-buttons button:nth-child(2)[aria-pressed=true]:disabled { color: var(--desk-amber); background: var(--desk-warning-soft); }
+.academy-list .academy-mark-retry { color: var(--desk-gold); }
+.academy-list .academy-mark-retry[hidden] { display: none; }
+@media (max-width: 600px) {
+ .academy-schedule form label:nth-child(-n+2) { grid-column: 1/-1; }
+ .academy-schedule h2 { font-size: 18px; }
+ .academy-schedule input { font-size: 16px; }
+}

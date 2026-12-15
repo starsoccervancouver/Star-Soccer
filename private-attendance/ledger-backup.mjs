@@ -26,7 +26,7 @@ export async function captureLedgerBackup({db,storage,secret,now=new Date()}){
  const createdAt=now.toISOString(),day=dayFormatter.format(now);
  // The mailbox coordinator serializes this capture with its ledger writers and alarms.
  const {checkpoint,summary}=db.transaction(()=>{
-  const checkpoint=exportCheckpoint(db);
+  const checkpoint=exportCheckpoint(db,{liveDay:day});
   const summary=checkCheckpoint(db,checkpoint.id,{liveDay:day});
   return {checkpoint,summary};
  });

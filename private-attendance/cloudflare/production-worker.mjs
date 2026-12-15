@@ -234,8 +234,9 @@ export class AttendanceCoordinator{
    if(!this.store.get("SELECT name FROM sqlite_master WHERE type='table' AND name='ol_import'")||!this.store.get('SELECT hash FROM ol_import'))
     throw new CoachError('LEDGER_UNAVAILABLE',503);
    const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:clubConfig.timeZone}).format(new Date());
-   const {preferenceFields}=JSON.parse(this.env.AIRTABLE_CONFIG);
-   this.nativeRouting=createNativeWorkerRouting(this.store,today,{preferenceFields});
+   const {preferenceFields,verifiedContacts,baseId}=JSON.parse(this.env.AIRTABLE_CONFIG);
+   this.nativeRouting=createNativeWorkerRouting(this.store,today,{preferenceFields,verifiedContacts,baseId,
+    readPaymentReviews:()=>this.ctx.storage.list({prefix:'owner-review:v1:payment:'})});
   }
   return this.nativeRouting;
  }
@@ -570,7 +571,8 @@ export class AttendanceCoordinator{
    const refreshRoster=async(sessionId)=>{const revision=Number(this.store.get("SELECT value FROM runtime_state WHERE key='revision'")?.value||0)+1;const data=await reader.read(revision,sessionId);this.service.importRoster(data.snapshot);this.service.seedHistory(data.history);this.store.run("INSERT INTO runtime_state VALUES('revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",String(revision));this.store.run("INSERT INTO runtime_state VALUES('preferenceTargets',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",JSON.stringify([...new Map([...JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]'),...data.preferences].map(t=>[t.enrollmentId,t])).values()]));return data.snapshot;};
    const flush=async()=>{await projectOutbox({service:this.service,adapter});const targets=JSON.parse(this.store.get("SELECT value FROM runtime_state WHERE key='preferenceTargets'")?.value||'[]');for(const event of this.service.listPreferences()){try{if((await preference.deliver(event,targets)).delivered)this.service.markPreferenceDelivered(event.event_id);}catch{/* Durable preference remains pending for manual recovery. */}}return {pending:this.service.listOutbox().length+this.service.listPreferences().length};};
    const ownerAuth=createOwnerAuth({store:this.store});
-   const overviewCache=createOverviewCache(()=>reader.overview(),Date.now,createRosterSnapshotStore(this.store,config));
+   const overviewCache=createOverviewCache(native?()=>ledgerCall('ledger-roster',{baseId:config.baseId}):()=>reader.overview(),
+    Date.now,createRosterSnapshotStore(this.store,{...config,native}));
    this.invalidateRoster=options=>{overviewCache.invalidate(options);reader.sessionBooks.invalidate(options);reader.familyLedger.invalidateDirectory();};
    const ownerData=async({refresh=false,lastChecked=false}={})=>{
     const snapshot=await overviewCache.read({refresh,lastChecked});
@@ -583,8 +585,9 @@ export class AttendanceCoordinator{
    const coachEnabled=env.COACH_DASHBOARD_ENABLED==='true';let coachAuth=null;
    if(coachEnabled){const coaches=createCoachStore({store:this.store,ownerEmail:identity.ownerEmail,ownerName:identity.ownerName});coachAuth=createCoachAuth({store:this.store,coaches,origin,rpName:clubConfig.name+' Coach Desk'});
     const billingDb=native?null:airtableClient(config,env.AIRTABLE_TOKEN,airtableFetch);
-    const automationHistory=config.baseId==='appnaG94HQpEaRios'?
-     (native?query=>ledgerCall('ledger-automation-history',{query}):query=>searchAutomationHistory(billingDb,query)):null;
+    const automationHistory=native?
+     (query,actor,record)=>ledgerCall('ledger-automation-history',{query,actor,record,baseId:config.baseId}):
+     config.baseId==='appnaG94HQpEaRios'?query=>searchAutomationHistory(billingDb,query):null;
     const bookOutcome=native?async(decision,bookingId,attendanceId)=>{
      try{return await ledgerCall('books-outcome',{actor:coaches.actor(identity.ownerEmail),input:{decision,bookingId,attendanceId}});}
      finally{this.invalidateRoster();}
@@ -673,7 +676,11 @@ export class AttendanceCoordinator{
      const result=await bookingPayments(operation,{actor,input});
      if(move)this.store.run('DELETE FROM runtime_state WHERE key=?',key);
      return result;
-    }finally{this.invalidateRoster({keepLastChecked:!move});}
+    }finally{
+     // A replay can follow a committed change with a lost response. Never
+     // offer the pre-edit family or its old review after this operation.
+     this.invalidateRoster({keepLastChecked:false});
+    }
    }:null;
    const familyParentName=familyWriter('family-parent-name'),familyPlayerLink=familyWriter('family-player-link');
    const directoryCreate=familyWriter('directory-create'),familyContact=familyWriter('family-contact');
@@ -685,10 +692,10 @@ export class AttendanceCoordinator{
    const readOwnerWorkflows=gmailSync?payload=>gmailSync('owner-workflows',payload):null;
    this.ledgerCheckpoint=this.store.get("SELECT value FROM runtime_state WHERE key='operations-ledger-checkpoint'")?.value||null;
    const stage=env.NATIVE_LEDGER_STAGE==='true';
-   const ledgerReady=()=>native||!!this.ledgerCheckpoint||stage;
+   const ledgerReady=()=>native?'native':!!this.ledgerCheckpoint||stage;
    const nativeLedger=async(actor,input)=>{
     if(actor.role!=='owner')throw new CoachError('OWNER_ONLY',403);
-    if(native)return ledgerCall('ledger-query',{actor,input});
+    if(native)return ledgerCall('ledger-query',{actor,input,baseId:config.baseId});
     if(this.ledgerCheckpoint)return this.readCheckpoint('query',input);
     if(!stage)throw new CoachError('NOT_FOUND',404);
     return ledgerQuery(this.nativeStore??=initializeLedger(this.store),actor,input,new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date()));

@@ -4,6 +4,7 @@ import {parentReportMime} from './parent-report-email.mjs';
 import {marker} from './draft-rules.mjs';
 import {classifyMessage} from './gmail-message.mjs';
 import {possiblePriorConfirmation} from './confirmation-drafts.mjs';
+import {gmailInstant} from './correspondence-timing.mjs';
 const root='https://gmail.googleapis.com/gmail/v1/users/me/';
 const quote=s=>'"'+String(s||'').replace(/["\\\r\n]/g,' ')+'"';
 const header=(m,n)=>m.payload?.headers?.find(h=>h.name.toLowerCase()===n)?.value||'';
@@ -22,6 +23,50 @@ export function gmailDraftEditUrl(owner,draft){
  return /^[a-f\d]{1,16}$/i.test(id||'')?compose+id:null;
 }
 export const trashedDraft=draft=>draft?.message?.labelIds?.includes('TRASH')===true;
+// Some older event notifications carry only the tagged subject. Missing
+// addresses there must still be verified on the provider message below.
+function matchesEnvelope(message,owner,to,partial=false){
+ const headers=message.payload?.headers||[];
+ if(headers.some(h=>/^(?:cc|bcc|resent-.+)$/i.test(h.name)))return false;
+ for(const [name,expected] of [['to',to],['from',owner]]){
+  const values=headers.filter(h=>h.name.toLowerCase()===name);
+  if(!values.length&&(partial||name==='from'&&!owner))continue;
+  if(values.length!==1||typeof values[0].value!=='string')return false;
+  const address=values[0].value.trim().replace(/^"(?:[^"\\]|\\.)*"\s*(?=<)/,'');
+  if(/[;,]/.test(address)||address.split('@').length!==2||
+    expected&&addr(message,name)!==expected.toLowerCase())return false;
+ }
+ return true;
+}
+const verifiedEnvelope=(message,owner,to)=>!!to&&message.labelIds?.includes('SENT')&&
+ !message.labelIds.includes('DRAFT')&&matchesEnvelope(message,owner,to);
+// A subject edit can change both thread and Message-ID. The original
+// generated body already contains one unique per-booking footer. Refuse
+// quoted replies, forwarded copies, extra recipients and competing keys.
+export function managedReference(message,owner,to){
+ const headers=message.payload?.headers||[];
+ const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
+ if(/^\s*(?:re|fw|fwd):/i.test(subject)||headers.some(h=>/^(?:in-reply-to|references)$/i.test(h.name))||
+    ['subject','message-id'].some(key=>headers.filter(h=>h.name.toLowerCase()===key).length>1))return null;
+ const tagged=subject.match(/\bSSMAIL-[0-9a-f]{22}\b/ig)||[];
+ if(tagged.length>1||!tagged.length&&!owner||!matchesEnvelope(message,owner,to,!!tagged.length))return null;
+ const messageId=header(message,'message-id').trim().match(/^<(SSMAIL-[0-9a-f]{22})@starsoccer\.ca>$/i)?.[1];
+ const keys=new Set(tagged.map(tag=>tag.toLowerCase()));
+ if(messageId)keys.add(messageId.toLowerCase());
+ function inspect(part){
+  if(part?.filename)return true;
+  if(/^text\/(html|plain)$/.test(part?.mimeType)&&part.body?.data){
+   if(part.body.data.length>512000)return false;
+   const text=Buffer.from(part.body.data,'base64url').toString('utf8');
+   if(/<blockquote|gmail_quote|^>|forwarded message|wrote:\s*$/im.test(text))return false;
+   const refs=[...text.matchAll(/Email reference:\s*(SSMAIL-[0-9a-f]{22})\b/ig)];
+   if(refs.length>1)return false;
+   if(refs.length)keys.add(refs[0][1].toLowerCase());
+  }
+  return (part?.parts||[]).every(inspect);
+ }
+ return inspect(message.payload)&&keys.size===1?[...keys][0]:null;
+}
 function exactReference(message,reference){
  const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
  return header(message,'message-id').toLowerCase()==='<'+reference.toLowerCase()+'@starsoccer.ca>'||
@@ -33,6 +78,12 @@ export function mime(c,to=c.to){
   'MIME-Version: 1.0','Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',body].join('\r\n')).toString('base64url');
 }
 export function draftMailbox({read,fetchFn,access,owner}){
+ const verifiedTimes=new Map();
+ function verifiedMessage(m){
+  const at=gmailInstant(m.internalDate);
+  if(at)verifiedTimes.set(m.id,at);
+  return m.id;
+ }
  async function write(path,method,message){
   const r=await fetchFn(new URL(path,root),{method,redirect:'manual',signal:AbortSignal.timeout(15000),headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify({message})});
   if(!r.ok)throw Error('GMAIL_'+r.status);
@@ -108,7 +159,8 @@ export function draftMailbox({read,fetchFn,access,owner}){
       header(m,'cc')||header(m,'bcc')||header(m,'to').includes(','))return null;
    return d;
   },
-  async sent(id,to){const m=await info(id);return m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&(!to||addr(m,'to')===to)?m.id:null;},
+  sentTime:id=>verifiedTimes.get(id),
+  async sent(id,to){const m=await info(id);return m.id===id&&verifiedEnvelope(m,owner,to)?verifiedMessage(m):null;},
   async prior(c){
    if(c.kind==='Confirmation')return priorConfirmation(c);
    const q='in:anywhere {in:sent in:drafts} to:'+c.to+' ';
@@ -152,15 +204,21 @@ export function draftMailbox({read,fetchFn,access,owner}){
   async findSent(key,log,{exact=false}={}){
    const to=log.Recipient;
    const ref=marker(key);
-   const valid=m=>m.labelIds?.includes('SENT')&&!m.labelIds.includes('DRAFT')&&addr(m,'to')===to;
-   const results=await search('in:sent {rfc822msgid:'+ref+'@starsoccer.ca "'+ref+'"}');
-   const hits=[];for(const {id} of results){const m=await info(id);if(valid(m)&&exactReference(m,ref))hits.push(m.id);}
-   if(hits.length===1)return hits[0];
+   const valid=m=>verifiedEnvelope(m,owner,to);
+   const page=await read('messages',[['q','in:sent {rfc822msgid:'+ref+'@starsoccer.ca "'+ref+'"}'],['maxResults','10']]);
+   if(page.nextPageToken)return null;
+   const hits=[];
+   for(const {id} of page.messages||[]){
+    const m=await read('messages/'+encodeURIComponent(id),[['format','full']]);
+    if(m.id===id&&valid(m)&&managedReference(m,owner,to)===ref.toLowerCase())hits.push(m);
+   }
+   if(hits.length===1)return verifiedMessage(hits[0]);
    if(!hits.length&&log['Gmail thread ID']){
-    let t;try{t=await read('threads/'+encodeURIComponent(log['Gmail thread ID']),[['format','metadata']]);}catch(e){if(e.message!=='GMAIL_404')throw e;}
+    let t;try{t=await read('threads/'+encodeURIComponent(log['Gmail thread ID']),[['format','full']]);}catch(e){if(e.message!=='GMAIL_404')throw e;}
     const messages=t?.messages||[];
     const needReference=exact||messages.some(m=>m.labelIds?.includes('DRAFT')&&m.labelIds.includes('TRASH'));
-    const sent=messages.filter(m=>valid(m)&&(!needReference||exactReference(m,ref)));if(sent.length===1)return sent[0].id;
+    const sent=messages.filter(m=>valid(m)&&managedReference(m,owner,to)===ref.toLowerCase()&&(!needReference||exactReference(m,ref)));
+    if(sent.length===1)return verifiedMessage(sent[0]);
    }
    return null;
   },

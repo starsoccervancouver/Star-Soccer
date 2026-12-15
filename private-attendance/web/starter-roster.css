@@ -1,0 +1,11 @@
+.academy-roster button.roster-manage { min-height:44px; width:100%; margin-top:12px; }
+.roster-editor .camp-content { display:flex; flex-direction:column; gap:12px; }
+.roster-editor .camp-content > * { flex:none; }
+.roster-editor .roster-entry { display:flex; align-items:center; justify-content:space-between; gap:12px; border-top:var(--camp-line); padding-block:10px; }
+.roster-editor .roster-entry button { flex:none; font-size:13px; }
+.roster-editor .roster-options { max-height:196px; overflow:auto; }
+.roster-editor .roster-removed summary { padding-block:12px; color:var(--desk-gold); font-weight:700; cursor:pointer; }
+.roster-editor .roster-guest { display:grid; grid-template-columns:minmax(0,1fr) 76px; gap:12px; border-top:var(--camp-line); padding-top:14px; }
+.roster-editor .roster-guest button { grid-column:1/-1; }
+.roster-editor .camp-heading h2 { overflow-wrap:anywhere; }
+.roster-editor button:disabled { opacity:.55; }

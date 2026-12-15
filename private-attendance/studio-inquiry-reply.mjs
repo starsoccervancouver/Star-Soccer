@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {classifyMessage} from './gmail-message.mjs';
 import {parentEmailSource} from './studio-parent-notes.mjs';
 import {gmailDraftEditUrl} from './draft-mailbox.mjs';
+import {gmailInstant} from './correspondence-timing.mjs';
 import {isMailId} from './parent-email-notes.mjs';
 import {inboxPolicy} from './attention-inbox.mjs';
 
@@ -151,13 +152,14 @@ export function studioInquiryReplies({db,storage,read,create,labels,owner,clock=
     throw error;
    }
    if(!draft?.id||draft.message?.threadId!==source.thread||!isMailId(draft.message?.id))throw Error('INQUIRY_DRAFT_UNCERTAIN');
-   draft={id:draft.id,message:{id:draft.message.id,threadId:source.thread}};
+   draft={id:draft.id,message:{id:draft.message.id,threadId:source.thread},
+    activity:{firstDraftAt:gmailInstant(draft.message.internalDate),draftObservedAt:new Date(clock()).toISOString()}};
   }
   await storage.put(key,{phase:'link',draft});
   const link=gmailDraftEditUrl(owner,draft);
   if(!link)return {status:'review'};
   await storage.put(replyIndex(source.original),id);
-  await db.save('intake',{'Reply workflow':'Awaiting approval','Gmail draft ID':draft.id,'Reply draft link':link},{id:row.id});
+  await db.save('intake',{'Reply workflow':'Awaiting approval','Gmail draft ID':draft.id,'Reply draft link':link},{id:row.id,activity:draft.activity});
   await storage.put(key,{phase:'done',draftId:draft.id});
   return {status:'drafted'};
  }
@@ -200,5 +202,6 @@ export async function observeInquiryReplySent({message,storage,db}){
  if(!f||f['Gmail thread ID']!==message.threadId||address(f['Parent email'])!==address(header(message,'to'))||
     f['Gmail draft ID']!==draftId||f['Reply workflow']!=='Awaiting approval')return;
  const link='https://mail.google.com/mail/u/?authuser=romeo%40starsoccer.ca#all/'+message.id;
- await db.save('intake',{'Reply workflow':'Sent - confirmed','Next action':[f['Next action'],'Inquiry reply verified in Gmail Sent: '+link].filter(Boolean).join('\n')},{id:row.id});
+ await db.save('intake',{'Reply workflow':'Sent - confirmed','Next action':[f['Next action'],'Inquiry reply verified in Gmail Sent: '+link].filter(Boolean).join('\n')},
+  {id:row.id,activity:{sentId:message.id,sentAt:gmailInstant(message.internalDate)}});
 }

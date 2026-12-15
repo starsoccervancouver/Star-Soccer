@@ -55,12 +55,48 @@ test('source-only export excludes private state and old identity, refuses overwr
   const manifest=JSON.parse(await fs.readFile(path.join(destination,'source-manifest.json'),'utf8'));assert.equal(manifest.containsPrivateData,false);assert.equal(manifest.automaticDeployment,false);
   for(const entry of manifest.files){assert(!/(\.wrangler|\.dpapi|\.pending|wrangler\.live|PRODUCTION\.md|(^|\/)data\/|(^|\/)outputs\/|assets\.generated|node_modules)/i.test(entry.path));if(!entry.path.endsWith('.woff2')){const contents=await fs.readFile(path.join(destination,entry.path),'utf8');assert(!contents.includes('starsoccervancouver@gmail.com'),entry.path);assert(!contents.includes('https://attendance.starsoccer.ca'),entry.path);}}
   assert(!SOURCE_FILES.includes('private-attendance/prepare-draft.mjs'));
+  for (const override of [
+    {name:'Star Soccer'}, {siteUrl:'https://attendance.starsoccer.ca/'},
+    {siteUrl:'https://academy.test/owner%40academy.test'}, {name:'Example owner@academy.test'}
+  ]) {
+    await assert.rejects(()=>exportCoachDesk({destination:path.join(parent,'unsafe'),config:{...club,...override}}),
+      /INDEPENDENT_PUBLIC_CLUB_REQUIRED/);
+  }
+  const other = path.join(parent,'second-club');
+  const second = {...club,name:'Example & Co',siteUrl:'https://other-independent-field.test/'};
+  await exportCoachDesk({destination:other,config:second});
+  const names = new Set();
+  for (const [dir,expected,forbidden] of [[destination,club,second],[other,second,club]]) {
+    const read = file=>fs.readFile(path.join(dir,file));
+    const listing=JSON.parse(await read('source-manifest.json'));
+    for (const {path:file,sha256} of listing.files) {
+      const bytes=await read(file);
+      assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),sha256);
+      if (!file.endsWith('.woff2')) {
+        const text=bytes.toString();
+        assert.doesNotMatch(text,/star[ ._-]*soccer|api\.airtable\.com|BEGIN (?:RSA )?PRIVATE KEY/i,file);
+        assert(!text.includes(forbidden.siteUrl),file);
+      }
+    }
+    assert.deepEqual(JSON.parse(await read('private-attendance/club-config.json')),expected);
+    const config=(await read('private-attendance/cloudflare/wrangler.club.toml')).toString();
+    assert.match(config,/new_sqlite_classes = \["AttendanceCoordinator"\]/);
+    assert.match(config,/OFFSITE_BACKUPS = "disabled"/);
+    assert.doesNotMatch(config,/account_id|script_name|cron|routes\s*=|OWNER_SETUP_HASH|r2_buckets/);
+    names.add(config.match(/^name = "(coach-desk-new-club-[a-f0-9]+)"/)[1]);
+  }
+  assert.equal(names.size,2);
+  assert.match((await fs.readFile(path.join(other,'private-attendance/web/logo.svg'))).toString(),/Example &amp; Co/);
   const mark='private-attendance/web/coach-desk-mark.svg';
   assert(manifest.files.some(file=>file.path===mark));
   assert.equal(await fs.readFile(path.join(destination,mark),'utf8'),await fs.readFile(path.join(__dirname,'..',mark),'utf8'));
   const wrangler=await fs.readFile(path.join(destination,'private-attendance/cloudflare/wrangler.club.toml'),'utf8');assert.match(wrangler,/ATTENDANCE_MODE = "disabled"/);assert.match(wrangler,/LIVE_AIRTABLE_WRITES = "false"/);assert(!wrangler.includes('script_name'));assert(!wrangler.includes('account_id'));assert(!wrangler.includes('star-soccer-private-attendance'));
   const deploy=await import(require('node:url').pathToFileURL(path.join(destination,'private-attendance/deployment-config.mjs')).href);assert.throws(()=>deploy.deploymentIdentity(),/EXPLICIT_CLUB_IDENTITY_REQUIRED/);
-  const worker=await fs.readFile(path.join(destination,'private-attendance/cloudflare/production-worker.mjs'),'utf8');assert(worker.includes('this.coachOnly=true;'));
+  assert.match(wrangler,/main = "starter-worker\.mjs"/);
+  assert.match(wrangler,/LEDGER_DATA_PROVIDER = "native"/);
+  const worker=await fs.readFile(path.join(destination,'private-attendance/cloudflare/starter-worker.mjs'),'utf8');
+  assert.match(worker,/initializeNativeStarter/);
+  assert(!manifest.files.some(file=>/\/(production-worker|gmail-cloud|prepare-draft|airtable-transport)\.mjs$/.test(file.path)));
   await assert.rejects(()=>exportCoachDesk({destination,config:club}),/DESTINATION_EXISTS/);
   await assert.rejects(()=>exportCoachDesk({destination:path.join(__dirname,'../outputs/forbidden-clone'),config:club}),/OUTSIDE_SOURCE/);
 });

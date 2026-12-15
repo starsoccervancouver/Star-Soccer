@@ -189,7 +189,7 @@ export function createRosterReader({baseId,token,tableMap,summaryStore,verifiedC
   if(forOverview&&generation===booksReader.revision())recentRoster={sessions,attendance:second,expires:clock().getTime()+10000};
   return {tables,observedAt};
  }
- return {familyLedger:createFamilyLedger(read),sessionBooks,paymentBooks,async overview(){const {tables,observedAt}=await collect(true);return buildOwnerOverview(tables,observedAt,verifiedContacts,{baseId,tables:tableMap});},async read(revision,sessionId){if(!/^rec[A-Za-z0-9]{14}$/.test(sessionId||''))throw new Error('EXACT_SESSION_REQUIRED');const {tables,observedAt}=await collect();
+ return {familyLedger:createFamilyLedger(read),sessionBooks,paymentBooks,async overview(){const {tables,observedAt}=await collect(true);return buildOwnerOverview(tables,observedAt,verifiedContacts,{baseId,tables:tableMap,native:!!nativeRead});},async read(revision,sessionId){if(!/^rec[A-Za-z0-9]{14}$/.test(sessionId||''))throw new Error('EXACT_SESSION_REQUIRED');const {tables,observedAt}=await collect();
   tables.sessions=tables.sessions.filter(r=>r.id===sessionId);if(tables.sessions.length!==1)throw new Error('SESSION_NOT_FOUND');tables.attendance=tables.attendance.filter(r=>links(r.fields.Session).includes(sessionId));
   return normalizeAirtableRoster({tables,observedAt,revision,verifiedContacts,timeZone});}};
 }

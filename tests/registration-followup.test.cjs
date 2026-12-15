@@ -31,6 +31,22 @@ test('returning, unknown, drafts, incoming mail and the wrong recipient never st
   s.messages=[msg('confirm',labels,from,to,'Registration confirmed | SS-REG-001')];assert.equal(run(s).results[0].outcome,'no verified sent confirmation');
  }
 });
+test('a clean subject on a verified confirmation produces a contextual reply check without another confirmation',()=>{
+ const s=fixture(),r=s.registrations[0];
+ r['Requested option']='Weekend camp';r['Next session date']='2026-11-28';
+ const confirmation=msg('confirm',['SENT'],mail,parent,'Your place is reserved');
+ s.messages=[confirmation];
+ const {items}=run(s);
+ assert.equal(items.length,1);
+ assert.equal(items[0].bookingId,'b1');
+ assert.equal(items[0].sentId,'confirm');
+ assert.equal(items[0].sentAt,new Date(start).toISOString());
+ assert.match(items[0].context,/Example Child · Example Payer · Weekend camp · 2026-11-28/);
+ assert.match(items[0].reason,/no reply or payment/);
+ assert.doesNotMatch(items[0].label,/send|confirm/i);
+ delete r['Confirmation Gmail ID'];
+ assert.equal(run(s).items.length,0,'a sent message with the same recipient alone is insufficient');
+});
 test('late family reply in a separately linked conversation clears an existing item',()=>{
  const s=fixture();assert.equal(run(s).items.length,1);
  s.messages.push(msg('old',['INBOX'],parent,mail,'Earlier',start-1),msg('unrelated',['INBOX'],parent,mail,'A different program',start+1,'other'),

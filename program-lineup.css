@@ -28,19 +28,12 @@ body.training-compact .fall-program-hero { background: #08152370; }
 
 body.training-compact .training-intro { color: #bdcddd; }
 
-body.winter-camps-page .camp-comparison,
 body.winter-camps-page .camp-week-card {
   background: var(--lineup-surface);
   border-color: var(--lineup-border);
   border-radius: 16px;
 }
 
-.winter-camps-page .camp-comparison-table th { color: var(--lineup-text); }
-.winter-camps-page .camp-comparison-table thead a { color: var(--lineup-accent); }
-.winter-camps-page .camp-comparison-table :is(th, td) { border-color: var(--lineup-border); }
-.winter-camps-page .camp-comparison-table :is(th, td):nth-child(2) { background: var(--lineup-raised); }
-.winter-camps-page .camp-comparison-table tbody td { font-variant-numeric: tabular-nums; }
-.winter-camps-page .camp-comparison-table thead a { min-height: 44px; }
 
 body.training-compact #sessions .schedule-entry {
   background: var(--lineup-surface);
@@ -70,14 +63,14 @@ body.training-compact #sessions .schedule-price {
 body.training-compact #sessions .schedule-price [data-pass-value] { grid-column: 2; }
 body.training-compact #sessions #adult-women .schedule-price { grid-template-columns: 1fr; }
 
-body.winter-camps-page .camp-comparison .winter-camp-cta,
+body.winter-camps-page .camp-chooser .winter-camp-cta,
 body.training-compact #sessions .schedule-direct-actions .button:not(.button-ghost) {
   min-height: 48px;
   border-color: var(--lineup-accent);
   background: var(--lineup-accent);
   color: var(--lineup-background);
 }
-body.winter-camps-page .camp-comparison .winter-camp-cta:hover,
+body.winter-camps-page .camp-chooser .winter-camp-cta:hover,
 body.training-compact #sessions .schedule-direct-actions .button:not(.button-ghost):hover {
   background: #c9e9ff;
 }
@@ -96,3 +89,58 @@ body.winter-camps-page :is(#winter-camp-title, #camp-comparison-title) {
 }
 body.winter-camps-page #winter-camp-title { font-size: clamp(1.65rem, 4vw, 2.75rem); }
 body.winter-camps-page #camp-comparison-title { font-size: clamp(1.3rem, 2.6vw, 1.8rem); }
+
+/* Let families compare confirmed weeks without scrolling through a second price table. */
+.winter-camps-page .camp-chooser {
+  width: min(1040px, calc(100% - 32px));
+  margin: 0 auto 24px;
+}
+.winter-camps-page .camp-chooser > p { margin: 6px 0 14px; }
+body.winter-camps-page .camp-chooser .camp-week-grid {
+  width: 100%;
+  margin: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.winter-camps-page .camp-chooser .camp-week-card {
+  padding: clamp(14px, 2.5vw, 22px);
+}
+.winter-camps-page .camp-week-card h3 {
+  min-height: 2.6em;
+  margin: 0;
+  font: 800 clamp(1.1rem, 2vw, 1.4rem)/1.3 Manrope, system-ui, sans-serif;
+  color: var(--lineup-text);
+}
+.winter-camps-page .camp-card-location {
+  margin: 3px 0 12px;
+  color: var(--lineup-accent);
+}
+.winter-camps-page .camp-week-prices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.winter-camps-page .camp-week-prices > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 6px;
+  border-radius: 8px;
+  background: var(--lineup-raised);
+  color: var(--lineup-text);
+}
+.winter-camps-page .camp-week-prices dt { font-size: .85rem; }
+.winter-camps-page .camp-week-prices dd {
+  margin: 0;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+body.winter-camps-page .camp-week-card .camp-card-highlight { flex: 1; }
+.winter-camps-page .camp-confirmation { margin: 3px 0 6px; font-size: .9rem; }
+@media (max-width: 700px) {
+  body.winter-camps-page .camp-chooser .camp-week-grid { grid-template-columns: minmax(0, 1fr); }
+  .winter-camps-page .camp-week-card h3 { min-height: auto; }
+}

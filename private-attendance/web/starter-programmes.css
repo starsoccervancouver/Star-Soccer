@@ -1,0 +1,121 @@
+.camp-panel,.camp-dialog {
+  --camp-line:1px solid var(--desk-line);
+  text-align:left; min-width:0; overflow-wrap:anywhere; color:var(--desk-ink);
+}
+.camp-panel { margin-bottom:16px }
+.camp-heading,.camp-actions,.camp-bar { display:flex; gap:10px; align-items:center; justify-content:space-between }
+:is(.camp-panel,.camp-dialog) :is(h2,h3,p) { margin:0; overflow-wrap:anywhere }
+:is(.camp-panel,.camp-dialog) button { width:auto; min-height:44px; white-space:normal; line-height:1.25; font-size:14px }
+:is(.camp-panel,.camp-dialog) .camp-heading button { flex-shrink:0 }
+.camp-panel .camp-item { border-top:var(--camp-line); margin-top:14px; padding-top:14px }
+.camp-panel .camp-hint,.camp-dialog .camp-hint { color:var(--desk-muted); font-size:14px; line-height:1.55 }
+.camp-panel .camp-hint:not(:empty) { margin-top:8px }
+.camp-panel .camp-hint[role=status] { color:var(--desk-gold) }
+.camp-panel .camp-meta { display:flex; align-items:center; gap:10px; margin-top:4px; font-size:14px; color:var(--desk-muted) }
+.camp-panel .camp-meta strong { color:var(--desk-gold); font-size:16px; font-variant-numeric:tabular-nums }
+.camp-panel .camp-meta span { border-left:var(--camp-line); padding-left:10px }
+.camp-panel .camp-state { font-size:12px; font-weight:750; background:var(--desk-warning-soft); color:var(--desk-amber); padding:4px 9px; border-radius:8px; text-align:center; line-height:1.4 }
+.camp-panel .camp-state.published { background:var(--desk-success-soft); color:var(--desk-green) }
+.camp-actions { justify-content:flex-start; margin-top:12px; flex-wrap:wrap; gap:6px }
+.camp-actions button { padding-inline:12px; min-height:42px; font-size:13px }
+.camp-actions .button { margin-left:auto }
+.camp-panel button.camp-open-list {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px;
+  width:100%; margin-top:12px; padding:12px; text-align:left;
+  border:var(--camp-line); background:var(--desk-navy-soft); color:var(--desk-ink); border-radius:12px;
+}
+.camp-panel .camp-open-list span+span { color:var(--desk-gold); font-size:13px }
+.camp-panel .camp-open-list span.pending,.camp-dialog .camp-reason,.camp-dialog span.pending { color:var(--desk-amber) }
+.camp-panel .camp-draft-count { flex-basis:100%; border-top:var(--camp-line); padding-top:8px }
+.camp-dialog .camp-entry { border-top:var(--camp-line); margin-top:16px; padding-top:14px }
+.camp-dialog .camp-entry .camp-heading { padding:0; margin-bottom:4px; background:none; border:0; font-size:16px }
+.camp-dialog .camp-entry .camp-heading span { flex-shrink:0; font-size:13px; font-weight:750 }
+.camp-dialog .camp-entry .confirmed { color:var(--desk-green) }
+.camp-item summary, .camp-dialog .camp-entry summary { cursor:pointer; color:var(--desk-gold); font-size:14px; font-weight:700; padding:10px 0; min-height:44px }
+.camp-dialog .camp-reason,.camp-dialog .camp-empty { margin-top:12px; font-size:14px }
+.camp-dialog .camp-draft-line,.camp-dialog .camp-letter-brand { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.camp-dialog .camp-draft-line button { color:var(--desk-gold); padding-inline:14px }
+.camp-dialog .camp-draft-issue { padding:14px; border-radius:12px; background:var(--desk-warning-soft); font-size:14px }
+.camp-dialog .camp-draft-issue strong { color:var(--desk-amber) }
+.camp-dialog .camp-draft-issue p { margin:6px 0 10px; color:var(--desk-ink) }
+.camp-dialog .camp-letter { --letter-accent:var(--desk-gold); font-size:15px; line-height:1.55 }
+.camp-dialog .camp-letter-brand { color:var(--letter-accent); font-size:16px; letter-spacing:-.02em }
+.camp-dialog .camp-letter-brand span { padding:4px 10px; background:var(--letter-accent); color:#11171a; font-size:12px; font-weight:800; border-radius:8px; letter-spacing:0 }
+.camp-dialog .camp-letter-to { margin:14px 0 6px; font-size:14px }
+.camp-dialog .camp-letter-to span { color:var(--desk-muted); margin-right:10px }
+.camp-dialog .camp-letter h3 { font-size:18px; line-height:1.35; letter-spacing:-.025em }
+.camp-dialog .camp-letter-text { border-top:var(--camp-line); margin-top:16px; padding-top:16px; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text }
+.camp-dialog .camp-letter-note { margin-top:12px; padding:10px 12px; border-radius:10px; background:var(--desk-accent-soft); color:var(--desk-gold); font-size:14px }
+.camp-dialog .camp-payment-line,.camp-dialog .camp-receipt {
+  display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+  font-size:15px; font-variant-numeric:tabular-nums;
+}
+.camp-dialog .camp-payment-line { margin:2px 0 10px }
+.camp-dialog .camp-payment-line .pending,.camp-dialog .camp-voided { color:var(--desk-amber) }
+.camp-dialog .camp-settled { color:var(--desk-green) }
+.camp-dialog .camp-payments { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; line-height:1.45 }
+.camp-dialog .camp-payment-person summary { margin-top:4px; font-size:14px; color:var(--desk-gold); cursor:pointer }
+.camp-dialog .camp-balance { padding:14px 16px; border-radius:14px; border:var(--camp-line); background:var(--desk-navy-soft); font-variant-numeric:tabular-nums }
+.camp-dialog .camp-balance strong { font-size:23px; letter-spacing:-.035em }
+.camp-dialog .camp-balance strong:not(.camp-settled) { color:var(--desk-gold) }
+.camp-dialog .camp-methods { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.camp-dialog .camp-methods button { min-height:48px }
+.camp-dialog .camp-methods button[aria-pressed=true] { background:var(--desk-accent-soft); border:1px solid var(--desk-gold); color:var(--desk-gold) }
+.camp-dialog .camp-methods button[aria-pressed=true]::before { content:'✓'; margin-right:5px }
+.camp-dialog .camp-payment-history h3 { font-size:16px; margin-bottom:8px }
+.camp-dialog .camp-receipt { border-top:var(--camp-line); padding:12px 0 }
+.camp-dialog .camp-receipt:last-child { padding-bottom:0 }
+.camp-dialog .camp-receipt .camp-hint,.camp-dialog .camp-voided { font-size:13px }
+.camp-dialog .camp-voided { margin-top:6px }
+.camp-dialog .camp-receipt button,.camp-dialog .camp-payment-line button { padding-inline:12px; font-size:13px }
+.camp-dialog:has(.camp-payments) .camp-bar button:disabled { opacity:.55; cursor:default }
+.camp-dialog .camp-bar:empty { display:none }
+.camp-dialog {
+  position:fixed; width:min(740px,95vw); max-width:none; max-height:92vh; max-height:92dvh;
+  padding:0; border:var(--camp-line); border-radius:20px; background:var(--desk-surface);
+  margin:auto; box-shadow:0 20px 90px #0009;
+}
+.camp-dialog[open] { display:flex; flex-direction:column; overflow:hidden }
+.camp-dialog::backdrop { background:#070c0ed9; backdrop-filter:blur(5px) }
+body:has(.camp-dialog[open]) { overflow:hidden }
+.camp-dialog .camp-heading,.camp-dialog .camp-bar { flex:none; padding:14px 22px; background:var(--desk-navy-soft) }
+.camp-dialog .camp-heading { border-bottom:var(--camp-line) }
+.camp-dialog .camp-bar { justify-content:flex-end; border-top:var(--camp-line) }
+.camp-dialog .camp-heading h2 { font-size:21px; letter-spacing:-.04em }
+.camp-dialog .camp-content { padding:22px; min-height:0; overflow:auto; overscroll-behavior:contain }
+.camp-dialog .camp-form { display:block }
+.camp-dialog .camp-form fieldset {
+  padding:0; margin:0; border:0; min-width:0; display:grid; gap:15px;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
+.camp-dialog .camp-form fieldset + fieldset { margin-top:26px }
+.camp-dialog legend { color:var(--desk-gold); font-size:13px; padding:0; margin:0 0 12px; line-height:1.5; font-weight:800 }
+.camp-dialog label { margin:0; display:grid; grid-template-columns:minmax(0,1fr); gap:7px; min-width:0; font-size:14px; color:var(--desk-ink) }
+.camp-dialog :is(input,textarea,select) { width:100%; min-width:0; max-width:100%; min-height:46px; margin:0; padding:10px 12px; border-radius:10px; font-size:16px; color:var(--desk-ink); background:var(--desk-field) }
+.camp-dialog input[type=date],.camp-dialog input[type=time] { padding-inline:7px; display:block; min-height:46px; appearance:none }
+.camp-dialog input::-webkit-date-and-time-value { text-align:left; min-height:1.4em }
+.camp-dialog .span { grid-column:1/-1 }
+.camp-dialog .camp-days div { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; max-height:192px; overflow:auto }
+.camp-dialog .camp-days button { font-size:13px; padding:8px 11px }
+.camp-dialog .camp-days button[aria-pressed=true] { border:1px solid var(--desk-gold); color:var(--desk-gold); background:var(--desk-accent-soft) }
+.camp-dialog .camp-days button[aria-pressed=false] { text-decoration:line-through }
+.camp-dialog .camp-feedback:not(:empty) { background:var(--desk-canvas); font-size:14px; color:var(--desk-gold); padding:10px 22px }
+.camp-dialog .camp-preview { background:var(--desk-navy); flex:1 1 auto; display:flex; flex-direction:column; height:75vh; height:75dvh; padding:0 }
+.camp-dialog .camp-preview iframe { width:100%; flex:1 1 auto; border:0; min-height:100px }
+.camp-dialog .camp-preview p { padding:10px 22px; font-size:13px; color:var(--desk-blue); background:var(--desk-inset) }
+.camp-dialog .camp-share { display:grid; grid-template-columns:minmax(0,1fr); gap:16px }
+.camp-dialog .camp-share a { color:var(--desk-gold); font-size:14px; justify-self:start; text-decoration:underline; text-underline-offset:4px }
+.camp-dialog button.camp-danger { border:1px solid var(--desk-red); color:var(--desk-red); background:var(--desk-danger-soft) }
+@media (max-width:600px){
+  .camp-panel .camp-heading h2 { font-size:18px }
+  .camp-actions button { flex-grow:1 }
+  .camp-dialog { width:100vw; max-height:100vh; max-height:100dvh; border:0; border-radius:18px 18px 0 0; margin:auto 0 0 }
+  .camp-dialog:has(.camp-preview),.camp-dialog:has(.camp-form) { height:100vh; height:100dvh; border-radius:0 }
+  .camp-dialog .camp-content { padding:16px }
+  .camp-dialog .camp-heading,.camp-dialog .camp-bar { padding:10px 16px }
+  .camp-dialog .camp-heading { padding-top:max(env(safe-area-inset-top),10px) }
+  .camp-dialog .camp-bar { padding-bottom:max(env(safe-area-inset-bottom),10px) }
+  .camp-dialog .camp-bar button { flex:1; padding:10px 6px }
+  .camp-dialog .camp-form fieldset { gap:12px }
+  .camp-dialog .camp-form label { font-size:13px }
+}

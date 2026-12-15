@@ -27,13 +27,14 @@ function normalize(value){
 
 // Read only the Books tables. Links and status come from the native ledger.
 // Source facts, including dated price agreements and pass assignments, stay intact.
-export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
+export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[],history){
   const kinds=[...Object.values(names),...extraTables],args=kinds.map(()=>'?').join(',');
   const definitions=new Map(schema.map(t=>[t.name,t.fields]));
   const records=new Map(),nativeIds=new Map(),tables={};
   const edits=new Map();
-  for(const row of db.all("SELECT record,action,payload FROM ol_event WHERE action IN ('family-contact-updated','directory-record-updated') ORDER BY rowid")){
-    const {after,fields}=JSON.parse(row.payload);
+  for(const row of db.all("SELECT record,action,payload,time FROM ol_event WHERE action IN ('family-contact-updated','directory-record-updated') ORDER BY rowid")){
+    const {after,fields,activity}=JSON.parse(row.payload);
+    if(history && fields)history.event(row.record,row.time,fields,activity);
     const patch=after?{'Guardian name':after.name,Email:after.email,Phone:after.phone}:fields;
     edits.set(row.record,{...edits.get(row.record),...patch});
   }
@@ -50,10 +51,12 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[]){
     if(statusFields[r.kind]&&r.status)fields[statusFields[r.kind]]=r.status;
     records.get(r.kind).set(r.source_id,fields);
     nativeIds.get(r.kind).set(r.source_id,r.id);
+    history?.row(r,fields);
   }
   for(const e of db.all('SELECT a.kind,a.source_id,l.field,coalesce(b.source_id,l.target) AS target FROM ol_link l JOIN ol_record a ON a.id=l.origin LEFT JOIN ol_record b ON b.id=l.target WHERE a.kind IN ('+args+') ORDER BY l.origin,l.field,l.target',...kinds)){
     const fields=records.get(e.kind).get(e.source_id);
     (fields[e.field]??=[]).push(e.target);
+    history?.link(e);
   }
   return {records,tables:projectCurrentBooks(records,today),nativeIds};
 }

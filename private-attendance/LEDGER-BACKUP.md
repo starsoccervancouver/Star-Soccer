@@ -13,6 +13,8 @@ The planned schedule is daily at 4:45 a.m. Vancouver time, 11:45 UTC. The privat
 
 ## Isolated restore check
 
+Live-format backups now preserve journal insertion order for edits to the same record. Migration checkpoint ordering is unchanged. Older archives stored in key order cannot reliably reproduce the order of earlier edits. Check the latest edited contacts and booking details separately when verifying an older recovery.
+
 Download one encrypted archive through authorized private storage access. Set NATIVE_LEDGER_BACKUP_KEY from the private secrets store and use:
 
     node scripts/verify-native-ledger-backup.mjs PATH_TO_PRIVATE_ARCHIVE

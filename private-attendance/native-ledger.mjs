@@ -1,33 +1,12 @@
 import {deny} from './coach-store.mjs';
 import {currentLedgerBooks,hasBookFields,ledgerBooksSummary} from './native-ledger-books.mjs';
-import {createHash} from 'node:crypto';
+import {canonical,digest,initializeLedger,nativeId} from './native-ledger-schema.mjs';
+export {canonical,initializeLedger,nativeId};
 
-const digest = value => createHash('sha256').update(value).digest('hex');
-const stable = value => Array.isArray(value) ? value.map(stable) : value && typeof value === 'object'
-  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
-export const canonical = value => JSON.stringify(stable(value));
-export const nativeId = (base, table, record) => digest(canonical([base, table, record])).slice(0,32);
 const selectName = value => typeof value === 'string' ? value : value?.name ?? '';
 export const statusField = {'Payments':'Verification','Payment Allocations':'Review status','Bookings':'Booking status','Attendance':'Attendance status','Dated Attendance (internal)':'Session status','Follow-ups':'Status','Players':'Player status','Website Registrations':'Status','Recurring Enrollments':'Enrollment status','RSVP Reminders':'Send status','Email Intake':'Review','Email Draft Log':'Status'};
 const dateField = {'Bookings':'Start date','Payments':'Payment date','Dated Attendance (internal)':'Date','Follow-ups':'Due date','Website Registrations':'Received at','Attendance':'Session date'};
 const requiredLinks = {'Players':['Family'],'Bookings':['Player','Family'],'Attendance':['Player','Session'],'Payment Allocations':['Payment','Booking'],'Recurring Enrollments':['Player','Weekly program'],'Player Coaching Notes':['Player']};
-export function initializeLedger(db) {
-  for (const statement of [
-    'CREATE TABLE IF NOT EXISTS ol_import (hash TEXT PRIMARY KEY, base TEXT NOT NULL, checked TEXT NOT NULL, schema_json TEXT NOT NULL)',
-    'CREATE TABLE IF NOT EXISTS ol_catalog (kind TEXT PRIMARY KEY, source_id TEXT NOT NULL UNIQUE, expected INTEGER NOT NULL)',
-    'CREATE TABLE IF NOT EXISTS ol_record (id TEXT PRIMARY KEY, kind TEXT NOT NULL REFERENCES ol_catalog(kind), source_id TEXT NOT NULL, created TEXT NOT NULL, label TEXT NOT NULL, status TEXT NOT NULL, day TEXT NOT NULL, evidence TEXT NOT NULL, UNIQUE(kind,source_id))',
-    'CREATE INDEX IF NOT EXISTS ol_schedule ON ol_record(kind,day,id)',
-    'CREATE INDEX IF NOT EXISTS ol_page ON ol_record(kind,id)',
-    'CREATE TABLE IF NOT EXISTS ol_link (origin TEXT NOT NULL REFERENCES ol_record(id), field TEXT NOT NULL, target TEXT NOT NULL, PRIMARY KEY(origin,field,target))',
-    'CREATE INDEX IF NOT EXISTS ol_inverse ON ol_link(target,origin)',
-    'CREATE TABLE IF NOT EXISTS ol_money (record TEXT NOT NULL REFERENCES ol_record(id), field TEXT NOT NULL, cents INTEGER, PRIMARY KEY(record,field))',
-    'CREATE TABLE IF NOT EXISTS ol_issue (record TEXT NOT NULL REFERENCES ol_record(id), reason TEXT NOT NULL, PRIMARY KEY(record,reason))',
-    'CREATE TABLE IF NOT EXISTS ol_finance (record TEXT NOT NULL REFERENCES ol_record(id), entry TEXT NOT NULL, cents INTEGER, PRIMARY KEY(record,entry))',
-    'CREATE TABLE IF NOT EXISTS ol_quota (principal TEXT PRIMARY KEY, minute INTEGER NOT NULL, requests INTEGER NOT NULL)',
-    'CREATE TABLE IF NOT EXISTS ol_event (key TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, time TEXT NOT NULL, record TEXT, payload TEXT NOT NULL)'
-  ]) db.run(statement);
-  return db;
-}
 export function cents(value) {
   if (value == null) return null;
   if (typeof value !== 'number' || !Number.isSafeInteger(Math.round(value*100)) || Math.abs(value*100-Math.round(value*100))>0.000001)
@@ -93,9 +72,47 @@ export function importSnapshot(db, snapshot) {
 }
 const invalid = () => {deny('INVALID_REQUEST',400);};
 const viewRow='id,kind,label,status,day';
-export function ledgerQuery(db,actor,input,today){
+// Use the same revision of links and edits as the native family reader. Never
+// index free-form evidence, contact addresses or private correspondence.
+const searchIndexes=new WeakMap();
+const fold=value=>String(value??'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/\s+/g,' ');
+function familyIndex(records){
+  if(searchIndexes.has(records))return searchIndexes.get(records);
+  const index=new Map(),families=new Map(),people=new Map(),bookings=new Map(),payments=new Map();
+  for(const [id,f] of records.get('Families'))families.set(id,new Set([f.Family,f['Guardian name']]));
+  for(const [id,p] of records.get('Players')){
+    people.set(id,[p.Player]);
+    if(p.Family?.length===1)families.get(p.Family[0])?.add(p.Player);
+  }
+  const names=f=>new Set([...(families.get(f.Family?.[0])||[]),...(people.get(f.Player?.[0])||[])]);
+  for(const [id,b] of records.get('Bookings'))bookings.set(id,names(b));
+  for(const [id,p] of records.get('Payments')){
+    const values=names(p);
+    if(typeof p['Family reference']==='string'&&p['Family reference'].startsWith('player:'))
+      values.add(people.get(p['Family reference'].slice(7))?.[0]);
+    payments.set(id,values);
+  }
+  for(const a of records.get('Payment Allocations').values()){
+    if(a.Booking?.length!==1||a.Payment?.length!==1)continue;
+    const related=payments.get(a.Payment[0]);
+    if(related)for(const value of bookings.get(a.Booking[0])||[])related.add(value);
+  }
+  for(const [kind,values] of [['Families',families],['Players',people],['Bookings',bookings],['Payments',payments]]){
+    const entries=[];
+    for(const [id,names] of values){
+      const row=records.get(kind).get(id);
+      const refs=[row['Payment reference'],row['Source payment ID'],row['Booking reference'],row[dateField[kind]]].filter(Boolean).map(fold);
+      entries.push({id,names:[...names].filter(Boolean).map(fold),refs});
+    }
+    index.set(kind,entries);
+  }
+  searchIndexes.set(records,index);
+  return index;
+}
+export function ledgerQuery(db,actor,input,today,currentRecords){
   if(actor?.role!=='owner')deny('OWNER_ONLY',403);
-  const {view,kind,id,search='',status='',after=''}=input;
+  const {view,kind,search='',status='',after=''}=input;
+  let id=input.id;
   if([kind??'',search,status,after].some(v=>typeof v!=='string'||v.length>160)||after&&!/^[a-f0-9]{32}$/.test(after))invalid();
   if(!db.get('SELECT hash FROM ol_import'))deny('LEDGER_UNAVAILABLE',503);
   const schema=()=>JSON.parse(db.get('SELECT schema_json FROM ol_import').schema_json);
@@ -112,13 +129,27 @@ export function ledgerQuery(db,actor,input,today){
   if(view==='list'||view==='export'){
     if(!db.get('SELECT kind FROM ol_catalog WHERE kind=?',kind||''))invalid();
     const size=view==='export'?100:25;
-    const rows=db.all('SELECT '+viewRow+' FROM ol_record WHERE kind=? AND id>? AND instr(lower(label),lower(?))>0 AND (?=\'\' OR status=?) ORDER BY id LIMIT ?',kind,after,search,status,status,size+1);
+    const term=fold(search),matched=[];
+    if(term&&['Bookings','Payments','Families','Players'].includes(kind)){
+      const records=currentRecords?currentRecords():currentLedgerBooks(db,schema(),today,statusField).records;
+      for(const item of familyIndex(records).get(kind)){
+        if(item.names.some(n=>n.includes(term))||item.refs.includes(term))matched.push(item.id);
+      }
+    }
+    const rows=db.all(`SELECT ${viewRow} FROM ol_record WHERE kind=? AND id>? AND
+      (instr(lower(label),lower(?))>0 OR (day<>'' AND day=?) OR source_id=? OR source_id IN (SELECT value FROM json_each(?)))
+      AND (?='' OR status=?) ORDER BY id LIMIT ?`,kind,after,search.trim(),search.trim(),search.trim(),JSON.stringify(matched),status,status,size+1);
     const items=rows.slice(0,size);
     return {items,next:rows.length>size?items.at(-1).id:null};
   }
   if(view==='issues'){
     const items=db.all('SELECT r.id,r.kind,r.label,group_concat(i.reason,\'; \') AS reason FROM ol_issue i JOIN ol_record r ON r.id=i.record WHERE r.id>? GROUP BY r.id ORDER BY r.id LIMIT 26',after);
     return {items:items.slice(0,25),next:items.length>25?items[24].id:null};
+  }
+  if(view==='record'&&kind==='Bookings'&&typeof id==='string'&&/^rec[A-Za-z0-9]{14}$/.test(id)){
+    const match=db.get("SELECT id FROM ol_record WHERE kind='Bookings' AND source_id=?",id);
+    if(!match)deny('NOT_FOUND',404);
+    id=match.id;
   }
   if(view!=='record'||typeof id!=='string'||!/^[a-f0-9]{32}$/.test(id))invalid();
   const record=db.get('SELECT '+viewRow+',source_id,created FROM ol_record WHERE id=?',id);
@@ -134,9 +165,10 @@ export function ledgerQuery(db,actor,input,today){
   const stored=db.get('SELECT evidence FROM ol_record WHERE id=?',id);
   const tables=schema(),definition=tables.find(t=>t.name===record.kind);
   const raw=JSON.parse(stored.evidence);
-  const edited=db.get("SELECT 1 FROM ol_event WHERE record=? AND action='directory-record-updated'",id);
+  const current=currentRecords?.().get(record.kind)?.get(record.source_id);
   const booksKind=hasBookFields(record.kind);
-  const fields=booksKind||edited?currentLedgerBooks(db,tables,today,statusField,booksKind?[]:[record.kind]).records.get(record.kind).get(record.source_id):{};
+  const edited=!current&&!booksKind&&db.get("SELECT 1 FROM ol_event WHERE record=? AND action='directory-record-updated'",id);
+  const fields=current??(booksKind||edited?currentLedgerBooks(db,tables,today,statusField,booksKind?[]:[record.kind]).records.get(record.kind).get(record.source_id):{});
   const details=[];
   for(const f of definition.fields){
     if(isMoney(f)||f.name==='HTML'||!['singleLineText','multilineText','email','phoneNumber','singleSelect','date','dateTime','number','checkbox'].includes(f.type))continue;

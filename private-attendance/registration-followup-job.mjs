@@ -7,8 +7,8 @@ const HOUR=3600000, prefix='rf:work:', more=Symbol('continue');
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const eligible="AND({Player history at registration}='First-time verified',{Booking}!='',{Status}!='Declined',{Status}!='Cancelled')";
 const fields={
-  registrations:['Reference','Received at','Parent email','Player','Booking','Family','Source Gmail ID','Confirmation Gmail ID','Last reply Gmail ID','Status','Player history at registration'],
-  bookings:['Booking reference','Source booking ID','Player','Family','Booking status','Start date','Accepted date','Agreed booked CAD'],
+  registrations:['Reference','Received at','Parent email','Player','Booking','Family','Source Gmail ID','Confirmation Gmail ID','Last reply Gmail ID','Status','Player history at registration','Requested option','Next session date'],
+  bookings:['Booking reference','Source booking ID','Player','Family','Booking status','Start date','Accepted date','Agreed booked CAD','Booking type'],
   players:['Player','Family'],families:['Guardian name','Email','Secondary guardian email'],
   attendance:['Player','Booking','Session date','Attendance status','Coverage state'],
   payments:['Payment reference','Booking','Family','Source payment ID','Evidence reference','Verification','Direction','Amount CAD'],
@@ -60,7 +60,7 @@ export function createFollowupJob({storage,ledger,read,config,clock=Date.now}){
     if(!shortlist.records.length&&!shortlist.offset)return {items:[],eligibleBookings:0};
     // Older intake configurations address Bookings by name. Airtable record links require the table ID.
     const bookingTableId=config.baseId==='appnaG94HQpEaRios'?'tblVsKHnBZMlxYavr':config.tables.bookings;
-    const snap={baseId:config.baseId,bookingTableId,messages:[],complete:true};
+    const snap={baseId:config.baseId,bookingTableId,messages:[],complete:true,reportVersion:2};
     for(const [table,selected] of Object.entries(fields)){
       let offset;const seen=new Set();snap[table]=[];
       do{

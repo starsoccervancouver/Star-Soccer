@@ -24,15 +24,19 @@ export function importedCoachingNotes(db){
  }
  return notes;
 }
-export function exportCheckpoint(db){
+export function exportCheckpoint(db,{liveDay}={}){
  const data=layout.map(([table,columns])=>{
   const fields=columns.split(',');
-  return db.all('SELECT '+columns+' FROM '+table+' ORDER BY '+columns).map(row=>fields.map(f=>row[f]));
+  // The native reader applies edits in insertion order. Sorting a live journal
+  // by UUID can restore an older contact or draft over the last committed one.
+  // Keep the canonical sort for migration checkpoints and their existing IDs.
+  const order=liveDay&&table==='ol_event'?'rowid':columns;
+  return db.all('SELECT '+columns+' FROM '+table+' ORDER BY '+order).map(row=>fields.map(f=>row[f]));
  });
  return {id:digest(data),data};
 }
 export function checkCheckpoint(db,id,{liveDay}={}){
- const copy=exportCheckpoint(db);
+ const copy=exportCheckpoint(db,{liveDay});
  if(copy.id!==id)throw Error('Checkpoint verification failed');
  const source=db.get('SELECT base,checked FROM ol_import');
  if(source?.base!=='appnaG94HQpEaRios'||db.get('SELECT COUNT(*) n FROM ol_import').n!==1)throw Error('Unexpected ledger');

@@ -1,68 +1,195 @@
 import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
-const columns = {
-  intake: ['Message ID','Sender','Subject','Received date','Kind','Review',parentNoteField],
-  registrations: ['Booking','Source Gmail ID','Received at','Parent email','Reference','Status','Confirmation Gmail ID'],
-  bookings: ['Booking reference','Booking status'],
-  payments: ['Evidence reference','Payment reference','Amount CAD','Verification','Payment date','Booking'],
-  allocations: ['Booking','Payment','Review status'],
-  draftLog: ['Email key','Email kind','Gmail draft ID','Sent Gmail ID','Status','Review detail','Recipient']
-};
+import {claimStates,claimPaymentIds} from './payment-claim.mjs';
+import {instant} from './correspondence-timing.mjs';
 
-export async function searchAutomationHistory(ledger, query, source='Airtable') {
-  const term = String(query || '').trim().toLowerCase();
-  if (term.length < 3 || term.length > 200) throw Error('Invalid history search');
-  const data = {};
-  for (const [table, fields] of Object.entries(columns)) data[table] = await ledger.list(table, fields);
-  const messages = new Map(data.intake.map(r => [r.fields['Message ID'], r]));
-  const bookings = new Map(data.bookings.map(r => [r.id, r.fields]));
-  const usedMail = new Set(), usedLogs = new Set(), results = [];
-  function entry(title, records, lines, ids, logs, extra = []) {
-    const links = [];
-    for (const id of new Set(ids.filter(Boolean))) {
-      usedMail.add(id);
-      const m = messages.get(id)?.fields;
-      if (m) {
-        records.push(m.Sender, m.Subject);
-        lines.push('Gmail received · ' + (m['Received date'] || 'Date unavailable') + ' · ' + m.Subject);
-        lines.push(source+' intake · ' + [m.Kind,m.Review].filter(Boolean).join(' · '));
-        if(!['Ignore','Duplicate'].includes(m.Review))for(const note of notesFromRow(m[parentNoteField])){
-          lines.push('Parent note · '+note.text);
-          if(note.message!==id)links.push({id:note.message,label:'Parent reply'});
-        }
-      }
-      links.push({id,label:'Original email'});
-    }
-    for (const log of logs) {
-      usedLogs.add(log.id);
-      const f = log.fields;
-      records.push(f.Recipient,f['Email key'],f['Gmail draft ID']);
-      lines.push([f['Email kind'],f.Status,f.Recipient,f['Review detail'] === '—' ? '' : f['Review detail']].filter(Boolean).join(' · '));
-      if (f['Gmail draft ID']) lines.push('Recorded Gmail draft ID · ' + f['Gmail draft ID']);
-      if (f['Sent Gmail ID']) links.push({id:f['Sent Gmail ID'],label:'Sent email'});
-    }
-    links.push(...extra);
-    if (!logs.length && !extra.length) lines.push('No linked draft or send record found.');
-    if ([title,...records,...lines,...links.map(l=>l.id)].some(v=>String(v||'').toLowerCase().includes(term))) {
-      results.push({title,lines,links:links.filter(l=>/^[0-9a-f]{12,32}$/i.test(l.id))});
-    }
+const kinds={intake:'Email Intake',registrations:'Website Registrations',bookings:'Bookings',
+ payments:'Payments',allocations:'Payment Allocations',draftLog:'Email Draft Log'};
+const columns = {
+ intake:['Message ID','Sender','Subject','Received date','Kind','Review','Family','Candidate amount CAD','Gmail draft ID','Reply workflow','Gmail thread ID',parentNoteField],
+ registrations:['Booking','Source Gmail ID','Received at','Parent email','Reference','Status','Confirmation Gmail ID'],
+ bookings:['Booking reference','Booking status','Family','Player','Start date'],
+ payments:['Evidence reference','Payment reference','Amount CAD','Verification','Payment date','Booking','Direction','Method','Source payment ID','Family'],
+ allocations:['Booking','Payment','Review status','Amount CAD','Applied CAD'],
+ draftLog:['Email key','Email kind','Gmail draft ID','Gmail thread ID','Sent Gmail ID','Status','Review detail','Recipient']
+};
+const add=(map,key,row)=>{
+ if(!map.has(key))map.set(key,[]);
+ map.get(key).push(row);
+};
+const elapsed=(from,to)=>from&&to&&Date.parse(to)>=Date.parse(from)?Date.parse(to)-Date.parse(from):null;
+const one=items=>items.length===1?items[0]:null;
+const mailId=id=>typeof id==='string'&&/^[a-f0-9]{10,32}$/i.test(id);
+const lower=value=>String(value||'').toLowerCase();
+
+// Native detail uses the existing ledger projection and reverse links. Only
+// a deliberate text search visits all rows. A foreign key returns no rows.
+function nativeData({records,nativeIds,activity},record,paymentLinks){
+ const data={},seen={};
+ for(const key of Object.keys(kinds)){data[key]=[];seen[key]=new Set();}
+ function include(key,id){
+  const table=kinds[key],fields=records.get(table)?.get(id);
+  if(!fields||seen[key].has(id))return;
+  seen[key].add(id);
+  const native=nativeIds.get(table).get(id);
+  const row={id,native,fields,timing:activity.times.get(native)||{}};
+  data[key].push(row);
+  return row;
+ }
+ if(!record){
+  for(const [key,table] of Object.entries(kinds))for(const id of records.get(table)?.keys()||[])include(key,id);
+  return data;
+ }
+ const {kind}=record,id=activity.sources.get(record.id)||record.id;
+ const target=include(kind,id);
+ if(!target)return data;
+ data.target=target;
+ const rows=(key,index,id)=>(index.get(id)||[]).map(k=>include(key,k)).filter(Boolean);
+ if(kind==='bookings'){
+  rows('draftLog',activity.logs,'Confirmation:'+id);
+  for(const reg of rows('registrations',activity.registrations,id))rows('intake',activity.messages,lower(reg.fields['Source Gmail ID']));
+ }else{
+  rows('draftLog',activity.logs,'Receipt:'+id);
+  const ids=new Set(claimPaymentIds(target.fields));
+  for(const [gmail,payment] of paymentLinks)if(payment===id)ids.add(gmail);
+  for(const message of ids){
+   rows('intake',activity.messages,message);
+   // Include any conflicting evidence when determining current status.
+   rows('payments',activity.claims,message);
+   if(paymentLinks.has(message))include('payments',paymentLinks.get(message));
   }
-  function related(kind,id) { return data.draftLog.filter(r=>r.fields['Email key']===kind+':'+id); }
-  for (const r of data.payments) {
-    const f=r.fields;
-    const ids=Array.from(String(f['Evidence reference']||'').matchAll(/\bGmail ([0-9a-f]{12,32})\b/gi),m=>m[1]);
-    const linked=new Set([...(f.Booking||[]),...data.allocations.filter(a=>a.fields.Payment?.includes(r.id)).flatMap(a=>a.fields.Booking||[])]);
-    const refs=[...linked].map(id=>bookings.get(id)?.['Booking reference']||id);
-    const recipients=data.registrations.filter(x=>x.fields.Booking?.some(id=>linked.has(id))).map(x=>x.fields['Parent email']);
-    entry('Payment · '+(f['Payment reference']||r.id),[r.id,...linked,...recipients],[[source+' payment',f['Payment date'],f.Verification,f['Amount CAD']!=null?'CAD '+f['Amount CAD']:'Amount unavailable'].filter(Boolean).join(' · '),...refs],ids,related('Receipt',r.id));
+  for(const a of rows('allocations',activity.allocations,id))for(const bid of a.fields.Booking||[])include('bookings',bid);
+  for(const bid of target.fields.Booking||[])include('bookings',bid);
+ }
+ return data;
+}
+
+function timeline(row,kind,origins,log,registration){
+ const original=one(origins),times=row?.timing||{},draft=log?.timing||(!row&&original?.timing)||{};
+ const arrivalAt=instant(original?.timing?.arrivalAt)||instant(registration?.fields['Received at']);
+ const payment=kind==='payments';
+ const start=payment?times.verifiedAt:times.acceptedAt;
+ const draftAt=draft.firstDraftAt;
+ const sentId=log?.fields['Sent Gmail ID']||registration?.fields['Confirmation Gmail ID']||(!row&&draft.sentId);
+ const sent=[draft,registration?.timing].find(t=>sentId&&t?.sentId===sentId&&t.sentAt)||
+  [draft,registration?.timing].find(t=>sentId&&t?.sentId===sentId)||{};
+ const deposit=payment&&row.fields.Method==='E-transfer'&&row.fields.Direction==='Incoming';
+ const startLabel=payment?(deposit?'Deposit verified':'Payment verified'):'Booking accepted';
+ const draftEnd=draftAt||draft.draftObservedAt;
+ return {
+  deposit,
+  stamps:[
+   ['Gmail arrival',arrivalAt],
+   ['Intake recorded',original?.timing?.recognizedAt||registration?.timing?.recognizedAt],
+   ...(payment?[['Payment recorded',times.recognizedAt]]:[]),
+   ...(row?[[startLabel+' in ledger',start]]:[]),
+   ['First draft created in Gmail',draftAt],
+   ['Draft creation observed',draft.draftObservedAt],
+   ['Gmail Sent message',sent.sentAt],
+   ['Send verified in Coach Desk',sent.sentObservedAt]
+  ].map(([label,value])=>({label,at:instant(value)||null})),
+  durations:(row?['Arrival',startLabel]:['Arrival']).map((label,i)=>({
+   label:label+' to '+(!draftAt&&draftEnd?'observed draft creation':'first draft'),ms:elapsed(i?start:arrivalAt,draftEnd)
+  }))
+ };
+}
+
+export async function searchAutomationHistory(ledger,query,source='Airtable',{projection,record,decisions=new Map()}={}){
+ const term=lower(query).trim();
+ if(!record&&(term.length<3||term.length>200))throw Error('Invalid history search');
+ if(record&&(!projection||!['bookings','payments'].includes(record.kind)))throw Error('Invalid history record');
+ const paymentLinks=new Map(),accounted=new Set(),reopened=new Set();
+ for(const [key,choice] of decisions){
+  const gmail=key.slice('owner-review:v1:payment:'.length);
+  if(!mailId(gmail))continue;
+  if(choice.value==='link'&&choice.receiptId)paymentLinks.set(lower(gmail),choice.receiptId);
+  if(choice.value==='accounted')accounted.add(lower(gmail));
+  if(choice.value==='review')reopened.add(lower(gmail));
+ }
+ const data=projection?nativeData(projection,record,paymentLinks):{};
+ if(!projection)for(const [table,fields] of Object.entries(columns))data[table]=await ledger.list(table,fields);
+ if(record&&!data.target)return {total:0,results:[]};
+ const claims=claimStates({...data,paymentLinks});
+ const messages=new Map(),registrations=new Map(),drafts=new Map(),allocated=new Map(),linkedClaims=new Map();
+ for(const r of data.intake)add(messages,lower(r.fields['Message ID']),r);
+ for(const r of data.registrations)for(const id of r.fields.Booking||[])add(registrations,id,r);
+ for(const r of data.draftLog)add(drafts,r.fields['Email key'],r);
+ for(const r of data.allocations)for(const id of r.fields.Payment||[])add(allocated,id,r);
+ for(const [id,payment] of paymentLinks)add(linkedClaims,payment,id);
+ const bookings=new Map(data.bookings.map(r=>[r.id,r]));
+ const usedMail=new Set(),usedLogs=new Set(),results=[];
+ let total=0;
+ function entry({title,records,lines,ids,logs=[],kind,row,registration,related=[]}){
+  const links=[],origins=[];
+  for(const id of new Set(ids.filter(Boolean).map(lower))){
+   usedMail.add(id);
+   const matches=messages.get(id)||[];
+   origins.push(...matches);
+   for(const {fields:m} of matches){
+    records.push(m.Sender,m.Subject);
+    lines.push(['Gmail received',m.Subject].filter(Boolean).join(' · '));
+    if(!one(matches)?.timing?.arrivalAt&&m['Received date'])lines.push('Recorded date · '+m['Received date']);
+    const claim=claims.get(id);
+    lines.push([source+' intake'+(claim?' (original)':''),m.Kind,m.Review].filter(Boolean).join(' · '));
+    if(claim){
+     if(accounted.has(id))lines.push('Owner decision · Accounted for');
+     else if(reopened.has(id))lines.push('Owner reopened review · '+claim.status);
+     else lines.push((claim.resolved?'Resolved · ':'Current status · ')+claim.status);
+    }
+    if(!['Ignore','Duplicate'].includes(m.Review))for(const note of notesFromRow(m[parentNoteField])){
+     lines.push('Parent note · '+note.text);
+     if(note.message!==id)links.push({id:note.message,label:'Parent reply'});
+    }
+   }
+   links.push({id,label:'Original email'});
   }
-  for (const r of data.bookings) {
-    const regs=data.registrations.filter(x=>x.fields.Booking?.includes(r.id));
-    entry('Booking · '+(r.fields['Booking reference']||r.id),[r.id,...regs.map(x=>x.fields['Parent email'])],
-      [source+' booking · '+(r.fields['Booking status']||'Status unavailable'),...regs.map(x=>['Registration',x.fields.Reference,x.fields.Status,x.fields['Received at']].filter(Boolean).join(' · '))],
-      regs.map(x=>x.fields['Source Gmail ID']),related('Confirmation',r.id),regs.filter(x=>x.fields['Confirmation Gmail ID']).map(x=>({label:'Recorded confirmation',id:x.fields['Confirmation Gmail ID']})));
+  for(const log of logs){
+   usedLogs.add(log.id);
+   const f=log.fields;
+   records.push(f.Recipient,f['Email key'],f['Gmail draft ID'],f['Gmail thread ID']);
+   lines.push([f['Email kind'],f.Status,f.Recipient,f['Review detail']==='—'?'':f['Review detail']].filter(Boolean).join(' · '));
+   if(f['Gmail draft ID'])lines.push('Recorded Gmail draft ID · '+f['Gmail draft ID']);
+   if(f['Gmail thread ID']&&f.Status==='Draft')links.push({id:f['Gmail thread ID'],label:'Draft thread'});
+   if(f['Sent Gmail ID'])links.push({id:f['Sent Gmail ID'],label:'Sent email'});
   }
-  for(const r of data.registrations.filter(x=>!x.fields.Booking?.length)) entry('Registration · '+(r.fields.Reference||r.id),[r.fields['Parent email']],[source+' registration · '+(r.fields.Status||'Status unavailable'),'No linked booking.'],[r.fields['Source Gmail ID']],[]);
-  for(const r of data.intake) if(!usedMail.has(r.fields['Message ID'])) entry('Email · '+(r.fields.Subject||r.id),[r.id],[],[r.fields['Message ID']],[]);
-  for(const r of data.draftLog) if(!usedLogs.has(r.id)) entry(r.fields['Email kind']||'Email automation',[r.id],[],[],[r]);
-  return {total:results.length,results:results.slice(0,50)};
+  const confirmation=registration?.fields['Confirmation Gmail ID'];
+  if(confirmation&&!links.some(l=>l.id===confirmation))links.push({label:'Recorded confirmation',id:confirmation});
+  const reply=!row&&one(origins);
+  const replyDraft=reply?.fields?.['Gmail draft ID'];
+  if(replyDraft){
+   lines.push([reply.fields['Reply workflow'],'Recorded Gmail draft ID · '+replyDraft].filter(Boolean).join(' · '));
+   if(reply.timing?.sentId)links.push({label:'Sent email',id:reply.timing.sentId});
+   else if(reply.fields['Reply workflow']==='Awaiting approval')links.push({label:'Draft thread',id:reply.fields['Gmail thread ID']});
+  }
+  if(!logs.length&&!confirmation&&!replyDraft)lines.push('No linked draft or send record found.');
+  if(!record&&![title,...records,...lines,...links.map(l=>l.id)].some(v=>lower(v).includes(term)))return;
+  total++;
+  if(results.length>=50)return;
+  const targets=[...(row?[{row,label:kind==='payments'?'Payment':'Booking'}]:[]),...related]
+   .filter(x=>x.row?.native).map(x=>({id:x.row.native,label:x.label}));
+  const timing=timeline(row,kind,origins,one(logs),registration);
+  results.push({title,lines,links:links.filter(l=>mailId(l.id)),targets,timing});
+ }
+ for(const r of data.payments){
+  if(record&&r!==data.target)continue;
+  const f=r.fields,ids=[...claimPaymentIds(f),...(linkedClaims.get(r.id)||[])];
+  const linked=new Set([...(f.Booking||[]),...(allocated.get(r.id)||[]).flatMap(a=>a.fields.Booking||[])]);
+  const related=[...linked].map(id=>({row:bookings.get(id),label:'Booking · '+(bookings.get(id)?.fields['Booking reference']||id)}));
+  const recipients=[...linked].flatMap(id=>registrations.get(id)||[]).map(x=>x.fields['Parent email']);
+  entry({row:r,kind:'payments',title:'Payment · '+(f['Payment reference']||r.id),records:[r.id,...linked,...recipients,f['Source payment ID']],
+   lines:[[source+' payment',f['Payment date'],f.Verification,f['Amount CAD']!=null?'CAD '+f['Amount CAD']:'Amount unavailable'].filter(Boolean).join(' · '),...related.map(x=>x.label)],
+   ids,logs:drafts.get('Receipt:'+r.id),related});
+ }
+ for(const r of data.bookings){
+  if(record&&r!==data.target)continue;
+  const regs=registrations.get(r.id)||[];
+  entry({row:r,kind:'bookings',title:'Booking · '+(r.fields['Booking reference']||r.id),records:[r.id,...regs.map(x=>x.fields['Parent email'])],
+   lines:[source+' booking · '+(r.fields['Booking status']||'Status unavailable'),...regs.map(x=>['Registration',x.fields.Reference,x.fields.Status].filter(Boolean).join(' · '))],
+   ids:regs.map(x=>x.fields['Source Gmail ID']),logs:drafts.get('Confirmation:'+r.id),registration:one(regs)});
+ }
+ if(!record){
+  for(const r of data.registrations.filter(x=>!x.fields.Booking?.length))entry({title:'Registration · '+(r.fields.Reference||r.id),records:[r.fields['Parent email']],lines:[source+' registration · '+(r.fields.Status||'Status unavailable'),'No linked booking.'],ids:[r.fields['Source Gmail ID']],registration:r});
+  for(const r of data.intake)if(!usedMail.has(lower(r.fields['Message ID'])))entry({title:'Email · '+(r.fields.Subject||r.id),records:[r.id],lines:[],ids:[r.fields['Message ID']]});
+  for(const r of data.draftLog)if(!usedLogs.has(r.id))entry({title:r.fields['Email kind']||'Email automation',records:[r.id],lines:[],ids:[],logs:[r]});
+ }
+ return {total,results};
 }

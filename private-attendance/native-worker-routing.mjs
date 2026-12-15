@@ -4,6 +4,7 @@ import {CoachError} from './coach-store.mjs';
 import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
 import {ledgerQuery,nativeId,statusField} from './native-ledger.mjs';
 import {importedCoachingNotes} from './ledger-checkpoint.mjs';
+import {nativeRosterOverview} from './owner-overview.mjs';
 import {searchAutomationHistory} from './automation-history.mjs';
 
 export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
@@ -33,14 +34,27 @@ export function createNativeWorkerRouting(db,today,options){
   'books-outcome':({actor,input})=>flows.outcome(actor,input),
   'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
   'family-transfer-active':()=>({active:false}),
+  'ledger-query':({actor,input,baseId})=>{
+   if(baseId!==base||options?.baseId&&options.baseId!==base)throw new CoachError('LEDGER_SOURCE_MISMATCH',403);
+   return {...ledgerQuery(db,actor,input,today(),flows.currentRecords),live:true};
+  },
   'books-csv':({actor,input})=>{
    if(actor?.role!=='owner')throw new CoachError('OWNER_ONLY',403);
+   if(options?.baseId&&options.baseId!==base)throw new CoachError('LEDGER_SOURCE_MISMATCH',403);
    const range=booksCsvRange(input),day=today();
    return {csv:buildBooksCsv(currentLedgerBooks(db,schema,day,statusField).tables,day,range)};
   },
-  'ledger-query':({actor,input})=>({...ledgerQuery(db,actor,input,today()),live:true}),
   'ledger-coaching-notes':()=>importedCoachingNotes(db),
-  'ledger-automation-history':({query})=>searchAutomationHistory(flows.mailboxLedger,query,'Ledger'),
+  'ledger-roster':({baseId})=>{
+   if(!baseId||baseId!==base)throw new CoachError('ROSTER_SOURCE_MISMATCH',409);
+   return nativeRosterOverview(flows.currentRecords(),schema,base,options?.verifiedContacts||{},new Date().toISOString());
+  },
+  'ledger-automation-history':async({query,actor,record,baseId})=>{
+   if(actor?.role!=='owner')throw new CoachError('OWNER_ONLY',403);
+   if((options?.baseId||baseId)&&(options?.baseId!==base||baseId!==base))throw new CoachError('HISTORY_SOURCE_MISMATCH',403);
+   const decisions=record?.kind==='bookings'?undefined:await options?.readPaymentReviews?.();
+   return searchAutomationHistory(flows.mailboxLedger,query,'Ledger',{projection:flows.nativeHistory(),record,decisions});
+  },
   'ledger-rows':({table,fields,ids,filter})=>{
    if(!Array.isArray(fields)||fields.length>300||fields.some(f=>typeof f!=='string')||
       ids!=null&&(!Array.isArray(ids)||ids.length>100||ids.some(id=>!/^rec[A-Za-z0-9]{14}$/.test(id))))throw new CoachError('INVALID_REQUEST',400);

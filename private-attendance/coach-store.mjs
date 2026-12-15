@@ -33,7 +33,7 @@ const goalFields=value=>{
  return {successMeasure:text(successMeasure,1000),status,evidence:text(evidence,4000),drillId:linkedDrill};
 };
 const noteRow=row=>{if(!row)return null;const {goal_json,...note}=row;return {...note,goal:goal_json?JSON.parse(goal_json):null};};
-export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star Soccer Owner',clock=()=>new Date()}){
+export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star Soccer Owner',clock=()=>new Date(),sessionExists=null}){
  ownerEmail=email(ownerEmail);ownerName=txt(ownerName,100);
  store.run(`CREATE TABLE IF NOT EXISTS coach_users(email TEXT PRIMARY KEY,name TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN('owner','admin','coach')),active INTEGER NOT NULL DEFAULT 1,session_version INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS coach_assignments(email TEXT NOT NULL REFERENCES coach_users(email),session_id TEXT NOT NULL,assigned_by TEXT NOT NULL,PRIMARY KEY(email,session_id));
@@ -133,7 +133,11 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
    const removed=removedProfileIds();
    return players.filter(player=>!removed.has(player.id));
   },
-  canSession(actor,sessionId){rid(sessionId);return api.full(actor)||!!store.get('SELECT email FROM coach_assignments WHERE email=? AND session_id=?',actor.email,sessionId);},
+  canSession(actor,sessionId){
+   rid(sessionId);
+   if(sessionExists&&!sessionExists(sessionId))return false;
+   return api.full(actor)||!!store.get('SELECT email FROM coach_assignments WHERE email=? AND session_id=?',actor.email,sessionId);
+  },
   requireSession(actor,sessionId){if(!api.canSession(actor,sessionId))deny();},
   scope(actor,data){
    const row=store.get('SELECT coach_users.*, (SELECT json_group_array(player_id) FROM removed_player_profiles) AS removed_profiles FROM coach_users WHERE email=?',email(actor.email));
@@ -145,7 +149,8 @@ export function createCoachStore({store,ownerEmail=OWNER_EMAIL,ownerName='Star S
     const assigned=new Set(store.all('SELECT session_id FROM coach_assignments WHERE email=?',fresh.email).map(row=>row.session_id));
     sessions=data.sessions.filter(s=>assigned.has(rid(s.id))).map(s=>({...s,issues:[],players:s.players.map(p=>({
      attendanceId:p.attendanceId,age:p.age,playerId:p.playerId,name:p.name,kind:p.kind,status:p.status,response:p.response,
-     actualAttendance:p.actualAttendance,updatedAt:p.updatedAt,issues:[]
+     actualAttendance:p.actualAttendance,updatedAt:p.updatedAt,issues:[],
+     ...(Number.isSafeInteger(p.attendanceVersion)?{attendanceVersion:p.attendanceVersion}:{})
     }))}));
    }
    const removed=new Set(JSON.parse(row.removed_profiles));

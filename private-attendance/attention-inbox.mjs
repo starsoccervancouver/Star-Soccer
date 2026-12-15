@@ -3,6 +3,7 @@ import {matchAnalysisType} from './match-analysis-type.mjs';
 // Reads the connected mailbox and ledger only when an authorized staff member opens the queue.
 import {transferNotice,messageText} from './gmail-message.mjs';
 import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
+import {claimPage} from './payment-claim.mjs';
 
 const pageSize = 12;
 const mailId = id => typeof id === 'string' && /^[a-f0-9]{10,32}$/i.test(id);
@@ -106,10 +107,10 @@ async function paymentReplyHandled(ledger,message,threadMessages){
  return applied>=Math.round(booking['Charge CAD']*100);
 }
 const day = time => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(time));
-const intakeFields = ['Message ID','Gmail thread ID','Kind','Review','Reply workflow','Lead stage','Subject','Received date','Source','Next action'];
-const regFields = ['Source Gmail ID','Confirmation Gmail ID','Reference','Received at','Status','Next session date','Parent email'];
+const intakeFields = ['Message ID','Gmail thread ID','Kind','Review','Reply workflow','Lead stage','Subject','Received date','Source','Next action','Family','Candidate amount CAD','Player name','Requested training'];
+const regFields = ['Source Gmail ID','Confirmation Gmail ID','Reference','Received at','Status','Next session date','Parent email','Booking','Family','Player','Child','Requested option'];
 const ignored = f => ['Duplicate','Ignore'].includes(f.Review);
-const settled = f => ['Confirmed','Declined'].includes(f.Status) || !!f['Confirmation Gmail ID'];
+const settled = f => ['Confirmed','Declined','Cancelled'].includes(f.Status) || !!f['Confirmation Gmail ID'];
 const noReply = f => ['No reply needed','Sent - confirmed'].includes(f['Reply workflow']) || ['Registered','Closed','Contacted','Trial booked','Trial completed'].includes(f['Lead stage']);
 const sourceId = f => f['Source Gmail ID'] || f['Message ID'];
 const studioInquiryNote = value => typeof value==='string'?
@@ -191,7 +192,7 @@ export async function coachInquiryPage({ledger,read,labels},mailbox,cursor='') {
   });
   return {items:items.filter(Boolean),resolved:[],next:page.nextPageToken||null};
 }
-export async function attentionPage({handledNotices=new Set(),ledger,read,labels,mailbox,now,allowOwnerApprovals=false,allowStudioInquiryNotes=false}, kind, cursor='') {
+export async function attentionPage({handledNotices=new Set(),reopenedNotices=new Set(),paymentLinks=new Map(),ledger,read,labels,mailbox,now,allowOwnerApprovals=false,allowStudioInquiryNotes=false}, kind, cursor='') {
   const root='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(mailbox);
   const result={items:[],resolved:[],next:null,inbox:root+'#inbox'};
   const known=new Map(), policy=inboxPolicy(labels);
@@ -230,9 +231,36 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
     const manual=mail.filter(f=>f.Kind==='Registration candidate'&&(allowOwnerApprovals||f.Source!=='Accepted inquiry via Gmail')&&!origins.has(sourceId(f))&&!ignored(f)&&!noReply(f)&&f.Review!=='Matched');
     const page=slicePage([...open.sort((a,b)=>a.id.localeCompare(b.id)),...manual],cursor);
     result.next=page.next;
+    const only=links=>linkIds(links).length===1?linkIds(links)[0]:undefined;
+    const bookingIds=[...new Set(page.items.map(r=>only(r.Booking)).filter(id=>/^rec[a-zA-Z0-9]{14}$/.test(id)))];
+    const terms=bookingIds.map(id=>"{Email key}='Confirmation:"+id+"'");
+    let logs=[];
+    if(terms.length&&ledger.reportProjection){
+      const {records,activity}=ledger.reportProjection();
+      logs=bookingIds.flatMap(id=>activity.logs.get('Confirmation:'+id)||[])
+        .map(id=>({fields:records.get('Email Draft Log').get(id)}));
+    }else if(terms.length){
+      logs=await ledger.list('draftLog',['Email key','Status','Sent Gmail ID','Recipient'],
+        terms.length===1?terms[0]:'OR('+terms.join(',')+')');
+    }
+    const statuses=new Map();
     const confirmed=await readInBatches(page.items,async r=>{
       if(r.Kind==='Registration candidate')return false;
       const contact=r['Parent email']?.trim().toLowerCase();
+      const booking=only(r.Booking);
+      const history=booking?logs.filter(({fields:f})=>f['Email key']==='Confirmation:'+booking):[];
+      if(history.length>1){
+        statuses.set(r,'Check the conflicting confirmation records for this booking');
+        return false;
+      }
+      const log=history[0]?.fields;
+      if(log?.Status==='Sent'){
+        if(contact&&mailId(log['Sent Gmail ID'])&&log.Recipient?.trim().toLowerCase()===contact)return true;
+        statuses.set(r,'Check the recipient and sent message in booking history');
+        return false;
+      }
+      if(log)statuses.set(r,log.Status==='Draft'?'Confirmation drafted · no verified send':
+        'Check the confirmation history for this booking');
       if(/^SS-[A-Z0-9-]{4,100}$/i.test(r.Reference||'')&&/^[a-z0-9._%+-]+@[a-z0-9.-]+$/i.test(contact||'')){
         const q='in:sent -in:drafts to:'+contact+' subject:confirmed subject:"'+r.Reference+'"';
         const found=await read('messages',[['q',q],['maxResults','5']]);
@@ -247,7 +275,13 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
     for(const [index,r] of page.items.entries()){
       if(confirmed[index])continue;
       if(r.Kind==='Registration candidate')add(sourceId(r)||r.intakeId,r.Subject||'Registration request',r.Source==='Accepted inquiry via Gmail'?r['Next action']:'Registration needs review',sourceId(r),r['Received date'],r.Source==='Accepted inquiry via Gmail');
-      else add(r.id,r.Reference||'Website registration','No confirmation recorded',sourceId(r),r['Received at']?.slice(0,10));
+      else add(r.id,r.Reference||'Website registration',statuses.get(r)||'No confirmation recorded',sourceId(r),r['Received at']?.slice(0,10));
+      const item=result.items.at(-1);
+      const context=[r.Child||r['Player name'],r['Requested option']||r['Requested training'],r['Next session date']].filter(Boolean).join(' · ');
+      if(context)item.context=context;
+      if(only(r.Family))item.familyId=only(r.Family);
+      if(only(r.Player))item.playerId=only(r.Player);
+      if(only(r.Booking))item.bookingId=only(r.Booking);
     }
   }else if(kind==='inquiries'){
     const candidates=new Map();
@@ -308,11 +342,23 @@ export async function attentionPage({handledNotices=new Set(),ledger,read,labels
       const depositReview=f.Kind==='Payment claim'&&f.Review==='Needs clarification';
       const manual=f.Kind==='Other'&&(f.Review==='Needs clarification'||f['Lead stage']==='Follow-up needed'||['Needs review','Awaiting approval','Changes requested','Blocked'].includes(f['Reply workflow']));
       if(depositReview&&handledNotices.has(sourceId(f)))continue;
-      if(depositReview||manual)manualItems.push({f,status:depositReview?'Review the payment match':'Follow-up requested'});
+      if(depositReview||manual)manualItems.push({f,depositReview});
     }
     if(!cursor||/^intake_\d+$/.test(cursor)){
       const page=slicePage(manualItems.sort((a,b)=>a.f.intakeId.localeCompare(b.f.intakeId)),cursor.slice(7));
-      for(const {f,status} of page.items)add(f['Gmail thread ID']||sourceId(f)||f.intakeId,f.Subject||'Email follow-up',status,sourceId(f),f['Received date']);
+      const states=await claimPage(ledger,page.items.filter(item=>item.depositReview).map(item=>item.f),paymentLinks,mail);
+      for(const {f,depositReview} of page.items){
+        const id=sourceId(f),claim=depositReview&&states.get(id?.toLowerCase());
+        if((claim?.resolved||claim?.fullyAllocated&&paymentLinks.get(id)===claim.paymentId)&&!reopenedNotices.has(id))continue;
+        const status=!depositReview?'Follow-up requested':claim?.resolved?'Owner requested another review of this receipt':
+          claim?.status||'Check the original transfer notice';
+        add(f['Gmail thread ID']||id||f.intakeId,f.Subject||'Email follow-up',status,id,f['Received date']);
+        if(depositReview)result.items.at(-1).paymentClaim=true;
+        if(claim?.paymentId){
+          const {paymentId,familyId,playerId,bookingId,fullyAllocated,context}=claim;
+          Object.assign(result.items.at(-1),{paymentId,familyId,playerId,bookingId,fullyAllocated,context});
+        }
+      }
       if(page.next){
         result.next='intake_'+page.next;
         return filterReportItems(result,kind,{read,labels},known);

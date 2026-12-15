@@ -1,0 +1,55 @@
+#login #signin-form .recovery-start {
+  min-height:44px; width:100%; margin-top:6px; padding:8px 12px;
+  background:transparent; color:var(--desk-gold); border:1px solid transparent; box-shadow:none;
+}
+#login #signin-form .recovery-start:hover { background:var(--desk-accent-soft) }
+#panel-settings .recovery-card {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  gap:24px 20px; min-width:0; overflow-wrap:anywhere;
+}
+#panel-settings .recovery-card h2 { font-size:19px; margin:0 0 6px; letter-spacing:-.025em }
+#panel-settings .recovery-card p { margin:0; line-height:1.55 }
+#panel-settings .recovery-inactive { grid-column:1/-1 }
+.recovery-offsite { display:grid; gap:6px }
+.recovery-schedule { display:flex; gap:6px 12px; flex-wrap:wrap; align-items:center; font-size:14px }
+.recovery-state {
+  font-size:12px; line-height:1.55; font-weight:800; border-radius:20px; padding:2px 10px;
+  background:var(--desk-warning-soft); color:var(--desk-amber);
+}
+.recovery-offsite[data-state=verified] .recovery-state { background:var(--desk-success-soft); color:var(--desk-green) }
+.recovery-offsite[data-state=waiting] .recovery-state { background:var(--desk-accent-soft); color:var(--desk-accent) }
+.recovery-offsite[data-state=failed] .recovery-state { background:var(--desk-danger-soft); color:var(--desk-red) }
+#panel-settings .recovery-stamp { display:flex; gap:0 8px; flex-wrap:wrap; font-size:13px }
+.recovery-stamp span { min-width:6.3em }
+.recovery-stamp time { color:var(--desk-ink); font-variant-numeric:tabular-nums }
+#panel-settings .recovery-inactive > p { margin-top:6px }
+#panel-settings .recovery-card button,.recovery-dialog button { min-height:44px }
+.recovery-dialog .camp-content { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; line-height:1.55 }
+.recovery-dialog .camp-content strong + p { margin-top:-14px }
+.recovery-dialog .recovery-warning {
+  padding:12px 14px; border-radius:12px; background:var(--desk-warning-soft);
+  color:var(--desk-amber); font-size:14px;
+}
+.recovery-dialog .recovery-secret {
+  font:500 16px/1.5 ui-monospace,monospace; overflow-wrap:anywhere;
+  min-height:124px; resize:vertical; user-select:all;
+}
+.recovery-dialog .recovery-download {
+  display:flex; justify-content:center; align-items:center; min-height:46px; text-decoration:none;
+}
+.recovery-dialog button:disabled { opacity:.55; cursor:wait }
+@media (min-width:601px) {
+  .camp-dialog.recovery-dialog { width:min(480px,94vw) }
+}
+@media (min-width:1101px) {
+  #panel-settings .recovery-card { grid-column:1/-1; grid-row:2 }
+}
+@media (max-width:600px) {
+  #panel-settings .recovery-card { grid-template-columns:minmax(0,1fr); gap:12px }
+  #panel-settings .recovery-card > div:not(:first-child) { border-top:1px solid var(--desk-line); padding-top:18px; margin-top:6px }
+  .recovery-dialog .camp-bar .confirm { flex:1.65 }
+}
+@media (max-width:350px) {
+  #panel-settings .recovery-stamp { flex-direction:column }
+}
+@media print { .camp-dialog.recovery-dialog[open] { display:none } }

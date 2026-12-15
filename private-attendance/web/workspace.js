@@ -17,7 +17,13 @@
  const returnState=fragment.get('view')==='books'&&fragment.has('receipt')&&history.state?.fromPayments?{fromPayments:true}:
   fragment.get('view')==='reports'&&fragment.has('item')&&history.state?.fromOverviewReport?{fromOverviewReport:true}:
   window.CoachInitialRoute&&history.state?.fromFamilyDirectory?{fromFamilyDirectory:true}:null;
- history.replaceState(returnState,'',location.pathname);
+ history.replaceState(window.CoachInitialRoute&&history.state?.queue?{...returnState,queue:history.state.queue}:returnState,'',location.pathname);
+ let contactField='',reviewSeat='',homePanel='',contactRevision=0;
+ function clearReviewUI(){
+  contactField=reviewSeat=homePanel='';contactRevision++;
+  for(const id of ['home-drilldown','review-update']){$(id).hidden=true;$(id).replaceChildren();}
+  $('queue-return').hidden=true;$('queue-return').removeAttribute('href');
+ }
  let hasOpenedGroup=false,workspaceView='plan',noteFolder='',groupSource=null,groupCache=[];
  let generation=0,csrf='',profile=null,data=null,selected='',tab=preferences.start,notes=[],tasks=[],users=[],editingNote=null,editingUser=null,plan={version:0,content:{}},saveBusy=false,loadingDesk=false,planSession=null,planLoad=0,attendanceView='upcoming',attendancePastDay='all',taskView='open';const attendanceCommands=new Map(),attendancePending=new Map(),attendanceErrors=new Map();
  const titles={ledger:['Coach Desk','Operations Ledger','Private club records'], assessments:['Player development','Player Assessments','Match observations, training priorities and follow-up for each player.'],books:['Coach Desk','Books','Session charges, verified payments and balances in Canadian dollars.'],attention:['Coach Desk','Reports','Review messages and coaching follow-ups.'],families:['Coach Desk','Families','Choose a family to see their players, attendance and payments.'],coaches:['Your coaching team','Coaching team','View coach notes, assigned groups and their players.'],profiles:['Player development','Player profiles','Get to know each player. Review their goals, notes and attendance by training group.'],library:['Your coaching toolkit','Drills & resources','Your drills, inspiration and practical coaching guides in one place.'],home:['Coach Desk','Your coaching week',''],attendance:['On the field','Attendance','Parent replies and actual attendance stay separate.'],notes:['Player development','Player notes & goals','Private observations, useful goals and coaching progress.'],plan:['Your training groups','Choose your group','Open a recurring group to see attendance, session plans and each player’s notes.'],tasks:['Follow through','Tasks & follow-ups','Your preparation, equipment and player follow-ups.'],settings:['Your workspace','Settings & profile','Your account, preferences and administrative tools.'],team:['Owner controls','Team & access','Approve accounts, assign sessions and control full access.'],activity:['Accountability','Activity log','Recent attendance, notes, planning and permission updates.'],legacy:['Admin-only history','Existing coaching records','Unattributed notes stay restricted to full-access accounts.']};
@@ -151,11 +157,19 @@
  let lastCoachContext;
  // Typing changes the unsaved indicator, not the roster or saved plan. Avoid
  // rebuilding all the supporting panels for each subsequent keystroke.
- function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,personalInquiryInbox:!!data.personalInquiryInbox,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,ledgerRecord:tab==='ledger'&&ledgerTrail.at(-1)?.view==='record'?ledgerTrail.at(-1).id:null,assessmentCues:planSession===selected?sessionAssessmentCues:null,reportView,reviewFilter,reportKind,reportItem,bookTarget,receiptId:bookReceiptId,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
+ function publishCoachContext(force=false){const next=data&&profile?{session:session(),sessions:data.sessions,personalInquiryInbox:!!data.personalInquiryInbox,groupSessions:groupRows(),selectedGroup:selectedGroup(),workspaceView,noteFolder,notes,tasks,profile,selected,tab,contactField,seat:reviewSeat,ledgerRecord:tab==='ledger'&&ledgerTrail.at(-1)?.view==='record'?ledgerTrail.at(-1).id:null,assessmentCues:planSession===selected?sessionAssessmentCues:null,reportView,reviewFilter,reportKind,reportItem,bookTarget,receiptId:bookReceiptId,familyId:activeFamilyId,plan,notePlayer:$('note-player').value,planDirty:planDirty(),planReady:planSession===selected&&!$('plan-focus').disabled&&session()?.status!=='Cancelled',busy:saveBusy||loadingDesk}:null;if(!force&&(next===lastCoachContext||next&&lastCoachContext&&Object.keys(next).every(key=>next[key]===lastCoachContext[key])))return;lastCoachContext=next;window.dispatchEvent(new CustomEvent('coach:context',{detail:next}));publishStatus();}
  function openCoachingSession(sessionId,next,view){if(saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!profile||!data||!['home','attendance','notes','plan'].includes(next))return false;const target=data.sessions.find(item=>item.id===sessionId);if(!target||!allowSessionChange(sessionId))return false;const targetView=view||(['attendance','notes'].includes(next)?next:workspaceView);if(selected!==sessionId){const same=window.CoachGroups?.sameGroup(session(),target);if(!same)noteFolder='';resetNote();resetRosterFilters();}selected=sessionId;workspaceView=targetView;$('show-all').checked=true;go('plan',true);if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();publishCoachContext();const opened=tab==='plan'&&selected===sessionId;if(opened){hasOpenedGroup=true;window.CoachPlanner?.focusSession(sessionId);renderWorkspaceView();}return opened;}
  window.addEventListener('coach:profile-open',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;const target=data?.sessions.find(row=>row.id===v.sessionId);if((tab!=='profiles'&&(tab!=='coaches'||!full()))||!target?.players.some(player=>player.playerId===v.playerId)||!openCoachingSession(v.sessionId,'notes'))return v.resolve(false);noteFolder=v.playerId;resetNote();$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;renderSelector();renderNotes();if(v.goal){$('note-category').value='Goal';window.CoachGoals?.reset('note');$('note-body').focus();}publishCoachContext();v.resolve(true);});
  window.addEventListener('coach:focus-changed',()=>{renderWorkspaceView();document.dispatchEvent(new Event('coach:dictation-state'));});
- window.addEventListener('coach:navigate-route',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;if(!profile||!data||saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!['home','plan','profiles','assessments','families','books','ledger','attention','library','coaches','settings','team','activity','legacy'].includes(v.view)||v.view==='families'&&!profile.familyAccess||v.view==='books'&&!canViewBooks()||v.view==='ledger'&&(!data?.nativeLedgerAvailable||profile.role!=='owner')||v.view==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(v.view)&&!full())return v.resolve(false);if(v.sessionId){if(v.view!=='plan'||!data.sessions.some(s=>s.id===v.sessionId))return v.resolve(false);return v.resolve(openCoachingSession(v.sessionId,'plan',v.section));}if(v.view==='plan'&&window.CoachPlanner?.isFocused()){if((noteDirty()||planDirty()||tacticsDirty()||plannerDirty())&&!confirm('Return to groups and discard unsaved changes?'))return v.resolve(false);resetNote();restorePlanDraft();discardTactics();discardPlanner();window.CoachPlanner?.exitFocus();}go(v.view,false,v.familyId,v);
+ window.addEventListener('coach:navigate-route',event=>{const v=event.detail||{};if(typeof v.resolve!=='function')return;if(!profile||!data||saveBusy||loadingDesk||plannerBusy()||tacticsBusy()||!['home','plan','profiles','assessments','families','books','ledger','attention','library','coaches','settings','team','activity','legacy'].includes(v.view)||!supportedPanel(v.view)||v.view==='families'&&!profile.familyAccess||v.view==='books'&&!canViewBooks()||v.view==='ledger'&&(!data?.nativeLedgerAvailable||profile.role!=='owner')||v.view==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(v.view)&&!full())return v.resolve(false);if(v.sessionId){if(v.view!=='plan'||!data.sessions.some(s=>s.id===v.sessionId))return v.resolve(false);if(v.seat&&!data.sessions.some(s=>s.id===v.sessionId&&s.players.some(p=>p.attendanceId===v.seat)))return v.resolve(false);
+   if(v.seat)resetRosterFilters();
+   const opened=openCoachingSession(v.sessionId,'plan',v.section);
+   if(opened&&v.seat){
+    reviewSeat=v.seat;publishCoachContext();
+    const slot=[...$('roster').children].find(el=>el.dataset.seat===reviewSeat);
+    if(slot){slot.tabIndex=-1;slot.focus();slot.scrollIntoView({block:'center'});}
+   }
+   return v.resolve(opened);}if(v.view==='plan'&&window.CoachPlanner?.isFocused()){if((noteDirty()||planDirty()||tacticsDirty()||plannerDirty())&&!confirm('Return to groups and discard unsaved changes?'))return v.resolve(false);resetNote();restorePlanDraft();discardTactics();discardPlanner();window.CoachPlanner?.exitFocus();}go(v.view,false,v.familyId,v);
   if(v.view==='profiles')return v.resolve(tab==='profiles'&&(window.CoachProfiles?.openPlayer(v.playerId||'',v.fromFamilyDirectory)??!v.playerId));
   renderWorkspaceView();v.resolve(tab===v.view&&(tab!=='attention'||reportItem===(v.reportItem||''))&&(tab!=='books'||bookTarget===(v.bookTarget||'')&&bookReceiptId===(v.receiptId||'')));});
  window.addEventListener('coach:request-context',()=>{if(!data||!profile)return;const next=tab==='plan'&&!selected&&data&&!saveBusy&&!loadingDesk&&window.CoachPlanner?.nextSession(data.sessions);if(next){selected=next.id;$('show-all').checked=true;render();}else publishCoachContext(true);});
@@ -219,11 +233,13 @@
    output.append(section);
   }
   output.replaceChildren(element('p','Loading ledger…'));
+  output.setAttribute('aria-busy','true');
   api('v1/ledger/query',query).then(result=>{
    if(revision!==ledgerRevision||tab!=='ledger')return;
    output.replaceChildren();
    if(result.checkpointChecked)output.append(element('p','Ledger snapshot · '+new Date(result.checkpointChecked).toLocaleString()));
    if(ledgerTrail.length>1)output.append(action('Back',()=>{ledgerTrail.pop();showLedger(ledgerTrail.at(-1),true);}));
+   else if(query.view==='record')output.append(action('Ledger overview',()=>showLedger()));
    if(result.tables){
     $('ledger-kind').replaceChildren(new Option('Upcoming and review',''),...result.tables.map(t=>new Option(t.kind,t.kind)));
     output.append(action(result.live||result.checkpointChecked?'Ledger Books':'Staging Books',()=>showLedger({view:'books'})));
@@ -234,8 +250,17 @@
     group('Outstanding sessions',moneyRows(result.owing));group('Payment receipts',moneyRows(result.receipts));
    }else if(result.record){
     output.append(element('h3',result.record.label),element('p',result.record.kind));
-    for(const cell of result.details)output.append(element('p',cell.field+' · '+cell.value));
+    const focusField=({Bookings:'Booking type','Recurring Enrollments':'Weekly attendance email preference'})[result.record.kind];
+    if(focusField){
+     const value=result.details.find(cell=>cell.field===focusField)?.value;
+     output.append(element('strong',focusField+' · '+(value||'Not recorded')));
+     if(!value)output.append(element('p',result.record.kind==='Bookings'?
+      'Read only. Check the original agreement before requesting a booking correction. The rate is unchanged.':
+      'Read only. Confirm the guardian’s check-in preference before requesting a change. Calendar invitations are separate.'));
+    }
+    for(const cell of result.details)if(cell.field!==focusField)output.append(element('p',cell.field+' · '+cell.value));
     for(const cell of result.money)output.append(element('p',cell.field+' · '+(cell.cents===null?'Unknown':new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(cell.cents/100))));
+    if(['Payments','Bookings'].includes(result.record.kind))appendRecordHistory(output,result.record.kind.toLowerCase(),result.record.id);
     if(result.live&&result.record.kind==='Payments'&&result.record.status==='Verified'&&
      result.details.some(c=>c.field==='Method'&&c.value==='E-transfer')&&
      result.details.some(c=>c.field==='Direction'&&c.value==='Incoming')){
@@ -254,6 +279,7 @@
      };
     }
     group('Linked records',result.items);
+    const heading=output.querySelector('h3');heading.tabIndex=-1;heading.focus();
    }else{
     group(query.kind||'Import findings',result.items);
     if(query.view==='list'&&result.items.length)output.append(action('Export this page',()=>{
@@ -261,14 +287,32 @@
      a.href=url;a.download='ledger-page.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }));
    }
+   if(result.next)output.append(element('p','Showing '+result.items.length+' records. More results are available.'));
    if(result.next)output.append(action('Next page',()=>showLedger({...query,after:result.next})));
-  }).catch(error=>{if(revision===ledgerRevision)output.replaceChildren(element('p',error.message),action('Try again',()=>showLedger(query,true)));});
+  }).catch(error=>{
+   if(revision!==ledgerRevision||tab!=='ledger')return;
+   if(error.status===403){output.replaceChildren(element('p','Only the owner can view ledger records.'));return;}
+   if(error.status===404){output.replaceChildren(element('p','This ledger record is unavailable.'));return;}
+   output.replaceChildren(element('p','Records could not be checked. '+error.message),action('Try again',()=>showLedger(query,true)));
+  }).finally(()=>{if(revision===ledgerRevision)output.removeAttribute('aria-busy');});
  }
+ $('ledger-search').setAttribute('aria-describedby','ledger-search-help');
+ $('ledger-kind').addEventListener('change',()=>{
+  const kind=$('ledger-kind').value;
+  $('ledger-search-help').textContent=!kind?'Choose a table to search.':
+   ['Payments','Bookings'].includes(kind)?'Search by guardian, player, label, date (YYYY-MM-DD) or exact reference.':
+   ['Families','Players'].includes(kind)?'Search by name or record label.':'Search by record label or indexed date (YYYY-MM-DD).';
+ });
  $('ledger-filter').addEventListener('submit',event=>{
   event.preventDefault();ledgerTrail=[];
-  const kind=$('ledger-kind').value;showLedger(kind?{view:'list',kind,search:$('ledger-search').value.trim(),status:$('ledger-status').value.trim()}:{view:'overview'});
+  const kind=$('ledger-kind').value,search=$('ledger-search').value.trim(),status=$('ledger-status').value.trim();
+  if(!kind&&(search||status)){
+   $('ledger-search-help').textContent='Choose a table first. Select Payments to find a receipt by guardian or player.';
+   $('ledger-kind').focus();return;
+  }
+  showLedger(kind?{view:'list',kind,search,status}:{view:'overview'});
  });
- function clearPrivate(){resetLedger();$('books-export').hidden=true;$('books-export').open=false;$('books-export-form').reset();$('books-export-status').textContent='';for(const id of ['player-create','family-create'])$(id).querySelector('form')?.reset();sessionAssessmentCues=[];for(const panel of ['team','activity','legacy'])resetSettingsRead(panel);rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;dateControls=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();clearPendingAttendance();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
+ function clearPrivate(){clearReviewUI();window.CoachSessionCreator?.clear();resetLedger();$('books-export').hidden=true;$('books-export').open=false;$('books-export-form').reset();$('books-export-status').textContent='';for(const id of ['player-create','family-create'])$(id).querySelector('form')?.reset();sessionAssessmentCues=[];for(const panel of ['team','activity','legacy'])resetSettingsRead(panel);rosterCheck=null;rosterCheckedAt=0;visibleRosterId='';addPlayerSession='';addPlayerBusy=false;resetSessionPlayer();$('session-add-player').hidden=true;resetBooks();$('nav-books').hidden=true;$('home-unpaid').hidden=true;$('panel-books').hidden=true;clearAttention();$('nav-attention').hidden=true;$('panel-attention').hidden=true;$('nav-families').hidden=true;$('panel-families').hidden=true;mailChecked=false;$('gmail-sync-settings').hidden=true;$('gmail-sync-status').textContent='';$('gmail-sync-disconnect').hidden=true;resetFamilyRecords();window.CoachPlanBlocks?.clear();planSaveState='idle';rosterLoadFailed=false;window.dispatchEvent(new CustomEvent('coach:status',{detail:null}));hasOpenedGroup=false;stopDictation();for(const id of ['profile-avatar','profile-name','profile-email','profile-role','profile-scope','profile-signin','preferences-status','identity','role','session','note-player','note-title','plan-updated','roster','note-list','home-followups','user-list','assignments','legacy-list','activity-list','task-list','home-stats','home-priorities','note-results','task-summary','attendance-stats','attendance-days','attendance-slot','attendance-history','attendance-week-range','attendance-freshness','roster-search-count'])$(id).replaceChildren();for(const id of ['note-form','plan-form','task-form','user-form'])$(id).reset();data=null;selectorState=null;dateControls=null;groupSource=null;groupCache=[];fallbackRow=null;fallbackRows=EMPTY_ROWS;noteFolder='';workspaceView='plan';notes=[];tasks=[];users=[];editingNote=null;noteUncertain=false;editingUser=null;plan={version:0,content:{}};$('note-search').value='';$('note-category-filter').value='all';$('note-review-filter').checked=false;taskView='open';resetRosterFilters();$('roster-search-clear').hidden=true;clearPrintRoster();planSession=null;planLoad++;planPendingSession=null;resetTaskDraft();$('task-search').value='';$('task-scope').value='all';syncDraftIndicators();attendanceCommands.clear();clearPendingAttendance();attendanceErrors.clear();confirmedAttendance.clear();attendanceRevision=0;saveBusy=false;attendanceView='upcoming';attendancePastDay='all';$('attendance-past-day').value='all';$('settings-navigation').hidden=true;publishCoachContext();}
  const planKeys=['focus','warmup','technical','game','equipment','reflection'];
  const planActivityFingerprint=value=>JSON.stringify(value,(_,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.keys(item).sort().map(key=>[key,item[key]])):item);
  let planSaveState='idle',rosterLoadFailed=false;
@@ -444,6 +488,46 @@
   }catch{if(flow===generation)notice('Could not update all review items. Refresh and try again.',true);}
   finally{if(flow===generation&&data){renderHome();renderRosterReviews();$('roster-snooze-visible').disabled=false;}}
  }
+ const recordKey=id=>/^rec[A-Za-z0-9]{14}$/.test(id);
+ function queueLink(label,href,key){
+  const link=node('a',label,'button secondary queue-link');
+  link.href=href;link.dataset.queueKey=key||href;
+  link.addEventListener('click',event=>{
+   if(event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+   event.preventDefault();
+   if(!window.CoachNavigation?.openReviewTarget(href,link.dataset.queueKey))notice('This record is unavailable. Check your access and try again.',true);
+  });
+  return link;
+ }
+ function focusQueueItem(){
+  const key=history.state?.reviewFocus;
+  if(!key||tab!=='attention')return;
+  const target=[...$('panel-attention').querySelectorAll('[data-queue-key]')].find(el=>el.dataset.queueKey===key);
+  if(!target&&((reportView==='roster'&&reviewFilter==='registrations')||attentionRunning))return;
+  const state={...history.state};delete state.reviewFocus;history.replaceState(state,'',location.href);
+  (target||$(reportView==='roster'?'roster-review-type':'report-search')).focus();
+ }
+ function rosterDetailsLink(action,s,key){
+  const id=action?.id;
+  if(action?.href&&!data.nativeLedgerLive){
+   const link=node('a',action.label+(/airtable/i.test(action.label)?'':' · Airtable'),'button secondary');
+   link.href=action.href;link.target='_blank';link.rel='noopener noreferrer';return link;
+  }
+  if(profile.familyAccess&&recordKey(id)&&action.table==='families'){
+   const field=['email','phone','name'].includes(action.field)?'&field='+action.field:'';
+   return queueLink(action.label,'#view=families&family='+id+field,key);
+  }
+  if(action?.table==='players'&&recordKey(id))return queueLink(action.label,'#view=profiles&player='+id,key);
+  if(action?.table==='attendance'&&recordKey(action.attendanceId||id))
+   return queueLink('Open attendance','#view=plan&session='+s.id+'&section=attendance&seat='+(action.attendanceId||id),key);
+  if(action?.recordId&&/^[a-f0-9]{32}$/.test(action.recordId)){
+   if(data.nativeLedgerLive&&profile.role==='owner')return queueLink(action.label,'#view=ledger&record='+action.recordId,key);
+   return node('small','Ask the owner to review this record.');
+  }
+  const button=node('button','Review roster','secondary');button.type='button';
+  button.onclick=()=>openCoachingSession(s.id,'attendance');
+  return button;
+ }
  function rosterReviews(includeSnoozed=false){
   const date=today(),sessions=new Set(data.sessions.map(s=>s.id)),attendance=new Map(),details=new Map();
   const cutoff=addDate(date,-28);
@@ -452,7 +536,7 @@
   for(const session of recent){
    for(const player of session.players){
     if(player.actualAttendance&&player.actualAttendance!=='Not marked'||player.response==='no'||player.status==='Unavailable')continue;
-    if(player.response!=='yes'&&!['Attending','Confirmed by registration'].includes(player.status)&&!['pass','camp'].includes(player.kind))continue;
+    if(player.response!=='yes'&&!['Attending','Confirmed by registration','Booking confirmed'].includes(player.status)&&!['pass','camp'].includes(player.kind))continue;
     const key=player.playerId||player.attendanceId;
     if(key&&!attendance.has(key))attendance.set(key,{session,player});
    }
@@ -467,15 +551,16 @@
      session.date>=date&&p.response!=='no'&&p.status!=='Unavailable'));
     if(matches.length&&!players.length||!matches.length&&session.date<date)continue;
     const action=profile.familyAccess&&/^https:\/\/airtable\.com\/app[A-Za-z0-9]{14}\/tbl[A-Za-z0-9]{14}\/rec[A-Za-z0-9]{14}$/.test(issue.action?.href)?issue.action:null;
+    const destination=profile.familyAccess&&issue.action?.table&&recordKey(issue.action.id)?issue.action:data.nativeLedgerLive?null:action;
     const person=issue.playerId||(players.length===1?players[0].playerId:null);
     const sharedRoster=!matches.length&&['Names and contact details pending','Capacity needs review before any confirmation'].includes(issue.reason)&&session.programId;
-    const target=issue.reason.startsWith('Parent email')&&action?action.href:person||sharedRoster||issue.reviewKey||action?.href||session.id;
+    const target=destination?.table?destination.table+'|'+destination.id:issue.reason.startsWith('Parent email')&&action?action.href:person||sharedRoster||issue.reviewKey||action?.href||session.id;
     const key=JSON.stringify([issue.reason,target,snoozed]);
-    if(!details.has(key))details.set(key,{reason:issue.reason,names:new Set(),keys:new Set(),snoozed,session,action});
+    if(!details.has(key))details.set(key,{reason:issue.reason,explanation:issue.explanation,names:new Set(),keys:new Set(),snoozed,session,action:destination});
     const entry=details.get(key);
     entry.names.add(sharedRoster?group.label:issue.player);if(issue.reviewKey)entry.keys.add(issue.reviewKey);
     if(session.date>=date&&(entry.session.date<date||session.date<entry.session.date)||session.date<date&&entry.session.date<session.date){
-     entry.session=session;entry.action=action;
+     entry.session=session;entry.action=destination;entry.explanation=issue.explanation;
     }
    }
   }
@@ -488,9 +573,55 @@
  function updateHomeAttention(){
   $('home-attention').hidden=!$('home-priorities').childElementCount&&$('home-report-shortcuts').hidden&&$('home-mail-summary').hidden&&$('home-registration-review').hidden&&$('home-unpaid').hidden;
  }
+ function renderHomeStats(week,due){
+  const panel=$('home-drilldown'),stats=$('home-stats'),groups=allGroups();
+  const previous=document.activeElement?.dataset?.homeScope;
+  const tile=(key,label,count)=>{
+   const b=node('button','','desk-stat');b.type='button';b.dataset.homeScope=key;
+   b.append(node('span',label),node('strong',count));
+   b.setAttribute('aria-controls',key==='notes'?'report-roster-panel':'home-drilldown');
+   if(key!=='notes')b.setAttribute('aria-expanded',String(homePanel===key));
+   b.onclick=()=>{
+    if(key==='notes'){openReview('observations');return;}
+    homePanel=homePanel===key?'':key;renderHome();
+    if(homePanel)$('home-drilldown-title').focus();
+    else stats.querySelector('[data-home-scope="'+key+'"]').focus();
+   };
+   return b;
+  };
+  stats.replaceChildren(tile('week','Sessions · next 7 days',week.length),tile('groups','Training groups',groups.length),tile('notes','Notes to review',due.length));
+  if(previous)stats.querySelector('[data-home-scope="'+previous+'"]')?.focus({preventScroll:true});
+  panel.hidden=!homePanel;panel.replaceChildren();if(!homePanel)return;
+  const isWeek=homePanel==='week',title=node('h2',isWeek?'Sessions · '+day(today())+' – '+day(addDate(today(),6)):'All training groups');
+  title.id='home-drilldown-title';title.tabIndex=-1;
+  const close=node('button','Close','secondary');close.type='button';close.onclick=()=>stats.querySelector('[data-home-scope="'+homePanel+'"]').click();
+  const heading=node('div','','scope-heading');heading.append(title,close);
+  panel.append(heading,node('p',isWeek?
+   (profile.role==='coach'?'Assigned dates':'All accessible dates')+' · Includes camps and private lessons. Cancelled dates are excluded.':
+   'Includes past groups. Open a date to see the roster.','small'));
+  const section=node('div','','scope-list'),prior=node('div','','scope-list');
+  function item(s,label,history=false){
+   const button=node('button','','secondary');button.type='button';button.dataset.session=s.id;
+   const stamp=s.date===today()?'Today':day(s.date);
+   button.append(node('strong',label||s.label||s.location||'Session'),node('span',[stamp,s.time,s.location,s.status].filter(Boolean).join(' · '),'small'));
+   button.onclick=()=>{if(openCoachingSession(s.id,'attendance'))$('page-title').focus();};
+   (history?prior:section).append(button);
+  }
+  if(isWeek)for(const s of week)item(s,s.label||window.CoachGroups?.label(s));
+  else for(const group of groups){
+   const next=window.CoachPlanner?.nextSession(group.sessions);
+   item(next||group.sessions.at(-1),group.label,!next);
+  }
+  panel.append(section);
+  if(prior.children.length)panel.append(node('h3','Past groups'),prior);
+  if(!section.children.length&&!prior.children.length)panel.append(empty(isWeek?'No sessions in this week.':'No training groups available.'));
+ }
  function renderHome(){
-  if(!data)return;const s=session(),date=today(),end=addDate(date,6),week=attendanceSessions('upcoming').filter(s=>s.status!=='Cancelled'),{attendance,due,details}=rosterReviews();
-  $('home-stats').replaceChildren(stat('Sessions · next 7 days',week.length),stat('Training groups',allGroups().length),stat('Notes to review',due.length));
+  if(!data)return;const s=session(),date=today(),end=addDate(date,6),{attendance,due,details}=rosterReviews();
+  // A weekly date is independent of the recurring training-day shortcuts.
+  const rows=data.sessions.filter(r=>r.date>=date&&r.date<=end&&/^\d{4}-\d{2}-\d{2}$/.test(r.date)&&!/^cancelled$/i.test(r.status));
+  const week=window.CoachPlanner?.sortSessions?.(rows)||rows.sort((a,b)=>a.date.localeCompare(b.date));
+  renderHomeStats(week,due);
   $('next-title').textContent=s?day(s.date):'Your next coaching session';
   $('next-details').textContent=s?s.time+' · '+s.location:'Choose a session or ask the owner to assign your coaching dates.';
   $('next-expected').textContent=s?'Prepare for up to '+s.expected+' players · '+s.capacityUsed+' / '+s.capacity+' reserved places.':'Your assigned sessions will appear here.';
@@ -499,7 +630,7 @@
   const priorities=$('home-priorities');priorities.replaceChildren();
   if(attendance.length)priorities.append(homeAction('Finish attendance',attendance.length+' expected player'+(attendance.length===1?'':'s')+' to mark',()=>openReview('attendance'),'priority-amber'));
   if(due.length)priorities.append(homeAction('Review coaching observations',due.length+' note'+(due.length===1?'':'s')+' due',()=>openReview('observations')));
-  if(details.length)priorities.append(homeAction('Review roster details',details[0].reason+(details.length>1?' · '+(details.length-1)+' more':''),()=>openReview('details')));
+  if(details.length)priorities.append(homeAction('Review roster details',details.length+' to review · '+details[0].reason,()=>openReview('details')));
   $('home-followups').replaceChildren();
   updateHomeAttention();
 
@@ -527,7 +658,7 @@
  function renderRosterPlayers(session,players,visible,query){
   const roster=$('roster'),sessionId=session?.id||'';
   const locked=saveBusy||loadingDesk||data?.attendanceWritesEnabled===false||session?.status==='Cancelled';
-  const future=!!session&&session.date>today();
+  const future=data?.independentAcademy?session?.attendanceOpen!==true:!!session&&session.date>today();
   roster.querySelector(':scope > .empty-state')?.remove();
   if(roster.dataset.session!==sessionId){roster.replaceChildren();roster.dataset.session=sessionId;}
   const previous=new Map(Array.from(roster.children,slot=>[slot.dataset.seat+'|'+slot.dataset.player,slot]));
@@ -560,12 +691,13 @@
    controls.setAttribute('role','group');controls.setAttribute('aria-label','Attendance for '+p.name);
    const badgeClass={Present:'status-present',Absent:'status-absent','Not marked':'status-unmarked'}[p.actualAttendance]||'status-unmarked';
    info.append(node('strong',p.name),node('span',(p.actualAttendance||'Not marked')+(pending?' · Saving…':''),'attendance-status '+badgeClass),
-    node('p',(p.age?'Age '+p.age+' · ':'')+({dropin:'Weekly drop-in',pass:'Four-session pass',camp:'Camp',unknown:'Booking type to review'})[p.kind]+' · '+p.status));
+    node('p',(p.age?'Age '+p.age+' · ':'')+(({dropin:'Weekly drop-in',pass:'Four-session pass',camp:'Camp',private:'Private lesson'})[p.kind]||'Booking type to review')+' · '+p.status));
    for(const status of ['Present','Absent','Not marked']){
     const current=p.actualAttendance===status,b=node('button',status,current?'current'+(status==='Absent'?' absent':status==='Not marked'?' unmarked':''):'');
     b.type='button';b.disabled=locked||pending||status!=='Not marked'&&future;
     b.setAttribute('aria-pressed',String(current));
     b.onclick=async()=>{
+     if(b.disabled||loadingDesk)return;
      const result=current&&status==='Present'?{status:'Present'}:await markAttendance(p,status,session);
      const currentSession=data?.sessions.find(row=>row.id===sessionId),currentPlayer=currentSession?.players.find(row=>row.attendanceId===p.attendanceId&&row.playerId===p.playerId);
      if(status!=='Present'||result?.status!=='Present'||!canViewBooks()||selected!==sessionId||
@@ -579,6 +711,7 @@
    row.dataset.attendanceId=p.attendanceId;row.setAttribute('aria-busy',String(pending));
    if(checkFailed){
     const retry=node('button','Check again','secondary');retry.type='button';
+    retry.disabled=locked;
     retry.onclick=()=>{clearTimeout(save.timer);save.timer=null;scheduleAttendanceCheck(save,0);};
     info.append(node('p','Waiting for the ledger to confirm.','small'));controls.append(retry);
    }
@@ -752,6 +885,7 @@
   if(tab==='attention'&&reportView==='roster')renderRosterReviews();
  }
  function scheduleAttendanceCheck(pending,delay){
+  if(pending.command.camp)return;
   if(!isTracked(pending)||pending.checking||pending.timer!==null)return;
   pending.timer=setTimeout(()=>{
    pending.timer=null;
@@ -764,7 +898,7 @@
   clearTimeout(pending.timer);attendancePending.delete(key);attendanceHint(command.commandId,false);
   const currentPlayer=rosterPlayer(data,command);
   if(currentPlayer)currentPlayer.actualAttendance=attendanceStatus(status)?status:pending.serverStatus;
-  if(!allowRetry)confirmedAttendance.set(key,{commandId:command.commandId,playerId:command.playerId,status:attendanceStatus(status)?status:null,revision:++attendanceRevision});
+  if(!allowRetry)confirmedAttendance.set(key,{commandId:command.commandId,playerId:command.playerId,status:attendanceStatus(status)?status:null,revision:++attendanceRevision,version:currentPlayer?.attendanceVersion});
   if(!allowRetry)attendanceCommands.delete(key);
   if(error){
    attendanceErrors.set(key,error);notice(error,true);
@@ -882,7 +1016,10 @@
   for(const session of desk.sessions)for(const player of session.players){
    const key=session.id+'|'+player.attendanceId,confirmed=confirmedAttendance.get(key),command=saved.get(key);
    const newer=confirmed&&confirmed.playerId===player.playerId&&confirmed.revision>readRevision;
-   if(newer&&confirmed.status)player.actualAttendance=confirmed.status;
+   if(newer&&confirmed.status && (!desk.independentAcademy || confirmed.version>=player.attendanceVersion)){
+    player.actualAttendance=confirmed.status;
+    if(desk.independentAcademy)player.attendanceVersion=confirmed.version;
+   }
    let pending=attendancePending.get(key);
    if(!pending&&command&&command.playerId===player.playerId&&attendanceStatus(command.status)&&
       !newer&&confirmed?.commandId!==command.commandId){
@@ -904,6 +1041,38 @@
   if(saveBusy||attendancePending.has(rowKey)||loadingDesk||p.actualAttendance===status)return;
   const previousStatus=p.actualAttendance||'Not marked';
   let command=attendanceCommands.get(rowKey);
+  if(data?.independentAcademy){
+   if(!target.attendanceOpen)return;
+   if(!command?.camp||command.status!==status||command.expectedVersion!==p.attendanceVersion||command.playerId!==p.playerId){
+    command={camp:true,commandId:crypto.randomUUID(),sessionId:target.id,attendanceId:p.attendanceId,playerId:p.playerId,
+     status,expectedVersion:p.attendanceVersion};
+   }
+   const {camp,commandId,...fields}=command;
+   const save=trackAttendance(command,previousStatus);
+   attendanceErrors.delete(rowKey);
+   p.actualAttendance=status;
+   paintAttendanceSave();
+   try{
+    const result=await api('camp-attendance',{...fields,requestId:commandId});
+    if(!isTracked(save))return;
+    const current=rosterPlayer(data,command);
+    if(current&&current.attendanceVersion<=result.version){
+     current.attendanceVersion=result.version;
+     current.updatedAt=result.updatedAt;
+     current.actualAttendance=result.status;
+    }
+    finishAttendanceSave(save,current?.actualAttendance||result.status);
+    if(current)window.CoachSessionCreator?.sync(target.id,current);
+    return result;
+   }catch(error){
+    if(!isTracked(save))return;
+    const refresh=error.status>=400&&error.status<500&&error.status!==429;
+    finishAttendanceSave(save,null,refresh?'Attendance changed. Refresh the roster to check it.':
+      'Couldn’t verify this mark. Tap it again to retry.',!refresh);
+    if(refresh)void loadDesk(true);
+   }
+   return;
+  }
   if(!command||command.status!==status||command.expectedStatus!==previousStatus||command.playerId!==p.playerId){
    command={commandId:crypto.randomUUID(),sessionId:target.id,attendanceId:p.attendanceId,playerId:p.playerId,status,expectedStatus:previousStatus};
   }
@@ -1163,9 +1332,19 @@
     homeButton.textContent='Review registration follow-ups · '+result.items.length+' to review';
     state.textContent=(result.enabled?'Hourly registration check':'One-off registration preview')+' · '+result.eligibleBookings+' eligible bookings · '+result.items.length+' to review · '+time;
     for(const item of result.items){
-     const row=node('div','','priority-row'),link=node('a','Review booking · '+item.label);
-     link.href=item.bookingUrl;link.target='_blank';link.rel='noopener noreferrer';
-     row.append(link,node('p','Confirmation sent '+item.confirmationAt+' · Vancouver','small'));list.append(row);
+     const row=node('div','','roster-issue'),info=node('div');
+     const legacy=/^https:\/\/airtable\.com\/app[A-Za-z0-9]{14}\/tbl[A-Za-z0-9]{14}\/(rec[A-Za-z0-9]{14})$/.exec(item.bookingUrl||'');
+     const id=item.bookingId||legacy?.[1];
+     info.append(node('strong',item.context||item.label||'Registration follow-up'),
+      node('p',item.reason||'Review the previous confirmation and any family reply before following up.','small'),
+      node('p','Confirmation sent · '+(item.sentAt&&Number.isFinite(Date.parse(item.sentAt))?when(item.sentAt):item.confirmationAt?item.confirmationAt+' '+(item.timeZone||club.timeZone):'Time not recorded'),'small'));
+     row.append(info);
+     if(data.nativeLedgerLive&&recordKey(id))row.append(queueLink('View booking','#view=ledger&booking='+id,id));
+     else if(!data.nativeLedgerLive&&legacy){
+      const link=node('a','Review booking · '+(item.label||'Follow-up')+' · Airtable','button secondary');
+      link.href=item.bookingUrl;link.target='_blank';link.rel='noopener noreferrer';row.append(link);
+     }else row.append(node('small','The booking link is unavailable. Refresh follow-ups.'));
+     list.append(row);
     }
    }else{
     homeButton.hidden=result.state!=='unavailable';
@@ -1174,10 +1353,11 @@
    }
   }catch{
    if(ticket===followupRequest){homeButton.hidden=false;homeButton.textContent='Check registration follow-ups';state.textContent='Registration follow-ups unavailable. Try checking again.';}
-  }finally{if(ticket===followupRequest){button.disabled=false;updateHomeAttention();}}
+  }finally{if(ticket===followupRequest){button.disabled=false;updateHomeAttention();focusQueueItem();}}
  }
  $('family-followup-check').addEventListener('click',()=>loadOwnerFollowups(true));
- const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other email',advertising:'Advertising'};
+ const categories={inquiries:'Inquiries',registrations:'Registrations',payments:'Payments',other:'Other reviews',advertising:'Advertising'};
+ const reportLabel=(kind,item)=>kind==='other'&&item.paymentClaim?'Payment claim':categories[item.category||kind];
  let attentionRequest=0,attentionRunning=false,attentionTime=0,reportView='open',reviewFilter='all',reportKind='all',reportItem='',reportSaved='';
  const reportGroups=new Map(),pendingReports=new Set();
  const intakeEditor=$('match-analysis-editor'),intakeForm=$('match-analysis-form'),intakeStatus=$('match-analysis-status');
@@ -1419,7 +1599,7 @@
   }
   filters.hidden=!!reportItem||filters.childElementCount<=1;
   if(refocusFilter&&!filters.hidden)filters.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
-  const visible=reportItem?rows.filter(({kind,item})=>(item.category||kind)===reportKind):rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],item.title,item.status,item.date,profile.familyAccess?item.inquiryNote:''].join(' ').toLowerCase().includes(query));
+  const visible=reportItem?rows.filter(({kind,item})=>(item.category||kind)===reportKind):rows.filter(({kind,item})=>(reportKind==='all'?item.category!=='advertising':reportKind===(item.category||kind))&&[categories[kind],reportLabel(kind,item),item.title,item.status,item.date,item.context,profile.familyAccess?item.inquiryNote:''].join(' ').toLowerCase().includes(query));
   const sortDate=item=>completed?(item.completedAt||item.date||''):(item.date||'');
   visible.sort((a,b)=>sortDate(b.item).localeCompare(sortDate(a.item))||a.item.title.localeCompare(b.item.title));
   const list=$('attention-groups'),focused=document.activeElement;
@@ -1432,12 +1612,19 @@
    action.type='button';action.title=item.completed?'Reopen':'Mark complete';action.setAttribute('aria-label',action.title+': '+item.title);
    const group=reportGroups.get(kind);
    action.disabled=!group.finished||!group.liveOK||!group.historyOK||pendingReports.has(item.completionToken);action.addEventListener('click',()=>saveReport(kind,item));
-   const info=node('div','','report-info'),category=node('span',categories[item.category||kind],'report-tag report-'+kind);
+   const info=node('div','','report-info'),category=node('span',reportLabel(kind,item),'report-tag report-'+kind);
    const link=node(data.personalInquiryInbox||item.href?'a':'strong',item.title,'report-subject');
    if(data.personalInquiryInbox){link.href=location.pathname.replace(/\/$/,'')+'/api/coach-inquiry/'+encodeURIComponent(item.key);}
    else if(item.href){link.href=item.href;if(new URL(link.href).hostname!=='mail.google.com')link.target='_blank';link.rel='noopener noreferrer';}
    if(reportItem&&link.tagName==='STRONG')link.tabIndex=-1;
    info.append(link,node('small',reportItem&&item.completed?'Completed':item.reopened?'Reopened for review':item.status));
+   if(profile.familyAccess&&item.context)info.append(node('small',item.context));
+   if(data.nativeLedgerLive&&profile.role==='owner'){
+    const account=recordKey(item.familyId)?'family-'+item.familyId:recordKey(item.playerId)?'player-'+item.playerId:'';
+    const receipt=confirmedReceiptHref(account,item.paymentId);
+    if(receipt&&canViewBooks())info.append(queueLink(item.fullyAllocated?'View receipt':'Review allocation',receipt,reportRouteId(item)));
+    else if(recordKey(item.bookingId))info.append(queueLink('View booking','#view=ledger&booking='+item.bookingId,reportRouteId(item)));
+   }
    if(profile.familyAccess&&kind==='inquiries'&&item.inquiryNote){
     const note=node('div');
     note.append(node('small','Studio inquiry note (review) · '+item.inquiryNote));
@@ -1459,6 +1646,7 @@
     if(next?.isConnected&&!next.disabled)next.focus({preventScroll:true});
    }
   }
+  focusQueueItem();
   const checking=reportItem?!(reportGroups.get(reportKind)?.finished??!!attentionTime):attentionRunning;
   if(!visible.length&&!checking){
    const empty=node('div','','report-empty');
@@ -1573,7 +1761,7 @@
  }
  let workflowLoading=false;
  async function renderOwnerWorkflow(){
-  const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||profile?.role!=='owner'||workflowLoading)return;
+  const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||data?.independentAcademy||profile?.role!=='owner'||workflowLoading)return;
   const seq=generation;workflowLoading=true;content.textContent='Checking the ledger, club mailbox and session roster…';
   try{const data=await api('owner-workflows');if(seq!==generation||profile?.role!=='owner')return;content.replaceChildren();
    const close=document.createElement('details'),heading=document.createElement('summary'),rows=data.closeout;
@@ -1617,6 +1805,7 @@
  }
  $('owner-workflow-panel').addEventListener('toggle',renderOwnerWorkflow);
  async function loadAttention(force=false){
+  if(data?.independentAcademy)return;
   $('owner-workflow-panel').hidden=profile?.role!=='owner';if(force)renderOwnerWorkflow();
   if(!profile?.familyAccess&&!data?.personalInquiryInbox)return;
   if(attentionRunning||pendingReports.size||!force&&Date.now()-attentionTime<90000){
@@ -1648,14 +1837,15 @@
    try{
     await readPages(kind,false,page=>{
      for(const item of page.items){
-      const previous=latest.get(item.key);
-      if(!previous||String(item.date||'')>String(previous.date||'')||item.date===previous.date&&String(item.messageId)>String(previous.messageId))latest.set(item.key,item);
+      const key=kind==='other'?item.completionToken||item.messageId||item.key:item.key;
+      const previous=latest.get(key);
+      if(!previous||String(item.date||'')>String(previous.date||'')||item.date===previous.date&&String(item.messageId)>String(previous.messageId))latest.set(key,item);
      }
      for(const key of page.resolved)resolved.add(key);
      if(!page.next)firstHistory=page.firstHistory;
     });
     if(request!==attentionRequest)return;
-    for(const [key,item] of latest)if(!resolved.has(key))rows.set(item.completionToken||item.key,item);
+    for(const item of latest.values())if(!resolved.has(item.key))rows.set(item.completionToken||item.key,item);
     liveOK=true;
    }catch(error){denied=error.status===403;}
    if(request!==attentionRequest)return;
@@ -1700,7 +1890,8 @@
    const block=section('Mark expected players');
    for(const {session,player} of attendance){
     const row=node('div','','roster-issue'),info=node('div'),choices=node('div','','review-choices');
-    info.append(node('strong',player.name),node('p',sessionLabel(session),'small'));
+    info.append(node('strong',player.name),node('p',[session.label,sessionLabel(session),'Attendance not marked'].filter(Boolean).join(' · '),'small'));
+    if(recordKey(player.attendanceId))info.append(queueLink('Open attendance','#view=plan&session='+session.id+'&section=attendance&seat='+player.attendanceId,player.attendanceId));
     for(const [label,status] of [['Attended','Present'],['Absent','Absent']]){
      const button=node('button',label,'secondary');button.type='button';button.disabled=data.attendanceWritesEnabled===false||attendancePending.has(session.id+'|'+player.attendanceId);
      button.onclick=async()=>{
@@ -1723,12 +1914,12 @@
   }
   if(show('details')&&details.length){
    const block=section('Fix roster details');
-   for(const {reason,action,session,names,keys,snoozed} of details){
+   for(const {reason,explanation,action,session,names,keys,snoozed} of details){
     const row=node('div','','roster-issue'),info=node('div');
     info.append(node('strong',reason),node('p',[...names].filter(Boolean).join(' · ')||session.label,'small'));
-    let link;
-    if(action){link=node('a',action.label,'button secondary');link.href=action.href;link.target='_blank';link.rel='noopener noreferrer';}
-    else{link=node('button','Review roster','secondary');link.type='button';link.addEventListener('click',()=>openCoachingSession(session.id,'attendance'));}
+    info.append(node('p',[session.label,sessionLabel(session)].filter(Boolean).join(' · '),'small'));
+    if(explanation)info.append(node('p',explanation,'small'));
+    const link=rosterDetailsLink(action,session,[...keys][0]);
     row.append(info);
     if(profile.role==='owner'&&keys.size){
      const button=node('button',snoozed?'Restore to review':'Snooze','snooze-action'),actions=node('div','','roster-issue-actions');
@@ -1746,6 +1937,7 @@
   const registrations=show('registrations')&&profile.role==='owner'&&data.familyFollowupsAvailable;
   $('owner-family-followups').hidden=!registrations;
   if(!list.children.length&&!registrations)list.append(empty('No items to review here.'));
+  focusQueueItem();
  }
  function reviewVisitPayment(host,player,session){
   const flow=generation,card=node('section','','visit-payment'),heading=node('h3',player.name),status=node('p','','visit-status'),actions=node('div','','review-choices');
@@ -1838,28 +2030,110 @@
   check();
  }
  let historySearch=0;
- $('automation-history-form').addEventListener('submit',async event=>{
+ const historyClock=new Intl.DateTimeFormat('en-CA',{timeZone:club.timeZone,year:'numeric',month:'short',
+  day:'numeric',hour:'numeric',minute:'2-digit',second:'2-digit',timeZoneName:'short'});
+ function historyDuration(ms){
+  if(!Number.isSafeInteger(ms)||ms<0)return 'Not recorded';
+  if(ms<1000)return 'Under 1 second';
+  const seconds=Math.floor(ms/1000);
+  return [seconds>=3600?Math.floor(seconds/3600)+' hr':'',seconds>=60?Math.floor(seconds/60)%60+' min':'',
+   seconds<3600?seconds%60+' sec':''].filter(Boolean).join(' ');
+ }
+ function historyNode(tag,text=''){
+  const element=document.createElement(tag);
+  element.textContent=text;
+  return element;
+ }
+ function historyCard(row,inline){
+  const card=historyNode('article');card.className='record-history-card';
+  card.append(historyNode('h3',row.title));
+  if(row.timing){
+   const times=historyNode('dl');
+   for(const item of row.timing.durations){
+    times.append(historyNode('dt',item.label),historyNode('dd',historyDuration(item.ms)));
+   }
+   const detail=historyNode('details'),stamps=historyNode('dl');
+   detail.append(historyNode('summary','Event times'));
+   for(const item of row.timing.stamps){
+    const value=historyNode('dd','Not recorded');
+    if(item.at&&Number.isFinite(Date.parse(item.at))){
+     const time=historyNode('time',historyClock.format(new Date(item.at)));
+     time.dateTime=item.at;value.replaceChildren(time);
+    }
+    stamps.append(historyNode('dt',item.label),value);
+   }
+   detail.append(stamps);
+   if(row.timing.deposit)detail.append(historyNode('p','Deposit verification is when the ledger recorded the transfer as verified. Bank processing and mailbox label times are unknown.'));
+   card.append(times,detail);
+  }
+  for(const line of row.lines)card.append(historyNode('p',line));
+  const links=historyNode('div');links.className='record-history-links';
+  if(!inline&&data?.nativeLedgerAvailable)for(const target of row.targets||[]){
+   if(!/^[a-f0-9]{32}$/.test(target.id))continue;
+   const a=historyNode('a','Open '+target.label);
+   a.href='#view=ledger&record='+target.id;links.append(a);
+  }
+  for(const link of row.links){
+   if(!/^[a-f0-9]{10,32}$/i.test(link.id))continue;
+   const a=historyNode('a',link.label);
+   a.href='https://mail.google.com/mail/u/?authuser='+encodeURIComponent(profile.email)+'#all/'+link.id;
+   a.target='_blank';a.rel='noopener noreferrer';links.append(a);
+  }
+  if(links.childElementCount)card.append(links);
+  return card;
+ }
+ async function readHistory(out,input,valid){
+  const inline=!!input.kind,identity=generation;
+  const active=()=>valid()&&identity===generation&&profile?.role==='owner'&&out.isConnected;
+  out.textContent='Searching recorded activity…';
+  out.setAttribute('aria-busy','true');
+  try{
+   const result=await api('automation-history',input);
+   if(!active())return;
+   out.replaceChildren();
+   if(!result.total)out.textContent=inline?'No activity linked to this record.':'No matching activity recorded. Try a booking reference, payment reference or message ID.';
+   else if(!inline)out.append(historyNode('p','Showing '+result.results.length+' of '+result.total+' matches.'+(result.total>result.results.length?' Refine the search for fewer matches.':'')));
+   for(const row of result.results)out.append(historyCard(row,inline));
+  }catch(error){
+   if(!active())return;
+   if(['OWNER_ONLY','ACCESS_DENIED','SIGN_IN_REQUIRED'].includes(error.code)){out.textContent='Owner access is required to view history.';return;}
+   out.textContent='Could not read automation history. ';
+   const retry=historyNode('button','Try again');retry.type='button';
+   retry.onclick=()=>{if(active())readHistory(out,input,valid);};out.append(retry);
+  }finally{if(active())out.removeAttribute('aria-busy');}
+ }
+ function appendRecordHistory(container,kind,id){
+  if(profile?.role!=='owner'||!data?.automationHistoryAvailable||!data.nativeLedgerLive||!id)return;
+  const detail=historyNode('details'),out=historyNode('div');
+  detail.className='record-history';
+  out.setAttribute('aria-live','polite');
+  detail.append(historyNode('summary',kind==='payments'?'Receipt email history':'Confirmation history'),out);
+  let seq=0;
+  detail.ontoggle=()=>{
+   const current=++seq;
+   if(detail.open)readHistory(out,{kind,id},()=>seq===current&&detail.open);
+   else out.replaceChildren();
+  };
+  container.append(detail);
+ }
+ $('automation-history-form').addEventListener('submit',event=>{
   event.preventDefault();
   if(profile?.role!=='owner')return;
-  const seq=++historySearch,identity=generation,out=$('automation-history-results');
-  out.textContent='Searching recorded activity…';
-  try{
-   const result=await api('automation-history',{query:$('automation-history-query').value.trim()});
-   if(seq!==historySearch||identity!==generation||profile?.role!=='owner')return;
-   out.textContent=result.total?('Showing '+result.results.length+' of '+result.total+' matches.'):'No matching activity recorded.';
-   for(const row of result.results){
-    const card=document.createElement('article'),heading=document.createElement('h3');heading.textContent=row.title;card.append(heading);
-    for(const line of row.lines){const p=document.createElement('p');p.textContent=line;card.append(p);}
-    for(const link of row.links){const p=document.createElement('p'),a=document.createElement('a');a.textContent=link.label;a.href='https://mail.google.com/mail/u/?authuser=romeo%40starsoccer.ca#all/'+encodeURIComponent(link.id);a.rel='noopener noreferrer';p.append(a);card.append(p);}
-    out.append(card);
-   }
-  }catch{if(seq===historySearch&&identity===generation)out.textContent='Could not read automation history. Try again.';}
+  const seq=++historySearch;
+  readHistory($('automation-history-results'),{query:$('automation-history-query').value.trim()},()=>seq===historySearch);
  });
+ function hasReportInbox(){
+  return !data.independentAcademy&&(profile.familyAccess||data.personalInquiryInbox)&&(!data.nativeLedgerLive||data.attentionAvailable);
+ }
  function renderReportPane(){
-  $('automation-history').hidden=profile.role!=='owner';
+  $('automation-history').hidden=profile.role!=='owner'||!data?.automationHistoryAvailable;
+  if(data.independentAcademy){
+   $('owner-workflow-panel').hidden=true;
+   $('page-copy').textContent='Check attendance and coaching observations.';
+  }
   const roster=reportView==='roster';
-  $('report-open').hidden=!profile.familyAccess&&!data.personalInquiryInbox;
-  $('report-completed').hidden=!profile.familyAccess||data.personalInquiryInbox;
+  $('report-open').hidden=!hasReportInbox();
+  $('report-completed').hidden=!hasReportInbox()||!profile.familyAccess||data.personalInquiryInbox;
   for(const [id,view] of [['report-open','open'],['report-completed','completed'],['report-roster','roster']])$(id).setAttribute('aria-pressed',String(reportView===view));
   $('report-mail').hidden=roster;$('report-roster-panel').hidden=!roster;
   if(roster)renderRosterReviews();else renderReports();
@@ -2167,6 +2441,7 @@
    if(groupMode!=='family')body.append(bookContact(row.contact));
    if(!body.childElementCount)body.append(node('span',bookStatuses[row.status]||'Needs review'));
    if(row.decision)body.append(node('span','Resolved · '+row.decision));
+   if(row.bookingId)appendRecordHistory(body,'bookings',row.bookingId);
    if(showActions&&tab==='books'&&profile?.role==='owner'&&row.canPreviewPassVisit)body.append(passVisitControl(row));
    if(groupMode!=='family'&&canRecordPayment()&&(sessionDue(row)||advanceLimit(row)>0)&&row.bookingId&&(row.familyId||row.playerId)){
     body.append(bookPaymentAction('booking-'+row.bookingId,[row],row.playerName||bookFamilyLabel(row),'secondary'));
@@ -2226,7 +2501,11 @@
      };controls.append(cancel);
     }
     if(actionable&&row.reviewUrl&&profile.familyAccess&&(/^(https:\/\/starsoccer\.ca\/coachdesk#view=books&balance=booking-|https:\/\/airtable\.com\/app[A-Za-z0-9]{14}\/tbl[A-Za-z0-9]{14}\/)rec[A-Za-z0-9]{14}$/.test(row.reviewUrl))){
-     const link=node('a','Open booking');link.href=row.reviewUrl;link.target='_blank';link.rel='noopener noreferrer';controls.append(link);
+     const legacy=row.reviewUrl.includes('airtable.com/');
+     const link=node('a',legacy&&!data.nativeLedgerLive?'Open booking · Airtable':'Open booking');
+     if(data.nativeLedgerLive&&recordKey(row.bookingId))link.href='#view=ledger&booking='+row.bookingId;
+     else if(!data.nativeLedgerLive||!legacy)link.href=row.reviewUrl;
+     if(!link.href)link.hidden=true;link.target='_blank';link.rel='noopener noreferrer';controls.append(link);
     }
     if(checkPayments){
      const check=node('button','Review payments','secondary');check.type='button';
@@ -2332,6 +2611,7 @@
     }else entry.append(description,amount);
     lines.append(entry);
    }
+   if(receipt.id)appendRecordHistory(body,'payments',receipt.id);
    if(lines.childElementCount)body.append(node('h5','Sessions covered'),lines);
    else if(receipt.amount>(receipt.unapplied||0))body.append(node('p','Session breakdown unavailable for this receipt.','statement-empty'));
    else if(editable)body.append(node('p','No sessions covered yet.','statement-empty'));
@@ -2446,6 +2726,9 @@
   });
  }
  function refreshReceiptBalances(){
+  // An exact allocation can resolve an Inbox claim. Discard any earlier read.
+  attentionTime=0;attentionRequest++;attentionRunning=false;
+  if(tab==='attention'||tab==='home')loadAttention(true);
   displayedUnpaid=null;homeUnpaidState='idle';resetFamilyRecords();
   refreshPaymentBalances(null);
   if(openingView?.target)loadBooks();
@@ -3109,6 +3392,7 @@
    if(openingView?!openingView.target:tab==='home'){
     $('global-error').hidden=true;$('global-error').textContent='';$('notice').hidden=true;
    }else notice('Payment recorded.');
+   attentionTime=0;
    refreshPaymentBalances(snapshot);
    return {saved:true,snapshot:snapshot||(scoped?payerBalance:null)};
   }catch(error){
@@ -3553,7 +3837,7 @@
   const focused=list.contains(document.activeElement)?document.activeElement.hash:'';
   const query=searchableName($('payment-history-search').value);
   const matches=query?paymentHistory?.filter(row=>(row.searchNames||[]).some(name=>searchableName(name).includes(query))||
-   searchableName(row.accountName).includes(query)):paymentHistory;
+   searchableName(row.accountName).includes(query)||row.date===query):paymentHistory;
   if(!matches){list.replaceChildren();count.textContent='';more.hidden=true;return;}
   const shown=matches.slice(0,paymentHistoryLimit);
   list.replaceChildren(...shown.map(row=>{
@@ -3566,7 +3850,7 @@
   if(focused)(Array.from(list.querySelectorAll('a')).find(link=>link.hash===focused)||$('payment-history-search')).focus({preventScroll:true});
   more.hidden=shown.length===matches.length;
   count.textContent=matches.length?(more.hidden?'':'Showing '+shown.length+' of ')+matches.length+
-   (matches.length===1?' payment':' payments'):query?'No payments match that name.':'No payments recorded yet.';
+   (matches.length===1?' payment':' payments'):/^\d{4}-\d{2}-\d{2}$/.test(query)?'No payments on that date.':query?'No payments match that name.':'No payments recorded yet.';
  }
  async function loadPaymentHistory(){
   const ticket=++booksRequest,status=$('selected-balance-status');
@@ -3901,7 +4185,10 @@
  function renderSettings(){if(!profile)return;if(data?.gmailSyncAvailable&&!mailChecked){mailChecked=true;mailStatus();}const roleNames={owner:'Owner · full access',admin:'Admin',super_admin:'Super admin',coach:'Coach'};
   $('profile-name').textContent=profile.name;$('profile-email').textContent=profile.displayEmail||profile.email;$('profile-role').textContent=roleNames[profile.role==='admin'&&profile.familyAccess?'super_admin':profile.role]||'Approved account';
   $('profile-avatar').textContent=profile.name.trim().split(/\s+/).slice(0,2).map(part=>Array.from(part)[0]||'').join('').toLocaleUpperCase();
-  $('profile-scope').textContent=profile.role==='owner'?'All coaching, family registrations, payments and team access controls.':profile.familyAccess?'All coaching, family registrations and payments.':profile.role==='admin'?'All sessions and coaching notes. Account access is managed by the owner.':'Your assigned sessions and private notes. Session plans and tactics are shared with the coaches assigned to that session.';
+  $('profile-scope').textContent=profile.role==='owner'?'All coaching, family registrations, payments and team access controls.':profile.familyAccess?
+   (data?.independentAcademy?'View coaching records and registrations, edit rosters and attendance, and record payments. Only the owner can void payments.':'All coaching, family registrations and payments.'):profile.role==='admin'?
+   (data?.independentAcademy?'View all sessions, coaching records and registrations. Prices and payments are private.':'All sessions and coaching notes. Account access is managed by the owner.'):
+   'Your assigned sessions and private notes. Session plans and tactics are shared with the coaches assigned to that session.';
   $('profile-signin').textContent=googleEnabled?'Google sign-in is available for approved accounts. Existing registered passkeys can also be used.':'Use your registered passkey to sign in. Ask the owner if you need access help.';
   $('preference-start').value=preferences.start;$('preference-text-size').value=preferences.textSize;$('preference-session-view').value=preferences.sessionView;
  }
@@ -3979,11 +4266,30 @@
   }
  }
  familyUpdates?.addEventListener('message',event=>{
-  if(event.data!=='membership-changed'||!profile?.familyAccess)return;
+  if(!profile?.familyAccess||!['contact-changed','membership-changed'].includes(event.data))return;
+  if(event.data==='contact-changed')refreshContactReviews();
   refreshFamilyMembership();
   if(tab==='profiles')window.dispatchEvent(new Event('coach:family-membership-changed'));
  });
  const onPlayerProfile=playerId=>profile?.familyAccess&&tab==='profiles'&&window.CoachProfiles?.currentPlayer()===playerId;
+ async function refreshContactReviews(){
+  const revision=++contactRevision,box=$('review-update');
+  box.hidden=false;box.textContent='Family contact saved. Checking roster reviews…';
+  // A read started before the contact save can still contain the old address.
+  rosterCheck=null;
+  const refreshed=await checkRosterInBackground(true);
+  if(revision!==contactRevision||!profile?.familyAccess)return;
+  if(!refreshed){
+   const retry=node('button','Retry roster check','secondary');retry.type='button';
+   retry.onclick=refreshContactReviews;
+   box.replaceChildren(node('span','Family contact saved. Roster reviews may still show the previous contact.'),retry);
+   return;
+  }
+  const count=rosterReviews().details.length;
+  box.replaceChildren(node('span','Family contact saved. Roster reviews updated · '+count+' remaining. RSVP permission unchanged.'));
+  const dismiss=node('button','Dismiss','secondary');dismiss.type='button';dismiss.onclick=()=>{box.hidden=true;box.replaceChildren();};
+  box.append(dismiss);
+ }
  function mountFamilyContact(host,familyId,playerId,family){
   const editor=node('details','','family-contact-editor directory-create');
   const summary=node('summary','Edit family contact');
@@ -3997,26 +4303,62 @@
    caption.append(input);fields[key]=input;form.append(caption);
   }
   submit.type='submit';status.setAttribute('role','status');
-  form.append(submit,status);editor.append(summary,form);host.append(editor);
-  let expected=null,busy=false;
+  const changes=node('p','','small'),retry=node('button','Reload contact','secondary');retry.type='button';retry.hidden=true;
+  changes.setAttribute('aria-live','polite');
+  form.append(changes,submit,status);editor.append(summary,form,retry);host.append(editor);
+  let expected=null,busy=false,unconfirmed=null;
   const current=()=>profile?.familyAccess&&(playerId?onPlayerProfile(playerId)&&host.dataset.familyId===familyId:tab==='families'&&activeFamilyId===familyId);
+  function contactSaved(){
+   const viewing=current();
+   expected=null;family=null;unconfirmed=null;
+   editor.open=false;summary.textContent='Edit family contact';
+   status.textContent='';changes.textContent='';
+   familyUpdates?.postMessage('contact-changed');
+   if(viewing)contactField='';
+   refreshContactReviews();
+   if(tab==='families')refreshFamilyMembership();
+   else if(viewing){
+    const confirmation=node('p','Family contact saved.','small');confirmation.setAttribute('role','status');
+    editor.after(confirmation);window.setTimeout(()=>confirmation.remove(),4000);summary.focus();
+   }
+  }
   const disable=value=>{for(const field of form.elements)field.disabled=value;};
   disable(true);
   async function loadContact(){
    if(busy||!current())return;
    const flow=generation;
-   expected=null;busy=true;disable(true);status.textContent='Loading family contact…';
+   expected=null;busy=true;retry.hidden=true;disable(true);status.textContent='Loading family contact…';
    try{
     const record=family||(await api('family',{familyId,view:'profile'})).family;
     family=null;
     if(flow!==generation||!current())return;
     expected={name:record.guardian||'',email:record.email||'',phone:record.phone||''};
+    if(unconfirmed&&Object.keys(expected).every(k=>expected[k]===unconfirmed[k].trim())){
+     contactSaved();return;
+    }
     for(const [key,input] of Object.entries(fields))input.value=expected[key];
-    status.textContent='';
-   }catch(error){if(flow===generation&&current())status.textContent=error.message;}
-   finally{busy=false;if(flow===generation&&current())disable(!expected);}
+    status.textContent=unconfirmed?'Current contact reloaded. Review the saved details before making another change.':'';
+    unconfirmed=null;
+   }catch(error){if(flow===generation&&current()){status.textContent=error.status===403?'You do not have access to edit this contact.':error.message;retry.hidden=error.status===403;}}
+   finally{
+    busy=false;
+    if(flow===generation&&current()){
+     disable(!expected);
+     if(expected&&!playerId&&contactField&&editor.open){
+      const field=fields[contactField];field?.focus();field?.scrollIntoView({block:'center'});
+     }
+    }
+   }
   }
   editor.addEventListener('toggle',()=>{if(editor.open&&!expected)loadContact();});
+  if(!playerId&&contactField)editor.open=true;
+  retry.onclick=()=>{family=null;changes.textContent='';loadContact();};
+  form.oninput=()=>{
+   if(!expected)return;
+   const labels={name:'guardian name',email:'email',phone:'phone'};
+   const edited=Object.keys(fields).filter(key=>fields[key].value.trim()!==expected[key]);
+   changes.textContent=edited.length?'Update '+edited.map(key=>labels[key]).join(' and ')+'. No messages will be sent. Calendar RSVP and weekly check-in permissions stay unchanged.':'';
+  };
   form.addEventListener('submit',async event=>{
    event.preventDefault();
    if(!expected||busy||!current())return;
@@ -4025,19 +4367,15 @@
    try{
     await api('family-contact',{familyId,...(playerId&&{playerId}),expected,contact});
     if(flow!==generation)return;
-    expected=null;family=null;
-    editor.open=false;summary.textContent='Edit family contact';
-    status.textContent='';
-    familyUpdates?.postMessage('membership-changed');
-    if(tab==='families')refreshFamilyMembership();
-    else if(current()){
-     const confirmation=node('p','Family contact saved.','small');confirmation.setAttribute('role','status');
-     editor.after(confirmation);window.setTimeout(()=>confirmation.remove(),4000);summary.focus();
-    }
+    contactSaved();
    }catch(error){
     if(flow!==generation||!current())return;
-    status.textContent=error.message;
-    if(error.code==='FAMILY_CONTACT_CHANGED'){expected=null;family=null;}
+    if(error.status===403){expected=null;status.textContent='You do not have permission to edit this contact.';return;}
+    if(error.code==='FAMILY_CONTACT_CHANGED'||!error.status||error.status>=500){
+     expected=null;family=null;retry.hidden=false;
+     if(error.code!=='FAMILY_CONTACT_CHANGED')unconfirmed=contact;
+     status.textContent=error.code==='FAMILY_CONTACT_CHANGED'?'The contact changed. Reload and compare before editing.':'Save could not be verified. Reload the contact before trying again.';
+    }else status.textContent=error.message;
    }finally{busy=false;if(flow===generation&&current())disable(!expected);}
   });
  }
@@ -4407,8 +4745,28 @@
   }));
   if(!users.some(u=>u.role==='coach'&&u.active))$('assignments').append(empty('Add a coach account to assign sessions. Your owner account already has full access.'));
  }
- function resetUser(){editingUser=null;$('user-form').reset();$('user-email').readOnly=false;$('user-active').checked=true;$('user-title').textContent='Approve a coach';$('user-cancel').hidden=true;}
- async function saveUser(e){e.preventDefault();if($('user-role').value==='super_admin'&&$('user-active').checked&&(editingUser?.role!=='super_admin'||!editingUser.active)&&!confirm('Give this account access to family registrations, contact details, payments and all coaching records?'))return;if($('user-role').value==='admin'&&$('user-active').checked&&(!editingUser||editingUser.role!=='admin'||!editingUser.active)&&!confirm('Give this account access to every session and every coach’s notes?'))return;if(editingUser?.active&&!$('user-active').checked&&!confirm('Disable this account and sign out its active sessions?'))return;try{await api('users/save',{email:$('user-email').value.trim(),name:$('user-name').value.trim(),role:$('user-role').value,active:$('user-active').checked,expectedVersion:editingUser?.session_version||null});resetUser();await loadTeam(true);notice('Account permissions saved. No email was sent.');}catch(e){notice(e.message,true);}}
+ const accountTitle=$('user-title').textContent;
+ function resetUser(){editingUser=null;$('user-form').reset();$('user-email').readOnly=false;$('user-active').checked=true;$('user-title').textContent=accountTitle;$('user-cancel').hidden=true;}
+ async function saveUser(e){
+  e.preventDefault();
+  if(profile?.role!=='owner')return;
+  const role=$('user-role').value,active=$('user-active').checked;
+  const changed=editingUser&&(role!==editingUser.role||active!==!!editingUser.active);
+  if(active&&(!editingUser||changed)){
+   if(role==='super_admin'&&!confirm(data?.independentAcademy?
+    'Allow this person to view coaching records and registrations, edit rosters and attendance, and record payments? Only the owner can void payments.':
+    'Give this account access to family registrations, contact details, payments and all coaching records?'))return;
+   if(role==='admin'&&!confirm(data?.independentAcademy?
+    'Allow this person to view every session, coaching record and registration? Prices and payments stay private.':
+    'Give this account access to every session and every coach’s notes?'))return;
+  }
+  if(editingUser?.active&&!active&&!confirm('Disable this account and sign out its active sessions?'))return;
+  try{
+   await api('users/save',{email:$('user-email').value.trim(),name:$('user-name').value.trim(),role,active,expectedVersion:editingUser?.session_version||null});
+   resetUser();await loadTeam(true);
+   notice(data?.independentAcademy&&changed?'Access updated. Previous setup links have expired. No email was sent.':'Account permissions saved. No email was sent.');
+  }catch(e){notice(e.message,true);}
+ }
  function loadActivity(){
   return readSettingsPanel('activity','audit','recent activity','activity-list',({events})=>{
    $('activity-list').replaceChildren(...events.map(event=>{
@@ -4429,7 +4787,12 @@
    if(!notes.length)$('legacy-list').append(empty('No written legacy coaching notes were returned.'));
   });
  }
+ // A saved link from the full desk cannot enable features absent from an academy export.
+ function supportedPanel(view){
+  return !data?.independentAcademy||!['families','profiles','assessments','legacy'].includes(view);
+ }
  function go(next,preserveSession=false,familyId=null,route=null){
+  if(!supportedPanel(next))return;
   if(tab==='attention'&&intakeDraft&&(next!=='attention'||route?.reportView&&route.reportView!==reportView||
     route?.reportKind&&route.reportKind!==reportKind||(route?.reportItem||'')!==reportItem)){
    if(!canLeaveMatchIntake())return;
@@ -4448,7 +4811,7 @@
   }
   if(tab==='attention'&&(next!=='attention'||route?.reportView&&route.reportView!==reportView||route?.reviewFilter&&route.reviewFilter!==reviewFilter))$('roster-visit-payments').replaceChildren();
   if(next==='attention'){
-    reportView=(profile.familyAccess||data.personalInquiryInbox)?(route?.reportView||reportView):'roster';
+    reportView=hasReportInbox()?(route?.reportView||reportView):'roster';
     if(data.personalInquiryInbox&&reportView==='completed')reportView='open';
     if(route?.reportKind)reportKind=route.reportKind;
     if(!route?.reportItem&&reportView!=='roster'&&(data.personalInquiryInbox&&reportKind!=='inquiries'||['other','advertising'].includes(reportKind)&&profile.role!=='owner'))reportKind='all';
@@ -4457,7 +4820,11 @@
     reviewFilter=route?.reviewFilter||reviewFilter;
     if(!reviewTypes().some(([key])=>key===reviewFilter))reviewFilter='all';
    }
-   workspaceView=requestedView;tab=next;if(tab==='ledger'){ledgerTrail=[];showLedger(route?.ledgerRecord?{view:'record',id:route.ledgerRecord}:undefined);}else{ledgerRevision++;$('ledger-output').replaceChildren();}renderSelector();$('session-toolbar').hidden=true;$('settings-navigation').hidden=!settingsTabs.includes(tab);$('refresh').hidden=settingsTabs.includes(tab)||['families','books','ledger','attention','library','assessments'].includes(tab);if(tab==='attendance')renderAttendance();document.querySelectorAll('.tab-panel').forEach(p=>{p.hidden=p.id!=='panel-'+tab;});document.querySelectorAll('#navigation button[data-tab]').forEach(b=>{const active=b.dataset.tab===(tab==='plan'?'plan':tab)||b.dataset.tab==='settings'&&settingsTabs.includes(tab);b.classList.toggle('nav-active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});document.querySelectorAll('[data-settings-tab]').forEach(b=>{if(b.dataset.settingsTab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});const t=tab==='plan'&&workspaceView!=='plan'?[titles[workspaceView][0],titles[workspaceView][1],'Choose a training group to open '+(workspaceView==='attendance'?'its attendance.':'its group and player notes.')]:titles[tab];$('page-eyebrow').textContent=t[0];$('page-title').textContent=t[1];$('page-copy').textContent=t[2];if(tab==='home'){renderHome();if(canViewBooks())loadBooks(true);if(data.familyFollowupsAvailable)loadOwnerFollowups();}if(tab==='attention'){renderReportPane();if(reportItem)($('attention-groups').querySelector('.report-subject')||$('report-item-back')).focus();if(reportView==='roster'&&profile.role==='owner'&&data.familyFollowupsAvailable&&['all','registrations'].includes(reviewFilter))loadOwnerFollowups();}if((profile.familyAccess||data.personalInquiryInbox) && (tab==='attention'&&reportView!=='roster'||tab==='home'&&data.attentionAvailable))loadAttention();if(tab==='books'&&!route?.keepSelection)loadBooks(false,preview);if(tab==='families')showFamilyView(familyId);if(tab==='notes')renderNotes();if(tab==='plan'){if(!preserveSession&&!reopenGroup)window.CoachPlanner?.exitFocus();if(preserveSession||reopenGroup||window.CoachPlanner?.isFocused())loadPlan();renderWorkspaceView();}if(tab==='tasks')renderTasks();if(tab==='settings')renderSettings();if(tab==='team')loadTeam();if(tab==='activity')loadActivity();publishCoachContext();if(reopenGroup){if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();window.CoachPlanner?.focusSession(selected);}renderWorkspaceView();}
+   if(!['families','profiles','attention'].includes(next)||next==='attention'&&reportView!=='roster'||next==='families'&&activeFamilyId!==familyId){
+    $('review-update').hidden=true;
+   }
+   reviewSeat='';contactField=next==='families'&&familyId?route?.contactField||'':'';
+   workspaceView=requestedView;tab=next;if(tab==='ledger'){ledgerTrail=[];showLedger(route?.ledgerRecord?{view:'record',id:route.ledgerRecord,...(/^rec/.test(route.ledgerRecord)?{kind:'Bookings'}:{})}:undefined);}else{ledgerRevision++;$('ledger-output').replaceChildren();}renderSelector();$('session-toolbar').hidden=true;$('settings-navigation').hidden=!settingsTabs.includes(tab);$('refresh').hidden=settingsTabs.includes(tab)||['families','books','ledger','attention','library','assessments'].includes(tab);if(tab==='attendance')renderAttendance();document.querySelectorAll('.tab-panel').forEach(p=>{p.hidden=p.id!=='panel-'+tab;});document.querySelectorAll('#navigation button[data-tab]').forEach(b=>{const active=b.dataset.tab===(tab==='plan'?'plan':tab)||b.dataset.tab==='settings'&&settingsTabs.includes(tab);b.classList.toggle('nav-active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});document.querySelectorAll('[data-settings-tab]').forEach(b=>{if(b.dataset.settingsTab===tab)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');});const t=tab==='plan'&&workspaceView!=='plan'?[titles[workspaceView][0],titles[workspaceView][1],'Choose a training group to open '+(workspaceView==='attendance'?'its attendance.':'its group and player notes.')]:titles[tab];$('page-eyebrow').textContent=t[0];$('page-title').textContent=t[1];$('page-copy').textContent=t[2];if(tab==='home'){renderHome();if(canViewBooks())loadBooks(true);if(data.familyFollowupsAvailable)loadOwnerFollowups();}if(tab==='attention'){renderReportPane();if(reportItem)($('attention-groups').querySelector('.report-subject')||$('report-item-back')).focus();if(reportView==='roster'&&profile.role==='owner'&&data.familyFollowupsAvailable&&['all','registrations'].includes(reviewFilter))loadOwnerFollowups();}if((profile.familyAccess||data.personalInquiryInbox) && (tab==='attention'&&reportView!=='roster'||tab==='home'&&data.attentionAvailable))loadAttention();if(tab==='books'&&!route?.keepSelection)loadBooks(false,preview);if(tab==='families')showFamilyView(familyId);if(tab==='notes')renderNotes();if(tab==='plan'){if(!preserveSession&&!reopenGroup)window.CoachPlanner?.exitFocus();if(preserveSession||reopenGroup||window.CoachPlanner?.isFocused())loadPlan();renderWorkspaceView();}if(tab==='tasks')renderTasks();if(tab==='settings')renderSettings();if(tab==='team')loadTeam();if(tab==='activity')loadActivity();publishCoachContext();if(reopenGroup){if(workspaceView==='attendance')renderAttendance();if(workspaceView==='notes')renderNotes();window.CoachPlanner?.focusSession(selected);}renderWorkspaceView();}
  function render(){
   if(!data)return;
   renderSelector();
@@ -4494,7 +4861,7 @@
       profile.sessionVersion!==fresh.profile.sessionVersion||!!profile.familyAccess!==!!fresh.profile.familyAccess){
     showLogin();return;
    }
-   if(!Array.isArray(fresh.sessions))throw Error('Roster unavailable');
+   if(fresh.rosterLastChecked||!Array.isArray(fresh.sessions))throw Error('Roster unavailable');
    // The coach may be editing a note, payment, or plan. Replace only the roster.
    data.sessions=mergeAttendanceRead(fresh,check).sessions;
    data.observedAt=fresh.observedAt;data.pendingSync=fresh.pendingSync;data.pendingAttendanceSync=fresh.pendingAttendanceSync;
@@ -4511,6 +4878,7 @@
    if(tab==='home')renderHome();
    if(tab==='attention'&&reportView==='roster')renderRosterReviews();
    publishCoachContext();
+   return true;
   }catch(error){
    if(rosterCheck!==request)return;
    if(error.status===403){showLogin();return;}
@@ -4535,7 +4903,9 @@
   $('refresh').textContent=refresh?'Refreshing…':'Refresh roster';
   $('refresh').disabled=true;
   $('global-error').hidden=true;
-  if(data&&tab==='plan'&&workspaceView==='attendance')renderAttendance();
+  // Leaving a group keeps the roster mounted. A manual refresh must lock
+  // those controls too, without blocking marks during a background check.
+  if(data&&(refresh||tab==='plan'&&workspaceView==='attendance'))renderAttendance();
   try{
    const opening=openingView||(balanceSnapshot!==undefined&&!data&&opensOverview()?startOpeningView(balanceSnapshot,canRecord):null);
    if(opening){$('opening-roster-retry').hidden=true;$('opening-roster-status').textContent='Loading roster…';}
@@ -4564,6 +4934,22 @@
     selected='';noteFolder='';planSession=null;planPendingSession=null;planLoad++;resetNote();
    }
    profile=data.profile;
+   window.CoachSessionCreator?.render({profile,data,api,refresh:()=>loadDesk(true),syncAttendance(sessionId,player){
+    if(!data?.independentAcademy)return;
+    const current=rosterPlayer(data,{...player,sessionId});
+    if(!current||current.attendanceVersion>player.attendanceVersion)return;
+    current.actualAttendance=player.actualAttendance;
+    current.updatedAt=player.updatedAt;
+    current.attendanceVersion=player.attendanceVersion;
+    const key=sessionId+'|'+player.attendanceId;
+    attendanceErrors.delete(key);
+    confirmedAttendance.set(key,{status:player.actualAttendance,playerId:player.playerId,version:player.attendanceVersion,revision:++attendanceRevision});
+    paintAttendanceSave();
+   },assign(id){
+    if(!data.sessions.some(item=>item.id===id)||!allowSessionChange(id))return;
+    if(id!==selected){resetNote();resetRosterFilters();}
+    selected=id;$('show-all').checked=true;go('team',true);
+   }});
    const refreshedBookTarget=refresh&&tab==='books'?bookTarget:'';
    const refreshedReceiptId=refreshedBookTarget?bookReceiptId:'';
    const keepSelection=!!opening?.target&&opening===openingView&&data.booksAvailable===true&&
@@ -4585,7 +4971,7 @@
     bookTarget=refreshedBookTarget;bookReceiptId=refreshedReceiptId;
    }
    $('nav-attention').hidden=false;
-   $('nav-families').hidden=!profile.familyAccess;
+   $('nav-families').hidden=!profile.familyAccess||!supportedPanel('families');
    $('gmail-sync-settings').hidden=!data.gmailSyncAvailable;
    notes=data.notes;tasks=data.tasks;
    $('identity').textContent=profile.name+' · '+(profile.displayEmail||profile.email);
@@ -4593,12 +4979,20 @@
    $('role').textContent=({owner:'Owner · full access',admin:'Admin',super_admin:'Super admin',coach:'Coach · assigned sessions'})[role];
    document.querySelectorAll('[data-owner]').forEach(e=>e.hidden=profile.role!=='owner');
    document.querySelectorAll('[data-full]').forEach(e=>e.hidden=!full());
+   if(data.independentAcademy){
+    const viewOnly=role==='admin';
+    document.documentElement.classList.toggle('academy-view-only',viewOnly);
+    document.querySelector('[data-settings-tab="activity"]').hidden=role!=='owner';
+    if(role!=='owner'&&tab==='activity')tab='settings';
+    if(viewOnly)$('role').textContent='Admin · view only';
+    for(const field of $('plan-form').querySelectorAll('textarea'))field.readOnly=viewOnly;
+   }
    if(profile.role!=='owner'){
     resetSettingsRead('team');users=[];resetUser();$('user-list').replaceChildren();$('assignments').replaceChildren();
    }
    if(!full()){resetSettingsRead('activity');resetSettingsRead('legacy');$('activity-list').replaceChildren();$('legacy-list').replaceChildren();}
    $('login').hidden=true;$('app').hidden=false;$('boot').hidden=true;loadingDesk=false;
-   if(tab==='families'&&!profile.familyAccess)tab='home';
+   if(!supportedPanel(tab)||tab==='families'&&!profile.familyAccess)tab='home';
    if(tab==='team'&&profile.role!=='owner'||['activity','legacy','coaches'].includes(tab)&&!full())tab='settings';
    if(tab==='plan'&&!selected){
     selected=window.CoachPlanner?.nextSession(data.sessions)?.id||'';
@@ -4644,7 +5038,8 @@
    $('desk-main').setAttribute('aria-busy','false');
    $('desk-loading').hidden=true;
    $('refresh').textContent='Refresh roster';$('refresh').disabled=false;
-   if(data&&tab==='plan'&&workspaceView==='attendance')renderAttendance();
+   // A successful manual refresh repaints the roster above with fresh data.
+   if(data&&(refresh&&rosterLoadFailed||tab==='plan'&&workspaceView==='attendance'))renderAttendance();
    publishStatus();
   }
  }

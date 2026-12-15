@@ -98,7 +98,7 @@ test('Family, placement, roster, attendance and payment operations commit to the
   assert.equal(count('Email Intake'),1);
   const {family:detail}=await api('family',{familyId:household.id,view:'profile'});
   assert.equal(detail.email,'new@example.invalid');
-  const history=await native.call('ledger-automation-history',{query:'new@example.invalid'});
+  const history=await native.call('ledger-automation-history',{actor,query:'new@example.invalid'});
   assert(history.results.some(item=>item.lines.some(line=>line.startsWith('Ledger registration'))));
   assert.deepEqual(detail.players,['Fixture Player']);
   await flow.registration(message('STALE','old@example.invalid'),{},actor.email);

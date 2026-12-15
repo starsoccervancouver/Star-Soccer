@@ -69,17 +69,24 @@ export function followup(snapshot, asOf) {
     const contacts=new Set([f.Email,f['Secondary guardian email'],...regs.map(r=>r['Parent email'])].filter(Boolean).map(clean));
     const storedIds=regs.map(r=>r['Confirmation Gmail ID']).filter(Boolean);
     const sent=mail.filter(m=>{
-      if(!open(m)||!tags(m).includes('SENT')||!ownAddresses.has(addresses(header(m,'from'))[0])||!addresses(header(m,'to')).some(a=>contacts.has(a)))return false;
+      if(!open(m)||tags(m).includes('TRASH')||!tags(m).includes('SENT')||!ownAddresses.has(addresses(header(m,'from'))[0])||!addresses(header(m,'to')).some(a=>contacts.has(a)))return false;
+      // A verified message ID survives an edited subject. Its sender, folder
+      // and recipient still have to belong to this registration.
+      if(storedIds.includes(m.id))return true;
       const subject=header(m,'subject'),authored=currentText(m);
       const confirmationSubject=!/^\s*(re|fw|fwd):/i.test(subject)&&/registration confirmed|registration confirmation|pass confirmed|camp confirmation/i.test(subject);
       const confirmationBody=/\b(?:registration confirmed|(?:happy|pleased) to confirm|we[’']re confirming|(?:is|are) confirmed (?:for|in)|go ahead with the single drop-in)\b/i.test(authored);
       if(!confirmationSubject&&!confirmationBody)return false;
-      return storedIds.includes(m.id)||mentions(subject+' '+authored,refs);
+      return mentions(subject+' '+authored,refs);
     }).sort((a,b)=>time(a)-time(b));
     const result={bookingId:bid,bookingUrl:'https://airtable.com/'+baseId+'/'+bookingTableId+'/'+bid};
     results.push(result);
     if(!sent.length){result.outcome='no verified sent confirmation';continue;}
     const first=sent[0],start=time(first);
+    const registration=regs.find(r=>r['Confirmation Gmail ID']===first.id)||regs[0];
+    const programme=registration['Requested option']||b['Booking type'];
+    result.context=[byPlayer.get(pid).Player,f['Guardian name'],programme,registration['Next session date']||b['Start date'],
+      b['Booking reference']||registration.Reference||bid].filter(Boolean).join(' · ');
     Object.assign(result,{sentId:first.id,sentAt:new Date(start).toISOString(),vancouver:vancouver(start)});
     const priorDay=new Intl.DateTimeFormat('en-CA',{timeZone:zone(start),year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(start));
     const priorAttendance=attendance.some(a=>has(a,'Player',pid)&&!has(a,'Booking',bid)&&status(a['Attendance status'])==='Present'&&status(a['Coverage state'])!=='Void'&&a['Session date']&&a['Session date']<priorDay);
@@ -127,8 +134,11 @@ export function followup(snapshot, asOf) {
     else result.outcome=possible?'manual transfer review':unclearReply?'manual reply review':'follow up';
   }
   const items=results.filter(r=>['follow up','manual transfer review','manual reply review'].includes(r.outcome)).map(r=>({
-    key:'new-player-followup:'+r.bookingId,label:r.outcome==='follow up'?'Follow up with family':r.outcome==='manual transfer review'?'Review possible e-transfer':'Review shared family reply',
-    bookingUrl:r.bookingUrl,confirmationAt:r.vancouver,timeZone:'America/Vancouver',sentId:r.sentId
+    key:'new-player-followup:'+r.bookingId,label:r.outcome==='follow up'?'Check for a reply':r.outcome==='manual transfer review'?'Review possible e-transfer':'Review shared family reply',
+    reason:r.outcome==='follow up'?'New player · no reply or payment found 24 hours after confirmation.':
+      r.outcome==='manual transfer review'?'A transfer may cover this booking. Check the match before contacting the family.':
+      'A reply may cover more than one booking. Check which player it concerns.',
+    bookingId:r.bookingId,context:r.context,bookingUrl:r.bookingUrl,confirmationAt:r.vancouver,timeZone:'America/Vancouver',sentId:r.sentId,sentAt:r.sentAt
   }));
   return {results,items,diagnostics};
 }

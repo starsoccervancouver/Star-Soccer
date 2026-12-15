@@ -167,6 +167,56 @@ async function campEvent() {
 }
 
 const placementOptions={campPlacementSince:'2026-11-19T00:00:00Z',now:new Date('2026-11-19T02:00:00Z')};
+test('camp booking copies only the matched original form visit across both confirmation routes',async()=>{
+ const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
+ const {classifyMessage}=await import('../private-attendance/gmail-message.mjs');
+ const visit='76543210-1111-4111-8111-123456789012';
+ const makeForm=source=>{
+  const body=['Registration version: SS-CAMP-DROPIN-V1','Client reference: SS-CAMP-FIXTURE',
+    'Player name: Example Player','Player age: 8','email: parent@example.test',
+    'Camp week ID: christmas','Camp slot: both','Covered dates: 2026-12-25',
+    'Camp session keys: winter-christmas-am:2026-12-25; winter-christmas-pm:2026-12-25',
+    'Landing page path: /camps.html','Visit ID: '+visit,'Original traffic source: '+source].join('\n');
+  return classifyMessage(msg('noreply@formspree.io','Star Soccer camp registration',body,['INBOX']),ids,owner);
+ };
+ const results=[];
+ for(const [label,deposit,source,mismatch] of [
+   ['Existing camper · verified Google Search',true,'Google organic',false],
+   ['Owner email confirmation · verified Google Search',false,'Google organic',false],
+   ['Owner email confirmation · Google referral only',false,'Google referral (unverified)',false],
+   ['Owner email confirmation · original form mismatch',false,'Google organic',true]
+ ]){
+   const db=campLedger(),original=makeForm(source);
+   if(deposit) verifiedCamper(db);
+   await syncLedgerEvent(db,original,placementOptions);
+   const expected=deposit?'Expected':'Processing';
+   assert.equal(db.tables.registrations[0].fields.Status,expected);
+   const sent=msg(owner,'Star Soccer camp registration confirmed | '+original.reference,'',['SENT']);
+   sent.id='fixture-confirmation';
+   sent.payload.headers.push({name:'To',value:'parent@example.test'});
+   await syncLedgerEvent(db,classifyMessage(sent,ids,owner,owner),{
+     ...placementOptions,readPrivateForm:async id=>{
+       assert.equal(id,original.id);
+       return mismatch?{...original,reference:'SS-CAMP-DIFFERENT'}:original;
+     }
+   });
+   const registration=db.tables.registrations[0].fields;
+   assert.equal(registration.Status,'Confirmed');
+   const bookings=db.tables.bookings.filter(row=>row.fields['Source booking ID']==='gmail-camp:'+original.reference);
+   assert.equal(bookings.length,1);
+   const booking=bookings[0].fields;
+   assert.equal(booking['Original landing page'],'/camps.html');
+   assert.equal(booking['Original visit ID'],visit);
+   assert.equal(booking['Original traffic source'],mismatch?'Unknown':source);
+   results.push({label,form:{path:original.attribution['Landing page path'],source:original.originalSource,visit:original.attribution['Visit ID']},
+     before:expected,confirmed:registration.Status,booking:{path:booking['Original landing page'],source:booking['Original traffic source'],visit:booking['Original visit ID']}});
+ }
+ if(process.env.CAMP_ATTRIBUTION_FIXTURE_OUTPUT){
+  const {writeFileSync}=require('node:fs');
+  writeFileSync(process.env.CAMP_ATTRIBUTION_FIXTURE_OUTPUT,JSON.stringify(results,null,2));
+ }
+});
+
 test('new siblings with distinct form references share a weekly session and replay without new seats',async()=>{
  const {syncLedgerEvent}=await import('../private-attendance/gmail-ledger.mjs');
  const db=campLedger(),seed=await campEvent(),queued=[];

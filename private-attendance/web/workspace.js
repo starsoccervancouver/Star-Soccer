@@ -236,6 +236,23 @@
     output.append(element('h3',result.record.label),element('p',result.record.kind));
     for(const cell of result.details)output.append(element('p',cell.field+' · '+cell.value));
     for(const cell of result.money)output.append(element('p',cell.field+' · '+(cell.cents===null?'Unknown':new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'}).format(cell.cents/100))));
+    if(result.live&&result.record.kind==='Payments'&&result.record.status==='Verified'&&
+     result.details.some(c=>c.field==='Method'&&c.value==='E-transfer')&&
+     result.details.some(c=>c.field==='Direction'&&c.value==='Incoming')){
+     const form=element('form',''),label=element('label','Original Gmail message ID'),input=element('input','');
+     input.type='text';input.required=true;input.pattern='[a-fA-F0-9]{16}';input.autocomplete='off';
+     label.append(input);form.append(label);
+     const submit=element('button','Link Gmail notice'),status=element('p','');
+     status.setAttribute('role','status');form.append(submit,status);output.append(form);
+     form.onsubmit=async event=>{
+      event.preventDefault();submit.disabled=true;
+      try{
+       await api('owner-review-decision',{kind:'receipt-evidence',id:input.value.trim(),receiptId:result.record.source_id});
+       if(revision===ledgerRevision)showLedger(query,true);
+      }catch{status.textContent='Could not link the notice. Check the exact Gmail ID, bank reference and receipt.';}
+      finally{submit.disabled=false;}
+     };
+    }
     group('Linked records',result.items);
    }else{
     group(query.kind||'Import findings',result.items);

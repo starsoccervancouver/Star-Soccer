@@ -2,7 +2,7 @@ import {coachReply} from './coach-reply.mjs';
 import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
-import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,receiptEligible} from './owner-review-tools.mjs';
+import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,receiptEligible,attachReceiptNotice} from './owner-review-tools.mjs';
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
 import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
@@ -333,6 +333,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
       if(!draft?.id)throw Error('RSVP_REVIEW');
       await storage.put(stateKey,{id:draft.id});
       return {id:draft.id};
+    }
+    if(op==='owner-review-decision'&&payload.input?.kind==='receipt-evidence'){
+      if(!nativeLedger||!/^rec[A-Za-z0-9]{14}$/.test(payload.input.receiptId)||!(/^[a-f0-9]{16}$/i.test(payload.input.id)))
+        throw Error('Invalid receipt evidence request');
+      const context=await reportContext(),id=payload.input.id.toLowerCase();
+      const message=await gmail(context.access,'messages/'+id,[['format','full']]);
+      if(message.id!==id)throw Error('The original Gmail message was not verified');
+      const event=classifyMessage(message,await readLabels(context.access),STAR_SOCCER_OWNER,await storage.get('ownerAddress'));
+      return attachReceiptNotice(ledger,payload.input.receiptId,event);
     }
     if(op==='owner-workflows'||op==='owner-review-decision'){
       if(config.baseId!=='appnaG94HQpEaRios')throw Error('WRONG_LEDGER');

@@ -2,6 +2,8 @@ import {randomBytes,randomUUID} from 'node:crypto';
 import {CoachError,deny} from './coach-store.mjs';
 import {classifyMessage,normalize} from './gmail-message.mjs';
 import {syncLedgerEvent} from './gmail-ledger.mjs';
+import {verifyCampPlacement} from './camp-placement.mjs';
+import {nativeRosterOverview} from './owner-overview.mjs';
 import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
 import {currentLedgerBooks,projectCurrentBooks} from './native-ledger-books.mjs';
@@ -78,7 +80,7 @@ function matches(filter){
  return row=>terms.some(term=>term(row));
 }
 
-export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clock=()=>Date.now(),preferenceFields}={}){
+export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clock=()=>Date.now(),preferenceFields,baseId,verifiedContacts={}}={}){
  const source=db.get('SELECT base,schema_json FROM ol_import');
  const schema=JSON.parse(source.schema_json),byName=new Map(schema.map(t=>[t.name,t])),byId=new Map(schema.map(t=>[t.id,t]));
  const revision=()=>db.get('SELECT coalesce(max(rowid),0) AS n FROM ol_event').n;
@@ -103,6 +105,19 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   const snapshot=getCurrentProjection();
   return listRows(snapshot.records,snapshot.created,name,fields,filter);
  }
+ function checkSource(){
+  if(!source.base||baseId!==undefined&&baseId!==source.base||db.get('SELECT base FROM ol_import')?.base!==source.base)
+   deny('LEDGER_SOURCE_MISMATCH',409);
+ }
+ // Both the workspace roster route and the mailbox read this committed club projection.
+ const campReader={
+  baseId:source.base,nativeCampPlacement:true,
+  projectionVersion:()=>revision()+':'+today(),
+  readCampRoster(){
+   checkSource();
+   return nativeRosterOverview(getCurrentProjection().records,schema,source.base,verifiedContacts,new Date(clock()).toISOString());
+  }
+ };
  async function capture(actor,operation,work,mailEvent){
   const expected=revision();
   const {records,nativeIds}=currentLedgerBooks(db,schema,today(),statusField,additional);
@@ -172,6 +187,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   }};
   const result=await work(adapter,commandStore);
   db.transaction(()=>{
+   if(mailEvent)checkSource();
    if(revision()!==expected)deny('LEDGER_CONFLICT',409);
    const time=new Date(clock()).toISOString();
    for(const {kind,id,native,before} of changed.values()){
@@ -209,10 +225,34 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
  const roster=(adapter,store)=>createSessionRoster({db:adapter,store,today,sessionRateField:'Session rate CAD'});
  const payments=(adapter,store)=>createBookingPayments({store,db:adapter,today,
   books:input=>readPaymentBooks(adapter.list,new Date(today()+'T12:00:00Z'),'America/Vancouver',input)});
+ async function scanEvent(actor,operation,event,options){
+  checkSource();
+  const verified=event.type==='registration'&&event.form&&event.sender==='noreply@formspree.io';
+  const result=await capture(actor,operation,adapter=>syncLedgerEvent({...adapter,nativeCampPlacement:true},event,
+   {...options,...(verified?{reviewFamilyMatch}:{})}),event);
+  if(!result?.placed||!verified)return result;
+  // capture has committed every inverse link and event. A failed read must
+  // remain retryable even when the transaction itself succeeded.
+  let checked;
+  try{
+   checked=await verifyCampPlacement({...campReader,list:listCurrent},{event,...result});
+  }catch{
+   checked={placed:false,message:'Coach Desk could not read the saved camp roster. Retry this registration.'};
+  }
+  if(!checked.placed){
+   await capture(actor,'camp-readback',adapter=>adapter.save('intake',{
+    Review:'Needs clarification','Next action':checked.message
+   },{id:result.intakeId}));
+   return {status:'review'};
+  }
+  await options.onCampPlaced?.();
+  if(options.confirmedDraftFlow)await options.queueConfirmation?.();
+  return {status:result.status};
+ }
  function registrationEvent(event){
   if(event?.type!=='registration'||event.sender!=='noreply@formspree.io'||!event.form)deny('UNVERIFIED_REGISTRATION',400);
-  return capture('service:formspree','registration-capture',db=>syncLedgerEvent(db,event,{reviewFamilyMatch,
-   campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())}),event);
+  return scanEvent('service:formspree','registration-capture',event,{
+   campPlacementSince:placementSince,confirmedDraftFlow:!!placementSince,readPublished,now:new Date(clock())});
  }
  async function attendance(adapter,store,actor,input){
   const cmd=validateAttendanceCommand(input);
@@ -308,6 +348,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    return capture('service:studio','studio-'+input.operation,db=>runStudioLedger(db,input));
   },
   correspondence:{
+   ...campReader,
    list:(table,fields,filter)=>capture('service:correspondence','mail-read',db=>db.list(table,fields,filter)),
    save(table,fields,options){
     if(!['draftLog','registrations','intake'].includes(table))deny('ACCESS_DENIED',403);
@@ -316,8 +357,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   },
   mailboxEvent(event,options){
    if(!event)return;
-   const verified=event.type==='registration'&&event.form&&event.sender==='noreply@formspree.io';
-   return capture('service:mailbox','scanner-event',db=>syncLedgerEvent(db,event,{...options,...(verified?{reviewFamilyMatch}:{})}),event);
+   return scanEvent('service:mailbox','scanner-event',event,options);
   },
   projectRsvp(input){
    const event=validateMirrorEvent(input),identity=[event.attendanceId,event.playerId,event.sessionId];
@@ -362,8 +402,8 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   currentRecords:()=>getCurrentProjection().records,
   nativeHistory:getCurrentProjection,
   mailboxLedger:{
+   ...campReader,
    list:async(name,fields,filter)=>listCurrent(name,fields,filter),
-   projectionVersion:()=>revision()+':'+today(),
    // Internal read model for Reports. Reuse the existing correspondence
    // indexes within this club and revision. Never send the projection to clients.
    reportProjection:getCurrentProjection,

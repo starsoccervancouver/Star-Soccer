@@ -20,6 +20,34 @@ const elapsed=(from,to)=>from&&to&&Date.parse(to)>=Date.parse(from)?Date.parse(t
 const one=items=>items.length===1?items[0]:null;
 const mailId=id=>typeof id==='string'&&/^[a-f0-9]{10,32}$/i.test(id);
 const lower=value=>String(value||'').toLowerCase();
+export const campRetryTarget=(messageId,reference)=>mailId(messageId)&&typeof reference==='string'&&/^SS-(?:CAMP|DAY)-[A-Z0-9-]{4,80}$/.test(reference);
+// A preflight review has no Gmail claim. Keep the original intake retry
+// available even if a scheduled draft check noticed the hold first.
+const unclaimed=({fields:f})=>f.Status==='Review'&&!f.Recipient&&!f['Gmail draft ID']&&!f['Gmail thread ID']&&!f['Sent Gmail ID'];
+
+// History offers a single-message retry, never authority to draft. The mailbox
+// worker must still authenticate the original and recheck Gmail and the ledger.
+function campRetry(data,origin){
+ const m=origin?.fields;
+ if(m?.Kind!=='Registration candidate'||m.Review!=='Needs clarification'||m.Source!=='Star Soccer Gmail'||
+    m.Sender!=='noreply@formspree.io'||m['Gmail draft ID']||m['Reply workflow']||origin.timing?.sentId)return;
+ const messageId=m['Message ID'],reference=m['Web client reference'];
+ if(!campRetryTarget(messageId,reference))return;
+ const sameRef=value=>lower(value)===lower(reference);
+ if(data.intake.some(x=>x!==origin&&sameRef(x.fields['Web client reference'])))return;
+ const regs=data.registrations.filter(({fields:f})=>sameRef(f.Reference)||lower(f['Source Gmail ID'])===lower(messageId));
+ const reg=one(regs)?.fields;
+ if(regs.length&&(!reg||reg.Reference!==reference||reg['Source Gmail ID']!==messageId||
+    !['Needs review','Processing','Expected'].includes(reg.Status)||reg['Confirmation Gmail ID']||regs[0].timing?.sentId))return;
+ const bookings=data.bookings.filter(({id,fields:f})=>reg?.Booking?.includes(id)||sameRef(f['Booking reference'])||
+  lower(f['Source booking ID'])==='gmail-camp:'+lower(reference));
+ if(bookings.length>1||reg?.Booking?.length>1||reg?.Booking?.length&&!bookings.length)return;
+ const booking=one(bookings);
+ if(booking&&(booking.fields['Booking status']!=='Accepted'||booking.fields['Booking reference']!==reference||
+    data.draftLog.some(log=>!unclaimed(log)&&(log.fields['Email key']==='Confirmation:'+booking.id||
+     log.fields['Email kind']==='Confirmation'&&log.fields['Source record']===booking.id))))return;
+ return {messageId,reference};
+}
 
 // Native detail uses the existing ledger projection and reverse links. Only
 // a deliberate text search visits all rows. A foreign key returns no rows.
@@ -130,6 +158,10 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
     if(!one(matches)?.timing?.arrivalAt&&m['Received date'])lines.push('Recorded date · '+m['Received date']);
     const claim=claims.get(id);
     lines.push([source+' intake'+(claim?' (original)':''),m.Kind,m.Review].filter(Boolean).join(' · '));
+    if(projection&&m.Kind==='Registration candidate'){
+     records.push(m['Web client reference']);
+     if(m.Review==='Needs clarification'&&m['Next action'])lines.push('Next action · '+m['Next action']);
+    }
     if(claim){
      if(accounted.has(id))lines.push('Owner decision · Accounted for');
      else if(reopened.has(id))lines.push('Owner reopened review · '+claim.status);
@@ -167,7 +199,8 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
   const targets=[...(row?[{row,label:kind==='payments'?'Payment':'Booking'}]:[]),...related]
    .filter(x=>x.row?.native).map(x=>({id:x.row.native,label:x.label}));
   const timing=timeline(row,kind,origins,one(logs),registration);
-  results.push({title,lines,links:links.filter(l=>mailId(l.id)),targets,timing});
+  const retry=projection&&!record&&kind!=='payments'&&logs.every(unclaimed)&&campRetry(data,one(origins));
+  results.push({title,lines,links:links.filter(l=>mailId(l.id)),targets,timing,...(retry?{retryCampPlacement:retry}:{})});
  }
  for(const r of data.payments){
   if(record&&r!==data.target)continue;

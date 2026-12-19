@@ -2044,7 +2044,7 @@
   element.textContent=text;
   return element;
  }
- function historyCard(row,inline){
+ function historyCard(row,inline,retryPlacement){
   const card=historyNode('article');card.className='record-history-card';
   card.append(historyNode('h3',row.title));
   if(row.timing){
@@ -2068,6 +2068,12 @@
   }
   for(const line of row.lines)card.append(historyNode('p',line));
   const links=historyNode('div');links.className='record-history-links';
+  if(!inline&&row.retryCampPlacement&&data?.nativeLedgerLive&&data.campPlacementRetryAvailable&&profile?.role==='owner'){
+   const retry=historyNode('button','Retry camp placement');
+   retry.type='button';
+   retry.onclick=()=>{if(retry.isConnected&&!retry.disabled)retryPlacement(row.retryCampPlacement);};
+   links.append(retry);
+  }
   if(!inline&&data?.nativeLedgerAvailable)for(const target of row.targets||[]){
    if(!/^[a-f0-9]{32}$/.test(target.id))continue;
    const a=historyNode('a','Open '+target.label);
@@ -2082,9 +2088,24 @@
   if(links.childElementCount)card.append(links);
   return card;
  }
- async function readHistory(out,input,valid){
+ async function readHistory(out,input,valid,feedback=''){
   const inline=!!input.kind,identity=generation;
   const active=()=>valid()&&identity===generation&&profile?.role==='owner'&&out.isConnected;
+  async function retryPlacement({messageId,reference}){
+   if(!active()||out.hasAttribute('aria-busy'))return;
+   out.textContent='Checking this registration and its roster spots…';
+   out.setAttribute('aria-busy','true');
+   let message;
+   try{
+    const {status}=await api('gmail-sync/retry-camp-placement',{messageId,reference});
+    message=status==='placed'?'Camp placement verified.':status==='already-placed'?'The player was already placed.':
+     'Placement still needs review. Check the next action below.';
+   }catch(error){
+    message=error.code==='REVIEW_CHANGED'?'This registration changed. Check its latest status below.':
+     'Placement could not be verified. Check the latest history before trying again.';
+   }
+   if(active())await readHistory(out,input,valid,message);
+  }
   out.textContent='Searching recorded activity…';
   out.setAttribute('aria-busy','true');
   try{
@@ -2093,14 +2114,19 @@
    out.replaceChildren();
    if(!result.total)out.textContent=inline?'No activity linked to this record.':'No matching activity recorded. Try a booking reference, payment reference or message ID.';
    else if(!inline)out.append(historyNode('p','Showing '+result.results.length+' of '+result.total+' matches.'+(result.total>result.results.length?' Refine the search for fewer matches.':'')));
-   for(const row of result.results)out.append(historyCard(row,inline));
+   for(const row of result.results)out.append(historyCard(row,inline,retryPlacement));
   }catch(error){
    if(!active())return;
    if(['OWNER_ONLY','ACCESS_DENIED','SIGN_IN_REQUIRED'].includes(error.code)){out.textContent='Owner access is required to view history.';return;}
    out.textContent='Could not read automation history. ';
    const retry=historyNode('button','Try again');retry.type='button';
    retry.onclick=()=>{if(active())readHistory(out,input,valid);};out.append(retry);
-  }finally{if(active())out.removeAttribute('aria-busy');}
+  }finally{
+   if(active()){
+    if(feedback)out.prepend(historyNode('p',feedback));
+    out.removeAttribute('aria-busy');
+   }
+  }
  }
  function appendRecordHistory(container,kind,id){
   if(profile?.role!=='owner'||!data?.automationHistoryAvailable||!data.nativeLedgerLive||!id)return;

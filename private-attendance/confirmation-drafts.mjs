@@ -1,4 +1,5 @@
 import {Buffer} from 'node:buffer';
+import {campVersions,verifyCampPlacement} from './camp-placement.mjs';
 
 const single = a => a?.length === 1 ? a[0] : null;
 const vancouver = new Intl.DateTimeFormat('en-CA', {timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -48,6 +49,7 @@ export function matchesFormspreeBooking(source,registration,slots,activatedAt) {
     }
     case 'SS-CAMP-V2':
     case 'SS-CAMP-DROPIN-V1':
+    case 'SS-CAMP-DROPIN-V2':
       return !!source.campKeys && sameMembers(booked,source.campKeys.split(';').map(key=>key.trim()));
     case 'SS-DAY-CAMP-V1':
       return source.campId==='pro-d-2026-11-20' && sameMembers(booked,['SS-20261120-KITS-PROD']) && dates[0]==='2026-11-20';
@@ -55,11 +57,45 @@ export function matchesFormspreeBooking(source,registration,slots,activatedAt) {
   }
 }
 
+// The mailbox and the desk can hold different projections. Re-read the
+// actual roster before claiming a draft, even when resuming a prepared one.
+export async function confirmationPlacementReview(db,{event,registrationId,bookingId,registration,bookingSource,intake}) {
+  if(!campVersions.includes(event.version))return;
+  if(!/^gmail-camp:/.test(bookingSource)&&!db.nativeCampPlacement&&!db.readCampRoster)return;
+  const hold='Verify this booking against the current Coach Desk camp roster before drafting.';
+  if(!db.nativeCampPlacement||typeof db.readCampRoster!=='function')return hold;
+  const entry=single(intake)?.fields;
+  if(!entry||entry['Message ID']!==event.id||entry.Kind!=='Registration candidate'||
+     entry.Review!=='Matched'||entry['Web client reference']!==event.reference||
+     single(entry.Family)!==single(registration.Family))return 'Check the original Formspree intake and family before drafting.';
+  try{
+    const submissions=await db.list('intake',['Message ID','Kind','Web client reference','Review'],
+      "{Web client reference}='"+event.reference+"'");
+    if(submissions.some(({fields:f})=>f.Kind==='Registration candidate'&&f['Message ID']!==event.id&&
+       f['Web client reference']===event.reference&&!['Ignore','Duplicate'].includes(f.Review)))
+      return 'Resolve competing original submissions for this registration reference before drafting.';
+    const result=await verifyCampPlacement(db,{event,registrationId,bookingId,forDraft:true});
+    if(!result.placed)return result.message||hold;
+    if(result.playerId!==single(registration.Player)||result.familyId!==single(registration.Family))return hold;
+  }catch{return hold;}
+}
+
 export function confirmationCandidate(r,b,today) {
   return b && !r['Confirmation Gmail ID'] && ['Confirmed','Expected'].includes(r.Status) &&
     b['Booking status']==='Accepted' && b['Start date']>=today && single(r.Family) && single(r.Family)===single(b.Family) &&
     single(r.Player) && single(r.Player)===single(b.Player) && r.Child && safeEmail(r['Parent email']) &&
     /^SS-[A-Z0-9-]{4,100}$/.test(r.Reference||'') && mailId(r['Source Gmail ID']);
+}
+
+export function confirmationSubject(registration) {
+  return registration['Registration kind']?.includes('CAMP')?'Star Soccer camp registration confirmed':'Star Soccer registration confirmed';
+}
+
+// Only replace the machine-written pending note. Preserve any owner edits.
+export function sentCampNote(fields) {
+  return campVersions.includes(fields['Registration kind']) &&
+    fields['Processing notes']==='Player placed on the verified dated roster. Owner confirmation draft pending.'
+    ? {'Processing notes':'Owner confirmation recorded from Gmail. Payment is recorded separately.'} : {};
 }
 
 export function renderConfirmation(template,r,slots,paymentText='') {
@@ -75,7 +111,7 @@ export function renderConfirmation(template,r,slots,paymentText='') {
   html=html.replace('PRO-D CAMPS',title.includes('camp')?'CAMPS':'TRAINING').replaceAll('{{CAMP_TITLE}}',title)
     .replaceAll('{{PLAYER_NAMES}}',escape(r.Child)).replaceAll(' {{SESSION_DAY_REFERENCE}}','');
   if (/{{|}}/.test(html)) throw Error('Review the unfilled template fields.');
-  const subject=(title.includes('camp')?'Star Soccer camp':'Star Soccer')+' registration confirmed'+' | '+r.Reference;
+  const subject=confirmationSubject(r);
   return Buffer.from(['To: '+r['Parent email'],'Subject: '+subject,'MIME-Version: 1.0','Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',Buffer.from(html).toString('base64').match(/.{1,76}/g).join('\r\n')].join('\r\n')).toString('base64url');
 }
 
@@ -83,10 +119,10 @@ export async function checkConfirmationDrafts({db,storage,search,read,create,now
   const today=vancouver.format(new Date(now)), all=await db.list('registrations',registrations);
   const pending=all.filter(({fields:r})=>!r['Confirmation Gmail ID']&&single(r.Booking)&&['Confirmed','Expected'].includes(r.Status));
   if(!pending.length)return;
-  const bookings=await db.list('bookings',['Player','Family','Booking status','Start date','First session','Attendance','Covered dates','Booking reference']);
+  const bookings=await db.list('bookings',['Player','Family','Booking status','Start date','First session','Attendance','Covered dates','Booking reference','Source booking ID']);
   const active=pending.filter(({fields:r})=>confirmationCandidate(r,bookings.find(b=>b.id===single(r.Booking))?.fields,today));
   if(!active.length)return;
-  const intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review']);
+  const intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review','Kind','Web client reference','Family']);
   const sessions=await db.list('sessions',['Session','Source session ID','Date','Time','Venue','Session status']);
   const roster=await db.list('attendance',['Session','Session date','Player','Booking','Coverage state']);
   const templates=await db.list('templates',['Template','HTML','Version']);
@@ -126,6 +162,9 @@ export async function checkConfirmationDrafts({db,storage,search,read,create,now
     const master=templates.filter(t=>t.fields.Template==='Camp Email Master'&&/^REVIEW05\b/.test(t.fields.Version));
     if(master.length!==1){await review('Select the approved Review 05 master.');continue;}
     let raw;try{raw=renderConfirmation(master[0].fields.HTML,r,slots.sort((a,b)=>a.Date.localeCompare(b.Date)||a.Time.localeCompare(b.Time)));}catch(e){await review(e.message);continue;}
+    const placement=await confirmationPlacementReview(db,{event:source,registrationId:id,bookingId:bid,registration:r,
+      bookingSource:book['Source booking ID'],intake:linked});
+    if(placement){await review(placement);continue;}
     // Gmail cannot upsert drafts. Persist intent before POST, including on timeouts.
     const acquired=await storage.transaction(async tx=>{const seen=await tx.get(key);if(seen&&seen.status!=='review')return false;await tx.put(key,{status:'creating',id,reason:'Check Drafts before retrying this confirmation.'});return true;});
     if(!acquired)continue;

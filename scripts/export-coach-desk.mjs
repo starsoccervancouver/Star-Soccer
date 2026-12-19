@@ -143,6 +143,8 @@ function independentIdentity(name, text) {
       .replace('Star Soccer Coach Desk', 'Coach Desk');
   }
   if (name === 'coach-http') {
+    text = requiredChange(text, "import {campRetryTarget} from './automation-history.mjs';",
+      "const campRetryTarget = () => false;");
     text = requiredChange(text, "import {createOperationsPreview,previewCookie} from './operations-preview.mjs';",
       "const previewCookie = '', createOperationsPreview = () => deny('NOT_FOUND', 404);");
     text = requiredChange(text, /const preview = origin===[^]*? : null;/, 'const preview = null;');

@@ -44,14 +44,21 @@ const verifiedEnvelope=(message,owner,to)=>!!to&&message.labelIds?.includes('SEN
 // generated body already contains one unique per-booking footer. Refuse
 // quoted replies, forwarded copies, extra recipients and competing keys.
 export function managedReference(message,owner,to){
+ return managedEvidence(message,owner,to)?.reference||null;
+}
+function managedEvidence(message,owner,to,draft=false){
  const headers=message.payload?.headers||[];
  const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
  if(/^\s*(?:re|fw|fwd):/i.test(subject)||headers.some(h=>/^(?:in-reply-to|references)$/i.test(h.name))||
     ['subject','message-id'].some(key=>headers.filter(h=>h.name.toLowerCase()===key).length>1))return null;
  const tagged=subject.match(/\bSSMAIL-[0-9a-f]{22}\b/ig)||[];
- if(tagged.length>1||!tagged.length&&!owner||!matchesEnvelope(message,owner,to,!!tagged.length))return null;
+ // Gmail can omit From on an unsent draft. Its sole recipient must still
+ // match, and a supplied sender must still belong to this mailbox.
+ if(draft&&(!to||addr(message,'to')!==to.toLowerCase()))return null;
+ if(tagged.length>1||!tagged.length&&!owner||!matchesEnvelope(message,owner,to,draft||!!tagged.length))return null;
  const messageId=header(message,'message-id').trim().match(/^<(SSMAIL-[0-9a-f]{22})@starsoccer\.ca>$/i)?.[1];
  const keys=new Set(tagged.map(tag=>tag.toLowerCase()));
+ const bookings=new Set();
  if(messageId)keys.add(messageId.toLowerCase());
  function inspect(part){
   if(part?.filename)return true;
@@ -62,10 +69,11 @@ export function managedReference(message,owner,to){
    const refs=[...text.matchAll(/Email reference:\s*(SSMAIL-[0-9a-f]{22})\b/ig)];
    if(refs.length>1)return false;
    if(refs.length)keys.add(refs[0][1].toLowerCase());
+   for(const match of text.matchAll(/Booking reference:\s*(SS-[A-Z0-9-]{4,100})\b/ig))bookings.add(match[1].toUpperCase());
   }
   return (part?.parts||[]).every(inspect);
  }
- return inspect(message.payload)&&keys.size===1?[...keys][0]:null;
+ return inspect(message.payload)&&keys.size===1?{reference:[...keys][0],bookings}:null;
 }
 function exactReference(message,reference){
  const subject=header(message,'subject').replace(/=\?UTF-8\?B\?([A-Za-z0-9+/=]+)\?=/gi,(_,s)=>Buffer.from(s,'base64').toString('utf8'));
@@ -113,8 +121,21 @@ export function draftMailbox({read,fetchFn,access,owner}){
     const params=[['q',query],['maxResults','100']];if(token)params.push(['pageToken',token]);
     const page=await read('messages',params);
     for(const hit of page.messages||[]){
-     const m=await info(hit.id);
-     if(possiblePriorConfirmation(header(m,'subject'),c.lookup,tag,dates,query===exactBooking))return true;
+     const exact=query===exactBooking;
+     const m=exact?await info(hit.id):await read('messages/'+encodeURIComponent(hit.id),[['format','full']]);
+     if(!possiblePriorConfirmation(header(m,'subject'),c.lookup,tag,dates,exact))continue;
+     // A returning player's earlier clean subject looks identical. Only
+     // dismiss a broad hit with distinct booking AND correspondence keys.
+     if(!exact&&owner&&m.id===hit.id){
+      const draft=m.labelIds?.includes('DRAFT'),recipient=addr(m,'to');
+      const outgoing=draft ? !m.labelIds.includes('SENT') : verifiedEnvelope(m,owner,recipient);
+      if(outgoing&&(c.guardianEmails||[c.to]).includes(recipient)){
+       const prior=managedEvidence(m,owner,recipient,draft);
+       if(prior&&prior.reference!==tag.toLowerCase()&&prior.bookings.size===1&&
+          !prior.bookings.has(c.lookup.toUpperCase()))continue;
+      }
+     }
+     return true;
     }
     token=page.nextPageToken;
    }while(token);
@@ -152,11 +173,15 @@ export function draftMailbox({read,fetchFn,access,owner}){
    const ref=marker(key), messageId='<'+ref+'@starsoccer.ca>';
    const page=await read('drafts',[['q','in:drafts rfc822msgid:'+ref+'@starsoccer.ca'],['maxResults','2']]);
    if(page.nextPageToken||page.drafts?.length!==1)return null;
-   const d=await read('drafts/'+encodeURIComponent(page.drafts[0].id),[['format','metadata']]);
+   const confirmation=key.startsWith('Confirmation:');
+   const d=await read('drafts/'+encodeURIComponent(page.drafts[0].id),[['format',confirmation?'full':'metadata']]);
    const m=d.message;
    if(!m?.labelIds?.includes('DRAFT')||m.labelIds.includes('TRASH')||addr(m,'to')!==to ||
-      header(m,'message-id')!==messageId||!header(m,'subject').includes(ref)||
+      header(m,'message-id')!==messageId||
       header(m,'cc')||header(m,'bcc')||header(m,'to').includes(','))return null;
+   if(confirmation){
+    if(d.id!==page.drafts[0].id||m.labelIds.includes('SENT')||managedEvidence(m,owner,to,true)?.reference!==ref.toLowerCase())return null;
+   }else if(!header(m,'subject').includes(ref))return null;
    return d;
   },
   sentTime:id=>verifiedTimes.get(id),

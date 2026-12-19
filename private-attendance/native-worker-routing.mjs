@@ -4,7 +4,6 @@ import {CoachError} from './coach-store.mjs';
 import {createNativeFamilyOperations,nativeFamilyWorkflows} from './native-family-workflows.mjs';
 import {ledgerQuery,nativeId,statusField} from './native-ledger.mjs';
 import {importedCoachingNotes} from './ledger-checkpoint.mjs';
-import {nativeRosterOverview} from './owner-overview.mjs';
 import {searchAutomationHistory} from './automation-history.mjs';
 
 export const usesNativeWriter=env=>env.LEDGER_DATA_PROVIDER==='native';
@@ -47,7 +46,7 @@ export function createNativeWorkerRouting(db,today,options){
   'ledger-coaching-notes':()=>importedCoachingNotes(db),
   'ledger-roster':({baseId})=>{
    if(!baseId||baseId!==base)throw new CoachError('ROSTER_SOURCE_MISMATCH',409);
-   return nativeRosterOverview(flows.currentRecords(),schema,base,options?.verifiedContacts||{},new Date().toISOString());
+   return flows.mailboxLedger.readCampRoster();
   },
   'ledger-automation-history':async({query,actor,record,baseId})=>{
    if(actor?.role!=='owner')throw new CoachError('OWNER_ONLY',403);

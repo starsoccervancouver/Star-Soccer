@@ -1,7 +1,7 @@
 // Actual Reports, navigation, owner history API and native SQLite records.
 // Only the session shell and failure injection use intercepted responses.
 const assert=require('node:assert/strict'),fs=require('node:fs'),{chromium}=require('playwright');
-const {historyClub,populate}=require('./daily-history-fixture.cjs');
+const {historyClub,populate,campTarget,campIntake}=require('./daily-history-fixture.cjs');
 const assets={};
 for(const [url,file,type] of [['/workspace','workspace.html','text/html'],['/workspace/assets/workspace.js','workspace.js','text/javascript'],
  ['/workspace/assets/workspace.css','workspace.css','text/css'],['/assets/app.css','app.css','text/css'],['/assets/logo.svg','logo.svg','image/svg+xml']])
@@ -10,7 +10,13 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};
 require('./coach-fixture-fonts.cjs')(assets);
 
 async function run(browser,slug,width){
- const club=await historyClub(slug),{origin,actor,reference,handler}=club;
+ const retries=[];
+ const club=await historyClub(slug,{retryCampPlacement:async payload=>{
+  retries.push(payload);
+  await club.routing.ledger.save('intake',{...campIntake,Review:'Matched'},{key:'Message ID'});
+  return {status:'placed'};
+ }}),{origin,actor,reference,handler}=club;
+ await club.routing.ledger.save('intake',campIntake,{key:'Message ID'});
  const fixture=await populate(club);
  const page=await browser.newPage({viewport:{width,height:840}});
  try{
@@ -31,8 +37,9 @@ async function run(browser,slug,width){
    const json=data=>route.fulfill({contentType:'application/json',body:JSON.stringify(data)});
    if(path.endsWith('/bootstrap'))return json({profile,csrfToken:'fixture'});
    if(path.endsWith('/desk')||path.endsWith('/refresh'))return json({profile,sessions:[],reviewSnoozes:[],notes:[],tasks:[],
-    attentionAvailable:true,nativeLedgerAvailable:profile===actor,nativeLedgerLive:profile===actor,automationHistoryAvailable:profile===actor,observedAt:new Date().toISOString()});
-   if(path.endsWith('/automation-history')||path.endsWith('/ledger/query')){
+    attentionAvailable:true,nativeLedgerAvailable:profile===actor,nativeLedgerLive:profile===actor,automationHistoryAvailable:profile===actor,
+    campPlacementRetryAvailable:profile===actor,observedAt:new Date().toISOString()});
+   if(path.endsWith('/automation-history')||path.endsWith('/ledger/query')||path.endsWith('/gmail-sync/retry-camp-placement')){
     if(path.endsWith('/automation-history')){
      historyCalls++;
      if(fail){fail=false;await gate;return route.fulfill({status:503,contentType:'application/json',body:'{"error":"TEMPORARY"}'});}
@@ -70,6 +77,18 @@ async function run(browser,slug,width){
   await page.goBack();
   await out.getByText('Resolved',{exact:false}).waitFor();
   assert.equal(await query.inputValue(),'PAY-'+reference);
+  await query.fill(campTarget.reference);await query.press('Enter');
+  const retry=out.getByRole('button',{name:'Retry camp placement'});
+  await retry.waitFor();
+  assert.match(await out.innerText(),/Next action · Check the dates <img src=x>/);
+  assert.equal(await out.locator('img').count(),0);
+  assert.equal(await retry.evaluate(button=>button.outerHTML.includes('SS-CAMP')||button.outerHTML.includes('ad000000')),false);
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await retry.press('Enter');
+  await out.getByText('Camp placement verified.').waitFor();
+  assert.deepEqual(retries,[campTarget]);
+  assert.match(await out.innerText(),/Matched/);
+  assert.equal(await retry.count(),0);
   await query.fill('unlisted-example');await query.press('Enter');
   await out.getByText('No matching activity recorded.',{exact:false}).waitFor();
   profile=club.coach;
@@ -77,7 +96,7 @@ async function run(browser,slug,width){
   assert(await box.isHidden());
   assert.equal(fixture.created(),1);
   assert.deepEqual(errors,[]);
-  console.log('PASS '+slug+' · '+width+'px · keyboard, retry, timeline, club time, direct ledger, back, no match and restricted access');
+  console.log('PASS '+slug+' · '+width+'px · keyboard, retry, timeline, club time, direct ledger, back, targeted camp retry, no match and restricted access');
  }finally{await page.close();club.store.close();}
 }
 (async()=>{

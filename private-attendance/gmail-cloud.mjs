@@ -16,6 +16,8 @@ import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource,att
 import {classifyMessage,depositLabel} from './gmail-message.mjs';
 import {acceptedInquiry} from './inquiry-acceptance.mjs';
 import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
+import {campRetryTarget,searchAutomationHistory} from './automation-history.mjs';
+import {campVersions} from './camp-placement.mjs';
 import {createAirtableTransport} from './airtable-transport.mjs';
 import {publishedReader} from './weekly-publication.mjs';
 import {STAR_SOCCER_OWNER} from './deployment-config.mjs';
@@ -51,8 +53,11 @@ export function writeScannedLedgerEvent(db,event,options,nativeRegistration){
     return nativeRegistration(event);
   return syncLedgerEvent(db,event,options);
 }
-export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration,nativeLedger,nativeEvent,nativeLink}={}) {
+export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,nativeRegistration,nativeLedger,nativeEvent,nativeLink,onCampPlaced}={}) {
   const config=JSON.parse(env.AIRTABLE_CONFIG);
+  const native=env.LEDGER_DATA_PROVIDER==='native';
+  if(native&&(!config.baseId||nativeLedger?.baseId!==config.baseId||!nativeEvent||!nativeLedger.nativeCampPlacement))
+    throw Error('WRONG_LEDGER');
   const readPublished=publishedReader(fetchFn,clock);
   const ledger=nativeLedger||airtableClient(config,env.AIRTABLE_TOKEN,createAirtableTransport({fetchFn}));
   function followupLinks(report){
@@ -72,8 +77,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
     }
     return {...report,items};
   }
-  const campPlacementSince=config.exclusiveWriter===true&&config.tables.sessions&&config.tables.attendance
+  const campPlacementSince=native||config.exclusiveWriter===true&&config.tables.sessions&&config.tables.attendance
     ? env.CAMP_AUTO_PLACE_SINCE?.trim() : undefined;
+  const draftStart=Date.parse('2026-11-22T07:30:00Z');
+  const placementOptions=confirmedDraftFlow=>({campPlacementSince,confirmedDraftFlow,readPublished,now:new Date(clock()),
+    onCampPlaced,queueConfirmation:()=>storage.put(pendingConfirmationKey,true)});
   async function token(grant){
     const res=await fetchFn(googleToken,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:AbortSignal.timeout(15000),body:new URLSearchParams({...grant,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET}).toString()});
     const data=await res.json().catch(()=>({}));
@@ -222,10 +230,9 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
               event=await acceptedInquiry(message,{activatedAt:acceptanceSince,owners:[STAR_SOCCER_OWNER,owner],
                 readThread:id=>gmail(access,'threads/'+id,[['format','full']])})||event;
             }
-            const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=Date.parse('2026-11-22T07:30:00Z');
+            const confirmedDraftFlow=!!filing&&Date.parse(event?.received)>=draftStart;
             const writer=event?auditFinancialWrites(ledger,storage,{source:'gmail:'+message.id,actor:'Star Soccer Gmail intake',reason:event.type,clock}):ledger;
-            const options={campPlacementSince,confirmedDraftFlow,readPublished,trackConfirmation:followupEnabled||confirmedDraftFlow,now:new Date(clock()),
-              queueConfirmation:()=>storage.put(pendingConfirmationKey,true),
+            const options={...placementOptions(confirmedDraftFlow),trackConfirmation:followupEnabled||confirmedDraftFlow,
               readPrivateForm:async id=>{
                 try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
                 catch(error){if(error.message==='GMAIL_404')return null;throw error;}
@@ -331,6 +338,24 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
   }
   const completions=reportCompletions(storage,env.COOKIE_KEY);
   async function handle(op,payload){
+    if(op==='retry-camp-placement'){
+      const {messageId,reference}=payload;
+      if(!native||!campRetryTarget(messageId,reference)||!Number.isFinite(Date.parse(campPlacementSince)))return {status:'review'};
+      const {access}=await reportContext();
+      const message=await gmail(access,'messages/'+messageId,[['format','full']]);
+      const event=classifyMessage(message,{},STAR_SOCCER_OWNER,await storage.get('ownerAddress'),true);
+      if(event?.id!==messageId||event.type!=='registration'||!event.form||event.sender!=='noreply@formspree.io'||
+         event.reference!==reference||!campVersions.includes(event.version)||
+         !(Date.parse(event.received)>=Date.parse(campPlacementSince)))return {status:'review'};
+      const drafts=!!await storage.get('filing:enabled')&&Date.parse(event.received)>=draftStart;
+      // Do not rely on the history card from a previous page load. The same
+      // booking may now be declined, claimed, sent, or owned by another source.
+      const history=await searchAutomationHistory(ledger,messageId,'Ledger',{projection:ledger.reportProjection()});
+      if(!history.results.some(({retryCampPlacement:r})=>r?.messageId===messageId&&r.reference===reference))
+        return {status:'review'};
+      const result=await nativeEvent(event,placementOptions(drafts));
+      return {status:result?.status||'review'};
+    }
     if(op==='parent-report-email-draft'||op==='parent-report-email-draft-status'){
       if(config.baseId!=='appnaG94HQpEaRios')throw Error('REPORT_MAIL_UNAVAILABLE');
       const owner=await storage.get('ownerAddress');

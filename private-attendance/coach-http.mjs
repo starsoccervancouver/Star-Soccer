@@ -7,6 +7,7 @@ import {confirmedPayerBalance,isUnpaidSession,payerDueCents,paymentHistoryRows,r
 import {createHash,randomBytes,createHmac,timingSafeEqual} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {deny} from './coach-store.mjs';
+import {campRetryTarget} from './automation-history.mjs';
 import {validateBookingPayment} from './booking-payments.mjs';
 import {validateAttendanceCommand} from './coach-attendance.mjs';
 import {validateDirectoryCreate} from './directory-create.mjs';
@@ -39,7 +40,7 @@ const random=()=>randomBytes(32).toString('base64url');
 const same=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&timingSafeEqual(x,y);};
 const cookie=(request,name)=>request.headers.get('cookie')?.split(';').map(v=>v.trim()).find(v=>v.startsWith(name+'='))?.slice(name.length+1);
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY','X-Robots-Tag':'noindex, nofollow','Strict-Transport-Security':'max-age=31536000','Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",'Permissions-Policy':'publickey-credentials-create=(self), publickey-credentials-get=(self), camera=(), microphone=(self), geolocation=()'};
-export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,nativeLedger=null,ledgerReady=()=>!!nativeLedger,ledgerCorrection=null,sessionBooks=null,booksExport=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyContact=null,familyPlayerLink=null,directoryCreate=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,saveOwnerDecision=null,gmailSync=null,parentReportEmail=null,findParentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
+export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger,nativeLedger=null,ledgerReady=()=>!!nativeLedger,ledgerCorrection=null,sessionBooks=null,booksExport=null,bookingPayments=null,sessionRoster=null,familyParentName=null,familyContact=null,familyPlayerLink=null,directoryCreate=null,bookOutcome=null,passVisits=null,automationHistory=null,readOwnerWorkflows=null,saveOwnerDecision=null,gmailSync=null,retryCampPlacement=gmailSync&&(payload=>gmailSync('retry-camp-placement',payload)),parentReportEmail=null,findParentReportEmail=null,attention=null,familyFollowups=null,attendance,origin='https://attendance.starsoccer.ca',basePath='/workspace',timeZone='America/Vancouver',googleAuth=null,updateAttendance=()=>{},legacyNotes=async()=>[],assets,clock=()=>Date.now()}){
  origin=validateWorkspaceOrigin(origin);basePath=validateCoachPath(basePath);
  const preview = origin==='https://starsoccer.ca' && basePath==='/coachdesk' && googleAuth
    ? createOperationsPreview({cookieKey,origin,coaches,overview,familyLedger,clock}) : null;
@@ -107,6 +108,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   return {...data,
    ...(ledgerMode?{nativeLedgerAvailable:true,...(ledgerMode==='native'?{nativeLedgerLive:true}:{})}:{}),
    ...(automationHistory&&actor.role==='owner'?{automationHistoryAvailable:true}:{}),
+   ...(retryCampPlacement&&automationHistory&&ledgerMode==='native'?{campPlacementRetryAvailable:true}:{}),
    ...(familyFollowups&&data.profile.role==='owner'?{familyFollowupsAvailable:true}:{}),
    ...(sessionBooks&&(data.profile.role==='owner'||data.profile.role==='admin'&&data.profile.familyAccess===true)?{booksAvailable:true}:{}),
    ...(booksExport&&actor.role==='owner'?{booksExportAvailable:true}:{}),
@@ -600,8 +602,21 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   }
   if(path.startsWith('/workspace/api/gmail-sync/')){
    coaches.owner(actor);
-   if(!gmailSync)deny('NOT_FOUND',404);
    const action=path.slice('/workspace/api/gmail-sync/'.length);
+   if(action==='retry-camp-placement'&&request.method==='POST'){
+    if(!retryCampPlacement||ledgerReady()!=='native'||!automationHistory)deny('NOT_FOUND',404);
+    const {messageId,reference}=await body(request,['messageId','reference']);
+    if(!campRetryTarget(messageId,reference))deny('INVALID_REQUEST',400);
+    const current=currentSession(raw,signed).actor;
+    coaches.owner(current);
+    const history=await automationHistory(messageId,current);
+    coaches.owner(currentSession(raw,signed).actor);
+    if(!history.results.some(({retryCampPlacement:r})=>r?.messageId===messageId&&r.reference===reference))deny('REVIEW_CHANGED',409);
+    const {status}=await retryCampPlacement({messageId,reference});
+    coaches.owner(currentSession(raw,signed).actor);
+    return json(200,{status:['placed','already-placed'].includes(status)?status:'review'});
+   }
+   if(!gmailSync)deny('NOT_FOUND',404);
    if(action==='status'&&request.method==='GET')return json(200,await gmailSync('status'));
    if(request.method!=='POST'||!['connect','disconnect','connect-labels','stop-labels','connect-calendar','connect-calendar-write'].includes(action))deny('NOT_FOUND',404);
    await body(request,[]);

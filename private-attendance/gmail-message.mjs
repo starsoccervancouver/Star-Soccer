@@ -128,7 +128,7 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
       option:analysisType === 'video' ? 'Video Analysis' : 'Match Observation', excerpt:flat.trim().slice(0,360)};
   }
   const isForm = provider && /star\s?soccer|starsoccer\.ca/i.test(subject+' '+flat.slice(0,500));
-  const known = /^SS-(?:WEEKLY-V2|PASS-V1|CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/.test(version);
+  const known = /^SS-(?:WEEKLY-V2|PASS-V1|CAMP-V2|CAMP-DROPIN-V[12]|DAY-CAMP-V1)$/.test(version);
   const registration = has('Registrations') || (isForm && (/registration|camp request/i.test(subject) || known));
   if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to')) && !/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(subject+' '+flat.slice(0,300)) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
   if (!sender) return null;
@@ -156,7 +156,7 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
     guardian:fields['parent name']||fields['guardian name']||(websiteInquiry?fields.name?.slice(0,100):undefined),child,reference,
     version,playerHistory:isForm&&known?(fields['previously attended star soccer']==='No'?'First-time verified':fields['previously attended star soccer']==='Yes'?'Returning':undefined):undefined,age:fields['player age'],experience:fields.experience,
     option:fields['requested option']||fields['booking type']||fields.camp||fields.training||(websiteInquiry?fields.topic?.slice(0,100):undefined),
-    ...(isForm && /^SS-(?:CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/.test(version)?{originalSource}:{}),
+    ...(isForm && /^SS-(?:CAMP-V2|CAMP-DROPIN-V[12]|DAY-CAMP-V1)$/.test(version)?{originalSource,campVenue:fields.location}:{}),
     sessionId:fields['session id'],quotedPrice:fields['price cad'],campId:fields['camp id'],campWeek:fields['camp week id'],campSlot:fields['camp slot'],campKeys:fields['camp session keys'],attribution,
     training:fields.training||fields.camp,dates:fields['covered dates']||fields['session date']||fields['expected start date'],referral:fields['referral source'],
     ...(isForm&&known&&registration?{registrationNotes:registrationNarrative(body)}:{}),

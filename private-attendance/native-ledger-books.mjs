@@ -161,7 +161,7 @@ function projectBookings(rows,sessions,visits,applied,today){
     const start=b['Start date'],due=attendance?accepted(b):!cancelled&&(b['Booking reference']?.startsWith('HIST-')||start&&start<=today);
     const kinds=b['Linked registration kinds']||[];
     const packageFee=b['Fixed-price package']||b['Billing basis']==='Pass or package'||['Camp package','Four consecutive sessions'].includes(b['Booking type'])||
-      ['SS-CAMP-V2','SS-CAMP-DROPIN-V1','SS-DAY-CAMP-V1','SS-PASS-V1','Camp — confirmed email registration'].some(k=>kinds.includes(k))||
+      ['SS-CAMP-V2','SS-CAMP-DROPIN-V1','SS-CAMP-DROPIN-V2','SS-DAY-CAMP-V1','SS-PASS-V1','Camp — confirmed email registration'].some(k=>kinds.includes(k))||
       /^(SS-[0-9]{8}-[A-Z0-9-]+-PROD|winter-(christmas|boxing)-(am|pm):[0-9]{4}-[0-9]{2}-[0-9]{2})$/.test(sessions.get(one(b['First session']))?.['Source session ID']||'');
     Object.assign(b,{'Attended visits':count,'Attendance-adjusted charge CAD':dollars(charge),'Agreed booked CAD':agreed?dollars(price)||0:0,
       'Verified applied CAD':dollars(paid),'Balance CAD':dollars(balance),'Due now CAD':due?dollars(Math.max(0,balance||0)):0,

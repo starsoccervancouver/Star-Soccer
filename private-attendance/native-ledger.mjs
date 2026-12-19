@@ -1,4 +1,5 @@
 import {deny} from './coach-store.mjs';
+import {sentCampNote} from './confirmation-drafts.mjs';
 import {currentLedgerBooks,hasBookFields,ledgerBooksSummary} from './native-ledger-books.mjs';
 import {canonical,digest,initializeLedger,nativeId} from './native-ledger-schema.mjs';
 export {canonical,initializeLedger,nativeId};
@@ -169,10 +170,11 @@ export function ledgerQuery(db,actor,input,today,currentRecords){
   const booksKind=hasBookFields(record.kind);
   const edited=!current&&!booksKind&&db.get("SELECT 1 FROM ol_event WHERE record=? AND action='directory-record-updated'",id);
   const fields=current??(booksKind||edited?currentLedgerBooks(db,tables,today,statusField,booksKind?[]:[record.kind]).records.get(record.kind).get(record.source_id):{});
+  const display=record.kind==='Website Registrations'&&fields['Confirmation Gmail ID']?sentCampNote(fields):{};
   const details=[];
   for(const f of definition.fields){
     if(isMoney(f)||f.name==='HTML'||!['singleLineText','multilineText','email','phoneNumber','singleSelect','date','dateTime','number','checkbox'].includes(f.type))continue;
-    const value=f.name===statusField[record.kind]?record.status:Object.hasOwn(fields,f.name)?fields[f.name]:raw[f.id];
+    const value=f.name===statusField[record.kind]?record.status:Object.hasOwn(display,f.name)?display[f.name]:Object.hasOwn(fields,f.name)?fields[f.name]:raw[f.id];
     if(value!=null)details.push({field:f.name,value:f.type==='singleSelect'?selectName(value):String(value)});
   }
   const storedMoney=new Map(db.all('SELECT field,cents FROM ol_money WHERE record=?',id).map(cell=>[cell.field,cell.cents]));

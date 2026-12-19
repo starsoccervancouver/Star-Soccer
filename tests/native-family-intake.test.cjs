@@ -80,7 +80,7 @@ test('Family, placement, roster, attendance and payment operations commit to the
   await api('family-contact',{familyId:household.id,playerId:player.id,expected,contact:{...expected,email:'new@example.invalid'}});
   const message=(id,email,dmarc='pass',child='Fixture Player',guardian='Fixture Parent',place=false)=>{
    const version=place?'SS-DAY-CAMP-V1':'SS-CAMP-V2';
-   const body=['Registration version: '+version,'Client reference: SS-CAMP-'+id,'Player name: '+child,
+   const body=['Registration version: '+version,'Client reference: SS-CAMP-'+id.toUpperCase(),'Player name: '+child,
     'Parent name: '+guardian,'email: '+email,'Booking type: Camp',
     ...(place?['Camp ID: pro-d-2026-11-20','Session date: 2026-11-20','Player age: 10']:[])].join('\n');
    return {id,threadId:id,internalDate:String(Date.parse(day)),labelIds:['INBOX'],
@@ -188,7 +188,7 @@ test('Family, placement, roster, attendance and payment operations commit to the
    async()=>({payload:{aud:'fixture',sub:'fixture-owner',email_verified:true,email:owner}}));
   assert.equal((await studio(false)).status,401);
   assert.equal((await (await studio(true)).json()).status,'pending');
-  const placed=db.get("SELECT id FROM ol_record WHERE kind='Bookings' AND label=?",'SS-CAMP-'+placement.id);
+  const placed=db.get("SELECT id FROM ol_record WHERE kind='Bookings' AND label=?",'SS-CAMP-'+placement.id.toUpperCase());
   assert.ok(placed);
   db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)',randomUUID(),owner,'directory-record-updated',new Date(earlier).toISOString(),placed.id,
    JSON.stringify({fields:{'Owner approved confirmation':true}}));

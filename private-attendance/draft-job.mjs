@@ -3,8 +3,12 @@ import {Buffer} from 'node:buffer';
 import {accepted,verified,localDay,coverageDay,confirmation,receipt,renewal,draftFields,marker} from './draft-rules.mjs';
 import {trashedDraft,managedReference} from './draft-mailbox.mjs';
 import {gmailInstant} from './correspondence-timing.mjs';
-import {confirmationSourceReview,matchesFormspreeBooking} from './confirmation-drafts.mjs';
+import {confirmationPlacementReview,confirmationSourceReview,matchesFormspreeBooking,sentCampNote} from './confirmation-drafts.mjs';
 const snapshot=c=>createHash('sha256').update(JSON.stringify([c.to,c.subject,c.html])).digest('hex');
+// The old signature included both references in the subject. Preserve an
+// owner's open draft across the format change only if the rest still matches.
+const sameSnapshot=(signature,c)=>signature===snapshot(c)||
+ c.kind==='Confirmation'&&!!c.lookup&&signature===snapshot({...c,subject:['Star Soccer registration confirmed',c.lookup,marker(c.key)].join(' | ')});
 const previouslyVerified=p=>p.Verification==='Verified'&&p.Direction==='Incoming';
 const sourceKey='mail-drafts:baseline:v1';
 const formspreeSinceKey='mail-drafts:auto-formspree-since:v1';
@@ -144,10 +148,12 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  async function sent(id){
   const activity={sentAt:mail.sentTime?.(id)||(id===observedSentId?observedSentAt:undefined)};
   if(c.registration){
-   const rows=await db.list('registrations',['Confirmation Gmail ID'],"RECORD_ID()='"+c.registration+"'");
+   const rows=await db.list('registrations',['Confirmation Gmail ID','Registration kind','Processing notes'],"RECORD_ID()='"+c.registration+"'");
    const f=rows.find(r=>r.id===c.registration)?.fields;
    if(!f||f['Confirmation Gmail ID']&&f['Confirmation Gmail ID']!==id)return save('Review','The registration links a different sent message.');
-   if(!f['Confirmation Gmail ID'])await db.save('registrations',{'Confirmation Gmail ID':id},{id:c.registration,activity});
+   const fields=sentCampNote(f);
+   if(!f['Confirmation Gmail ID'])fields['Confirmation Gmail ID']=id;
+   if(Object.keys(fields).length)await db.save('registrations',fields,{id:c.registration,activity});
   }
   return save('Sent','Verified in Gmail Sent.',{'Sent Gmail ID':id},activity);
  }
@@ -186,7 +192,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
    }
   }
   if(c.sourceReview)return save('Review',c.sourceReview,extra);
-  const withdrawn=c.obsolete||c.review||(c.existingSent?'A sent confirmation already exists.':'')||(state?.signature&&c.html&&state.signature!==snapshot(c)?'Booking, payment or recipient details changed. Review before sending.':'');
+  const withdrawn=c.obsolete||c.review||(c.existingSent?'A sent confirmation already exists.':'')||(state?.signature&&c.html&&!sameSnapshot(state.signature,c)?'Booking, payment or recipient details changed. Review before sending.':'');
   if(withdrawn){
    const result=await mail.obsolete(draftId,c.key,withdrawn);
    if(c.existingSent&&await mail.sent(c.existingSent,c.to))return sent(c.existingSent);
@@ -197,11 +203,11 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  }
  if(c.obsolete){if(old.Status||c.kind==='Renewal')return save('Obsolete',c.obsolete);return;}
  if(c.sourceReview||c.review)return save('Review',c.sourceReview||c.review);
- const resume=state?.phase==='prepared' && state.to===c.to && state.signature===snapshot(c);
+ const resume=state?.phase==='prepared' && state.to===c.to && sameSnapshot(state.signature,c);
  if(!resume && (state||old.Status==='Creating')){
   const found=await mail.findSent(c.key,{...old,Recipient:old.Recipient||c.to});
   if(found)return sent(found);
-  if(state?.to===c.to && state.signature===snapshot(c) && mail.findManagedDraft){
+  if(state?.to===c.to && sameSnapshot(state.signature,c) && mail.findManagedDraft){
    const existing=await mail.findManagedDraft(c.key,c.to);
    if(existing){
     await storage.put(lock,{...state,draftId:existing.id,thread:existing.message.threadId,
@@ -211,14 +217,15 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
   }
   return save('Review','Draft creation outcome is uncertain. Check Gmail. Automatic retry is held.');
  }
+ let source,intake;
  if(c.kind==='Confirmation'){
   const legacy=await storage.get('confirmation:booking:'+c.id);
   if(legacy&&legacy.status!=='review')return save('Review','Check the existing Coach Desk confirmation draft before creating another.');
-  const source=c.legacySource && await mail.registrationSource?.(c.legacySource);
+  source=c.legacySource && await mail.registrationSource?.(c.legacySource);
   if(!source||!c.sourceRegistration||!matchesFormspreeBooking(source,c.sourceRegistration,c.sourceSessions,activatedAt))return save('Review',confirmationSourceReview);
  }
  if(c.legacySource){
-  const intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review'],"{Message ID}='"+String(c.legacySource).replace(/[^a-zA-Z0-9]/g,'')+"'");
+  intake=await db.list('intake',['Message ID','Gmail draft ID','Reply workflow','Review','Kind','Web client reference','Family'],"{Message ID}='"+String(c.legacySource).replace(/[^a-zA-Z0-9]/g,'')+"'");
   if(intake.some(x=>x.fields['Gmail draft ID']||['Ignore','Duplicate'].includes(x.fields.Review)||['Sent - confirmed','No reply needed'].includes(x.fields['Reply workflow'])))return save('Review','Check the existing intake draft or owner decision.');
  }
  if(await mail.prior(c)){
@@ -229,13 +236,18 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
   }
   return save('Review','Related drafts or sent messages already exist. Check Gmail for the original.');
  }
+ if(source){
+  const placement=await confirmationPlacementReview(db,{event:source,registrationId:c.registration,bookingId:c.id,
+   registration:c.sourceRegistration,bookingSource:c.bookingSource,intake});
+  if(placement)return save('Review',placement);
+ }
  const intent={to:c.to,signature:snapshot(c),phase:'prepared'};
  const acquired=resume || await storage.transaction(async tx=>{if(await tx.get(lock))return false;await tx.put(lock,intent);return true;});
  if(!acquired)return;
  await save('Creating','Checking Gmail for the new draft.',{Recipient:c.to});
  const claimed=await storage.transaction(async tx=>{
   const saved=await tx.get(lock);
-  if(saved?.phase!=='prepared'||saved.signature!==intent.signature)return false;
+  if(saved?.phase!=='prepared'||saved.to!==c.to||!sameSnapshot(saved.signature,c))return false;
   await tx.put(lock,{...intent,phase:'requested'});return true;
  });
  if(!claimed)return;

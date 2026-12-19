@@ -74,6 +74,31 @@ test('live coordinator cutover keeps Airtable until the prepared ledger is verif
  assert.equal((await post(mailbox,'prepare-writer',{id:copy.id,queueHash:mailboxQueueHash([])})).status,403);
 });
 
+test('native camp placement discards stale workspace rosters across restart without losing scheduler issues',async t=>{
+ const {AttendanceCoordinator}=await import('../private-attendance/cloudflare/production-worker.mjs');
+ const {createRosterSnapshotStore}=await import('../private-attendance/owner-overview.mjs');
+ const {gmailHost}=await import('../private-attendance/gmail-cloud.mjs');
+ const config={baseId:'fixture-base',tables:{}};
+ const env={ATTENDANCE_MODE:'live',LIVE_EMAIL_SENDS:'false',OWNER_APPROVED:'true',LIVE_AIRTABLE_WRITES:'false',
+  LEDGER_DATA_PROVIDER:'native',ADMIN_KEY:'a'.repeat(43),COOKIE_KEY:'b'.repeat(43),AIRTABLE_CONFIG:JSON.stringify(config),
+  ATTENDANCE_COORDINATOR:{idFromName:name=>name}};
+ const storage=makeStorage(t),id='single-private-writer-v1',worker=new AttendanceCoordinator({id,storage},env);
+ const snapshot=createRosterSnapshotStore(worker.store,{...config,native:true});
+ snapshot.save({sessions:[],observedAt:new Date().toISOString()});
+ const invalidate=body=>worker.fetch(new Request('https://'+gmailHost+'/coach-roster-invalidate',{method:'POST',body:JSON.stringify(body)}));
+ const issues=[{code:'SCHEDULER_REPORT'}];
+ assert.equal((await invalidate({changed:false,issues})).status,200);
+ assert.equal((await invalidate({camp:true,baseId:'another-club'})).ok,false);
+ assert.ok(snapshot.read());
+ assert.equal((await invalidate({camp:true,baseId:config.baseId})).status,200);
+ assert.equal(snapshot.read(),null);
+ let warm;
+ worker.invalidateRoster=value=>{warm=value;};
+ await invalidate({camp:true,baseId:config.baseId});
+ assert.deepEqual(warm,{keepLastChecked:false});
+ assert.deepEqual(JSON.parse(worker.store.get("SELECT value FROM runtime_state WHERE key='coach-roster-issues'").value),issues);
+});
+
 test('an interrupted writer preparation expires without switching providers',async t=>{
  const {AttendanceCoordinator}=await import('../private-attendance/cloudflare/production-worker.mjs');
  const id='private-gmail-ledger-v1',storage=makeStorage(t);

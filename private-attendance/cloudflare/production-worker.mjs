@@ -235,6 +235,8 @@ export class AttendanceCoordinator{
     throw new CoachError('LEDGER_UNAVAILABLE',503);
    const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:clubConfig.timeZone}).format(new Date());
    const {preferenceFields,verifiedContacts,baseId}=JSON.parse(this.env.AIRTABLE_CONFIG);
+   if(baseId&&this.store.get('SELECT base FROM ol_import')?.base!==baseId)
+    throw new CoachError('LEDGER_SOURCE_MISMATCH',409);
    this.nativeRouting=createNativeWorkerRouting(this.store,today,{preferenceFields,verifiedContacts,baseId,
     readPaymentReviews:()=>this.ctx.storage.list({prefix:'owner-review:v1:payment:'})});
   }
@@ -242,7 +244,19 @@ export class AttendanceCoordinator{
  }
  mail(){
   const native=this.nativeWriter();
-  return this.mailSync??=createCloudMail(this.ctx.storage,this.env,native?{nativeLedger:native.ledger,nativeEvent:native.mailboxEvent,nativeLink:native.link}:undefined);
+  return this.mailSync??=createCloudMail(this.ctx.storage,this.env,native?{
+   nativeLedger:native.ledger,nativeEvent:native.mailboxEvent,nativeLink:native.link,
+   onCampPlaced:()=>{
+    // A retry can originate on the workspace coordinator. Never wait for
+    // that coordinator to service a nested call while it waits on us.
+    const binding=this.env.ATTENDANCE_COORDINATOR;
+    const desk=binding.get(binding.idFromName('single-private-writer-v1'));
+    this.ctx.waitUntil(desk.fetch('https://'+gmailHost+'/coach-roster-invalidate',{method:'POST',
+     body:JSON.stringify({camp:true,baseId:native.ledger.baseId})}).then(response=>{
+      if(!response.ok)throw Error('CAMP_ROSTER_REFRESH_FAILED');
+     }));
+   }
+  }:undefined);
  }
  familyWriter(){
   if(!this.familyChanges){
@@ -499,6 +513,13 @@ export class AttendanceCoordinator{
    }
    if(operation==='coach-roster-invalidate'){
     const update=await request.json(),next=JSON.stringify(update.issues||[]);
+    if(update.camp){
+     const config=JSON.parse(this.env.AIRTABLE_CONFIG);
+     if(this.liveRole()!=='coach'||!usesNativeWriter(this.env)||!config.baseId||config.baseId!==update.baseId)return disabled();
+     if(this.invalidateRoster)this.invalidateRoster({keepLastChecked:false});
+     else createRosterSnapshotStore(this.store,{...config,native:true}).clear();
+     return Response.json({invalidated:true});
+    }
     this.store.run('CREATE TABLE IF NOT EXISTS runtime_state(key TEXT PRIMARY KEY,value TEXT NOT NULL)');
     const previous=this.store.get("SELECT value FROM runtime_state WHERE key='coach-roster-issues'")?.value;
     if(previous!==next)this.store.run("INSERT OR REPLACE INTO runtime_state(key,value) VALUES('coach-roster-issues',?)",next);
@@ -634,6 +655,7 @@ export class AttendanceCoordinator{
       }
       return value;
      }:null;
+   const retryCampPlacement=gmailSync&&native?payload=>gmailSync('retry-camp-placement',payload):null;
    if(gmailSync&&config.baseId==='appnaG94HQpEaRios'){
     this.weeklyRsvp=async()=>{
      const date=new Intl.DateTimeFormat('en-CA',{timeZone:clubConfig.timeZone}).format(new Date());
@@ -701,7 +723,7 @@ export class AttendanceCoordinator{
     return ledgerQuery(this.nativeStore??=initializeLedger(this.store),actor,input,new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver'}).format(new Date()));
    };
    const ledgerCorrection=stage?(actor,input)=>correctAttendance(this.nativeStore??=initializeLedger(this.store),actor,input):null;
-   this.coachHandler=createCoachHandler({nativeLedger,ledgerReady,ledgerCorrection,coaches,passVisits,parentReportEmail,findParentReportEmail,automationHistory,readOwnerWorkflows,saveOwnerDecision,timeZone:clubConfig.timeZone,attention,familyFollowups,auth:coachAuth,origin,googleAuth:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?createCoachGoogleAuth({store:this.store,coaches,auth:coachAuth,origin,clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET}):null,cookieKey:env.COOKIE_KEY,overview:ownerData,familyLedger:reader.familyLedger,sessionBooks:reader.sessionBooks,booksExport:native?(actor,input)=>ledgerCall('books-csv',{actor,input}):null,bookingPayments,sessionRoster,familyParentName,familyPlayerLink,directoryCreate,familyContact,bookOutcome,attendance,legacyNotes,updateAttendance:overviewCache.updateAttendance,assets:{...workspaceVisualAssets,'/workspace/assets/views.js':{body:viewsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/views.css':{body:viewsCSS,type:'text/css; charset=utf-8'},'/workspace/assets/groups.js':{body:groupsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/resources.js':{body:resourcesJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/resources.css':{body:resourcesCSS,type:'text/css; charset=utf-8'},'/workspace/assets/navigation.js':{body:navigationJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/goals.js':{body:goalsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/profiles.js':{body:profilesJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/profiles.css':{body:profilesCSS,type:'text/css; charset=utf-8'},'/workspace/assets/folders.js':{body:foldersJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/folders.css':{body:foldersCSS,type:'text/css; charset=utf-8'},'/workspace/assets/club-config.js':{body:clubJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/library.js':{body:libraryJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/library.css':{body:libraryCSS,type:'text/css; charset=utf-8'},'/workspace/assets/planner.js':{body:plannerJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/tactics.js':{body:tacticsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/tactics.css':{body:tacticsCSS,type:'text/css; charset=utf-8'},'/workspace/assets/session.js':{body:sessionJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/session.css':{body:sessionCSS,type:'text/css; charset=utf-8'},'/workspace/assets/dictation.js':{body:dictationJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/coaching.js':{body:coachingJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/coaching.css':{body:coachingCSS,type:'text/css; charset=utf-8'},'/workspace':{body:workspace,type:'text/html; charset=utf-8'},'/workspace/':{body:workspace,type:'text/html; charset=utf-8'},'/workspace/assets/workspace.css':{body:workspaceCSS,type:'text/css; charset=utf-8'},'/workspace/assets/workspace.js':{body:workspaceJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/passkeys.js':{body:passkeysJS,type:'text/javascript; charset=utf-8'}}});
+   this.coachHandler=createCoachHandler({retryCampPlacement,nativeLedger,ledgerReady,ledgerCorrection,coaches,passVisits,parentReportEmail,findParentReportEmail,automationHistory,readOwnerWorkflows,saveOwnerDecision,timeZone:clubConfig.timeZone,attention,familyFollowups,auth:coachAuth,origin,googleAuth:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?createCoachGoogleAuth({store:this.store,coaches,auth:coachAuth,origin,clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET}):null,cookieKey:env.COOKIE_KEY,overview:ownerData,familyLedger:reader.familyLedger,sessionBooks:reader.sessionBooks,booksExport:native?(actor,input)=>ledgerCall('books-csv',{actor,input}):null,bookingPayments,sessionRoster,familyParentName,familyPlayerLink,directoryCreate,familyContact,bookOutcome,attendance,legacyNotes,updateAttendance:overviewCache.updateAttendance,assets:{...workspaceVisualAssets,'/workspace/assets/views.js':{body:viewsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/views.css':{body:viewsCSS,type:'text/css; charset=utf-8'},'/workspace/assets/groups.js':{body:groupsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/resources.js':{body:resourcesJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/resources.css':{body:resourcesCSS,type:'text/css; charset=utf-8'},'/workspace/assets/navigation.js':{body:navigationJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/goals.js':{body:goalsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/profiles.js':{body:profilesJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/profiles.css':{body:profilesCSS,type:'text/css; charset=utf-8'},'/workspace/assets/folders.js':{body:foldersJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/folders.css':{body:foldersCSS,type:'text/css; charset=utf-8'},'/workspace/assets/club-config.js':{body:clubJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/library.js':{body:libraryJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/library.css':{body:libraryCSS,type:'text/css; charset=utf-8'},'/workspace/assets/planner.js':{body:plannerJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/tactics.js':{body:tacticsJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/tactics.css':{body:tacticsCSS,type:'text/css; charset=utf-8'},'/workspace/assets/session.js':{body:sessionJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/session.css':{body:sessionCSS,type:'text/css; charset=utf-8'},'/workspace/assets/dictation.js':{body:dictationJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/coaching.js':{body:coachingJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/coaching.css':{body:coachingCSS,type:'text/css; charset=utf-8'},'/workspace':{body:workspace,type:'text/html; charset=utf-8'},'/workspace/':{body:workspace,type:'text/html; charset=utf-8'},'/workspace/assets/workspace.css':{body:workspaceCSS,type:'text/css; charset=utf-8'},'/workspace/assets/workspace.js':{body:workspaceJS,type:'text/javascript; charset=utf-8'},'/workspace/assets/passkeys.js':{body:passkeysJS,type:'text/javascript; charset=utf-8'}}});
     if(env.COACH_MAIN_ORIGIN==='https://starsoccer.ca'&&env.COACH_MAIN_PATH==='/coachdesk'&&env.COACH_MAIN_SIGNIN_READY==='true'){
      const mainOrigin=env.COACH_MAIN_ORIGIN,basePath=env.COACH_MAIN_PATH,mainAuth=createCoachAuth({store:this.store,coaches,origin:mainOrigin,basePath,rpName:clubConfig.name+' Coach Desk'});
      this.mainCoachHandler=createCoachHandler({nativeLedger,ledgerReady,ledgerCorrection,coaches,passVisits,parentReportEmail,findParentReportEmail,automationHistory,readOwnerWorkflows,saveOwnerDecision,timeZone:clubConfig.timeZone,attention,familyFollowups,gmailSync,auth:mainAuth,origin:mainOrigin,basePath,googleAuth:env.GOOGLE_CLIENT_ID&&env.GOOGLE_CLIENT_SECRET?createCoachGoogleAuth({store:this.store,coaches,auth:mainAuth,origin:mainOrigin,basePath,clientId:env.GOOGLE_CLIENT_ID,clientSecret:env.GOOGLE_CLIENT_SECRET}):null,cookieKey:env.COOKIE_KEY,overview:ownerData,familyLedger:reader.familyLedger,sessionBooks:reader.sessionBooks,booksExport:native?(actor,input)=>ledgerCall('books-csv',{actor,input}):null,bookingPayments,sessionRoster,familyParentName,familyPlayerLink,directoryCreate,familyContact,bookOutcome,attendance,legacyNotes,updateAttendance:overviewCache.updateAttendance,assets:{}});

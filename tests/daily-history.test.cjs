@@ -1,6 +1,56 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {historyClub,populate,rid,payment,booking,original,sent,day}=require('./daily-history-fixture.cjs');
+const {historyClub,populate,rid,payment,booking,original,sent,day,campTarget,campIntake}=require('./daily-history-fixture.cjs');
 const changes=s=>s.store.get('SELECT total_changes() AS n').n;
+
+test('native history retries only an exact unresolved camp registration, with a fresh owner check',async t=>{
+ const calls=[];
+ let mode='native';
+ const club=await historyClub('pine',{ledgerReady:()=>mode,gmailSync:async(op,payload)=>{
+  calls.push({op,payload});return {status:'review',private:'do not return'};
+ }});
+ t.after(()=>club.store.close());
+ const db=club.routing.ledger,save=fields=>db.save('intake',{...campIntake,...fields},{key:'Message ID'});
+ const {reference,messageId}=campTarget;
+ const retry=(input=campTarget,role='owner',csrf='fixture')=>club.handler(new Request(club.origin+'/workspace/api/gmail-sync/retry-camp-placement',
+  {method:'POST',body:JSON.stringify(input),headers:{Origin:club.origin,'Content-Type':'application/json','X-CSRF-Token':csrf,Cookie:'__Host-ss_staff='+role}}));
+ const find=async(query=reference)=>(await club.history({query})).results[0];
+ assert.equal((await retry()).status,409);
+ await save({});
+ const before=changes(club);
+ assert.deepEqual((await find()).retryCampPlacement,campTarget);
+ assert.match((await find(messageId)).lines.join(' '),/Next action · Check the dates/);
+ assert.equal((await retry(campTarget,'coach')).status,403);
+ assert.equal((await retry(campTarget,'owner','wrong')).status,403);
+ assert.equal((await retry({...campTarget,wide:true})).status,400);
+ assert.equal((await retry({reference,messageId:'not-mail'})).status,400);
+ assert.equal((await retry({reference:'SS-WEEKLY-1234',messageId})).status,400);
+ assert.equal((await retry({reference:reference+'C',messageId})).status,409);
+ mode='airtable';
+ assert.equal((await retry()).status,404);
+ mode='native';
+ assert.equal(calls.length,0);
+ const response=await retry();
+ assert.equal(response.status,200);
+ assert.deepEqual(await response.json(),{status:'review'});
+ assert.deepEqual(calls,[{op:'retry-camp-placement',payload:campTarget}]);
+ assert.equal(changes(club),before);
+ for(const update of [{Kind:'Inquiry'},{Sender:'someone@example.test'},{Source:'Accepted inquiry via Gmail'},
+   {Review:'Matched'},{Review:'Ignore'},{Review:'Duplicate'}]){
+  await save(update);
+  assert.equal((await find(messageId)).retryCampPlacement,undefined);
+  assert.equal((await retry()).status,409);
+ }
+ await save({});
+ const registration=fields=>db.save('registrations',{Reference:reference,'Source Gmail ID':messageId,...fields},{key:'Reference'});
+ await registration({Status:'Needs review'});
+ assert.deepEqual((await find()).retryCampPlacement,campTarget);
+ for(const fields of [{Status:'Declined'},{Status:'Confirmed'},{Status:'Expected','Confirmation Gmail ID':sent}]){
+  await registration(fields);
+  assert.equal((await find()).retryCampPlacement,undefined);
+  assert.equal((await retry()).status,409);
+ }
+ assert.equal(calls.length,1);
+});
 
 test('record history separates Gmail, intake, verified ledger transitions and sent observation across clubs without writes',async t=>{
  const {nativeId}=await import('../private-attendance/native-ledger.mjs');

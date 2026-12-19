@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {Buffer} from 'node:buffer';
-import {confirmationSourceReview,renderConfirmation} from './confirmation-drafts.mjs';
+import {confirmationSourceReview,confirmationSubject,renderConfirmation} from './confirmation-drafts.mjs';
 
 export const draftFields={
  bookings:['Booking reference','Source booking ID','Booking status','Owner approved confirmation','Player','Family','Charge review','Charge CAD','Verified applied CAD','Start date','Covered dates','Booking type','First session'],
@@ -59,7 +59,7 @@ export function brandUpdate(template,kind,body){
  return header+body.replaceAll('<p>',()=>paragraph)+template.slice(sign.index);
 }
 function content(key,to,title,html){
- const token=marker(key),subject=title+' | '+token;
+ const token=marker(key),subject=key.startsWith('Confirmation:')?title:title+' | '+token;
  return {to,subject,html:html+'<p style="font-size:11px;color:#677684">Email reference: '+token+'</p>'};
 }
 function allocation(d,row,pid,fid){
@@ -109,8 +109,9 @@ export function confirmation(d,row,today,{automaticForm=false}={}){
   const html=Buffer.from(Buffer.from(raw,'base64url').toString().split('\r\n\r\n')[1],'base64').toString();
   const family=pick(d.families,fid);
   const guardianEmails=[...new Set([to,cleanEmail(family.Email),cleanEmail(family['Secondary guardian email'])].filter(Boolean))];
-  return {...content(key,to,'Star Soccer registration confirmed | '+ref,html),registration:reg.id,guardianEmails,
-    sourceRegistration:r,sourceSessions:slots,lookup:ref,legacySource:r['Source Gmail ID'],child:name,acceptedDate:b['Start date'],registeredAt:r['Received at']};
+  return {...content(key,to,confirmationSubject(r),html),registration:reg.id,guardianEmails,
+    sourceRegistration:r,sourceSessions:slots,lookup:ref,legacySource:r['Source Gmail ID'],bookingSource:b['Source booking ID'],
+    child:name,acceptedDate:b['Start date'],registeredAt:r['Received at']};
  });
 }
 export function receipt(d,row,today){

@@ -84,7 +84,13 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     }
     return;
   }
-  const existingIntake=(await db.list('intake',['Review','Kind','Next action','Family'],exact('Message ID',e.id)))[0];
+  const nativeCamp=db.nativeCampPlacement&&e.type==='registration'&&campVersions.includes(e.version)&&
+    (!Number.isFinite(Date.parse(campPlacementSince))||afterCutover(e.received,campPlacementSince));
+  const entries=await db.list('intake',['Review','Kind','Next action','Family','Web client reference'],exact('Message ID',e.id));
+  if(nativeCamp&&entries.length>1)return {status:'review'};
+  const existingIntake=entries[0];
+  if(nativeCamp&&existingIntake&&(!['Matched','Needs clarification','New'].includes(existingIntake.fields.Review)||
+     existingIntake.fields.Kind!=='Registration candidate'||existingIntake.fields['Web client reference']!==e.reference))return {status:'review'};
   const emailAcceptance=e.type==='accepted-inquiry'||e.acceptanceReview;
   if(emailAcceptance){
     if(existingIntake)return;
@@ -92,8 +98,15 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     const prior=await db.list('intake',['Web client reference'],'AND('+exact('Source','Accepted inquiry via Gmail')+','+exact('Gmail thread ID',e.thread)+','+prefix+')');
     if(prior.some(({fields:f})=>f['Web client reference']===e.reference||f['Web client reference']?.startsWith(e.reference+'-')))return;
   }
-  async function intake(kind,review,next,extras={}) {
+  async function intake(kind,review,next,extras={},placement) {
     const fields={'Message ID':e.id,Source:'Star Soccer Gmail',Sender:e.sender,Subject:e.subject,'Received date':e.received.slice(0,10),Kind:kind,Review:review,'Gmail thread ID':e.thread,'Original message link':'https://mail.google.com/mail/u/?authuser=starsoccervancouver%40gmail.com#all/'+e.id,'Next action':next,...extras};
+    if(nativeCamp){
+      let row=existingIntake;
+      if(!row)row=await db.save('intake',fields,{key:'Message ID'});
+      else if(row.fields.Review!==review||review==='Needs clarification'&&row.fields['Next action']!==next)
+        await db.save('intake',{Review:review,'Next action':next,Family:extras.Family},{id:row.id});
+      return placement?.placed?{...placement,intakeId:row.id,status:'placed'}:{status:'review'};
+    }
     if(existingIntake){
       if(e.type!=='payment'||existingIntake.fields.Review==='Matched')return;
       // Keep historical instructions and annotations. Add the current finding once.
@@ -117,25 +130,62 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     e.offerReplyReview?intake('Question','Needs clarification','Read the reply and clarify the offer before approving a booking.',summary):
     intake('Question','New','Review the parent inquiry.',{...summary,...formInquiryNote(e)});
   if((!e.form&&e.type!=='accepted-inquiry')||!e.contact||!e.child||!/^SS-[A-Z0-9-]{4,100}$/i.test(e.reference||''))return intake('Registration candidate','Needs clarification','Review this registration message and match it to a child and program.',summary);
+  if(nativeCamp&&(e.sender!=='noreply@formspree.io'||!/^SS-(CAMP|DAY)-[A-Z0-9-]{4,80}$/.test(e.reference)))
+    return intake('Registration candidate','Needs clarification','Check the original Formspree sender and camp reference.',summary);
+  if(nativeCamp&&!Number.isFinite(Date.parse(campPlacementSince)))
+    return intake('Registration candidate','Needs clarification','Camp placement is not configured. Check the start date before retrying.',summary);
   const matches=emailAcceptance?[]:await db.list('registrations',registrationFields, 'OR('+exact('Source Gmail ID',e.id)+','+exact('Reference',e.reference)+')');
+  if(nativeCamp&&!existingIntake&&!matches.length){
+    // Ambiguous family matches stop at intake, before any registration
+    // exists. A duplicate delivery must not bypass that unresolved decision.
+    const prior=(await db.list('intake',['Kind','Sender','Parent email','Player name'],exact('Web client reference',e.reference)))
+      .filter(({fields:f})=>f.Kind==='Registration candidate'&&f.Sender==='noreply@formspree.io');
+    if(prior.length){
+      if(prior.length===1&&prior[0].fields['Parent email']===e.contact&&normalize(prior[0].fields['Player name'])===normalize(e.child))
+        return {status:'review'};
+      return intake('Registration candidate','Needs clarification','Resolve conflicting intake identities for this reference before placing.',summary);
+    }
+  }
   if(matches.length>1||matches.some(r=>(r.fields.Child&&normalize(r.fields.Child)!==normalize(e.child))||(r.fields['Parent email']&&r.fields['Parent email'].toLowerCase()!==e.contact)))return intake('Registration candidate','Needs clarification','Conflicting registration reference or identity. Review the existing entries.',summary);
   if(reviewFamilyMatch&&await reviewFamilyMatch(db,e,families)){
     const {Family:unconfirmed,...details}=summary;
     return intake('Registration candidate','Needs clarification','Review the existing family and player before linking this registration.',details);
   }
   let registration=matches[0], children=[];
+  if(nativeCamp&&registration){
+    const r=registration.fields,request=campRequest(e,new Date(e.received));
+    const slots=request?.slots.map(slot=>slot.key).sort().join('; ');
+    if(r.Reference!==e.reference||r['Registration kind']!==e.version||!r.Child||!r['Parent email']||
+       r['Source Gmail ID']===e.id&&Math.floor(Date.parse(e.received)/1000)!==Math.floor(Date.parse(r['Received at'])/1000)||
+       r.Age!=null&&Number(e.age)!==Number(r.Age)||!request||
+       r['Camp session keys']&&r['Camp session keys'].split(/;\s*/).sort().join('; ')!==slots)
+      return intake('Registration candidate','Needs clarification','Check the original reference, age, dates and camp price against the existing registration.',summary);
+    // A second envelope cannot replace the authenticated original. Its durable
+    // queue item or single intake entry remains the source for recovery.
+    if(r['Source Gmail ID']!==e.id){
+      const prior=await db.list('intake',['Web client reference','Review'],exact('Message ID',r['Source Gmail ID']));
+      if(prior.length===1&&prior[0].fields['Web client reference']===e.reference)
+        return {status:prior[0].fields.Review==='Matched'&&r.Booking?.length===1?'already-placed':'review'};
+      return intake('Registration candidate','Needs clarification','Check the original submission for this reference before retrying placement.',summary);
+    }
+    if(r['Confirmation Gmail ID']||r.Status==='Confirmed')return {status:'already-placed'};
+    if(r.Status==='Expected'&&r.Booking?.length===1&&existingIntake?.fields.Review==='Matched')
+      return {status:'already-placed',placed:true,intakeId:existingIntake.id,registrationId:registration.id,bookingId:r.Booking[0]};
+    if(!['Expected','Needs review','Processing'].includes(r.Status))
+      return intake('Registration candidate','Needs clarification','Check the existing registration decision. No placement was changed.',summary);
+  }
   if(registration&&registration.fields['Source Gmail ID']===e.id&&e.playerHistory&&!registration.fields['Player history at registration'])await db.save('registrations',{'Player history at registration':e.playerHistory},{id:registration.id});
   const weekly=confirmedDraftFlow && ['SS-WEEKLY-V2','SS-PASS-V1'].includes(e.version)?weeklyRequest(e,await readPublished?.()):null;
   const campFlow=afterCutover(e.received,campPlacementSince)&&(campVersions.includes(e.version)||!!weekly);
   const request=weekly||(campFlow?campRequest(e,new Date(e.received)):null);
-  const awaitingPlacement=!registration||['Needs review','Processing'].includes(registration.fields.Status)&&!registration.fields.Booking?.length;
+  const awaitingPlacement=nativeCamp||!registration||['Needs review','Processing'].includes(registration.fields.Status)&&!registration.fields.Booking?.length;
   const missingProfile=registration&&registration.fields['Source Gmail ID']===e.id&&registration.fields.Status!=='Declined'&&
     (!registration.fields.Player?.length||!registration.fields.Family?.length);
   if(!registration || campFlow&&awaitingPlacement || missingProfile){
     if(!family&&!families.length&&!registration?.fields.Family?.length&&!registration?.fields.Player?.length){
       family=await db.save('families',{Family:(e.guardian||e.child)+' family',Email:e.contact,'Guardian name':e.guardian,'Contact status':'New'},{key:'Email'});
     }
-    const players=family?await db.list('players',['Player','Family','Player status']):[];
+    const players=family?await db.list('players',['Player','Family','Player status',...(nativeCamp?['Source player ID']:[])]):[];
     children=players.filter(p=>family&&p.fields.Family?.includes(family.id)&&normalize(p.fields.Player)===normalize(e.child));
     const childName=normalize(e.child);
     const newFirstName=e.playerHistory==='First-time verified' &&
@@ -146,6 +196,8 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
        !players.some(({fields:p})=>!p.Family?.length&&normalize(p.Player)===childName)&&
        e.child.length<=100&&(childName.includes(' ')||newFirstName)&&!/[\r\n]/.test(e.child)){
       const key=createHash('sha256').update(family.id+'\n'+normalize(e.child)).digest('hex');
+      if(nativeCamp&&players.some(p=>p.fields['Source player ID']==='gmail-player:'+key))
+        return intake('Registration candidate','Needs clarification','Check the existing player profile. Its name or family has changed.',summary);
       const player=await db.save('players',{Player:e.child,Family:[family.id],Age:/^\d{1,2}$/.test(e.age||'')?Number(e.age):undefined,
         'Player status':'Active','Source player ID':'gmail-player:'+key},{key:'Source player ID'});
       children=[player];
@@ -168,20 +220,21 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
       'Registration kind':e.version,'Player history at registration':e.playerHistory,'Referral source':e.referral,Status:'Needs review',...(family?{Family:[family.id]}:{}),...(player?{Player:[player.id]}:{}),...e.attribution}),{key:'Reference'});
   }
   if(campFlow&&awaitingPlacement&&registration.fields['Source Gmail ID']===e.id){
+    if(!request&&nativeCamp)return intake('Registration candidate','Needs clarification','Check the original camp dates, slot keys, age and quoted price before placing.',summary);
     if(!request||!player||player.fields['Player status']!=='Active'||
        registration.fields.Family?.length&&!one(registration.fields.Family,family?.id)||
        registration.fields.Player?.length&&!one(registration.fields.Player,player.id)){
       return intake('Registration candidate','Needs clarification','Review the player, family and camp request before confirming.',summary);
     }
-    if(!confirmedDraftFlow&&!await hasVerifiedDeposit(db,player.id,family.id)){
+    if(!nativeCamp&&!confirmedDraftFlow&&!await hasVerifiedDeposit(db,player.id,family.id)){
       await db.save('registrations',{Status:'Processing',Family:[family.id],Player:[player.id],
         'Camp session keys':request.slots.map(slot=>slot.key).join('; '),
-        'Processing notes':'Pending owner confirmation. Check availability, then send to the registration email with the subject Star Soccer camp registration confirmed | '+e.reference},{id:registration.id});
+        'Processing notes':'Pending owner confirmation. Check availability and the original registration.'},{id:registration.id});
       return intake('Registration candidate','Matched','Player linked. Check capacity and send the first camp confirmation.',{...summary,Family:[family.id]});
     }
     const placement=await placeCampRegistration(db,{event:e,registration,family,player,now,weekly});
-    if(placement.placed && confirmedDraftFlow)await queueConfirmation?.();
-    return intake('Registration candidate',placement.placed?'Matched':'Needs clarification',placement.message,{...summary,...(family?{Family:[family.id]}:{})});
+    if(placement.placed && confirmedDraftFlow&&!nativeCamp)await queueConfirmation?.();
+    return intake('Registration candidate',placement.placed?'Matched':'Needs clarification',placement.message,{...summary,...(family?{Family:[family.id]}:{})},placement);
   }
   if(campFlow && confirmedDraftFlow && registration.fields['Source Gmail ID']===e.id &&
      registration.fields.Status==='Expected' && registration.fields.Booking?.length===1 &&

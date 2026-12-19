@@ -1,6 +1,6 @@
 const money = value => Number.isFinite(value) ? value : null;
 export const bookingTermsFields = ['Linked registration kinds','First session source ID','Fixed-price package'];
-const bookedKinds = new Set(['SS-CAMP-V2','SS-CAMP-DROPIN-V1','SS-DAY-CAMP-V1','SS-PASS-V1','Camp — confirmed email registration']);
+const bookedKinds = new Set(['SS-CAMP-V2','SS-CAMP-DROPIN-V1','SS-CAMP-DROPIN-V2','SS-DAY-CAMP-V1','SS-PASS-V1','Camp — confirmed email registration']);
 export function billingTerms(b) {
   const kinds = Array.isArray(b['Linked registration kinds']) ? b['Linked registration kinds'] : [];
   const ids = Array.isArray(b['First session source ID']) ? b['First session source ID'] : [];

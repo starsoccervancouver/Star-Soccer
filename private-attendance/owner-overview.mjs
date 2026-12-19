@@ -80,7 +80,7 @@ function kindFor(a,b,campSession,registrations){
  if(type==='Private inquiry')return 'private';
  const kinds=ids(a['Website Registrations']).map(id=>registrations.get(id)?.['Registration kind']);
  if(campSession&&b?.['Booking status']==='Accepted'||type==='Camp package'||
-    kinds.some(k=>['SS-DAY-CAMP-V1','SS-CAMP-V2','SS-CAMP-DROPIN-V1'].includes(k)))return 'camp';
+    kinds.some(k=>['SS-DAY-CAMP-V1','SS-CAMP-V2','SS-CAMP-DROPIN-V1','SS-CAMP-DROPIN-V2'].includes(k)))return 'camp';
  if(kinds.includes('SS-PASS-V1')||type==='Four consecutive sessions'||a['Billing schedule at date']==='Four-session prepaid')return 'pass';
  if(type==='Drop-in'||!ids(a.Booking).length&&ids(a.Enrollment).length)return 'dropin';
  return 'unknown';

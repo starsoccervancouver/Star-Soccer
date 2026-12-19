@@ -7,7 +7,7 @@ const table=(name,names,rows=[],links={})=>({name,id:name,primaryFieldId:names[0
   ...Object.entries(links).map(([field,target])=>({name:field,id:field,type:'multipleRecordLinks',config:{linkedTableId:target}}))],
  records:rows.map(([n,fields])=>({id:rid(n),createdTime:'2030-07-08T08:00:00Z',cellValuesByFieldId:fields}))});
 
-async function historyClub(slug){
+async function historyClub(slug,{gmailSync,retryCampPlacement,ledgerReady=()=>'native'}={}){
  const {openStore}=await import('../private-attendance/sqlite-store.mjs');
  const {importSnapshot,ledgerQuery}=await import('../private-attendance/native-ledger.mjs');
  const {createNativeWorkerRouting}=await import('../private-attendance/native-worker-routing.mjs');
@@ -34,7 +34,7 @@ async function historyClub(slug){
   table('Payment Allocations',['Review status','Amount CAD','Applied CAD'],[
    [5,{Booking:[booking],Payment:[payment],'Review status':'Verified allocation','Amount CAD':30}]
   ],{Booking:'Bookings',Payment:'Payments'}),
-  table('Email Intake',['Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID','Original message link','Next action','Candidate amount CAD']),
+  table('Email Intake',['Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID','Original message link','Next action','Candidate amount CAD','Web client reference','Gmail draft ID']),
   table('Email Draft Log',['Email key','Email kind','Status','Gmail draft ID','Gmail thread ID','Sent Gmail ID','Recipient','Source record','Review detail'])
  ]});
  const coaches=createCoachStore({store,ownerEmail,ownerName:'Example owner'});
@@ -45,7 +45,7 @@ async function historyClub(slug){
  const routing=createNativeWorkerRouting(store,()=>day,{clock,baseId:slug,readPaymentReviews:()=>decisions});
  const history=(payload)=>routing.call('ledger-automation-history',{actor,baseId:slug,...payload});
  const handler=createCoachHandler({coaches,origin,assets:{},cookieKey:'fixture'.repeat(12),
-  overview:async()=>({sessions:[]}),ledgerReady:()=>'native',
+  overview:async()=>({sessions:[]}),ledgerReady,gmailSync,retryCampPlacement,
   nativeLedger:(actor,input)=>({...ledgerQuery(store,actor,input,day),live:true}),
   automationHistory:(query,actor,record)=>history({query,actor,record}),
   auth:{session:key=>['owner','coach'].includes(key)?{actor:key==='owner'?actor:coach,csrf:'fixture'}:null}});
@@ -84,4 +84,8 @@ async function populate(club){
  const success=await observe();
  return {message,success,observe,created:()=>created};
 }
-module.exports={rid,booking,payment,original,sent,day,historyClub,populate};
+const campTarget={messageId:'ad000000000099',reference:'SS-CAMP-DEADBEEF-ABCD-1234-ABCD-123456789AB'};
+const campIntake={'Message ID':campTarget.messageId,'Web client reference':campTarget.reference,Kind:'Registration candidate',
+ Source:'Star Soccer Gmail',Sender:'noreply@formspree.io',Subject:'Star Soccer camp registration',
+ Review:'Needs clarification','Next action':'Check the dates <img src=x> before placing.'};
+module.exports={rid,booking,payment,original,sent,day,historyClub,populate,campTarget,campIntake};

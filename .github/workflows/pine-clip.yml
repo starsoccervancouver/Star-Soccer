@@ -1,0 +1,47 @@
+name: Read back the fictional Pine Academy screen recording
+on:
+  push:
+    branches: [test/pine-academy-walkthrough-20261220]
+    paths: [.github/workflows/pine-clip.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Pine-Stripe
+          run-id: 50703511081
+          github-token: ${{ github.token }}
+          path: demo
+      - name: Verify the video and return its public, synthetic test frames via the text-only review client
+        run: |
+          set -eu
+          cd demo
+          test -f Pine-Stripe.mp4
+          test "$(stat -c%s Pine-Stripe.mp4)" -eq 1903087
+          sha256sum Pine-Stripe.mp4
+          echo "PINE-OBJECT $(git hash-object Pine-Stripe.mp4)"
+          cat scenes.json
+          python3 -m pip install --target "$RUNNER_TEMP/grid" --quiet Pillow --disable-pip-version-check
+          PYTHONPATH="$RUNNER_TEMP/grid" python3 - <<'PY'
+          from PIL import Image
+          from glob import glob
+          from base64 import b64encode
+          from io import BytesIO
+          images=sorted(glob("step-*.png"))
+          assert len(images)==14
+          result=Image.new("RGB",(5*234,3*507),"#bcccd2")
+          for i,name in enumerate(images):
+              result.paste(Image.open(name).resize((234,507)),((i%5)*234,(i//5)*507))
+          data=BytesIO()
+          result.save(data,format="JPEG",quality=80)
+          encoded=b64encode(data.getvalue()).decode()
+          for i in range(0,len(encoded),4096):
+              print("PINE-GRID",encoded[i:i+4096])
+          PY
+          echo
+          base64 -w 4096 Pine-Stripe.mp4 | awk '{printf "PINE-FRAME %06d %s\n", NR, $0}'

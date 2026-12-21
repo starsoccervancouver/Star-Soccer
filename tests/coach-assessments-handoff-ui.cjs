@@ -113,7 +113,7 @@ const {openSession} = require('./coach-fixture-navigation.cjs');
     await field('Priority measured').selectOption('P1'); await field('Opportunity outcome').selectOption('Success');
     await action('Training'); await action('Add training session');
     await field('Training priority').selectOption('P1');
-    await field('Booked FieldDesk session').selectOption(bookedSession);
+    await field('Booked Fieldesk session').selectOption(bookedSession);
     await action('Save assessment'); await scope.getByText('Assessment saved.',{exact:true}).last().waitFor();
     const readPlan=practicePage.waitForResponse(r=>r.url().endsWith('/api/session') && r.request().postDataJSON().sessionId===bookedSession);
     await openSession(practicePage,roster.sessions,bookedSession,'plan');

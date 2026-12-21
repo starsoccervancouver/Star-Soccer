@@ -26,7 +26,7 @@
  }
  let hasOpenedGroup=false,workspaceView='plan',noteFolder='',groupSource=null,groupCache=[];
  let generation=0,csrf='',profile=null,data=null,selected='',tab=preferences.start,notes=[],tasks=[],users=[],editingNote=null,editingUser=null,plan={version:0,content:{}},saveBusy=false,loadingDesk=false,planSession=null,planLoad=0,attendanceView='upcoming',attendancePastDay='all',taskView='open';const attendanceCommands=new Map(),attendancePending=new Map(),attendanceErrors=new Map();
- const titles={ledger:['FieldDesk','Operations Ledger','Private club records'], assessments:['Player development','Player Assessments','Match observations, training priorities and follow-up for each player.'],books:['FieldDesk','Books','Session charges, verified payments and balances in Canadian dollars.'],attention:['FieldDesk','Reports','Review messages and coaching follow-ups.'],families:['FieldDesk','Families','Choose a family to see their players, attendance and payments.'],coaches:['Your coaching team','Coaching team','View coach notes, assigned groups and their players.'],profiles:['Player development','Player profiles','Get to know each player. Review their goals, notes and attendance by training group.'],library:['Your coaching toolkit','Drills & resources','Your drills, inspiration and practical coaching guides in one place.'],home:['FieldDesk','Your coaching week',''],attendance:['On the field','Attendance','Parent replies and actual attendance stay separate.'],notes:['Player development','Player notes & goals','Private observations, useful goals and coaching progress.'],plan:['Your training groups','Choose your group','Open a recurring group to see attendance, session plans and each player’s notes.'],tasks:['Follow through','Tasks & follow-ups','Your preparation, equipment and player follow-ups.'],settings:['Your workspace','Settings & profile','Your account, preferences and administrative tools.'],team:['Owner controls','Team & access','Approve accounts, assign sessions and control full access.'],activity:['Accountability','Activity log','Recent attendance, notes, planning and permission updates.'],legacy:['Admin-only history','Existing coaching records','Unattributed notes stay restricted to full-access accounts.']};
+ const titles={ledger:['Fieldesk','Operations Ledger','Private club records'], assessments:['Player development','Player Assessments','Match observations, training priorities and follow-up for each player.'],books:['Fieldesk','Books','Session charges, verified payments and balances in Canadian dollars.'],attention:['Fieldesk','Reports','Review messages and coaching follow-ups.'],families:['Fieldesk','Families','Choose a family to see their players, attendance and payments.'],coaches:['Your coaching team','Coaching team','View coach notes, assigned groups and their players.'],profiles:['Player development','Player profiles','Get to know each player. Review their goals, notes and attendance by training group.'],library:['Your coaching toolkit','Drills & resources','Your drills, inspiration and practical coaching guides in one place.'],home:['Fieldesk','Your coaching week',''],attendance:['On the field','Attendance','Parent replies and actual attendance stay separate.'],notes:['Player development','Player notes & goals','Private observations, useful goals and coaching progress.'],plan:['Your training groups','Choose your group','Open a recurring group to see attendance, session plans and each player’s notes.'],tasks:['Follow through','Tasks & follow-ups','Your preparation, equipment and player follow-ups.'],settings:['Your workspace','Settings & profile','Your account, preferences and administrative tools.'],team:['Owner controls','Team & access','Approve accounts, assign sessions and control full access.'],activity:['Accountability','Activity log','Recent attendance, notes, planning and permission updates.'],legacy:['Admin-only history','Existing coaching records','Unattributed notes stay restricted to full-access accounts.']};
  const clubDateFormat = new Intl.DateTimeFormat('en-CA',{timeZone:club.timeZone,year:'numeric',month:'2-digit',day:'2-digit'});
  const sessionDayFormat = new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
  const timestampFormat = new Intl.DateTimeFormat('en-CA',{timeZone:club.timeZone,month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
@@ -326,22 +326,22 @@
  function resetRosterFilters(){$('roster-search').value='';$('roster-status-filter').value='all';$('attendance-summary').open=false;$('attendance-progress').textContent='';}
  function clearPrintRoster(){document.body.classList.remove('printing-roster');$('print-roster-sheet').replaceChildren();}
  function printRoster(){const current=session();if(!current||saveBusy||loadingDesk)return;const sheet=$('print-roster-sheet');sheet.replaceChildren();sheet.append(node('p',club.name.toUpperCase()+' · PRIVATE COACH ROSTER','eyebrow'),node('h1',day(current.date)+' · '+current.date),node('p',current.time+' · '+current.location),node('p','Expected: '+current.expected+' · Reserved: '+current.capacityUsed+' / '+current.capacity+' · Roster read '+when(data.observedAt)));const table=node('table'),head=node('thead'),header=node('tr'),body=node('tbody');for(const label of ['Player','Session preparation','Coach-marked attendance'])header.append(node('th',label));head.append(header);for(const player of current.players){const row=node('tr');row.append(node('td',player.name),node('td',player.status||'Not yet asked'),node('td',player.actualAttendance||'Not marked'));body.append(row);}table.append(head,body);sheet.append(table,node('p','Parent replies help prepare the session. Physical attendance is recorded separately by the coach.','small'));if(!current.players.length)sheet.append(node('p','No named players are recorded for this session.'));document.body.classList.add('printing-roster');try{window.print();}catch{clearPrintRoster();notice('The print dialog could not open. Please try again in your browser.',true);}}
- function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Use the Google account approved by '+club.name+'.':enroll?'Choose this device or your phone to save your passkey.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for FieldDesk. Try again with your approved Google account.',true);}}
- function showSignedInRecovery(){$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;$('google-signin').hidden=true;$('passkey-options').hidden=true;$('signin-form').hidden=true;$('enroll-options').hidden=true;$('signin-recovery').hidden=false;$('passkey-security-copy').hidden=true;$('signin-title').textContent='Your sign-in worked';$('signin-copy').textContent='You are signed in. The roster could not load yet. Retry below to open FieldDesk.';}
+ function showLogin(){generation++;clearPrivate();profile=null;$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;const enroll=!!enrollment&&!googleEnabled;$('google-signin').hidden=!googleEnabled;$('passkey-options').hidden=false;$('passkey-options').open=!googleEnabled;$('passkey-summary').hidden=!googleEnabled;$('passkey-security-copy').hidden=googleEnabled;$('signin-form').hidden=enroll;$('enroll-options').hidden=!enroll;$('signin-recovery').hidden=true;$('signin-title').textContent=enroll?'Set up your coach sign-in':'Sign in to your workspace';$('signin-copy').textContent=googleEnabled?'Use the Google account approved by '+club.name+'.':enroll?'Choose this device or your phone to save your passkey.':'Use the email approved by '+club.name+' and your registered passkey. Open this page in a normal Edge, Chrome or Safari browser.';if(googleFailure){googleFailure=false;notice('Google sign-in did not finish, or that account is not approved for Fieldesk. Try again with your approved Google account.',true);}}
+ function showSignedInRecovery(){$('app').hidden=true;$('login').hidden=false;$('boot').hidden=true;$('google-signin').hidden=true;$('passkey-options').hidden=true;$('signin-form').hidden=true;$('enroll-options').hidden=true;$('signin-recovery').hidden=false;$('passkey-security-copy').hidden=true;$('signin-title').textContent='Your sign-in worked';$('signin-copy').textContent='You are signed in. The roster could not load yet. Retry below to open Fieldesk.';}
  let retryTimer,openingSignIn=false;
  function showUnavailable(error){
   clearTimeout(retryTimer);
   showSignedInRecovery();
   $('global-error').hidden=true;
   $('access-copy').hidden=true;
-  $('signin-title').textContent='FieldDesk is temporarily unavailable';
+  $('signin-title').textContent='Fieldesk is temporarily unavailable';
   const wait=error.resetAt-Date.now();
   if(wait>0&&wait<=86460000){
    const at=new Intl.DateTimeFormat(undefined,{weekday:'short',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(error.resetAt);
    $('signin-copy').textContent='The daily database limit resets '+at+'. Leave this page open and we’ll try again then.';
    retryTimer=setTimeout(()=>openWorkspace(),wait+3000);
   }else{
-   $('signin-copy').textContent='We couldn’t reach FieldDesk to check your sign-in. Please try again shortly.';
+   $('signin-copy').textContent='We couldn’t reach Fieldesk to check your sign-in. Please try again shortly.';
   }
  }
  async function signInWithGoogle(automatic=false){
@@ -1251,7 +1251,7 @@
   try{await api('gmail-sync/stop-labels',{});await mailStatus();}catch(e){notice(e.message,true);}
  });
  $('gmail-sync-disconnect').addEventListener('click',async()=>{
-  if(!confirm('Stop syncing and remove this Gmail connection from FieldDesk?'))return;
+  if(!confirm('Stop syncing and remove this Gmail connection from Fieldesk?'))return;
   try{await api('gmail-sync/disconnect',{});await mailStatus();}catch(e){notice(e.message,true);}
  });
  let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, familyLinksLoaded=false, lastFamilyLink=null;
@@ -1779,7 +1779,7 @@
    }else release.append(document.createTextNode('Unavailable'));
    content.append(close,release);if(data.reviewControls)content.append(ownerReviewControls(data.reviewControls));
    if(/^[0-9a-f]{40}$/.test(data.coachRevision||'')){
-    const build=node('p','FieldDesk running revision · '),link=node('a',data.coachRevision.slice(0,7));
+    const build=node('p','Fieldesk running revision · '),link=node('a',data.coachRevision.slice(0,7));
     link.href='https://github.com/starsoccervancouver/Star-Soccer/commit/'+data.coachRevision;
     link.target='_blank';link.rel='noopener noreferrer';build.append(link);content.append(build);
    }
@@ -4673,7 +4673,7 @@
    const result=await api('families/link-player',change);
    if(result.playerId!==playerId||result.familyId!==familyId)throw Error('The family link could not be confirmed. Try again.');
    if(change.transferFinances&&![result.transferred?.bookings,result.transferred?.payments].every(count=>Number.isSafeInteger(count)&&count>=0)){
-    throw Error('FieldDesk could not confirm the booking and payment transfer. Refresh the profile and check Books.');
+    throw Error('Fieldesk could not confirm the booking and payment transfer. Refresh the profile and check Books.');
    }
    refreshFamilyMembership();
    familyUpdates?.postMessage('membership-changed');
@@ -4799,7 +4799,7 @@
     const row=node('div','','audit-row');
     row.append(node('strong',event.action.replaceAll('-',' ')),node('p',event.actor_email+' · '+when(event.occurred_at)));return row;
    }));
-   if(!events.length)$('activity-list').append(empty('Changes will appear here as the team uses FieldDesk.'));
+   if(!events.length)$('activity-list').append(empty('Changes will appear here as the team uses Fieldesk.'));
   });
  }
  function loadLegacy(){
@@ -5079,7 +5079,7 @@
  $('preferences-form').addEventListener('submit',event=>event.preventDefault());
  for(const id of ['preference-start','preference-text-size','preference-session-view'])$(id).addEventListener('change',()=>savePreferences());
  $('reset-preferences').addEventListener('click',()=>savePreferences(true));
- $('copy-workspace-link').addEventListener('click',async()=>{if(!profile)return;try{await navigator.clipboard.writeText(location.origin+'/workspace');notice('FieldDesk link copied. Only approved accounts can sign in.');}catch{notice('FieldDesk link: '+location.origin+'/workspace');}});
+ $('copy-workspace-link').addEventListener('click',async()=>{if(!profile)return;try{await navigator.clipboard.writeText(location.origin+'/workspace');notice('Fieldesk link copied. Only approved accounts can sign in.');}catch{notice('Fieldesk link: '+location.origin+'/workspace');}});
  $('settings-navigation').addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;const buttons=[...$('settings-navigation').querySelectorAll('button')].filter(b=>!b.hidden&&!b.disabled),index=buttons.indexOf(document.activeElement);if(index<0)return;event.preventDefault();buttons[event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowLeft'?-1:1)+buttons.length)%buttons.length].focus();});
  $('note-player').addEventListener('change',()=>{stopDictation();publishCoachContext();});$('note-form').addEventListener('input',syncDraftIndicators);$('plan-form').addEventListener('input',syncDraftIndicators);window.addEventListener('coach:blocks-changed',syncDraftIndicators);window.addEventListener('coach:request-status',publishStatus);
  window.addEventListener('afterprint',clearPrintRoster);

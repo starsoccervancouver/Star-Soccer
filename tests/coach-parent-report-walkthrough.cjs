@@ -158,7 +158,7 @@ async function runParentReport({page, card, testPlayer, sibling, openOtherCard, 
     await page.setViewportSize({width:390,height:844});
     await checkSize('Download from the pending preview at 390px');
     await draftButton.click();
-    await panel.getByText('Save this report in FieldDesk before drafting the parent email.',{exact:true}).waitFor();
+    await panel.getByText('Save this report in Fieldesk before drafting the parent email.',{exact:true}).waitFor();
     assert.equal(draftRequests().length,0,'An unsaved preview cannot create a draft or fall back to an older saved report');
     assert.equal(await draftLink.count(),0);
     await downloadReport(path.join(output,'pending-preview.pdf'),path.join(output,'pending-preview.expected.json'),{

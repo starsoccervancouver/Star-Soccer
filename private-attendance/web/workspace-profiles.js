@@ -702,7 +702,7 @@
       const email = button('Draft parent email', () => {
         if (email.disabled || active?.saving || !context?.profile?.familyAccess || currentPlayer() !== entry.id) return;
         if (!savedReport) {
-          emailStatus.textContent = 'Save this report in FieldDesk before drafting the parent email.';
+          emailStatus.textContent = 'Save this report in Fieldesk before drafting the parent email.';
           return;
         }
         requestDraft(false);
@@ -810,7 +810,7 @@
         if (!section.isConnected || logDraft !== draft) return;
         records.reports = [report,...records.reports.filter(r=>r.id !== report.id)];
         selectedReport = report.id;
-        draft.close(); status.textContent = 'Draft saved in FieldDesk.'; content.querySelector('article h3')?.focus();
+        draft.close(); status.textContent = 'Draft saved in Fieldesk.'; content.querySelector('article h3')?.focus();
       } catch (error) {
         if (!section.isConnected || logDraft !== draft) return;
         status.textContent = error.message || 'Could not save the report. Your wording is still here.';
@@ -953,7 +953,7 @@
       const submit = node('button','Save draft','secondary'); submit.type='submit';
       actions.append(button('Preview report',displayPreview,'button'),submit,button('Cancel',()=>{if(leaveDraft())summary.focus();}));
       form.append(fields,feedback,actions); preview.hidden=true;
-      content.replaceChildren(node('p','Private draft in FieldDesk','small'),form,preview);
+      content.replaceChildren(node('p','Private draft in Fieldesk','small'),form,preview);
       status.textContent=''; source.focus();
     }
     // The native toggle event can run after an immediate navigation or reload.

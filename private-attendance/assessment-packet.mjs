@@ -49,7 +49,7 @@ export const assessmentForm = [
     field('limits', 'What the evidence leaves open', 'long')
   ]),
   group('training', 'Targeted training', [
-    field('priorityId', 'Training priority', 'priority'), field('sessionId', 'Booked FieldDesk session', 'session'),
+    field('priorityId', 'Training priority', 'priority'), field('sessionId', 'Booked Fieldesk session', 'session'),
     field('date', 'Training date', 'date'), field('minutes', 'Session minutes', 'number'), field('groupSize', 'Number of players', 'number'),
     field('equipment', 'Equipment'), field('drillId', 'Saved drill', 'drill'),
     field('rehearsal', 'Rehearsal', 'long'), field('opposed', 'Add pressure or a choice', 'long'), field('game', 'Match-like game', 'long'),

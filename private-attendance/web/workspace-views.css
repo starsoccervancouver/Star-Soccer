@@ -405,35 +405,42 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 .new-family-player > summary { min-height:44px; }
 .new-family-player > button { justify-self:start; margin-top:.25rem; }
 
-/* FieldDesk workspace. Keep glass on large surfaces, with solid controls and dialogs. */
+/* Fieldesk workspace. Keep glass on large surfaces, with solid controls and dialogs. */
 @media screen {
   :root {
-    --fd-glass: linear-gradient(134deg, #b6dfff0d, #759bc303 60%), #102135bf;
-    --fd-edge: #b6deff30;
+    --fd-glass: linear-gradient(134deg, #b6dfff0d, #759bc303 60%), #010c19b8;
+    --fd-edge: var(--fd-line);
     --fd-depth: inset 0 1px #f2fbff0a, 0 10px 32px #02091826;
     --fd-space: clamp(16px, 1.85vw, 28px);
   }
   #app, #login, #boot {
     background:
-      radial-gradient(ellipse 78% 660px at 84% 0%, #12678f99, transparent 76%),
-      radial-gradient(ellipse 62% 840px at 12% 14%, #29477da8, transparent 81%),
+      radial-gradient(ellipse 78% 660px at 84% 0%, #14575c88, transparent 76%),
+      radial-gradient(ellipse 62% 840px at 12% 14%, #183c528f, transparent 81%),
       var(--desk-navy);
   }
   #app .desk-main:not(:has(#panel-families:not([hidden]))) #page-eyebrow { display:none; }
   body #app .desk-header, body #app .desk-nav {
-    background:#0a1626e3;
+    background:#010c19dc;
     border-color:var(--fd-edge);
   }
   .desk-header [data-club-logo] { border-radius:9px; }
-  body .desk-wordmark { letter-spacing:-.035em; font-weight:800; }
+  body :is(.desk-header,.signin-card,.boot-message) .desk-wordmark {
+    color:var(--fd-ink); font:800 1.76rem/1.2 var(--fd-font); letter-spacing:-.065em; gap:11px;
+  }
+  body .desk-wordmark img { width:40px; height:40px; border-radius:50%; }
+  #app .desk-main { color:var(--fd-body); }
+  #app .desk-main :is(h1,h2,h3) { color:var(--fd-ink); }
+  #app .desk-main :is(input:not([type=checkbox],[type=radio],[type=range]),textarea) { background-color:var(--fd-input); }
+  #app .desk-nav #navigation .nav-active .desk-nav-icon { color:var(--fd-lime); }
   #app .nav-foot { border-color:var(--fd-edge); }
   body #app .desk-nav #navigation button {
     border-radius:14px; color:var(--desk-muted); font-weight:600;
   }
   body #app .desk-nav #navigation button.nav-active,
   body #app .desk-nav #navigation .desk-nav-more[aria-expanded=true] {
-    background:linear-gradient(110deg,#83dcff29,#a9daff12);
-    border-color:#a3e4ff38; color:var(--desk-accent-hover); box-shadow:inset 0 1px #ffffff0d;
+    background:linear-gradient(110deg,#c1fa2724,#c1fa2709);
+    border-color:#c1fa273f; color:var(--desk-accent-hover); box-shadow:inset 0 1px #ffffff0d;
   }
   #app .page-heading { border:0; padding-bottom:0; margin-bottom:var(--fd-space); }
   #app .page-heading h1 { font-size:clamp(26px,2.6vw,40px); line-height:1.16; letter-spacing:-.045em; }
@@ -450,7 +457,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   body #app .desk-main .card .card:not(.profile-card) { border-radius:14px; background:#09172a45; box-shadow:none; }
   body #app .desk-main button.secondary:not([aria-current]), #app .desk-main input:not([type=checkbox],[type=radio]), #app .desk-main select { border-radius:13px; }
   #login button.confirm:enabled, body #app .desk-main button.button[type=submit]:enabled:not(.danger) {
-    background:var(--desk-accent); color:#081928; border:1px solid transparent; border-radius:14px;
+    background:var(--fd-lime); color:var(--fd-navy); border:1px solid transparent; border-radius:999px; font-weight:800;
     box-shadow:inset 0 1px #ffffff52,0 4px 14px #08162633;
   }
   #login button.confirm:enabled:hover, body #app .desk-main button.button[type=submit]:enabled:not(.danger):hover { background:var(--desk-accent-hover); }
@@ -464,10 +471,10 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
     background:#b3dbff0d; color:var(--desk-ink); border:1px solid #bddfff4a; border-radius:999px;
   }
   body #app :is(button,a,summary,input,select,textarea):focus-visible,
-  #login :focus-visible { outline:3px solid var(--desk-accent-hover); outline-offset:3px; }
+  #login :focus-visible { outline:3px solid var(--fd-sky); outline-offset:3px; }
   #app #home-stats {
     padding:8px; gap:6px; margin-bottom:var(--fd-space);
-    background:linear-gradient(112deg,#599ee326,#65e6ee14),#102336c2;
+    background:linear-gradient(112deg,#82e6ff17,#82e6ff08),#010c19ae;
   }
   #app #home-stats .desk-stat {
     padding:12px clamp(10px,1.8vw,28px); border-radius:15px; align-items:flex-start;
@@ -498,13 +505,17 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
     padding:14px 2px 8px; box-shadow:none;
   }
   #app #coaching-hub .coaching-inline-actions button:not(:hover):not(:disabled) {
-    background:#8bdcff12; border:1px solid #8bdcff30; border-radius:999px; padding-inline:14px;
+    background:#c1fa270d; border:1px solid #c1fa2736; border-radius:999px; padding-inline:14px;
   }
 }
 @media screen and (min-width:901px) {
   #app .desk-nav { padding-top:24px; }
   #app .desk-nav #navigation button { min-height:48px; gap:14px; }
   #app #panel-home:not([hidden]) { column-gap:var(--fd-space); }
+}
+@media screen and (max-width:700px) {
+  body .desk-header .desk-wordmark { font-size:clamp(14px,4vw,20px); gap:6px; }
+  body .desk-header .desk-wordmark img { width:26px; height:26px; }
 }
 @media screen and (max-width:600px) {
   #app #home-stats { padding:4px; gap:0; border-radius:18px; }

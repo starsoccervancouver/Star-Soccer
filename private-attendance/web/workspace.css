@@ -15,22 +15,33 @@
 }
 
 :root {
+  /* Fieldesk brand kit, using the bundled, self-hosted Manrope face. */
+  --fd-navy: #03101a;
+  --fd-deep: #010c19;
+  --fd-ink: #f7fbf3;
+  --fd-lime: #c1fa27;
+  --fd-sky: #82e6ff;
+  --fd-line: #f7fbf32e;
+  --fd-body: #f7fbf3d9;
+  --fd-muted: #f7fbf3b8;
+  --fd-input: #f7fbf308;
+  --fd-font: Manrope, "Avenir Next", Arial, sans-serif;
   color-scheme: dark;
-  --desk-navy: #09131f;
+  --desk-navy: var(--fd-navy);
   --desk-navy-soft: #142539;
-  --desk-gold: #9cdbef;
-  --desk-blue: #d2e9ee;
-  --desk-ink: #f2f7ff;
-  --desk-muted: #b5c7dc;
-  --desk-line: #33485e;
-  --desk-canvas: #0c1827;
-  --desk-surface: #122337;
-  --desk-inset: #1b3047;
-  --desk-field: #0c1929;
-  --desk-accent: #9cdbef;
-  --desk-accent-hover: #b8e6f5;
-  --desk-accent-fill: #275973;
-  --desk-accent-soft: #193e54;
+  --desk-gold: var(--fd-lime);
+  --desk-blue: var(--fd-sky);
+  --desk-ink: var(--fd-ink);
+  --desk-muted: var(--fd-muted);
+  --desk-line: var(--fd-line);
+  --desk-canvas: var(--fd-navy);
+  --desk-surface: var(--fd-deep);
+  --desk-inset: #142631;
+  --desk-field: #0a1923;
+  --desk-accent: var(--fd-lime);
+  --desk-accent-hover: #d7ff73;
+  --desk-accent-fill: #354a24;
+  --desk-accent-soft: #24391e;
   --desk-green: #99dcba;
   --desk-red: #ffb2aa;
   --desk-amber: #f2c38f;
@@ -66,7 +77,7 @@ body {
   margin: 0;
   color: var(--desk-ink);
   background: var(--desk-navy);
-  font: 400 16px/1.6 "Manrope", Arial, sans-serif;
+  font: 500 16px/1.5 var(--fd-font);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -225,8 +236,8 @@ h2, h3 {
 .desk-wordmark {
   display: inline-flex;
   align-items: center;
-  gap: .35em;
-  font-family: "Manrope", Arial, sans-serif;
+  gap: 11px;
+  font-family: var(--fd-font);
   font-weight: 800;
   letter-spacing: -.045em;
   line-height: 1.1;

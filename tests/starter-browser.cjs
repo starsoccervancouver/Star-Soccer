@@ -110,7 +110,7 @@ async function dailyWorkspace({page,coach,app,club,lesson}) {
   try {
     const page = await demo.staffPage(app.invite);
     await enroll(page);
-    assert.equal(await page.title(),'FieldDesk | '+club.name);
+    assert.equal(await page.title(),'Fieldesk | '+club.name);
     assert.equal((await desk(page)).profile.email,app.env.COACH_OWNER_EMAIL);
     assert.equal((await desk(page)).sessions.length,0);
     await page.locator('#logout').click();

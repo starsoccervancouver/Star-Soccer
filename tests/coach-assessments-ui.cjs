@@ -108,7 +108,7 @@ const {openDestination,leaveGroup} = require('./coach-fixture-navigation.cjs');
         assert.match(await scope.locator('.assessment-prose').innerText(),/Recognises pressure/);
         assert.doesNotMatch(await scope.locator('.assessment-prose').innerText(),/rec000|E1|example.test/);
         await action('Training'); await action('Add training session');
-        assert.equal(await field('Training priority').inputValue(),'P1'); await field('Booked Coach Desk session').selectOption(sessionId);
+        assert.equal(await field('Training priority').inputValue(),'P1'); await field('Booked FieldDesk session').selectOption(sessionId);
         await field('Practice successes').fill('5'); await field('Practice opportunities').fill('8');
         await field('Activities completed and coach observations').fill('Directional 2v2');
         await action('Reassessment'); await field('Review Fictional match A').selectOption('Reviewed');

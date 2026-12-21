@@ -52,7 +52,7 @@ async function check(browser,entry,{hash='',saved,early,profile=null,failed=fals
    await amount.fill('10.00');assert.equal(await amount.inputValue(),'10.00');
   }else if(failed){
    // The recovery page owns the copy. It must never echo the service message.
-   await page.getByText('Coach Desk is temporarily unavailable',{exact:true}).waitFor();
+   await page.getByText('FieldDesk is temporarily unavailable',{exact:true}).waitFor();
    assert(await page.locator('#retry-workspace').isEnabled());
    assert(await page.locator('#app').isHidden());
    assert.equal(await page.getByText('Account check unavailable',{exact:true}).count(),0);

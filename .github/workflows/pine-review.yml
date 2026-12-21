@@ -27,6 +27,16 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           pnpm exec playwright install --with-deps chromium
+      - name: Record the fictional customer journey
+        run: |
+          export PINE_OUTPUT="$RUNNER_TEMP/evidence"
+          cp tests/pine-record.cjs "$RUNNER_TEMP/pine/tests/"
+          cd "$RUNNER_TEMP/pine"
+          node tests/pine-record.cjs
+          if ! command -v ffmpeg >/dev/null; then sudo apt-get install -y --no-install-recommends ffmpeg ; fi
+          ffmpeg -v error -y -i "$RUNNER_TEMP/walk.webm" -an -c:v libx264 -preset fast -crf 16 -pix_fmt yuv420p -movflags +faststart "$PINE_OUTPUT/Pine-Academy.mp4"
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height "$PINE_OUTPUT/Pine-Academy.mp4"
+          ffmpeg -v error -xerror -i "$PINE_OUTPUT/Pine-Academy.mp4" -f null -
       - name: Check mobile enrolment, attendance, payments, correction and recovery
         run: |
           cd "$RUNNER_TEMP/pine"
@@ -45,5 +55,5 @@ jobs:
         with:
           name: Pine-Academy
           path: ${{ runner.temp }}/evidence/
-          retention-days: 7
+          retention-days: 30
           if-no-files-found: error

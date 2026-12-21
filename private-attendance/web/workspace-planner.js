@@ -58,7 +58,7 @@
     if ($('planner-note-status')) $('planner-note-status').textContent = '';
     uncertain = false;
   }
-  window.CoachPlanner = Object.freeze({ nextSession, sortSessions, isDirty: dirty, isBusy: busy, discard: resetDraft, focusSession, exitFocus, isFocused: () => !!focusedSession && focusedSession === context?.selected && context?.tab === 'plan' });
+  window.CoachPlanner = Object.freeze({ nextSession, inProgress, sortSessions, isDirty: dirty, isBusy: busy, discard: resetDraft, focusSession, exitFocus, isFocused: () => !!focusedSession && focusedSession === context?.selected && context?.tab === 'plan' });
   const current = () => context?.session;
   const readOnly = () => String(current()?.status).toLowerCase() === 'cancelled';
   const unavailable = () => !context?.profile || !current() || context.tab !== 'plan';

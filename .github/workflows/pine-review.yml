@@ -2,6 +2,7 @@ name: Pine Academy isolated checkout
 on:
   push:
     branches: [test/pine-academy-walkthrough-20261220]
+    paths: ['tests/pine-fictional.json', 'tests/pine-record.cjs']
 permissions:
   contents: read
 jobs:

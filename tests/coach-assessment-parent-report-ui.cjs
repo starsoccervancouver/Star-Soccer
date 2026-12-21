@@ -125,7 +125,7 @@ async function main() {
       assert.doesNotMatch(training,followup);
       assert.ok(!JSON.stringify(expected).includes(privateMarker),'Staff text entered the family preview');
       await action('Save draft').click();
-      await panel.getByText('Draft saved in Coach Desk.',{exact:true}).waitFor();
+      await panel.getByText('Draft saved in Fieldesk.',{exact:true}).waitFor();
       assert.equal(reportRequests.length,1);
       assert.equal(reportRequests[0].assessmentId,assessment.id);
       await page.reload();

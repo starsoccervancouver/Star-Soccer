@@ -16,7 +16,7 @@ test('branding uses immutable data, text setters and validated URL without HTML 
   const {clubConfigScript}=await import('../private-attendance/club-config.mjs');
   const name={},link={},logo={},style={};const document={querySelectorAll:s=>s==='[data-club-name]'?[name]:s==='a[data-club-site]'?[link]:[logo],documentElement:{style:{setProperty:(key,value)=>style[key]=value}}};const window={};
   vm.runInNewContext(clubConfigScript(club),{window,document});
-  assert.equal(name.textContent,club.name);assert.equal(link.href,club.siteUrl);assert.equal(logo.alt,club.name);assert.equal(document.title,'Coach Desk | '+club.name);assert.equal(style['--desk-gold'],club.accent);assert(Object.isFrozen(window.CoachClub));assert(Object.isFrozen(window.CoachClub.trainingDays));assert.equal(name.innerHTML,undefined);
+  assert.equal(name.textContent,club.name);assert.equal(link.href,club.siteUrl);assert.equal(logo.alt,club.name);assert.equal(document.title,'Fieldesk | '+club.name);assert.equal(style['--desk-gold'],club.accent);assert(Object.isFrozen(window.CoachClub));assert(Object.isFrozen(window.CoachClub.trainingDays));assert.equal(name.innerHTML,undefined);
 });
 
 test('separate deployment requires a valid HTTPS origin and explicit owner, defaults preserve existing service',async()=>{

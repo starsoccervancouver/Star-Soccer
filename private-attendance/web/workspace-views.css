@@ -557,3 +557,71 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 @media (forced-colors:active) {
   #app #navigation button.nav-active, #app button[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-3px; }
 }
+
+/* On phones, keep the next roster and outstanding balances ahead of weekly totals. */
+@media screen and (max-width:700px) {
+  #app #panel-home:not([hidden]) { display:flex; flex-direction:column; gap:12px; }
+  #app #panel-home > :is(#home-stats,#coaching-hub,.home-command-row) { margin:0; }
+  #app #panel-home > .coach-next-group {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+    gap:4px 10px; width:100%; margin:0; padding:13px 16px;
+    background:linear-gradient(110deg,#c1fa2714,#82e6ff0a),var(--desk-surface);
+    border:1px solid #c1fa2738; border-radius:16px; box-shadow:var(--fd-depth);
+    color:var(--fd-ink); text-align:left; white-space:normal; overflow-wrap:anywhere;
+  }
+  #panel-home > .coach-next-group :is(.coach-next-label,.coach-next-date) {
+    color:var(--fd-lime); font-size:12px; font-weight:700;
+  }
+  #panel-home > .coach-next-group .coach-next-date::after { content:' →' / ''; }
+  #panel-home > .coach-next-group strong { grid-column:1/-1; font-size:17px; line-height:1.3; }
+  #panel-home > .coach-next-group .coach-next-detail {
+    grid-column:1/-1; color:var(--desk-muted); font-size:13px; line-height:1.4; font-weight:500;
+  }
+  #app .desk-main:has(#panel-home:not([hidden])) > .page-heading {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; align-items:center; gap:8px; margin-bottom:10px;
+  }
+  #app .desk-main:has(#panel-home:not([hidden])) #page-title { font-size:20px; margin:0; }
+  #app .desk-main:has(#panel-home:not([hidden])) #page-copy { font-size:12px; margin:2px 0 0; }
+  #app #panel-home:has(#home-unpaid:not([hidden])) > .home-command-row { display:contents; }
+  #panel-home > .coach-next-group { order:-2; }
+  #panel-home #home-attention:has(#home-unpaid:not([hidden])) { order:-1; }
+  #panel-home #home-recent-payments { order:1; }
+  #app #panel-home #coaching-hub { order:2; }
+  #app #panel-home #home-attention:not([hidden]):has(#home-unpaid:not([hidden])),
+  #opening-content #home-attention:not([hidden]):has(#home-unpaid:not([hidden])) {
+    display:grid; gap:8px; margin:0; padding:0; background:none; border:0; box-shadow:none;
+  }
+  #home-attention #home-unpaid:not([hidden]) {
+    order:-1; border-radius:16px; overflow:visible; background:var(--fd-glass);
+  }
+  #home-attention:has(#home-unpaid:not([hidden])) > h2 { display:none; }
+  #app #panel-home #home-attention:has(#home-unpaid:not([hidden])):has(#home-priorities:not(:empty),#home-report-shortcuts:not([hidden]),#home-mail-summary:not([hidden]),#home-registration-review:not([hidden])) > h2 {
+    display:block; margin:8px 0 0; font-size:16px;
+  }
+  #home-attention #home-unpaid:not([hidden]) > summary { border-radius:15px; padding-inline:14px; }
+  #app #home-attention #home-unpaid:not([hidden])[open] > summary,
+  #opening-content #home-attention #home-unpaid:not([hidden])[open] > summary {
+    background:transparent; border-radius:15px 15px 0 0;
+  }
+  #home-attention #home-unpaid-list:not(:empty) { background:transparent; padding:0 5px; }
+  #home-attention #home-unpaid-list a { padding:7px 9px; }
+  #opening-overview:not(.opening-books) .opening-stats { display:none; }
+  #opening-overview:not(.opening-books) .opening-heading { grid-template-rows:auto; }
+}
+@media screen and (min-width:320px) and (max-width:700px) {
+  #home-attention #home-unpaid-list:has(li:nth-child(5)) {
+    grid-template-columns:repeat(2,minmax(0,1fr)); padding:4px; gap:4px;
+  }
+  #home-unpaid-list:has(li:nth-child(5)) li { border:0; }
+  #home-attention #home-unpaid-list:has(li:nth-child(5)) a {
+    grid-template-columns:minmax(0,1fr) 8px; gap:2px 6px;
+    padding:9px 10px; background:var(--fd-input); border-radius:11px; height:100%;
+  }
+  #home-attention #home-unpaid-list:has(li:nth-child(5)) a:is(:active,:focus-visible) {
+    background:var(--desk-accent-soft);
+  }
+  #home-unpaid-list:has(li:nth-child(5)) a > span { font-size:13px; }
+  #home-unpaid-list:has(li:nth-child(5)) a > strong { grid-column:1; }
+  #home-unpaid-list:has(li:nth-child(5)) a::after { grid-area:1/2/3/3; }
+  #home-unpaid-list li:has(.payment-saving-row) { grid-column:1/-1; }
+}

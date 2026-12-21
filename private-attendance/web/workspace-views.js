@@ -37,6 +37,15 @@
     media.addEventListener('change', sync); sync();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountNavigation, {once:true}); else mountNavigation();
+  // Keep a single next-session action, including when a phone rotates.
+  const phone = window.matchMedia('(max-width: 700px)');
+  function clearNext() {
+    document.querySelector('#panel-home > [data-coach-views="next"]')?.remove();
+  }
+  phone.addEventListener('change', () => {
+    const entry = mounts.get('overview');
+    if (entry) mount(entry.host, entry.key, entry.options);
+  });
   function mount(host, key, options) {
     if (!host) return;
     const { groups, locked = false, onOpen } = options;
@@ -52,12 +61,23 @@
     const anchor=host.querySelector(':scope > .coaching-agenda, :scope > #planner-days');
     if (anchor) anchor.before(toolbar); else host.append(toolbar);
     if (key === 'overview') {
+      clearNext();
       const next = window.CoachPlanner?.nextSession(groups.flatMap(group => group.sessions));
       const group = next && groups.find(item => item.sessionIds.includes(next.id));
       if (group) {
         const resume = button('', 'continue-group', () => onOpen(next.id)); resume.className = 'coach-next-group'; resume.dataset.coachViews = 'next'; resume.dataset.nextSessionId = next.id;
-        resume.append(make('span', 'Continue to next group\u00a0→', 'coach-next-label'), make('strong', group.label), make('span', format(next.date,shortDayFormat), 'coach-next-date'));
-        toolbar.before(resume);
+        const home = host.closest('#panel-home');
+        if (phone.matches && home) {
+          const date = next.date === today() ? 'Today' : format(next.date, shortDayFormat);
+          resume.append(make('span', window.CoachPlanner.inProgress?.(next) ? 'In progress' : 'Next session', 'coach-next-label'),
+            make('span', date, 'coach-next-date'),
+            make('strong', next.label || group.label),
+            make('span', [next.time, next.location].filter(Boolean).join(' · '), 'coach-next-detail'));
+          home.prepend(resume);
+        } else {
+          resume.append(make('span', 'Continue to next group\u00a0→', 'coach-next-label'), make('strong', group.label), make('span', format(next.date,shortDayFormat), 'coach-next-date'));
+          toolbar.before(resume);
+        }
       }
     }
     if (state.mode !== 'calendar') return;
@@ -103,6 +123,7 @@
   function unmount(key) {
     const entry=mounts.get(key);
     if(!entry)return;
+    if (key === 'overview') clearNext();
     mounts.delete(key);
     entry.host.querySelectorAll(':scope > [data-coach-views]').forEach(el=>el.remove());
   }

@@ -68,10 +68,10 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #home-stats .desk-stat strong { margin:0; font-size:25px; line-height:1.2; font-variant-numeric:tabular-nums; }
 
   #app #panel-home .home-command-row { margin:0 0 14px; }
-  #app #home-attention, #app #coaching-hub { padding:14px 18px; border-radius:14px; }
-  #panel-home :is(#home-attention,#coaching-hub) > h2 { margin:0 0 8px; font-size:18px; line-height:1.35; }
-  #app #home-attention:not([hidden]), #home-priorities:not(:empty) { display:grid; gap:6px; }
-  #app #home-attention > h2 { margin-bottom:3px; }
+  #app #home-reviews, #app #coaching-hub { padding:14px 18px; border-radius:14px; }
+  #panel-home :is(#home-reviews,#coaching-hub) > h2 { margin:0 0 8px; font-size:18px; line-height:1.35; }
+  #app #home-reviews:not([hidden]), #home-priorities:not(:empty) { display:grid; gap:6px; }
+  #app #home-reviews > h2 { margin-bottom:3px; }
   #home-priorities:empty { display:none; }
   #home-report-shortcuts:not([hidden]) {
     display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr)); gap:6px;
@@ -103,22 +103,22 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #home-report-shortcuts a:is(:hover,:focus-visible) { background:var(--desk-option-hover); }
   #home-report-shortcuts a:focus-visible { outline:2px solid var(--desk-accent); outline-offset:-2px; }
   #home-report-shortcuts a:active { background:var(--desk-accent-soft); }
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review) {
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review) {
     display:flex; align-items:center; justify-content:space-between; gap:12px; width:100%; min-height:44px;
     margin:0; padding:8px 10px 8px 12px; border:1px solid var(--desk-line); border-radius:9px;
     background:var(--desk-inset); color:var(--desk-ink); box-shadow:none;
     text-align:left; font-size:14px; font-weight:650; line-height:1.35; white-space:normal;
   }
-  #home-attention .priority-action > span:first-child { display:grid; gap:2px; min-width:0; }
-  #home-attention > button::after { content:'→' / ''; }
-  #home-attention .priority-arrow, #home-attention > button::after {
+  #home-reviews .priority-action > span:first-child { display:grid; gap:2px; min-width:0; }
+  #home-reviews > button::after { content:'→' / ''; }
+  #home-reviews .priority-arrow, #home-reviews > button::after {
     display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:7px;
     background:var(--desk-accent-soft); color:var(--desk-accent); font:600 16px/1 system-ui,sans-serif;
   }
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review):is(:hover,:focus-visible):not(:disabled) {
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review):is(:hover,:focus-visible):not(:disabled) {
     border-color:var(--desk-option-hover-border); background:var(--desk-option-hover);
   }
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review):active:not(:disabled) {
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review):active:not(:disabled) {
     background:var(--desk-accent-soft); border-color:var(--desk-accent);
   }
 
@@ -154,14 +154,14 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #app #home-stats .desk-stat { flex-direction:column-reverse; align-items:flex-start; justify-content:flex-end; gap:2px; }
   #home-stats .desk-stat span { font-size:12px; }
   #home-stats .desk-stat strong { font-size:22px; }
-  #app #home-attention, #app #coaching-hub { padding:12px; }
+  #app #home-reviews, #app #coaching-hub { padding:12px; }
   #app #coaching-hub .coaching-agenda-row { padding:8px; gap:8px; }
   #app #coaching-hub .coaching-inline-actions { width:max-content; max-width:105px; }
 }
 
 @media screen {
-  #app #panel-home #home-attention { border-inline-start:3px solid var(--desk-gold); padding:12px clamp(10px,2vw,18px); }
-  #home-attention > h2 { letter-spacing:-.025em; }
+  #app #panel-home #home-reviews { border-inline-start:3px solid var(--desk-gold); padding:12px clamp(10px,2vw,18px); }
+  #home-reviews > h2 { letter-spacing:-.025em; }
   #home-attention #home-unpaid { margin:0; padding:0; background:var(--desk-field); border:1px solid var(--desk-line); border-radius:9px; }
   #home-attention #home-unpaid > summary {
     display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; padding:8px 12px;
@@ -193,8 +193,8 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   }
   #app #home-stats { background:transparent; border:0; padding-block:4px 12px; }
   #app #home-stats .desk-stat strong { color:var(--desk-ink); font-weight:650; font-variant-numeric:tabular-nums; }
-  #app #panel-home :is(#home-attention,#coaching-hub) { border-radius:12px; box-shadow:none; }
-  #app #panel-home #home-attention { border-inline-start:1px solid var(--desk-line); }
+  #app #panel-home :is(#home-reviews,#coaching-hub) { border-radius:12px; box-shadow:none; }
+  #app #panel-home #home-reviews { border-inline-start:1px solid var(--desk-line); }
   #app #home-attention #home-unpaid[open] > summary { background:var(--desk-accent-soft); }
   #app #coaching-hub .coach-next-group { background:var(--desk-accent-soft); color:var(--desk-ink); border-color:var(--desk-line); }
   #app #coaching-hub .coach-next-group strong { color:var(--desk-accent); }
@@ -206,17 +206,17 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #app .desk-main { padding:clamp(20px,2.4vw,36px); }
 }
 @media screen and (min-width:1200px) {
-  #app #panel-home:not([hidden]):has(:is(#home-attention,#home-recent-payments):not([hidden])) {
+  #app #panel-home:not([hidden]):has(:is(#home-reviews,#home-recent-payments):not([hidden])) {
     display:grid; grid-template-columns:minmax(280px,.85fr) minmax(0,1.4fr); align-items:start; gap:0 18px;
   }
   #app #panel-home #home-stats { grid-column:1 / -1; }
   #app #panel-home .home-command-row { grid-column:1; min-width:0; }
   #app #panel-home #coaching-hub { min-width:0; }
   /* With no training groups, give the two active cards the desktop row. */
-  #app #panel-home:has(#coaching-hub > .empty-state):has(#home-attention:not([hidden]) + #home-recent-payments:not([hidden])) {
+  #app #panel-home:has(#coaching-hub > .empty-state):has(#home-reviews:not([hidden]) + #home-recent-payments:not([hidden])) {
     grid-template-columns:repeat(2,minmax(0,1fr));
     > .home-command-row { display:contents; }
-    #home-attention, #home-recent-payments { margin-bottom:14px; }
+    #home-reviews, #home-recent-payments { margin-bottom:14px; }
     > #coaching-hub { grid-column:1 / -1; }
   }
 }
@@ -225,7 +225,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 #app #home-recent-payments, #opening-content > #home-recent-payments {
   min-width:0; margin:0; padding:12px clamp(10px,2vw,18px); border-radius:12px; box-shadow:none;
 }
-#app #home-attention:not([hidden]):has(+ #home-recent-payments:not([hidden])) { margin-bottom:14px; }
+#app #home-reviews:not([hidden]):has(+ #home-recent-payments:not([hidden])) { margin-bottom:14px; }
 #home-recent-payments h2 { margin:0 0 6px; font-size:18px; line-height:1.35; letter-spacing:-.025em; }
 :is(#home-recent-payments-list,#payment-history-list) { list-style:none; margin:0; padding:0; }
 :is(#home-recent-payments-list,#payment-history-list) li + li { border-block-start:1px solid var(--desk-line); }
@@ -450,12 +450,12 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #app .page-heading h1 { font-size:clamp(23px,2.25vw,34px); line-height:1.16; letter-spacing:-.045em; }
   #app #page-copy { margin-top:7px; max-width:68ch; line-height:1.55; }
   #app #page-copy:empty { display:none; }
-  body #app .desk-main .card:not(.profile-card), #app #panel-home :is(#home-attention,#coaching-hub), #login .signin-card,
+  body #app .desk-main .card:not(.profile-card), #app #panel-home :is(#home-reviews,#coaching-hub), #login .signin-card,
   #app #home-stats {
     background:var(--fd-glass); border:1px solid var(--fd-edge);
     border-radius:18px; box-shadow:var(--fd-depth);
   }
-  #app .tab-panel > .card, #app #panel-home :is(#home-attention,#coaching-hub) {
+  #app .tab-panel > .card, #app #panel-home :is(#home-reviews,#coaching-hub) {
     padding:var(--fd-space);
   }
   body #app .desk-main .card .card:not(.profile-card) { border-radius:14px; background:#09172a45; box-shadow:none; }
@@ -465,7 +465,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
     box-shadow:inset 0 1px #ffffff52,0 4px 14px #08162633;
   }
   #login button.confirm:enabled:hover, body #app .desk-main button.button[type=submit]:enabled:not(.danger):hover { background:var(--desk-accent-hover); }
-  #app .card h2, #app #panel-home :is(#home-attention,#coaching-hub) > h2 {
+  #app .card h2, #app #panel-home :is(#home-reviews,#coaching-hub) > h2 {
     font-size:clamp(17px,1.35vw,20px); font-weight:730; letter-spacing:-.03em; margin-bottom:12px;
   }
   body #app :is(button.button,button.secondary,.settings-navigation button), #login .button {
@@ -490,11 +490,11 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #app #home-stats .desk-stat[aria-expanded=true] { background:#b7e8ff1a; box-shadow:inset 0 0 0 1px #acebff57; }
   #app #panel-home #home-drilldown { grid-column:1/-1; min-width:0; }
   #app #home-drilldown .scope-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr)); gap:12px; }
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review,.home-report-card) {
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review,.home-report-card) {
     background:#07182850; border-color:var(--fd-edge); border-radius:14px; margin-top:3px;
   }
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review) { padding:11px 12px; }
-  #app #home-attention .priority-arrow { border-radius:50%; color:var(--desk-accent); }
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review) { padding:11px 12px; }
+  #app #home-reviews .priority-arrow { border-radius:50%; color:var(--desk-accent); }
   #app #coaching-hub .coach-next-group {
     border:1px solid #81e1ff33; border-radius:13px; padding:12px;
     background:linear-gradient(115deg,#39bde724,#69e3ed0c);
@@ -538,7 +538,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 @media (hover:hover) {
   body #app .desk-nav #navigation button:not(.nav-active):hover,
   #app #home-stats .desk-stat:hover, #app :is(#refresh,#logout):hover,
-  #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review):hover {
+  #app #home-reviews :is(.priority-action,#home-mail-summary,#home-registration-review):hover {
     color:var(--desk-ink); background:#a6dcff1a;
   }
 }
@@ -552,51 +552,35 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
 @media (prefers-reduced-transparency:reduce), (prefers-contrast:more) {
   #app, #login, #boot, body #app .desk-header, body #app .desk-nav { background:var(--desk-navy); }
   body #app .desk-main .card:not(.profile-card), #login .signin-card, #app #home-stats,
-  #app #panel-home :is(#home-attention,#coaching-hub) { background:var(--desk-surface); border-color:var(--desk-control-line); }
+  #app #panel-home :is(#home-reviews,#coaching-hub) { background:var(--desk-surface); border-color:var(--desk-control-line); }
 }
 @media (forced-colors:active) {
   #app #navigation button.nav-active, #app button[aria-pressed=true] { outline:2px solid Highlight; outline-offset:-3px; }
 }
 
-/* On phones, keep the next roster and outstanding balances ahead of weekly totals. */
-@media screen and (max-width:700px) {
-  #app #panel-home:not([hidden]) { display:flex; flex-direction:column; gap:12px; }
-  #app #panel-home > :is(#home-stats,#coaching-hub,.home-command-row) { margin:0; }
-  #app #panel-home > .coach-next-group {
+/* One set of live controls across desktop, phone and the opening balance snapshot. */
+@media screen {
+  #home-focus { grid-column:1/-1; display:grid; gap:12px; min-width:0; margin-bottom:var(--fd-space); }
+  #home-focus:not(:has(> :not([hidden]))) { display:none; }
+  #home-focus > *, #opening-content > #home-attention { min-width:0; }
+  #opening-content > #home-attention { background:none; border:0; padding:0; }
+  #app #home-focus > .coach-next-group {
     display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
     gap:4px 10px; width:100%; margin:0; padding:13px 16px;
     background:linear-gradient(110deg,#c1fa2714,#82e6ff0a),var(--desk-surface);
     border:1px solid #c1fa2738; border-radius:16px; box-shadow:var(--fd-depth);
     color:var(--fd-ink); text-align:left; white-space:normal; overflow-wrap:anywhere;
   }
-  #panel-home > .coach-next-group :is(.coach-next-label,.coach-next-date) {
+  #home-focus > .coach-next-group :is(.coach-next-label,.coach-next-date) {
     color:var(--fd-lime); font-size:12px; font-weight:700;
   }
-  #panel-home > .coach-next-group .coach-next-date::after { content:' →' / ''; }
-  #panel-home > .coach-next-group strong { grid-column:1/-1; font-size:17px; line-height:1.3; }
-  #panel-home > .coach-next-group .coach-next-detail {
+  #home-focus > .coach-next-group .coach-next-date::after { content:' →' / ''; }
+  #home-focus > .coach-next-group strong { grid-column:1/-1; font-size:17px; line-height:1.3; }
+  #home-focus > .coach-next-group .coach-next-detail {
     grid-column:1/-1; color:var(--desk-muted); font-size:13px; line-height:1.4; font-weight:500;
   }
-  #app .desk-main:has(#panel-home:not([hidden])) > .page-heading {
-    display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; align-items:center; gap:8px; margin-bottom:10px;
-  }
-  #app .desk-main:has(#panel-home:not([hidden])) #page-title { font-size:20px; margin:0; }
-  #app .desk-main:has(#panel-home:not([hidden])) #page-copy { font-size:12px; margin:2px 0 0; }
-  #app #panel-home:has(#home-unpaid:not([hidden])) > .home-command-row { display:contents; }
-  #panel-home > .coach-next-group { order:-2; }
-  #panel-home #home-attention:has(#home-unpaid:not([hidden])) { order:-1; }
-  #panel-home #home-recent-payments { order:1; }
-  #app #panel-home #coaching-hub { order:2; }
-  #app #panel-home #home-attention:not([hidden]):has(#home-unpaid:not([hidden])),
-  #opening-content #home-attention:not([hidden]):has(#home-unpaid:not([hidden])) {
-    display:grid; gap:8px; margin:0; padding:0; background:none; border:0; box-shadow:none;
-  }
   #home-attention #home-unpaid:not([hidden]) {
-    order:-1; border-radius:16px; overflow:visible; background:var(--fd-glass);
-  }
-  #home-attention:has(#home-unpaid:not([hidden])) > h2 { display:none; }
-  #app #panel-home #home-attention:has(#home-unpaid:not([hidden])):has(#home-priorities:not(:empty),#home-report-shortcuts:not([hidden]),#home-mail-summary:not([hidden]),#home-registration-review:not([hidden])) > h2 {
-    display:block; margin:8px 0 0; font-size:16px;
+    border-radius:16px; overflow:visible; background:var(--fd-glass);
   }
   #home-attention #home-unpaid:not([hidden]) > summary { border-radius:15px; padding-inline:14px; }
   #app #home-attention #home-unpaid:not([hidden])[open] > summary,
@@ -605,6 +589,69 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   }
   #home-attention #home-unpaid-list:not(:empty) { background:transparent; padding:0 5px; }
   #home-attention #home-unpaid-list a { padding:7px 9px; }
+
+  #home-focus .coach-next-open { display:none; }
+  #home-focus > .coach-next-group:not(:disabled):hover { border-color:var(--fd-lime); }
+}
+@media screen and (min-width:701px) {
+  #opening-overview:not(.opening-books) .opening-main { padding-inline:clamp(20px,2.4vw,36px); }
+  #home-focus { gap:var(--fd-space); }
+  #home-focus > #home-attention { grid-area:1/1; }
+  #opening-overview:not(.opening-books) .opening-heading { padding-bottom:4px; margin-bottom:8px; }
+  #opening-overview:not(.opening-books) #opening-title { font-size:22px; }
+  #home-focus:has(.coach-next-group):has(#home-attention:not([hidden])) {
+    grid-template-columns:minmax(0,3fr) minmax(0,2fr);
+  }
+  #app #home-focus > .coach-next-group {
+    padding:clamp(16px,1.6vw,24px); gap:7px 12px; grid-template-rows:auto 1fr 1fr auto;
+  }
+  #home-focus > .coach-next-group .coach-next-date::after { content:none; }
+  #home-focus > .coach-next-group strong { align-self:end; }
+  #home-focus > .coach-next-group .coach-next-detail { align-self:start; }
+  #home-focus > .coach-next-group .coach-next-date {
+    padding:4px 10px; border-radius:999px; background:#c1fa2714;
+  }
+  #home-focus > .coach-next-group strong { font-size:clamp(18px,1.6vw,24px); letter-spacing:-.025em; }
+  #home-focus > .coach-next-group .coach-next-detail { font-size:14px; }
+  #home-focus .coach-next-open {
+    display:block; grid-column:1/-1; justify-self:start; margin-top:6px;
+    font-size:13px; font-weight:700; color:var(--fd-lime);
+  }
+  #home-focus .coach-next-open::after { content:' →' / ''; }
+  #home-focus #home-unpaid[open] { min-height:100%; }
+  #app #home-focus:not(:has(#home-attention:not([hidden]))) > .coach-next-group {
+    grid-template-rows:auto auto auto; grid-template-columns:minmax(0,1fr) auto;
+  }
+  #home-focus:not(:has(#home-attention:not([hidden]))) .coach-next-open {
+    grid-area:2/2/4/3; align-self:center; margin:0;
+  }
+  #home-focus:not(:has(#home-attention:not([hidden]))) .coach-next-group :is(strong,.coach-next-detail) { grid-column:1; }
+  #home-attention #home-unpaid-list:not(:empty) {
+    max-height:224px; overflow-y:auto; scrollbar-width:thin;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));
+    gap:6px; padding:8px;
+  }
+  #home-attention #home-unpaid-list li { min-width:0; border:0; }
+  #home-attention #home-unpaid-list a { height:100%; background:var(--fd-input); border-radius:10px; }
+  #home-attention #home-unpaid-list a:is(:hover,:focus-visible) { background:var(--desk-option-hover); }
+  #home-unpaid-list li:has(.payment-saving-row) { grid-column:1/-1; }
+  #opening-overview:not(.opening-books) .opening-stats { display:none; }
+  #opening-overview:not(.opening-books) #opening-content:has(#home-attention:not([hidden])) {
+    grid-template-columns:minmax(0,3fr) minmax(0,2fr);
+  }
+  #opening-overview:not(.opening-books) #opening-content:has(#home-attention:not([hidden])) > .opening-groups { grid-area:1/2; }
+  #opening-overview:not(.opening-books) #opening-content > #home-attention { grid-area:1/1; }
+}
+@media screen and (max-width:700px) {
+  #app #panel-home:not([hidden]) { display:flex; flex-direction:column; gap:12px; }
+  #app #panel-home > :is(#home-stats,#coaching-hub,.home-command-row) { margin:0; }
+  #app .desk-main:has(#panel-home:not([hidden])) > .page-heading {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto; align-items:center; gap:8px; margin-bottom:10px;
+  }
+  #app .desk-main:has(#panel-home:not([hidden])) #page-title { font-size:20px; margin:0; }
+  #app .desk-main:has(#panel-home:not([hidden])) #page-copy { font-size:12px; margin:2px 0 0; }
+  #home-focus { margin:0; }
+  #app #panel-home #coaching-hub { order:2; }
   #opening-overview:not(.opening-books) .opening-stats { display:none; }
   #opening-overview:not(.opening-books) .opening-heading { grid-template-rows:auto; }
 }

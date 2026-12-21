@@ -43,6 +43,13 @@ async function check(browser, { url, width, mobile, missingStyles }) {
     bootstrap.resolve();
     await google.waitFor();
     const fieldeskLogo = page.locator('#login .desk-wordmark img');
+    assert.equal(await page.locator('#login [data-club-site]').count(), 0);
+    if (!missingStyles) {
+      const brand = page.locator('#login .desk-wordmark'), card = page.locator('#login .signin-card');
+      assert.ok(Math.abs(await center(brand) - await center(card)) <= 1, 'Fieldesk is centred over the form');
+      const rect = await brand.boundingBox();
+      assert.ok(rect.y + rect.height < (await card.boundingBox()).y, 'Wordmark sits above the card');
+    }
     const first = await fieldeskLogo.boundingBox();
     await fits();
     logo.resolve();
@@ -66,6 +73,7 @@ async function check(browser, { url, width, mobile, missingStyles }) {
   for (const engine of [chromium, webkit]) {
     const browser = await engine.launch();
     try {
+      await check(browser, { url: 'https://starsoccer.ca/coachdesk', width: 1280, mobile: false, missingStyles: false });
       for (const [url, width] of [['https://starsoccer.ca/coachdesk', 390], ['https://attendance.starsoccer.ca/workspace', 320]]) {
         for (const missingStyles of [true, false]) await check(browser, { url, width, mobile: true, missingStyles });
       }

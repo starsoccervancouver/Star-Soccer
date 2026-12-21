@@ -237,12 +237,6 @@ h2, h3 {
 
 .desk-header .desk-wordmark img { color-scheme: dark; }
 
-.signin-card .desk-wordmark {
-  margin: 0 0 .55rem;
-  color:var(--desk-ink);
-  font-size: 1.25rem;
-}
-
 .desk-header > div span {
   overflow: hidden;
   color: #c2c6cc;
@@ -1092,42 +1086,26 @@ input:disabled, select:disabled, textarea:disabled {
 
 /* Every Google, passkey and recovery state retains its original visibility controls. */
 .signin {
-  max-width: 1220px;
   min-height: 100vh;
-  margin: auto;
-  padding: 30px 38px 50px;
-  color: #e3e9ed;
+  min-height: 100svh;
+  padding: clamp(24px, 5vh, 56px) clamp(14px, 5vw, 38px);
+  color: var(--desk-ink);
 }
 
-.return-site {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: #c9dfef;
-  font-size: 14px;
-  text-decoration: none;
+.signin:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
 }
 
 .signin-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 64px;
-  min-height: calc(100vh - 130px);
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(22px, 4vh, 36px);
+  width: min(100%, 480px);
 }
 
-.signin-story {
-  padding: 30px 0;
-  color: #fff8ed;
-}
-
-.signin-intro {
-  max-width: 395px;
-  color: var(--desk-ink);
-  font-size: clamp(22px,2.2vw,32px);
-  line-height: 1.35;
-  letter-spacing: -.025em;
-}
+.signin-layout > .desk-wordmark { justify-self: center; }
 
 .signin-card {
   margin: 0;
@@ -1396,10 +1374,6 @@ input:disabled, select:disabled, textarea:disabled {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
-  .signin-layout {
-    gap: 30px;
-  }
-
   .signin-card {
     padding: 26px;
   }
@@ -1613,20 +1587,6 @@ input:disabled, select:disabled, textarea:disabled {
     margin: 10px 0 0;
   }
 
-  .signin {
-    padding: 17px 20px 32px;
-  }
-
-  .signin-layout {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
-    min-height: auto;
-  }
-
-  .signin-story {
-    display: none;
-  }
-
   .signin-card {
     padding: 25px;
   }
@@ -1676,11 +1636,6 @@ input:disabled, select:disabled, textarea:disabled {
 
   .page-heading h1 {
     font-size: 36px;
-  }
-
-  .signin {
-    padding-right: 14px;
-    padding-left: 14px;
   }
 
 
@@ -1783,7 +1738,7 @@ button.dictation-button[aria-pressed="true"] { border-color: #a47434; color: var
 
 /* A working coach's dashboard: one selected session, then clear next actions. */
 .home-command-row { align-items: stretch; margin-bottom: 24px; }
-.nav-foot a[data-club-site], .return-site[data-club-site],
+.nav-foot a[data-club-site],
 #planner-back, #planner-open-selected {
   display: inline-flex;
   align-items: center;
@@ -2310,7 +2265,7 @@ body.planner-focus-mode .planner-plan-card #plan-form textarea:focus { border-co
   #app .desk-main :is(.coach-next-group,.coach-calendar-day,.coaching-coach,.notes-group-button,.player-directory-card,summary,a[href]):hover:not(:disabled):where(:not([aria-pressed="true"],[aria-selected="true"],[aria-current],.current,.active,[aria-disabled="true"])) {
     background-color:var(--desk-option-hover); border-color:var(--desk-option-hover-border); color:var(--desk-ink);
   }
-  .desk-header a[href]:hover,.desk-nav a[href]:hover,.return-site:hover {
+  .desk-header a[href]:hover,.desk-nav a[href]:hover {
     background-color:var(--desk-option-hover); color:#fff;
   }
   #app .desk-nav #navigation button { display:flex; align-items:center; gap:10px; border-radius:10px; }

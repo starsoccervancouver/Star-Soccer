@@ -18,7 +18,7 @@ async function check(browser, { url, width, mobile, missingStyles }) {
         return route.fulfill({ json: { profile: null, csrfToken: 'fixture', googleEnabled: true } });
       }
       if (missingStyles && requestUrl.pathname.endsWith('.css')) return route.abort();
-      if (requestUrl.pathname.endsWith('.webp')) await logo.promise;
+      if (requestUrl.pathname.endsWith('/coach-desk-mark.svg')) await logo.promise;
       const response = serveCoachAssets(new Request(requestUrl));
       assert.ok(response, 'Only sign-in and public assets may be requested');
       return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
@@ -42,14 +42,14 @@ async function check(browser, { url, width, mobile, missingStyles }) {
     const bootCenter = await center(boot);
     bootstrap.resolve();
     await google.waitFor();
-    const clubLogo = page.locator('#login [data-club-logo]');
-    const first = await clubLogo.boundingBox();
+    const fieldeskLogo = page.locator('#login .desk-wordmark img');
+    const first = await fieldeskLogo.boundingBox();
     await fits();
     logo.resolve();
-    await clubLogo.evaluate(img => img.decode());
+    await fieldeskLogo.evaluate(img => img.decode());
     await page.evaluate(() => document.fonts.ready);
     await fits();
-    const loaded = await clubLogo.boundingBox();
+    const loaded = await fieldeskLogo.boundingBox();
     assert.ok(Math.abs(first.height - loaded.height) <= 1 && Math.abs(first.width - loaded.width) <= 1,
       'The logo keeps its footprint while it decodes');
     if (!missingStyles) assert.ok(Math.abs(await center(google) - bootCenter) <= 1, 'Sign-in stays centered through loading');

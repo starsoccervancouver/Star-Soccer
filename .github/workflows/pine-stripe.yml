@@ -28,7 +28,15 @@ jobs:
           cd "$RUNNER_TEMP/pine"
           pnpm install --frozen-lockfile
           pnpm build
-          pnpm exec playwright install --with-deps chromium
+      - name: Prepare only the headless browser and video encoder
+        timeout-minutes: 3
+        run: |
+          cd "$RUNNER_TEMP/pine"
+          pnpm exec playwright install --only-shell chromium
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o Acquire::http::Timeout=20 update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
       - name: Record the fictional customer journey
         run: |
           export PINE_OUTPUT="$RUNNER_TEMP/evidence"
@@ -39,7 +47,6 @@ jobs:
           chmod +x "$RUNNER_TEMP/stripe"
           cd "$RUNNER_TEMP/pine"
           node tests/pine-stripe-record.cjs
-          if ! command -v ffmpeg >/dev/null; then sudo apt-get install -y --no-install-recommends ffmpeg ; fi
           ffmpeg -v error -y -i "$RUNNER_TEMP/walk.webm" -an -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p -movflags +faststart "$PINE_OUTPUT/Pine-Stripe.mp4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height "$PINE_OUTPUT/Pine-Stripe.mp4"
           ffmpeg -v error -xerror -i "$PINE_OUTPUT/Pine-Stripe.mp4" -f null -

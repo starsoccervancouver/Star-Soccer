@@ -51,7 +51,7 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   await page.setViewportSize({width:1200,height:900});
   await page.evaluate(()=>scrollTo(0,0));
   const sessionBox=await cue.boundingBox(),balanceBox=await page.locator('#home-unpaid').boundingBox();
-  assert(Math.abs(sessionBox.y-balanceBox.y)<2 && sessionBox.x+sessionBox.width<balanceBox.x,'Desktop places the next roster alongside balances');
+  assert(Math.abs(sessionBox.y-balanceBox.y)<2 && balanceBox.x+balanceBox.width<sessionBox.x,'Desktop places the next roster alongside balances');
   assert(sessionBox.y+sessionBox.height<=(await page.locator('#home-stats').boundingBox()).y);
   assert(await links.evaluateAll(items=>items.every(a=>a.getBoundingClientRect().bottom<=innerHeight)));
   if(process.env.COACH_MOBILE_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.COACH_MOBILE_SCREENSHOT_DIR,'desktop.png')});

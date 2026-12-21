@@ -91,14 +91,10 @@ test('public bundles bypass the coordinator; private APIs and parent routes reta
   const saved=await worker.fetch(new Request(origin+base+'?utm_source=google'),env);
   assert.equal(saved.status,302);assert.equal(saved.headers.get('location'),base);
   const page=await worker.fetch(new Request(origin+base),env);assert.equal(page.status,200);assert.equal(page.headers.get('cache-control'),'no-store, no-transform');const html=await page.text();assert.equal((html.match(/<script[^>]+src=/g)||[]).length,1);assert.equal((html.match(/rel="stylesheet"/g)||[]).length,1);assert(html.includes(builds[base].jsPath));
-  const logos = [...html.matchAll(/<img data-club-logo src="([^"]+)"/g)].map(match => match[1]);
-  assert.equal(logos.length, 3,'Sign-in, opening Overview and workspace use the club logo');
-  assert.equal(new Set(logos).size, 1,'All three views reuse a single cached image');
-  assert(logos[0].startsWith(base+'/assets/logo.'));
-  const displayLogo = await worker.fetch(new Request(origin+logos[0]),env);
-  assert.equal(displayLogo.headers.get('content-type'),'image/webp'); assert.match(displayLogo.headers.get('cache-control'),/immutable/);
-  const logoBytes = Buffer.from(await displayLogo.arrayBuffer()); assert.equal(logoBytes.toString('ascii',8,12),'WEBP');
-  assert(logoBytes.length < 40000,'Coach Desk must use the small display logo');
+  assert.doesNotMatch(html,/data-club-logo|src="[^"]*\/assets\/logo\./);
+  const marks = [...html.matchAll(/<strong class="desk-wordmark"><img src="([^"]+)"[^>]*>Fieldesk<\/strong>/g)];
+  assert.deepEqual(marks.map(match=>match[1]),Array(3).fill(base+'/assets/coach-desk-mark.svg'),
+    'Sign-in, opening overview and workspace share the Fieldesk mark');
   for(const font of ['manrope','instrument-serif']){
    const legacyPath=base+'/assets/'+font+'.woff2';
    const fontPath=builds[base].css.match(new RegExp(base+'/assets/'+font+'\\.[a-f0-9]{20}\\.woff2'))?.[0];

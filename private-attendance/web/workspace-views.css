@@ -112,7 +112,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #home-attention .priority-action > span:first-child { display:grid; gap:2px; min-width:0; }
   #home-attention > button::after { content:'→' / ''; }
   #home-attention .priority-arrow, #home-attention > button::after {
-    display:grid; place-items:center; flex:none; width:26px; height:26px; border-radius:7px;
+    display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:7px;
     background:var(--desk-accent-soft); color:var(--desk-accent); font:600 16px/1 system-ui,sans-serif;
   }
   #app #home-attention :is(.priority-action,#home-mail-summary,#home-registration-review):is(:hover,:focus-visible):not(:disabled) {
@@ -424,7 +424,6 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
     background:#010c19dc;
     border-color:var(--fd-edge);
   }
-  .desk-header [data-club-logo] { border-radius:9px; }
   body :is(.desk-header,.signin-card,.boot-message) .desk-wordmark {
     color:var(--fd-ink); font:800 1.76rem/1.2 var(--fd-font); letter-spacing:-.065em; gap:11px;
   }
@@ -514,7 +513,7 @@ body #app .desk-main .coach-view-switch button[aria-pressed=true]{background:var
   #app #panel-home:not([hidden]) { column-gap:var(--fd-space); }
 }
 @media screen and (max-width:700px) {
-  body .desk-header .desk-wordmark { font-size:clamp(14px,4vw,20px); gap:6px; }
+  body .desk-header .desk-wordmark { font-size:clamp(18px,5.5vw,24px); gap:8px; }
   body .desk-header .desk-wordmark img { width:26px; height:26px; }
 }
 @media screen and (max-width:600px) {

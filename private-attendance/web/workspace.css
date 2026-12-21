@@ -191,7 +191,7 @@ h2, h3 {
   top: 0;
   z-index: 30;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 26px;
   height: var(--desk-header-height);
@@ -201,28 +201,12 @@ h2, h3 {
   background: var(--desk-navy);
 }
 
-.desk-header > a {
-  display: flex;
-  align-items: center;
-  min-height: 46px;
-  width: 156px;
-}
-
-.desk-header > a img {
-  display: block;
-  width: 100%;
-  height: auto;
-  max-height: 59px;
-}
-
 .desk-header > div {
   display: flex;
   min-width: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-left: 26px;
-  border-left: 1px solid #ffffff22;
   color: #fff;
 }
 
@@ -1137,12 +1121,6 @@ input:disabled, select:disabled, textarea:disabled {
   color: #fff8ed;
 }
 
-.signin-story img {
-  width: 230px;
-  max-width: 100%;
-  height: auto;
-}
-
 .signin-intro {
   max-width: 395px;
   color: var(--desk-ink);
@@ -1364,14 +1342,6 @@ input:disabled, select:disabled, textarea:disabled {
     gap: 20px;
   }
 
-  .desk-header > a {
-    width: 136px;
-  }
-
-  .desk-header > div {
-    padding-left: 20px;
-  }
-
   .desk-layout {
     display: block;
   }
@@ -1445,13 +1415,8 @@ input:disabled, select:disabled, textarea:disabled {
     padding: 9px 14px;
   }
 
-  .desk-header > a {
-    width: 112px;
-  }
-
   .desk-header > div {
-    gap: 1px;
-    padding-left: 12px;
+    gap: 8px;
   }
 
   .desk-header > div strong {
@@ -1659,11 +1624,6 @@ input:disabled, select:disabled, textarea:disabled {
   }
 
   .signin-story {
-    padding: 14px 0 0;
-  }
-
-  .signin-story img { width: 150px; }
-  .signin-intro {
     display: none;
   }
 
@@ -1686,14 +1646,6 @@ input:disabled, select:disabled, textarea:disabled {
     gap: 8px;
     padding-right: 10px;
     padding-left: 10px;
-  }
-
-  .desk-header > a {
-    width: 90px;
-  }
-
-  .desk-header > div {
-    padding-left: 9px;
   }
 
   .desk-header > div strong {
@@ -1737,13 +1689,6 @@ input:disabled, select:disabled, textarea:disabled {
   }
 }
 
-@media (max-width:400px) {
-  .desk-header > a { width:clamp(54px,calc(50vw - 90px),108px); }
-  .desk-header > div { padding-left:6px; }
-}
-@media (max-width:319px) {
-  .desk-header .desk-wordmark img { display:none; }
-}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;

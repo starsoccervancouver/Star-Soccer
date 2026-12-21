@@ -1,0 +1,49 @@
+name: Pine Academy isolated checkout
+on:
+  push:
+    branches: [test/pine-academy-walkthrough-20261220]
+permissions:
+  contents: read
+jobs:
+  trial:
+    timeout-minutes: 12
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: '11.25.0'
+      - name: Export the fictional club and build only isolated assets
+        run: |
+          mkdir -p "$RUNNER_TEMP/evidence"
+          pnpm install --frozen-lockfile
+          node scripts/export-coach-desk.mjs "$RUNNER_TEMP/pine" tests/pine-fictional.json
+          cd "$RUNNER_TEMP/pine"
+          pnpm install --frozen-lockfile
+          pnpm build
+          pnpm exec playwright install --with-deps chromium
+      - name: Check mobile enrolment, attendance, payments, correction and recovery
+        run: |
+          cd "$RUNNER_TEMP/pine"
+          export STARTER_SCREENSHOT="$RUNNER_TEMP/evidence/pine.png"
+          node tests/operations-browser.cjs
+          node tests/registration-browser.cjs
+          node tests/programme-browser.cjs
+      - name: Run independent automated checks
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/pine"
+          node --test --test-reporter=tap tests/*.test.cjs > "$RUNNER_TEMP/evidence/checks.tap" || { tail -70 "$RUNNER_TEMP/evidence/checks.tap"; exit 1; }
+          tail -10 "$RUNNER_TEMP/evidence/checks.tap"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Pine-Academy
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: error

@@ -45,6 +45,9 @@ async function check(browser, { url, width, mobile, missingStyles }) {
     const fieldeskLogo = page.locator('#login .desk-wordmark img');
     assert.equal(await page.locator('#login [data-club-site]').count(), 0);
     if (!missingStyles) {
+      assert.equal(await page.locator('#login p:visible').count(),0, 'No extra copy on the initial sign-in screen');
+      assert.equal(await page.locator('#passkey-summary').innerText(), 'Use a passkey');
+      assert.equal(await page.locator('#google-signin-button').innerText(), 'Continue with Google');
       const brand = page.locator('#login .desk-wordmark'), card = page.locator('#login .signin-card');
       assert.ok(Math.abs(await center(brand) - await center(card)) <= 1, 'Fieldesk is centred over the form');
       const rect = await brand.boundingBox();

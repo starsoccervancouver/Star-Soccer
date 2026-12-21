@@ -223,6 +223,17 @@
 </div>
 </section>
 <section id="panel-home" class="tab-panel">
+<div id="home-focus">
+<div id="home-attention" hidden>
+<details id="home-unpaid" open hidden>
+<summary id="home-unpaid-label">Unpaid sessions</summary>
+<div class="balance-placeholder" aria-hidden="true"><i></i><i></i></div>
+<ul id="home-unpaid-list" class="family-balance-list" aria-label="Family balances owing"></ul>
+<p id="home-unpaid-status" role="status"></p>
+<button id="home-unpaid-retry" type="button" class="secondary" hidden>Retry balances</button>
+</details>
+</div>
+</div>
 <div class="desk-stats" id="home-stats">
 </div>
 <section id="home-drilldown" class="card" aria-labelledby="home-drilldown-title" hidden></section>
@@ -238,15 +249,8 @@
 <button class="button" id="go-attendance">Open the roster</button>
 <button class="secondary" id="go-plan">Plan this session</button>
 </section>
-<section id="home-attention" class="card priorities-card" hidden>
+<section id="home-reviews" class="card priorities-card" hidden>
 <h2>Needs your attention</h2>
-<details id="home-unpaid" open hidden>
-<summary id="home-unpaid-label">Unpaid sessions</summary>
-<div class="balance-placeholder" aria-hidden="true"><i></i><i></i></div>
-<ul id="home-unpaid-list" class="family-balance-list" aria-label="Family balances owing"></ul>
-<p id="home-unpaid-status" role="status"></p>
-<button id="home-unpaid-retry" type="button" class="secondary" hidden>Retry balances</button>
-</details>
 <nav id="home-report-shortcuts" aria-label="Open reports" hidden></nav>
 <button type="button" class="secondary" id="home-mail-summary" hidden>Review inbox</button>
 <button type="button" class="secondary" id="home-registration-review" hidden>Review registration follow-ups</button>

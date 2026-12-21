@@ -571,7 +571,8 @@
  }
  function openReview(filter){go('attention',false,null,{reportView:'roster',reviewFilter:filter});if(tab==='attention')$('roster-review-type').focus();}
  function updateHomeAttention(){
-  $('home-attention').hidden=!$('home-priorities').childElementCount&&$('home-report-shortcuts').hidden&&$('home-mail-summary').hidden&&$('home-registration-review').hidden&&$('home-unpaid').hidden;
+  $('home-attention').hidden=$('home-unpaid').hidden;
+  $('home-reviews').hidden=!$('home-priorities').childElementCount&&$('home-report-shortcuts').hidden&&$('home-mail-summary').hidden&&$('home-registration-review').hidden;
  }
  function renderHomeStats(week,due){
   const panel=$('home-drilldown'),stats=$('home-stats'),groups=allGroups();

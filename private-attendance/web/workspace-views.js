@@ -37,15 +37,9 @@
     media.addEventListener('change', sync); sync();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountNavigation, {once:true}); else mountNavigation();
-  // Keep a single next-session action, including when a phone rotates.
-  const phone = window.matchMedia('(max-width: 700px)');
   function clearNext() {
-    document.querySelector('#panel-home > [data-coach-views="next"]')?.remove();
+    document.querySelector('#home-focus > [data-coach-views="next"]')?.remove();
   }
-  phone.addEventListener('change', () => {
-    const entry = mounts.get('overview');
-    if (entry) mount(entry.host, entry.key, entry.options);
-  });
   function mount(host, key, options) {
     if (!host) return;
     const { groups, locked = false, onOpen } = options;
@@ -66,13 +60,14 @@
       const group = next && groups.find(item => item.sessionIds.includes(next.id));
       if (group) {
         const resume = button('', 'continue-group', () => onOpen(next.id)); resume.className = 'coach-next-group'; resume.dataset.coachViews = 'next'; resume.dataset.nextSessionId = next.id;
-        const home = host.closest('#panel-home');
-        if (phone.matches && home) {
+        const home = host.closest('#panel-home')?.querySelector('#home-focus');
+        if (home) {
           const date = next.date === today() ? 'Today' : format(next.date, shortDayFormat);
           resume.append(make('span', window.CoachPlanner.inProgress?.(next) ? 'In progress' : 'Next session', 'coach-next-label'),
             make('span', date, 'coach-next-date'),
             make('strong', next.label || group.label),
-            make('span', [next.time, next.location].filter(Boolean).join(' · '), 'coach-next-detail'));
+            make('span', [next.time, next.location].filter(Boolean).join(' · '), 'coach-next-detail'),
+            make('span', 'Open roster', 'coach-next-open'));
           home.prepend(resume);
         } else {
           resume.append(make('span', 'Continue to next group\u00a0→', 'coach-next-label'), make('strong', group.label), make('span', format(next.date,shortDayFormat), 'coach-next-date'));

@@ -49,14 +49,21 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
   await page.locator('#navigation [data-tab="home"]').click();await page.evaluate(()=>scrollTo(0,0));
   if(process.env.COACH_MOBILE_SCREENSHOT_DIR){fs.mkdirSync(process.env.COACH_MOBILE_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.COACH_MOBILE_SCREENSHOT_DIR,'overview-'+width+'.png'),fullPage:true});}
   await page.setViewportSize({width:1200,height:900});
-  await home.locator('[data-view-action="continue-group"]').waitFor();
+  await page.evaluate(()=>scrollTo(0,0));
+  const sessionBox=await cue.boundingBox(),balanceBox=await page.locator('#home-unpaid').boundingBox();
+  assert(Math.abs(sessionBox.y-balanceBox.y)<2 && sessionBox.x+sessionBox.width<balanceBox.x,'Desktop places the next roster alongside balances');
+  assert(sessionBox.y+sessionBox.height<=(await page.locator('#home-stats').boundingBox()).y);
+  assert(await links.evaluateAll(items=>items.every(a=>a.getBoundingClientRect().bottom<=innerHeight)));
+  if(process.env.COACH_MOBILE_SCREENSHOT_DIR)await page.screenshot({path:path.join(process.env.COACH_MOBILE_SCREENSHOT_DIR,'desktop.png')});
   assert.equal(await cue.count(),1);
   await page.setViewportSize({width,height});
-  await page.locator('#panel-home > .coach-next-group').waitFor();
+  await page.locator('#home-focus > .coach-next-group').waitFor();
   await cue.click();assert(await page.locator('body').evaluate(el=>el.classList.contains('planner-focus-mode')));assert.equal(await page.locator('#session').inputValue(),rid(2));
   assert.equal((await page.locator('.planner-focus-heading').innerText()).match(/Fictional West Field/g)?.length,1,'Venue appears once in session heading');
   assert(await page.locator('#planner-back').isVisible());assert(await page.locator('#planner-home').isVisible());await page.locator('#planner-back').click();assert(await page.locator('#planner-session-browser').isVisible());
  }
+ await page.setViewportSize({width:1280,height:800});
+ const top=page.locator('#home-focus'),next=top.locator('.coach-next-group');
  const firstLink=page.locator('#home-unpaid-list a').first();
  balances.splice(1);
  balances[0].familyName='Morgan and Taylor Long Family Name';
@@ -64,10 +71,18 @@ assets['/workspace/assets/passkeys.js']={body:'',type:'text/javascript'};require
  assert.equal(await page.locator('#home-unpaid-list a').count(),1);
  assert(await firstLink.evaluate(el=>el.scrollWidth<=el.clientWidth));
  await firstLink.click();await page.locator('#panel-books').waitFor();
+ const savedSessions=sessions.splice(0);
+ await page.goto(origin+'/workspace?noSession=1');await firstLink.waitFor();
+ assert.equal(await next.count(),0);
+ assert.equal((await top.boundingBox()).width,(await page.locator('#home-unpaid').boundingBox()).width);
+ sessions.push(...savedSessions);
  balances.length=0;
  await page.goto(origin+'/workspace?empty=1');
- await page.locator('#panel-home > .coach-next-group').waitFor();
+ await page.locator('#home-focus > .coach-next-group').waitFor();
  assert(await page.locator('#home-unpaid').isHidden());
+ assert.equal((await top.boundingBox()).width,(await next.boundingBox()).width);
+ await next.click();
+ assert.equal(await page.locator('#session').inputValue(),rid(2));
  assert.deepEqual(errors,[]);assert(requests.every(p=>/\/(bootstrap|desk|session-books|session|diagrams\/list|drills\/list)$/.test(p)),'Only fixture reads were requested');
  console.log('Mobile entry passed: 390/320 next roster and eight unpaid families above the fold, compact stats, More navigation, Friday ordering, archived groups, two camp weeks, full-screen Back/Home; no live traffic or business writes.');
 }finally{await browser.close();}})().catch(error=>{console.error(error);process.exitCode=1;});

@@ -31,7 +31,7 @@
   sheet.setAttribute('aria-label', 'Private printable session plan and roster');
   document.body.append(sheet);
 
-  const clubName = () => window.CoachClub?.name || 'Star Soccer';
+  const clubName = () => window.CoachClub?.showClubBrand === false ? null : window.CoachClub?.name;
   const active = () => !!context?.profile && !!context.session && context.selected === context.session.id && context.tab === 'plan' && context.planReady && !context.busy && String(context.session.status).toLowerCase() !== 'cancelled';
   const content = () => context?.plan?.content || {};
   const hasActivities = () => Array.isArray(content().activities) && content().activities.length > 0;
@@ -213,7 +213,7 @@
   function renderDialog() {
     dialog.replaceChildren();
     const header = node('header', '', 'field-view-heading'), heading = node('div');
-    heading.append(node('p', clubName() + ' · On the field', 'eyebrow'));
+    if (clubName()) heading.append(node('p', clubName(), 'eyebrow'));
     const title = node('h2', readableDate(context.session.date));
     title.id = 'field-view-title';
     heading.append(title, node('p', [context.session.time, context.session.location].filter(Boolean).join(' · '), 'small'));
@@ -304,7 +304,7 @@
     if (!active()) return;
     pause('Timer paused for printing.');
     sheet.replaceChildren();
-    sheet.append(node('p', clubName() + ' · Private session preparation'), node('h1', readableDate(context.session.date)), node('p', [context.session.time, context.session.location].filter(Boolean).join(' · ')));
+    sheet.append(node('p', [clubName(), 'Private session plan'].filter(Boolean).join(' · ')), node('h1', readableDate(context.session.date)), node('p', [context.session.time, context.session.location].filter(Boolean).join(' · ')));
     sheet.append(node('p', 'Saved plan and full named roster. Parent replies and physical attendance are separate.'));
     if (context.planDirty) sheet.append(node('p', 'Saved version: unsaved plan edits are not included in this sheet.'));
     const focus = node('section'); focus.append(node('h2', 'Session focus'), node('p', String(content().focus || '').trim() || 'Not recorded in the saved plan.')); sheet.append(focus);

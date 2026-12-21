@@ -51,7 +51,7 @@
   --desk-control-line: #647f98;
   --desk-option-hover: #25415b;
   --desk-option-hover-border: #8aa6bf;
-  --desk-header-height: 88px;
+  --desk-header-height: 76px;
   --navy: var(--desk-navy);
   --ink: var(--desk-ink);
   --gold: var(--desk-gold);
@@ -195,7 +195,7 @@ h2, h3 {
   align-items: center;
   gap: 26px;
   height: var(--desk-header-height);
-  padding: 12px 30px;
+  padding: 10px 24px;
   border-top: 3px solid var(--desk-navy);
   border-bottom: 1px solid #ffffff17;
   background: var(--desk-navy);
@@ -330,8 +330,8 @@ h2, h3 {
 }
 
 .nav-foot {
-  margin: 30px 12px 0;
-  padding: 21px 0 0;
+  margin: 20px 10px 0;
+  padding: 16px 0 0;
   border-top: 1px solid #ffffff1a;
   color: #b9bec6;
   font-size: 12px;
@@ -341,14 +341,6 @@ h2, h3 {
 .nav-foot > span {
   color: var(--desk-gold);
   font-weight: 750;
-}
-
-.nav-foot a {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--desk-blue);
-  text-decoration: none;
 }
 
 .desk-main {
@@ -1331,7 +1323,7 @@ input:disabled, select:disabled, textarea:disabled {
 /* A scrollable mobile strip keeps every authorized tab reachable. */
 @media (max-width: 900px) {
   :root {
-    --desk-header-height: 78px;
+    --desk-header-height: 72px;
   }
 
   html {
@@ -1404,7 +1396,7 @@ input:disabled, select:disabled, textarea:disabled {
 
 @media (max-width: 720px) {
   :root {
-    --desk-header-height: 74px;
+    --desk-header-height: 68px;
   }
 
   .desk-header {
@@ -1761,7 +1753,6 @@ button.dictation-button[aria-pressed="true"] { border-color: #a47434; color: var
 
 /* A working coach's dashboard: one selected session, then clear next actions. */
 .home-command-row { align-items: stretch; margin-bottom: 24px; }
-.nav-foot a[data-club-site],
 #planner-back, #planner-open-selected {
   display: inline-flex;
   align-items: center;

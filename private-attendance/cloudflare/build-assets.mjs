@@ -13,7 +13,7 @@ try{
  if(!git('status','--porcelain','--untracked-files=no'))values.coachRevision=git('rev-parse','HEAD');
 }catch{/* Source archives may not include Git metadata. */}
 const club=validateClubConfig(JSON.parse(await readFile(new URL('../club-config.json',import.meta.url),'utf8')));
-values.clubConfig=club;values.clubJS=clubConfigScript(club);
+values.clubConfig=club;values.clubJS=clubConfigScript(club,{showClubBrand:false});
 for(const [name,file]of Object.entries(files))values[name]=await readFile(new URL('../web/'+file,import.meta.url),'utf8');
 values.passkeysJS=await readFile(new URL('../../node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js',import.meta.url),'utf8');
 for(const [name,file]of Object.entries({workspaceManropeFont:'manrope-normal-latin.woff2',workspaceInstrumentSerifFont:'instrument-serif-italic-latin.woff2'}))values[name]=(await readFile(new URL('../../fonts/'+file,import.meta.url))).toString('base64');

@@ -1,4 +1,4 @@
-/* Practical preparation views, within the existing Star Soccer workspace theme. */
+/* Practical preparation views, within the Fieldesk workspace theme. */
 .coaching-hub, .player-development, .practice-toolbox { min-width: 0; }
 .coaching-hub h2, .player-development h2, .practice-toolbox h2 { margin-top: 0; }
 .coaching-agenda { display: grid; gap: 10px; margin-top: 20px; }

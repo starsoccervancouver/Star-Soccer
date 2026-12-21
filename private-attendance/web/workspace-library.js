@@ -522,7 +522,7 @@ window.addEventListener('coach:context', function initializeLibrary(firstContext
         if (publicIdea || longSetup) details.append(node('p', drill.setup, 'library-instructions'));
         for (const [key, label] of [['coaching', 'Coach'], ['progression', 'Adapt'], ['equipment', 'Equipment']]) if (drill[key]) details.append(node('p', label + ': ' + drill[key], 'library-instructions'));
         if (drill.attribution) details.append(node('p', drill.attribution.detail, 'small'));
-        if (publicIdea) details.append(node('p', drill.source === 'preset' ? 'Ages, timings and TPD prompts are coaching suggestions. Source notes are paraphrased; no endorsement implied.' : 'Original Star Soccer starting point. Adapt for the players present.', 'small'));
+        if (publicIdea) details.append(node('p', drill.source === 'preset' ? 'Ages, timings and TPD prompts are coaching suggestions. Source notes are paraphrased; no endorsement implied.' : 'Adapt to your group.', 'small'));
         card.append(details);
       }
       if (!publicIdea) card.append(node('p', drill.author_email === context.profile.email ? 'Your reusable ' + typeName(drill).toLowerCase() : 'Shared with full-access coaches · ' + drill.author_email, 'small'));

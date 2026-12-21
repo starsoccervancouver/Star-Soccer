@@ -96,7 +96,7 @@ export async function createParentReportPdf({playerName, sections}, prepareFallb
 
   page.drawRectangle({x: 0, y: letter[1] - 64, width: letter[0], height: 64, color: rgb(0.05, 0.12, 0.23)});
   y = letter[1] - 23;
-  draw('Star Soccer · Player development', brand);
+  draw('Fieldesk · Player development', brand);
   y = letter[1] - 92;
   for (const line of linesFor(playerName, name)) draw(line, name);
   y -= 13;

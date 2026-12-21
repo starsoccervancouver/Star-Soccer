@@ -16,6 +16,11 @@ test('branding uses immutable data, text setters and validated URL without HTML 
   const {clubConfigScript}=await import('../private-attendance/club-config.mjs');
   const name={},link={},logo={},style={};const document={querySelectorAll:s=>s==='[data-club-name]'?[name]:s==='a[data-club-site]'?[link]:[logo],documentElement:{style:{setProperty:(key,value)=>style[key]=value}}};const window={};
   vm.runInNewContext(clubConfigScript(club),{window,document});
+  const standalone={},standaloneDocument={...document,title:""};
+  vm.runInNewContext(clubConfigScript(club,{showClubBrand:false}),{window:standalone,document:standaloneDocument});
+  assert.equal(standaloneDocument.title,'Fieldesk');
+  assert.equal(standalone.CoachClub.name,club.name);
+  assert.equal(standalone.CoachClub.showClubBrand,false);
   assert.equal(name.textContent,club.name);assert.equal(link.href,club.siteUrl);assert.equal(logo.alt,club.name);assert.equal(document.title,'Fieldesk | '+club.name);assert.equal(style['--desk-gold'],club.accent);assert(Object.isFrozen(window.CoachClub));assert(Object.isFrozen(window.CoachClub.trainingDays));assert.equal(name.innerHTML,undefined);
 });
 

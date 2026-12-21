@@ -18,8 +18,8 @@ export function validateClubConfig(input) {
   return Object.freeze({name, siteUrl: site.href, timeZone, trainingDays: Object.freeze([...trainingDays]), accent: accent.toLowerCase()});
 }
 
-export function clubConfigScript(input) {
+export function clubConfigScript(input, {showClubBrand = true} = {}) {
   const config = validateClubConfig(input);
   // Fixed code, validated JSON and text/attribute setters only; never HTML interpolation.
-  return "(()=>{'use strict';const config=" + JSON.stringify(config).replaceAll('<', '\\u003c') + ";Object.freeze(config.trainingDays);Object.freeze(config);Object.defineProperty(window,'CoachClub',{value:config,writable:false,configurable:false});document.title='Fieldesk | '+config.name;document.querySelectorAll('[data-club-name]').forEach(el=>el.textContent=config.name);document.querySelectorAll('a[data-club-site]').forEach(el=>el.href=config.siteUrl);document.querySelectorAll('img[data-club-logo]').forEach(el=>el.alt=config.name);document.documentElement.style.setProperty('--desk-gold',config.accent);})();\n";
+  return "(()=>{'use strict';const config=" + JSON.stringify({...config,showClubBrand}).replaceAll('<', '\\u003c') + ";Object.freeze(config.trainingDays);Object.freeze(config);Object.defineProperty(window,'CoachClub',{value:config,writable:false,configurable:false});document.title=config.showClubBrand?'Fieldesk | '+config.name:'Fieldesk';document.querySelectorAll('[data-club-name]').forEach(el=>el.textContent=config.name);document.querySelectorAll('a[data-club-site]').forEach(el=>el.href=config.siteUrl);document.querySelectorAll('img[data-club-logo]').forEach(el=>el.alt=config.name);document.documentElement.style.setProperty('--desk-gold',config.accent);})();\n";
 }

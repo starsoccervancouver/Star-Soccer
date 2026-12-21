@@ -647,7 +647,7 @@
       const article = node('article', '', 'family-report-paper'); article.id = 'parent-report-preview';
       article.setAttribute('aria-label','Parent report for ' + copy.playerName);
       const heading = node('h3',copy.playerName); heading.tabIndex = -1;
-      const header = node('header'); header.append(node('p', 'Star Soccer · Player development'),heading); article.append(header);
+      const header = node('header'); header.append(node('p', 'Fieldesk · Player development'),heading); article.append(header);
       for (const {heading,text} of copy.sections) {
         const part = node('section'); part.append(node('h4',heading),node('p',text));
         article.append(part);

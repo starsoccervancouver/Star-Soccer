@@ -106,7 +106,7 @@ async function runParentReport({page, card, testPlayer, sibling, openOtherCard, 
       sections: []
     };
     assert.equal(expected.title, testPlayer.name);
-    assert.equal(expected.brand, 'Star Soccer · Player development');
+    assert.equal(expected.brand, 'Fieldesk · Player development');
     for (const section of await preview.locator('section').all()) {
       expected.sections.push({
         heading: await section.getByRole('heading', { level: 4 }).innerText(),

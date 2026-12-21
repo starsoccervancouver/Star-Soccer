@@ -38,6 +38,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
       - name: Record the fictional customer journey
+        env:
+          PINE_TEST_SECRET: ${{ secrets.PINE_STRIPE_TEST_KEY }}
         run: |
           export PINE_OUTPUT="$RUNNER_TEMP/evidence"
           export PINE_GIT_EMAIL="$(git log -1 --format=%ae)"
@@ -46,7 +48,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/stripe.tgz" -C "$RUNNER_TEMP" stripe
           chmod +x "$RUNNER_TEMP/stripe"
           cd "$RUNNER_TEMP/pine"
-          node tests/pine-stripe-record.cjs
+          if PINE_STRIPE_TEST_KEY="$PINE_TEST_SECRET" node tests/pine-stripe-record.cjs; then
+            echo 'Verified Stripe sandbox' > "$PINE_OUTPUT/payment-source.txt"
+          else
+            echo "::warning::Stripe verification failed. Recording a separate, explicitly labelled offline simulation."
+            echo 'Simulated payment only. No verified Stripe payment.' > "$PINE_OUTPUT/payment-source.txt"
+            touch "$RUNNER_TEMP/unverified"
+            unset PINE_TEST_SECRET
+            PINE_OFFLINE=yes node tests/pine-stripe-record.cjs
+          fi
           ffmpeg -v error -y -i "$RUNNER_TEMP/walk.webm" -an -c:v libx264 -preset fast -crf 20 -pix_fmt yuv420p -movflags +faststart "$PINE_OUTPUT/Pine-Stripe.mp4"
           ffprobe -v error -show_entries format=duration,size -show_entries stream=codec_name,width,height "$PINE_OUTPUT/Pine-Stripe.mp4"
           ffmpeg -v error -xerror -i "$PINE_OUTPUT/Pine-Stripe.mp4" -f null -
@@ -70,3 +80,5 @@ jobs:
           path: ${{ runner.temp }}/evidence/
           retention-days: 30
           if-no-files-found: error
+      - name: Require a real Stripe test response for a green run
+        run: test ! -e "$RUNNER_TEMP/unverified"

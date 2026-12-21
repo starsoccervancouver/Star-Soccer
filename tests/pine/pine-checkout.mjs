@@ -20,12 +20,12 @@ export function createCheckout(store,settings,club,origin) {
     const price=money(b.amountCents);
     const payForm=b.paid?'':'<form method="post" action="/pine/pay">'+
       '<input type="hidden" name="token" value="'+b.token+'">'+
-      '<fieldset><legend>Stripe test method</legend>'+
+      '<fieldset><legend>'+(settings.simulated?'Simulated method':'Stripe test method')+'</legend>'+
       '<label><input type="radio" name="choice" value="visa" checked>Test Visa ···· 4242</label>'+
       '<label><input type="radio" name="choice" value="decline">Simulate a decline</label></fieldset>'+
       '<button>Pay '+price+' in test mode</button></form>';
     return response(page(club,heading,'<main class="result pine" data-outcome="'+state+'">'+
-      '<p class="eyebrow">Stripe sandbox &nbsp; / &nbsp; Test only</p><h1>'+heading+'</h1><p>'+copy+'</p>'+
+      '<p class="eyebrow">'+(settings.simulated?'Payment simulation':'Stripe sandbox')+' &nbsp; / &nbsp; Test only</p><h1>'+heading+'</h1><p>'+copy+'</p>'+
       '<div class="package"><h2>'+escape(b.title)+'</h2><strong>'+price+(b.paid?' paid · C$0.00 due':' due')+'</strong>'+
       '<p>'+escape(b.venue)+'<br>'+escape(time(b.startTime))+' – '+escape(time(b.endTime))+' · '+escape(b.timeZone)+'</p>'+
       '<ul>'+b.dates.map(d=>'<li>'+dateLabel.format(new Date(d+'T12:00:00Z'))+'</li>').join('')+'</ul></div>'+
@@ -81,5 +81,5 @@ export function createCheckout(store,settings,club,origin) {
       return view(db.read(token),state);
     }catch{return invalid()}
   }
-  return {open:command=>view(db.open(command)),pay,drain};
+  return {simulated:settings.simulated,open:command=>view(db.open(command)),pay,drain};
 }

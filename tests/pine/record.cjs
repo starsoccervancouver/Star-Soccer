@@ -29,7 +29,8 @@ footer{bottom:68px;display:block;color:#a8c3d1;font-size:21px}
 <footer><div id="line"><div id="progress"></div></div><span id="count"></span>Fictional test &nbsp; / &nbsp; Stripe test mode &nbsp; / &nbsp; Local inbox</footer>`;
 async function run(){
  const {preview}=await import('../scripts/start-coach-starter.mjs');
- const provider=(await import('../private-attendance/sandbox.mjs')).sandbox();
+ const simulated=process.env.PINE_OFFLINE==='yes';
+ const provider=simulated?(await import('../private-attendance/simulated.mjs')).simulated():(await import('../private-attendance/sandbox.mjs')).sandbox();
  const {startMailbox}=await import('../private-attendance/pine-mail.mjs');
  const key=secret(),demo=await preview({headless:true,viewport:view,backupKey:key});
  const {app,club}=demo,rows=table=>app.storage.sql.exec('SELECT * FROM '+table+' ORDER BY rowid').toArray();
@@ -47,7 +48,7 @@ async function run(){
      throw e;
    }
  };
- app.env.PINE_TEST={provider:tracked,mailbox};
+ app.env.PINE_TEST={provider:tracked,mailbox,simulated};
  const retryTimer=setInterval(()=>app.env.PINE_TEST.drain?.().catch(()=>{}),2000);
  const clips=[];
  let active,stage,screen,rec,playback=true,pump;
@@ -90,7 +91,7 @@ async function run(){
    const dlg=owner.getByRole('dialog'),field=k=>dlg.locator('[name="'+k+'"]');
    screen=await demo.browser.newContext({viewport:{width:W,height:H},recordVideo:{dir:path.join(process.env.RUNNER_TEMP,'raw'),size:{width:W,height:H}}});
    await screen.route('**/*',r=>r.abort());
-   stage=await screen.newPage();rec=stage.video();await stage.setContent(shell);started=Date.now();
+   stage=await screen.newPage();rec=stage.video();await stage.setContent(simulated?shell.replace('Stripe test mode','SIMULATED PAYMENT').replace('Mobile walkthrough','Offline preview'):shell);started=Date.now();
    pump=(async()=>{while(playback){if(active)try{await frame(active)}catch(e){if(!playback)break}await sleep(60)}})();
    await show(owner,1,'Academy owner','One camp, two dates','Pine Academy is starting with three places. Follow one family from the public page to the final payment record.','TEST CAMP   /   C$90.50 PACKAGE',3100);
    await press(btn(owner,'New camp'));
@@ -106,7 +107,7 @@ async function run(){
    await sleep(1250);await press(btn(dlg,'Close'));
    const parent=await demo.staffPage(null);parent.setDefaultTimeout(12000);
    await parent.goto(link);await parent.getByRole('heading',{name:data.title}).waitFor();
-   assert.ok((await parent.locator('body').innerText()).includes('Stripe sandbox'));
+   assert.ok((await parent.locator('body').innerText()).includes(simulated?'simulated payment':'Stripe sandbox'));
    await show(parent,4,'Parent','Open the camp link','Parents can see the dates and full price on a phone. They can register without making an account.','WORKS   /   BRANDED SIGN-UP',3300);
    await press(parent.locator('aside a'));
    const family={player:'Alex Vale',guardian:'Jamie Vale',birthDate:(now.getUTCFullYear()-10)+'-01-01',email:'jamie@pine.test'};
@@ -130,7 +131,7 @@ async function run(){
    assert.equal(mailbox.messages.length,0);
    const token=await parent.locator('input[name=token]').inputValue();
    const pay=btn(parent,'Pay C$90.50 in test mode');
-   await show(parent,6,'Test checkout','Choose a test card','This page uses Stripe’s sandbox API. The two buttons below the camp dates let us test a decline and a successful payment.','TEST METHODS   /   NO CARD ENTRY',4100);
+   await show(parent,6,'Test checkout','Choose a test card',simulated?'Stripe verification is unavailable. Both card responses in this run are simulated locally.':'This page uses Stripe’s sandbox API. The choices below the dates let us test a decline and a successful payment.','TEST METHODS   /   NO CARD ENTRY',4100);
    await press(parent.locator('[value=decline]'));
    await sleep(700);
    await press(pay);
@@ -145,7 +146,7 @@ async function run(){
    await entry.getByText('C$90.50 due',{exact:true}).waitFor();
    await entry.getByText('Confirmation waits for payment',{exact:true}).waitFor();
    await show(owner,8,'Academy owner','The spot stays held','Staff see the unpaid balance. A family that leaves here still occupies a place. We need a time limit for unpaid reservations.','GAP   /   RELEASE ABANDONED SPOTS',4400);
-   await show(parent,9,'Parent','Retry with Visa','Jamie can try the second test card on the same booking. The server checks the amount and currency with Stripe before recording payment.','RETRY   /   SAME PAYMENT REQUEST',3600);
+   await show(parent,9,'Parent','Retry with Visa',simulated?'Jamie tries a second card on the same booking. The server checks the amount and currency against the simulated response.':'Jamie can try the second test card on the same booking. The server checks the amount and currency with Stripe before recording payment.','RETRY   /   SAME PAYMENT REQUEST',3600);
    assert.ok(await parent.locator('[value=visa]').isChecked());
    await press(pay);await outcome('paid');
    const verify=()=>{
@@ -157,7 +158,7 @@ async function run(){
      assert.equal(rows('ol_event').filter(e=>e.action==='pine-confirmation-sent').length,1);
    };
    verify();
-   await show(parent,10,'Parent','Payment verified','Stripe returned a successful test payment. Pine recorded C$90.50 and automatically sent the confirmation.','VERIFIED   /   C$0.00 DUE',3600);
+   await show(parent,10,'Parent',simulated?'Simulated success':'Payment verified',simulated?'Pine recorded a simulated C$90.50 payment and automatically sent the confirmation to a local inbox.':'Stripe returned a successful test payment. Pine recorded C$90.50 and automatically sent the confirmation.','VERIFIED   /   C$0.00 DUE',3600);
    const msg=mailbox.messages[0];
    assert.equal(msg.to,family.email);assert.equal(msg.subject,'Pine Academy | Registration confirmed');
    for(const term of [family.player,data.title,data.venue,'C$90.50','C$0.00'])assert.ok(msg.text.includes(term));
@@ -195,9 +196,9 @@ async function run(){
    assert.equal(await dlg.locator('.camp-receipt').count(),1);
    assert.equal(await btn(dlg,'Void payment').count(),0);
    verify();
-   await show(owner,14,'Final check','One payment, one email','Replaying the payment made no extra Stripe request and sent no second email. Live card entry and delivery to real inboxes still need testing.','TEST COMPLETE   /   C$90.50 SETTLED',5200);
+   await show(owner,14,'Final check','One payment, one email',simulated?'Pine kept one record and one email after a retry. We still need to verify the payment against Stripe’s sandbox.':'Replaying the payment made no extra Stripe request and sent no second email. Live card entry and delivery to real inboxes still need testing.','TEST COMPLETE   /   C$90.50 SETTLED',5200);
    fs.writeFileSync(path.join(dir,'scenes.json'),JSON.stringify(clips,null,2));
-   console.log('PASS Stripe sandbox decline and success, two rosters, one payment, one SMTP message, no duplicate after restart.');
+   console.log(simulated?'PASS simulated decline and success, SMTP captured, Stripe API unverified.':'PASS Stripe sandbox decline and success, two rosters, one payment, one SMTP message, no duplicate after restart.');
  }finally{
    clearInterval(retryTimer);await mailbox.close();playback=false;if(pump)await pump;
    if(screen){await screen.close();if(rec)await rec.saveAs(path.join(process.env.RUNNER_TEMP,'walk.webm'))}

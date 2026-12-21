@@ -19,7 +19,7 @@ function patch(file,changes,append=''){
   writeFileSync(dest,source+append);
 }
 for(const f of ['pine-ledger.mjs','pine-ledger.test.mjs','pine-mail.mjs','mail.test.mjs',
-  'pine-checkout.mjs','pine-stripe.mjs','sandbox.mjs','provider.test.mjs'])
+  'pine-checkout.mjs','pine-stripe.mjs','simulated.mjs','sandbox.mjs','provider.test.mjs'])
   copyFileSync(new URL(f,import.meta.url),join(base,f),constants.COPYFILE_EXCL);
 copyFileSync(new URL('record.cjs',import.meta.url),join(target,'tests/pine-stripe-record.cjs'),constants.COPYFILE_EXCL);
 patch('programme-page.mjs',[], '\nexport {page,response,escape,money,dateLabel,time};\n');
@@ -33,7 +33,7 @@ patch('cloudflare/starter-worker.mjs',[
 patch('registration-http.mjs',[
   ["registrationHandler({club,","registrationHandler({checkout,club,"],
   ["return registrationPage(club,current,request.method,ticket,accepting);",
-   "const screen=registrationPage(club,current,request.method,ticket,accepting);\n      if(!checkout||request.method!=='GET')return screen;\n      const hint=current?.terms?.priceCents?'Next, pay in the Stripe sandbox. No real money moves.':'No payment is collected here.';\n      return new Response((await screen.text()).replace('No payment is collected here.',hint),{status:screen.status,headers:screen.headers});"],
+   "const screen=registrationPage(club,current,request.method,ticket,accepting);\n      if(!checkout||request.method!=='GET')return screen;\n      const hint=current?.terms?.priceCents?checkout.simulated?'Next, try a simulated payment. No real money moves.':'Next, pay in the Stripe sandbox. No real money moves.':'No payment is collected here.';\n      return new Response((await screen.text()).replace('No payment is collected here.',hint),{status:screen.status,headers:screen.headers});"],
   ["const {ticket,...input}=fields;","const {ticket,...input}=fields;\n    if(checkout&&!/^[a-z0-9][a-z0-9._+-]{0,63}@pine\\.test$/i.test(input.email))return respond('invalid');"],
   ["return registrationResult(club,result);","if(checkout&&result.status==='confirmed'&&result.priceCents>0)return checkout.open(claim.requestId);\n      return registrationResult(club,result);"]
 ]);

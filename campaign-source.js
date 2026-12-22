@@ -105,6 +105,20 @@
   if(typeof module!=='undefined' && module.exports){module.exports=api;return;}
   let storage;
   try{storage=root.sessionStorage;}catch{/* The getter can also be denied. */}
+  // A new tagged click must not inherit a previous visit, and a fresh
+  // external referral must not inherit an earlier ad's campaign.
+  let external=false,referrer='',nav;
+  try {
+    if(storage)referrer=root.document?.referrer || '';
+    nav=root.performance?.getEntriesByType?.('navigation')?.[0]?.type;
+    const previous=new URL(referrer);
+    external=previous.origin!==root.location.origin && !['starsoccer.ca','www.starsoccer.ca'].includes(previous.hostname);
+  } catch { /* Referrer unavailable. */ }
+  const incoming=parseSearch(root.location.search);
+  const newEntry=nav!=='reload' && nav!=='back_forward' && (external || incoming.values?.utm_medium==='paid_social');
+  if(newEntry && !incoming.present) {
+    try {storage?.removeItem(storageKey);} catch {storage=null;}
+  }
   const campaign=create(root.location.search,storage);
   const landingKey='star-soccer-landing-v1';
   function withVisit(record) {
@@ -117,13 +131,6 @@
   function readLanding(now) {
     try {
       const raw=storage?.getItem(landingKey);
-      const referrer=root.document?.referrer || '';
-      let newEntry=false;
-      try {
-        const previous=new URL(referrer);
-        const nav=root.performance?.getEntriesByType?.('navigation')?.[0]?.type;
-        newEntry=previous.origin!==root.location.origin && !['starsoccer.ca','www.starsoccer.ca'].includes(previous.hostname) && nav==='navigate';
-      } catch { /* Empty or unavailable referrer. */ }
       if(raw && !newEntry) {
         const record=JSON.parse(raw);
         if(Number.isSafeInteger(record?.time) && record.time<=now && now-record.time<maxAge)
@@ -137,7 +144,7 @@
     } catch { return null; }
   }
   const landing=readLanding(Date.now());
-  const campVersion=/^SS-(?:CAMP-V2|CAMP-DROPIN-V1|DAY-CAMP-V1)$/;
+  const campVersion=/^SS-(?:CAMP-V2|CAMP-DROPIN-V[12]|DAY-CAMP-V1)$/;
   const sourceAt=(age)=>age>=0 && age<maxAge && channels.includes(landing?.source)?landing.source:'Unknown';
   root.StarCampaignSource=Object.freeze({appendPrivate(data) {
     this.append(data);

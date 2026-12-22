@@ -47,9 +47,9 @@ function snapshot(second={}){
  }
  table('Families',['Family','Guardian name','Email','Secondary guardian email','Contact status']);
  table('Players',['Player','Player status','Source player ID','Age']);
- table(regs,['Reference','Source Gmail ID','Received at','Parent email','Child','Registration kind','Status','Age',
+ table(regs,['utm_campaign','utm_source','utm_medium','Visit ID','Landing page path','Reference','Source Gmail ID','Received at','Parent email','Child','Registration kind','Status','Age',
   'Player history at registration','Requested option','Weekday','Next session date','Processing notes','Camp session keys','Confirmation Gmail ID']);
- table('Bookings',['Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
+ table('Bookings',['Original landing page','Original traffic source','Original visit ID','Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
   'Agreed per-visit CAD','Start date','Covered dates','Accepted date']);
  table('Attendance',['Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status']);
  table(sessions,['Session','Source session ID','Session status','Date','Venue','Time','Capacity','Expected headcount (owner reported)','Session rate CAD'],
@@ -402,4 +402,25 @@ test('current Dec 25 drop-in quote covers two paid sessions while the V1 quote k
   assert.deepEqual(booking.fields,{'Agreed per-visit CAD':60,'Due now CAD':60*(index+1),'Verified applied CAD':0});
  }
  assert.equal(f.count('Payments'),0);
+});
+
+test('tagged V2 drop-in survives authenticated Formspree intake and native placement',async t=>{
+ const message=formMessage();
+ message.payload.headers[1].value=message.payload.headers[1].value.replace(ref,'SS-CAMP-20261221-A100');
+ const visit='76543210-1111-4111-8111-123456789012';
+ const body=Buffer.from(message.payload.body.data,'base64url').toString()
+  .replace(ref,'SS-CAMP-20261221-A100').replace('SS-CAMP-DROPIN-V1','SS-CAMP-DROPIN-V2').replaceAll('2026-12-24','2026-12-25')+
+  '\nVisit ID: '+visit+'\nLanding page path: /camps.html\nOriginal traffic source: Paid\nCampaign source (URL tag): facebook\nCampaign medium (URL tag): paid_social\nCampaign name (URL tag): 120253402540120380_120253402540130380';
+ message.payload.body.data=Buffer.from(body).toString('base64url');
+ const event=classifyMessage(message,{},'owner@example.test');
+ const f=fixture(t,{second:{Date:'2026-12-25','Source session ID':'winter-christmas-pm:2026-12-25'}});
+ assert.equal((await f.native.mailboxEvent(event,{confirmedDraftFlow:true,campPlacementSince:since,now:new Date(now)})).status,'placed');
+ const {fields,ownerWorkflows}=require('../private-attendance/owner-workflows.mjs');
+ const data=Object.fromEntries(Object.keys(fields).map(key=>[key,[]]));
+ for(const key of ['registrations','bookings'])data[key]=await f.rows(key,fields[key]);
+ assert.equal(data.bookings[0].fields['Original visit ID'],visit);
+ const report=ownerWorkflows(data,{now,notices:[],calendar:[],desk:{sessions:[]}});
+ assert.equal(report.campAds.length,1);
+ assert.equal(report.campAds[0].channel,'Facebook');
+ assert.equal(report.campAds[0].state,'Unpaid');
 });

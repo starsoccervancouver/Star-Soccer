@@ -306,14 +306,14 @@ async function checkFootballNews(page, base) {
       return route.abort();
     });
     // Exercise both full camp weeks before the first session closes for registration.
-    await page.addInitScript(()=>{
+    await page.addInitScript(offset=>{
       if(window===window.top)return;
-      const NativeDate=Date,offset=NativeDate.parse('2026-12-14T19:00:00Z')-NativeDate.now();
+      const NativeDate=Date;
       window.Date=class extends NativeDate {
         constructor(...args){super(...(args.length?args:[NativeDate.now()+offset]));}
         static now(){return NativeDate.now()+offset;}
       };
-    });
+    },Date.parse('2026-12-14T19:00:00Z')-Date.now());
     await page.goto(`http://127.0.0.1:${server.address().port}/tests/browser.html`);
     await page.locator('body[data-result]').waitFor({timeout:120000});
     console.log(await page.locator('#status').textContent());

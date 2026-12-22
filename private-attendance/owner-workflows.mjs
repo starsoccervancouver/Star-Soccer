@@ -1,3 +1,4 @@
+import {campAdReport} from './camp-ad-report.mjs';
 import {sessionTimes,vancouverInstant} from './airtable-roster.mjs';
 import reviewedPrograms from '../program-catalog.json' with {type:'json'};
 import {assignmentConflict} from './schedule-conflicts.mjs';
@@ -10,15 +11,15 @@ const eligible=b=>b&&['Accepted','Completed'].includes(b['Booking status']);
 export const fields={
 families:['Family'],players:['Player','Family'],
 draftLog:['Email key','Email kind','Status','Review detail','Source record'],
-registrations:['Reference','Received at','Source Gmail ID','Status','Family','Player','Booking','Next session date','Visit ID','utm_source','Player history at registration','Confirmation Gmail ID'],
-bookings:['Booking reference','Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
-payments:['Method','Family','Players associated (not allocation)','Verification','Direction','Source payment ID','Evidence reference','Payment reference','Amount CAD','Training portion CAD','Thank-you gift CAD'],
+registrations:['Reference','Received at','Source Gmail ID','Status','Family','Player','Booking','Next session date','Visit ID','utm_source','utm_medium','utm_campaign','Registration kind','Player history at registration','Confirmation Gmail ID'],
+bookings:['Booking reference','Original visit ID','Booking status','Booking type','Family','Player','Start date','Agreed booked CAD','Due now CAD','Upcoming booked CAD','Charge review','Charge CAD','Attendance-adjusted charge CAD','Balance CAD','Verified applied CAD'],
+payments:['Payment date','Method','Family','Players associated (not allocation)','Verification','Direction','Source payment ID','Evidence reference','Payment reference','Amount CAD','Training portion CAD','Thank-you gift CAD'],
 allocations:['Payment','Booking','Review status','Applied CAD'],
 intake:['Received date','Message ID','Review','Candidate amount CAD','Next action'],
 sessions:['Session','Source session ID','Date','Time','Venue','Coach','Calendar series ID','Session status','Expected headcount (owner reported)'],
 attendance:['Player','Booking','Session','Session date','Attendance status','Coverage state','Covered session key','Billing review','Enrollment'],
 staff:['Name','Hourly rate CAD'],expenses:['Expense ID','Supplier','Category','Expense status','Amount CAD','Notes','Date'],
-attribution:['Registration reference','Visit ID','utm_source']};
+attribution:['Registration reference','Visit ID','utm_source','utm_medium','utm_campaign']};
 export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,draftStates=[],draftError,published,reviewControls}){
  const lines=[],items=[],line=(group,text)=>lines.push({group,text}),item=(group,title,action,link)=>items.push({group,title,action,link});
  if(published===null)item('Weekly programs','Weekly catalog unavailable','Check the published program feed and latest website deployment.','https://starsoccer.ca/program-catalog.json');
@@ -109,7 +110,7 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
  closeout.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
  coachPay(data,now,line,item);
  attributionReport({data,books,paid,refunds,unknown,line,item});
- return {lines,items,closeout};
+ return {lines,items,closeout,campAds:campAdReport(data)};
 }
 function sessionReport({sessions,active,books,desk,calendar,calendarReason,now,line,item,closeout}){
  const ownerSessions=new Map((desk?.sessions||[]).map(s=>[s.sessionId,s]));

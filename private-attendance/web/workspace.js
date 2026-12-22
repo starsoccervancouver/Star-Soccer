@@ -1760,6 +1760,37 @@
   }
   return panel;
  }
+ function campAdPayments(rows){
+  const detail=node('details'),cad=new Intl.NumberFormat('en-CA',{style:'currency',currency:'CAD'});
+  const paid=rows.filter(row=>row.state==='Paid');
+  detail.append(node('summary','Camp ad payments · '+paid.length+' fully paid of '+rows.length+' tagged'),
+   node('p','By registration date in Vancouver. Tags identify the ad link used. Only verified allocations count. Refunds reduce totals.','small'));
+  if(!rows.length)detail.append(node('p','No matching tagged camp registrations yet.'));
+  for(const channel of new Set(rows.map(row=>row.channel))){
+   const entries=rows.filter(row=>row.channel===channel);
+   const total=entries.reduce((sum,row)=>sum+Math.round((row.net||0)*100),0);
+   detail.append(node('h4',channel+' · '+entries.filter(row=>row.state==='Paid').length+' fully paid · '+cad.format(total/100)+' net applied'));
+   for(const row of entries){
+    const block=node('details'),amount=row.net==null?'':' · '+cad.format(row.net)+' of '+cad.format(row.fee);
+    block.append(node('summary',row.registered+' · '+row.kind+' · '+row.state+amount),
+     node('p','Campaign '+row.campaign+' · Ad '+row.ad,'small'));
+    if(/^rec[A-Za-z0-9]{14}$/.test(row.booking)){
+     const link=node('a','Open booking '+row.reference);
+     link.href='#view=books&balance=booking-'+row.booking;
+     block.append(link);
+    }else block.append(node('p',row.reference+' · Check registration and booking links.'));
+    for(const receipt of row.receipts){
+     const href=confirmedReceiptHref('family-'+row.family,receipt.id);
+     if(!href)continue;
+     const link=node('a',receipt.date+' · '+receipt.method+' · '+cad.format(receipt.amount)+' applied');
+     link.href=href;
+     const p=node('p');p.append(link);block.append(p);
+    }
+    detail.append(block);
+   }
+  }
+  return detail;
+ }
  let workflowLoading=false;
  async function renderOwnerWorkflow(){
   const pane=$('owner-workflow-panel'),content=$('owner-workflow-content');if(!pane.open||data?.independentAcademy||profile?.role!=='owner'||workflowLoading)return;
@@ -1778,6 +1809,7 @@
     const link=node('a',new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'short',timeZone:'America/Vancouver'}).format(new Date(r.finished))+' Vancouver · '+r.revision.slice(0,7));
     link.href='https://github.com/starsoccervancouver/Star-Soccer/actions/runs/'+r.id;link.target='_blank';link.rel='noopener noreferrer';release.append(link);
    }else release.append(document.createTextNode('Unavailable'));
+   if(Array.isArray(data.campAds))content.append(campAdPayments(data.campAds));
    content.append(close,release);if(data.reviewControls)content.append(ownerReviewControls(data.reviewControls));
    if(/^[0-9a-f]{40}$/.test(data.coachRevision||'')){
     const build=node('p','Fieldesk running revision · '),link=node('a',data.coachRevision.slice(0,7));

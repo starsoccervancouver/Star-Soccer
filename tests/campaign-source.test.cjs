@@ -158,6 +158,7 @@ test('camp forms carry the first entry and classify Google Search conservatively
     for(const [pathname,label,version] of [
       ['/christmas-camp-registration.html','Registration version','SS-CAMP-V2'],
       ['/boxing-camp-registration.html','Registration version','SS-CAMP-DROPIN-V1'],
+      ['/boxing-camp-registration.html','Registration version','SS-CAMP-DROPIN-V2'],
       ['/pro-d-camp-registration.html','Intake version','SS-DAY-CAMP-V1']
     ]){
       const form=new FormData();

@@ -217,6 +217,103 @@
   ledgerRevision++;ledgerTrail=[];$('ledger-output').replaceChildren();$('ledger-filter').reset();
   $('ledger-kind').replaceChildren(new Option('Upcoming and review',''));$('nav-ledger').hidden=true;
  }
+ function campTools(output,record,revision){
+  if(profile?.role!=='owner')return;
+  const el=(tag,text='')=>{const x=document.createElement(tag);x.textContent=text;return x;};
+  const pane=el('details'),form=el('form'),status=el('p');
+  pane.className='ledger-corrections';status.setAttribute('role','status');
+  pane.append(el('summary','Camp bookings & payments'),form,status);output.append(pane);
+  const current=()=>revision===ledgerRevision&&tab==='ledger'&&pane.isConnected;
+  let loaded=false;
+  pane.ontoggle=async()=>{
+   if(!pane.open||loaded)return;
+   loaded=true;status.textContent='Checking bookings and sessions…';
+   let data;
+   try{data=await api('v1/ledger/camp-change',{action:'options'});}
+   catch{loaded=false;status.textContent='Could not load camp details. Close and reopen to retry.';return;}
+   if(!current())return;
+   const fields=el('div'),submit=el('button','Preview change');
+   function add(key,label,type,required=true,parent=fields){
+    const list=Array.isArray(type),x=el(list?'select':'input'),wrapper=el('label',label);
+    x.name=key;x.required=required;
+    if(list){
+     if(key!=='action'&&key!=='sessions')x.append(new Option('Choose…',''));
+     for(const r of type)x.append(new Option(r.label,r.id));
+    }else{x.type=type;if(type==='number'){x.min='0';x.step='0.01';}}
+    wrapper.append(x);parent.append(wrapper);return x;
+   }
+   const action=add('action','Action',[{id:'package',label:'Create or combine a camp package'},
+    {id:'price',label:'Correct a package price'},{id:'deposit',label:'Match a deposited transfer'},
+    {id:'date',label:'Confirm a missing bank deposit date'},{id:'move',label:'Move a verified allocation'}],true,form);
+   submit.type='submit';form.append(fields,status,submit);
+   if(['Bookings','Email Intake'].includes(record?.kind))action.value='deposit';
+   if(record?.kind==='Payment Allocations')action.value='move';
+   if(record?.kind==='Payments'&&data.undated.some(p=>p.id===record.source_id))action.value='date';
+   let command,busy=false;
+   const reset=()=>{command=null;submit.textContent='Preview change';status.textContent='No email will be sent. Attendance marks stay unchanged.';};
+   function render(){
+    fields.replaceChildren();reset();
+    const act=action.value;
+    if(act==='date'){
+     const payment=add('paymentId','Verified transfers missing a date',data.undated);
+     if(record?.kind==='Payments')payment.value=record.source_id;
+     add('depositDate','Deposit date shown by the bank','date');
+     status.textContent=data.undated.length?'A fully allocated payment can qualify for a receipt draft. Nothing will be sent.':'No allocated transfers are awaiting a bank date.';
+    }else if(act==='package'){
+     const p=add('playerId','Player',data.players);
+     if(record?.kind==='Players')p.value=record.source_id;
+     const sessions=add('sessions','Select all dates in one block',data.sessions);
+     sessions.multiple=true;sessions.size=7;
+    }else{
+     if(act==='move'){
+      const line=add('allocationId','Original allocation',data.allocations);
+      if(record?.kind==='Payment Allocations')line.value=record.source_id;
+     }
+     const booking=add('bookingId',act==='move'?'Correct booking':'Booking',data.bookings);
+     if(record?.kind==='Bookings')booking.value=record.source_id;
+    }
+    if(act==='package'||act==='price')add('feeCents',act==='package'?'Package fee in CAD (blank for pricing review)':'Correct fee in CAD','number',act==='price');
+    if(act==='deposit'){
+     const msg=add('messageId','Deposited Gmail message ID','text');
+     if(record?.kind==='Email Intake')msg.value=record.label;
+     add('reference','Interac reference','text');
+     add('amountCents','Amount received in CAD','number').min='0.01';
+     add('depositDate','Verified bank deposit date (blank if unknown)','date',false);
+     add('sentId','Existing sent receipt Gmail ID (optional)','text',false);
+    }
+    add('reason','Reason for the change','text').maxLength=300;
+   }
+   action.onchange=render;form.oninput=reset;render();
+   form.onsubmit=async event=>{
+    event.preventDefault();if(busy||!current())return;
+    const values=new FormData(form),input={id:command?.id||crypto.randomUUID()};
+    for(const [key,value] of values){
+     if(key==='sessions')input.sessions=values.getAll(key);
+     else if(key.endsWith('Cents'))input[key]=value===''?null:Math.round(Number(value)*100);
+     else if(value.trim())input[key]=value.trim();
+    }
+    if(command)input.preview=command.preview;
+    busy=true;const controls=[...form.elements];controls.forEach(x=>x.disabled=true);
+    try{
+     const result=await api('v1/ledger/camp-change',input);
+     if(!current())return;
+     if(result.saved){
+      homeUnpaidState='idle';resetBooks();resetFamilyRecords();rosterCheckedAt=0;
+      notice('Camp change saved. Check the booking in Operations Ledger.');
+      showLedger({view:'record',id:result.recordId});
+     }else{
+      command={id:input.id,preview:result.preview};
+      status.textContent=result.summary;submit.textContent='Apply this change';
+     }
+    }catch(e){
+     if(!current())return;
+     if(e.status===409||e.status===400)reset();
+     status.textContent=command?'Save not confirmed. Retry without changing the form to check the same change.':
+      'Check capacity, active roster links, the original deposit and the agreed amount. '+(e.code||e.message);
+    }finally{busy=false;controls.forEach(x=>x.disabled=false);}
+   };
+  };
+ }
  function showLedger(query={view:'overview'},back=false){
   if(profile?.role!=='owner'||!data?.nativeLedgerAvailable||tab!=='ledger')return;
   const revision=++ledgerRevision,output=$('ledger-output');
@@ -240,6 +337,7 @@
    if(result.checkpointChecked)output.append(element('p','Ledger snapshot · '+new Date(result.checkpointChecked).toLocaleString()));
    if(ledgerTrail.length>1)output.append(action('Back',()=>{ledgerTrail.pop();showLedger(ledgerTrail.at(-1),true);}));
    else if(query.view==='record')output.append(action('Ledger overview',()=>showLedger()));
+   if(result.live&&(result.tables||['Players','Bookings','Email Intake','Payment Allocations','Payments'].includes(result.record?.kind)))campTools(output,result.record,revision);
    if(result.tables){
     $('ledger-kind').replaceChildren(new Option('Upcoming and review',''),...result.tables.map(t=>new Option(t.kind,t.kind)));
     output.append(action(result.live||result.checkpointChecked?'Ledger Books':'Staging Books',()=>showLedger({view:'books'})));
@@ -2243,7 +2341,8 @@
  let booksAsOf='',booksReceipts=new Map();
  const hasFinanceRole=()=>profile?.role==='owner'||(profile?.role==='admin'&&profile.familyAccess===true);
  const canViewBooks=()=>!booksDenied&&(!!openingView||data?.booksAvailable===true)&&hasFinanceRole();
- const sessionDue=row=>(row.scope==='session'||row.scope==='booking'&&(row.pastBookingBalance===true||row.attendanceBilled===true))&&row.status==='due'&&Number.isFinite(row.amountDue)&&row.amountDue>0;
+ const sessionDue=row=>((row.scope==='session'||row.scope==='booking'&&(row.pastBookingBalance===true||row.attendanceBilled===true))&&row.status==='due'||
+  row.scope==='booking'&&row.status==='package'&&row.bookingType==='Camp package')&&Number.isFinite(row.amountDue)&&row.amountDue>0;
  const advanceLimit=row=>['upcoming','package','due'].includes(row.status)&&row.bookingId?
   (row.amountUpcoming>0?row.amountOutstanding:row.advanceAvailable)||0:0;
  const matchesTarget=(row,kind,id)=>kind==='player'?!row.familyId&&row.playerId===id:(kind==='family'?row.familyId:row.bookingId)===id;

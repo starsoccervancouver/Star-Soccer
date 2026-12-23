@@ -50,18 +50,23 @@ function snapshot(second={}){
  table(regs,['utm_campaign','utm_source','utm_medium','Visit ID','Landing page path','Reference','Source Gmail ID','Received at','Parent email','Child','Registration kind','Status','Age',
   'Player history at registration','Requested option','Weekday','Next session date','Processing notes','Camp session keys','Confirmation Gmail ID']);
  table('Bookings',['Original landing page','Original traffic source','Original visit ID','Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
-  'Agreed per-visit CAD','Start date','Covered dates','Accepted date']);
- table('Attendance',['Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status']);
+  'Agreed per-visit CAD','Start date','Covered dates','Accepted date','Fixed-price package','Notes','Family reference']);
+ table('Attendance',['Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status','Coach notes']);
  table(sessions,['Session','Source session ID','Session status','Date','Venue','Time','Capacity','Expected headcount (owner reported)','Session rate CAD'],
   dates.map((date,i)=>({id:sessionIds[i],createdTime:day,cellValuesByFieldId:{Session:'Winter Camp',
    'Source session ID':keys[i],'Session status':'Confirmed',Date:date,Venue:'Kitsilano Turf',Time:'12:30–3:30 PM',
    Capacity:1,'Session rate CAD':60,...(i===1?second:{})}})));
- table('Email Intake',['Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID',
+ table('Email Intake',['Candidate amount CAD','Message ID','Source','Sender','Subject','Received date','Kind','Review','Gmail thread ID',
   'Original message link','Next action','Parent email','Parent name','Player name','Requested training','Web client reference','Body excerpt']);
  table('Email Draft Log',['Email key','Email kind','Source record','Status','Review detail','Recipient','Gmail draft ID','Gmail thread ID','Sent Gmail ID']);
  table('Email Templates',['Template','Version','HTML'],[{id:'template',createdTime:day,cellValuesByFieldId:{
   Template:'Camp Email Master',Version:'REVIEW05 / Pro-D',HTML:'<img src="logo"><h1>{{CAMP_TITLE}}</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p><p>Thanks,<br>Romeo</p><img src="signature">'}}]);
- for(const name of ['Payments','Payment Allocations','Recurring Enrollments','RSVP Reminders'])table(name,['Name']);
+ table('Payments',['Payment reference','Source payment ID','Amount CAD','Payment date','Method','Direction','Verification','Verified by','Family reference','Evidence reference','Payment context']);
+ table('Payment Allocations',['Allocation ID','Amount CAD','Review status','Notes','Booking reference']);
+ link('Payments','Family','Families','Payments');
+ link('Payment Allocations','Payment','Payments','Payment Allocations');
+ link('Payment Allocations','Booking','Bookings','Payment Allocations');
+ for(const name of ['Recurring Enrollments','RSVP Reminders'])table(name,['Name']);
  for(const name of ['Players',regs,'Bookings','Email Intake'])link(name,'Family','Families',name);
  for(const name of [regs,'Bookings','Attendance'])link(name,'Player','Players',name);
  for(const name of [regs,'Attendance'])link(name,'Booking','Bookings',name);
@@ -71,11 +76,11 @@ function snapshot(second={}){
  return {base,checked:day,tables};
 }
 
-function fixture(t,{second,baseId=base}={}){
+function fixture(t,{second,baseId=base,readDeposit}={}){
  const db=openStore();
  t.after(()=>db.close());
  importSnapshot(db,snapshot(second));
- const connect=()=>createNativeWorkerRouting(db,()=>day,{baseId,clock:()=>now,placementSince:since});
+ const connect=()=>createNativeWorkerRouting(db,()=>day,{baseId,clock:()=>now,placementSince:since,readDeposit});
  const native=connect();
  const rows=(table,fields)=>native.call('ledger-rows',{table,fields});
  const count=kind=>db.get('SELECT COUNT(*) AS n FROM ol_record WHERE kind=?',kind).n;
@@ -423,4 +428,235 @@ test('tagged V2 drop-in survives authenticated Formspree intake and native place
  assert.equal(report.campAds.length,1);
  assert.equal(report.campAds[0].channel,'Facebook');
  assert.equal(report.campAds[0].state,'Unpaid');
+});
+
+const ownerActor={role:'owner',email:'owner@example.test'};
+const noticeId='1111222233338888';
+function transfer({amount=120,memo='Taylor Example 12.23 and 12.24',id=noticeId,reference='CAFAKE01',deposited=true}={}){
+ const value='$'+amount.toFixed(2);
+ return classifyMessage({id,threadId:id,internalDate:String(now+10000),labelIds:deposited?['incoming','deposited']:['incoming'],
+  payload:{mimeType:'text/plain',headers:[
+   {name:'From',value:'notify@payments.interac.ca'},{name:'Subject',value:'Interac e-Transfer: Different Sender sent you '+value+'. Claim your deposit!'},
+   {name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=payments.interac.ca'}],
+   body:{data:Buffer.from('Message: '+memo+' Transfer Details Reference Number: '+reference+' Amount: '+value+' (CAD)').toString('base64url')}}},
+  {'Payments - Incoming':'incoming','Payments - Incoming/Deposited':'deposited'},ownerActor.email);
+}
+async function registerCamp(f){
+ const event={...form(),child:'Taylor Example'};
+ const receive=()=>f.native.mailboxEvent(event,{campPlacementSince:since,confirmedDraftFlow:true,now:new Date(now)});
+ assert.equal((await receive()).status,'placed');
+ const [b]=await f.rows('bookings',['Player','Family']);
+ return {bid:b.id,pid:b.fields.Player[0],fid:b.fields.Family[0],receive};
+}
+const command=fields=>({id:crypto.randomUUID(),reason:'Fictional owner approval',...fields});
+const apply=async(f,input)=>{
+ const request=body=>f.native.call('camp-change',{actor:ownerActor,input:body});
+ const {preview}=await request(input);
+ assert.ok(preview);
+ const result=await request({...input,preview});
+ assert.ok(result.saved);
+ assert.equal((await request({...input,preview})).duplicate,true);
+ return result;
+};
+test('an incoming claim gets a later Deposited label, retries by Gmail ID and provider reference, and waits for the actual date',async t=>{
+ const f=fixture(t),{bid}=await registerCamp(f);
+ const claim=transfer({deposited:false});assert.equal(claim,null);
+ await f.native.mailboxEvent(claim,{});assert.equal(f.count('Payments'),0);
+ for(const e of [transfer(),transfer(),transfer({id:'1111222233339999'})])await f.connect().mailboxEvent(e,{});
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
+ const [b]=await f.rows('bookings',['Verified applied CAD','Due now CAD']);
+ assert.equal(b.id,bid);assert.equal(b.fields['Verified applied CAD'],120);assert.equal(b.fields['Due now CAD'],0);
+ const [p]=await f.rows('payments',['Payment date','Evidence reference']);
+ assert.equal(p.fields['Payment date'],undefined);assert.match(p.fields['Evidence reference'],/1111222233338888; Interac CAFAKE01/);
+ const {receipt}=require('../private-attendance/draft-rules.mjs');
+ const data={families:await f.rows('families',['Email'])};
+ const candidate=receipt(data,(await f.rows('payments',['Direction','Amount CAD','Verification','Family','Method']))[0],day,{allocatedOnly:true});
+ assert.match(candidate.review,/actual payment date/);
+});
+test('an ambiguous child, conflicting reference or date and a claim-only message never allocate',async t=>{
+ for(const variant of ['duplicate','wrong date','wrong amount','claim']){
+  const f=fixture(t),{fid}=await registerCamp(f);
+  if(variant==='duplicate')await f.native.ledger.save('players',{Player:'Taylor Example','Player status':'Active','Source player ID':'second',Family:[fid]},{key:'Source player ID'});
+  const e=transfer(variant==='wrong date'?{memo:'Taylor Example 12.23 and 12.26'}:variant==='wrong amount'?{amount:40}:{});
+  if(variant==='claim')e.verified=false;
+  for(let n=0;n<2;n++)await f.native.mailboxEvent(e,{});
+  assert.equal(f.count('Payment Allocations'),0);assert.equal(f.count('Payments'),0);
+  assert.equal((await f.rows('intake',['Kind','Review'])).find(x=>x.fields.Kind==='Payment claim').fields.Review,'Needs clarification');
+ }
+});
+test('one exact camp reference accepts two partial deposits without charging twice, even on restart',async t=>{
+ const f=fixture(t);await registerCamp(f);
+ for(const [i,amount] of [40,80].entries()){
+  const e=transfer({amount,memo:'Camp '+ref,id:'111122223333888'+i,reference:'CAFAKE2'+i});
+  await f.native.mailboxEvent(e,{});await f.connect().mailboxEvent(e,{});
+  assert.equal((await f.rows('bookings',['Verified applied CAD']))[0].fields['Verified applied CAD'],i?120:40);
+ }
+ assert.equal(f.count('Payments'),2);assert.equal(f.count('Payment Allocations'),2);
+});
+test('owner verifies an imported deposit, preserves the sent placeholder for review, and cannot replay a second allocation',async t=>{
+ let verified=false;
+ const sentId='1234567890abcdef';
+ const f=fixture(t,{readDeposit:async()=>({...transfer(),verified,sentId,recipient:'synthetic@example.test'})});
+ const {bid}=await registerCamp(f);
+ await f.native.mailboxEvent({...transfer(),verified:false},{});
+ const input=command({action:'deposit',bookingId:bid,messageId:noticeId,reference:'CAFAKE01',amountCents:12000,depositDate:day,sentId});
+ await assert.rejects(apply(f,input),/DEPOSIT_NOT_VERIFIED/);verified=true;
+ const result=await apply(f,input);
+ assert.ok(result.receiptId);assert.equal(f.count('Payment Allocations'),1);
+ await f.native.mailboxEvent(transfer(),{});
+ await f.native.ledger.save('registrations',{'Confirmation Gmail ID':'aaaabbbbccccdddd'},{id:(await f.rows('registrations',[]))[0].id});
+ f.mail.sent=async id=>id;f.mail.create=async()=>assert.fail('Never recreate a sent email');
+ await f.draftJob();await f.draftJob();
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
+ const logs=await f.rows('draftLog',['Email key','Sent Gmail ID','Status']);
+ const log=logs.find(r=>r.fields['Email key']==='Receipt:'+result.receiptId);
+ assert.equal(log.fields.Status,'Review');assert.equal(log.fields['Sent Gmail ID'],sentId);
+});
+test('a manual owner package can replace dated charges once while preserving status and notes, then reprice with audit history',async t=>{
+ const f=fixture(t);
+ const ledger=f.native.ledger;
+ const p=await ledger.save('players',{Player:'Fictional Pickup','Player status':'Active','Source player ID':'temporary'},{key:'Source player ID'});
+ for(const [i,sid] of sessionIds.entries()){
+  const source='coach:'+sid+':'+p.id;
+  const b=await ledger.save('bookings',{'Source booking ID':source,'Booking reference':source,Player:[p.id],'Booking status':'Accepted',
+   'Booking type':'Drop-in','Charge review':'Agreed','Charge CAD':60,'First session':[sid],'Covered dates':dates[i],'Start date':dates[i]},{key:'Source booking ID'});
+  await ledger.save('attendance',{'Source coverage key':source,'Coverage state':'Active','Session date':dates[i],Session:[sid],Player:[p.id],
+   Booking:[b.id],'Attendance status':i?'Not marked':'Present','Coach notes':'Early pickup'},{key:'Source coverage key'});
+ }
+ const input=command({action:'package',playerId:p.id,sessions:sessionIds,feeCents:10000});
+ for(const role of ['coach','admin'])await assert.rejects(f.native.call('camp-change',{actor:{...ownerActor,role,familyAccess:true},input}),/OWNER_ONLY/);
+ const {preview}=await f.native.call('camp-change',{actor:ownerActor,input});
+ await assert.rejects(f.native.call('camp-change',{actor:ownerActor,input:{...input,preview,feeCents:1}}),/STALE/);
+ const result=await apply(f,input);
+ assert.equal(f.count('Attendance'),2);
+ const seats=await f.rows('attendance',['Coach notes','Attendance status','Booking']);
+ assert.ok(seats.every(x=>x.fields['Coach notes']==='Early pickup'&&x.fields.Booking[0]===result.bookingId));
+ assert.deepEqual(seats.map(x=>x.fields['Attendance status']).sort(),['Not marked','Present']);
+ await apply(f,command({action:'price',bookingId:result.bookingId,feeCents:9000}));
+ const bills=await f.rows('bookings',['Agreed booked CAD','Booking status']);
+ assert.equal(bills.filter(x=>x.fields['Booking status']==='Accepted').length,1);
+ assert.equal(bills.reduce((v,x)=>v+x.fields['Agreed booked CAD'],0),90);
+ assert.equal(f.db.get("SELECT count(*) n FROM ol_event WHERE action='camp-correction'").n,2);
+ await f.draftJob();await f.draftJob();
+ assert.equal(f.drafts.length,0);
+});
+test('a second session at capacity blocks the complete manual package and no price is invented when pending',async t=>{
+ const f=fixture(t,{second:{'Expected headcount (owner reported)':1}});
+ const p=await f.native.ledger.save('players',{Player:'Synthetic Manual','Player status':'Active'},{key:'Player'});
+ const input=command({action:'package',playerId:p.id,sessions:sessionIds,feeCents:null});
+ await assert.rejects(apply(f,input),/CAMP_FULL/);assert.equal(f.count('Bookings'),0);
+ await apply(f,{...input,sessions:sessionIds.slice(0,1)});
+ const b=(await f.rows('bookings',['Charge CAD','Charge review']))[0].fields;
+ assert.equal(b['Charge CAD'],undefined);assert.equal(b['Charge review'],'Needs pricing confirmation');
+});
+
+
+test('owner can move one verified allocation between covered sibling bookings and correct a price only above the paid amount',async t=>{
+ const f=fixture(t),{bid,fid}=await registerCamp(f);
+ await f.native.mailboxEvent(transfer(),{});
+ const ledger=f.native.ledger;
+ for(const sid of sessionIds)await ledger.save('sessions',{Capacity:3},{id:sid});
+ const sibling=await ledger.save('players',{Player:'Sibling Example','Player status':'Active',Family:[fid]},{key:'Player'});
+ const second=await apply(f,command({action:'package',playerId:sibling.id,sessions:sessionIds,feeCents:13000}));
+ const [line]=await f.rows('allocations',['Payment','Booking','Applied CAD']);
+ assert.deepEqual(line.fields.Booking,[bid]);
+ const move=command({action:'move',bookingId:second.bookingId,allocationId:line.id});
+ await apply(f,move);
+ await assert.rejects(apply(f,{...move,id:crypto.randomUUID()}),/ALLOCATION_CONFLICT/);
+ await assert.rejects(apply(f,command({action:'price',bookingId:second.bookingId,feeCents:11000})),/PRICE_CONFLICT/);
+ const balances=await f.rows('bookings',['Verified applied CAD','Due now CAD']);
+ assert.equal(balances.find(x=>x.id===bid).fields['Verified applied CAD'],0);
+ assert.equal(balances.find(x=>x.id===second.bookingId).fields['Verified applied CAD'],120);
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
+ assert.equal((await f.rows('allocations',[]))[0].id,line.id);
+ await f.connect().mailboxEvent(transfer(),{});
+ assert.deepEqual((await f.rows('allocations',['Booking']))[0].fields.Booking,[second.bookingId]);
+});
+test('an earlier unresolved notice is safely rechecked on authenticated proof and an owner can confirm its date',async t=>{
+ const f=fixture(t,{readDeposit:async()=>transfer()}),{bid}=await registerCamp(f);
+ await f.native.mailboxEvent({...transfer(),verified:false},{});
+ await f.connect().mailboxEvent(transfer(),{});
+ const cmd=command({action:'deposit',bookingId:bid,messageId:noticeId,reference:'CAFAKE01',amountCents:12000,depositDate:day});
+ assert.equal(f.count('Payment Allocations'),1);
+ await assert.rejects(apply(f,{...cmd,depositDate:'2026-12-17'}),/DATE_CONFLICT/);
+ await apply(f,cmd);
+ const [p]=await f.rows('payments',['Payment date']);
+ assert.equal(p.fields['Payment date'],day);
+ assert.equal(f.count('Payment Allocations'),1);assert.equal(f.count('Payments'),1);
+});
+test('a conflicting camp reference and a family name with an unverified middle name never resolve by amount alone',async t=>{
+ for(const event of [transfer({memo:'Taylor Example winter camp SS-CAMP-ANOTHER-ACCOUNT'}),{...transfer(),payer:'Synthetic Other Parent',memo:''}]){
+  const f=fixture(t);await registerCamp(f);
+  await f.native.mailboxEvent(event,{});await f.native.mailboxEvent(event,{});
+  assert.equal(f.count('Payment Allocations'),0);assert.equal(f.count('Payments'),0);
+ }
+});
+
+
+test('a missing session retries the original form and reaches one draft after the slot is restored',async t=>{
+ const f=fixture(t,{second:{'Source session ID':'missing-slot'}});
+ const waiting=await f.receive();
+ assert.equal(waiting.status,'review');assert.equal(waiting.retryable,true);
+ assert.equal(f.count('Bookings'),0);assert.equal(f.count('Attendance'),0);
+ await f.native.ledger.save('sessions',{'Source session ID':keys[1]},{id:sessionIds[1]});
+ for(let i=0;i<2;i++){await f.receive(originalId,f.connect());await f.draftJob();}
+ await f.assertPlaced();assert.equal(f.drafts.length,1);
+});
+test('the owner repair re-reads the labelled deposit and original sent receipt on both preview and apply',async t=>{
+ const {createCloudMail}=require('../private-attendance/gmail-cloud.mjs');
+ const {STAR_SOCCER_OWNER}=require('../private-attendance/deployment-config.mjs');
+ let enabled=true,recipient='synthetic@example.test',reads=0,cloud;
+ const f=fixture(t,{readDeposit:data=>cloud.readDeposit(data)}),{bid}=await registerCamp(f);
+ await f.native.mailboxEvent({...transfer(),verified:false},{});
+ const memory=new Map(),storage={get:k=>memory.get(k),put:(k,v)=>memory.set(k,v),delete:k=>memory.delete(k),
+  transaction:async fn=>fn(storage),setAlarm:()=>{}};
+ const sentId='aaaabbbbcccc1234';
+ const fetchFn=async(url,options)=>{
+  const {hostname,pathname}=new URL(url);
+  if(hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture',refresh_token:'fixture',scope:'https://www.googleapis.com/auth/gmail.modify'});
+  assert.equal(hostname,'gmail.googleapis.com');assert.equal(options.method||'GET','GET');
+  if(pathname.endsWith('/profile'))return Response.json({emailAddress:STAR_SOCCER_OWNER,historyId:'1'});
+  if(pathname.endsWith('/labels'))return Response.json({labels:[{id:'x',name:'Payments - Incoming/Deposited'}]});
+  const fake=(id,labelIds,headers,plain,ms)=>Response.json({id,labelIds,threadId:id,internalDate:String(now+ms),
+   payload:{mimeType:'text/plain',headers:Object.entries(headers).map(([name,value])=>({name,value})),body:{data:Buffer.from(plain).toString('base64url')}}});
+  if(pathname.endsWith('/messages/'+noticeId)){
+   reads++;
+   return fake(noticeId,enabled?['x']:[],{From:'notify@payments.interac.ca',Subject:'Interac e-Transfer: Other Sender sent you $120.00. Claim your deposit!',
+     'Authentication-Results':'mx.google.com; dmarc=pass header.from=payments.interac.ca'},
+    'Message: Taylor Example winter camp Transfer Details Reference Number: CAFAKE01 Amount: $120.00 (CAD)',10000);
+  }
+  assert.ok(pathname.endsWith('/messages/'+sentId));
+  return fake(sentId,['SENT'],{From:'Star Soccer <'+STAR_SOCCER_OWNER+'>',To:recipient,Subject:'Star Soccer payment receipt | Taylor Example'},
+    'Star Soccer received CAD $120.00 by Interac e-transfer on *[VERIFY\nDEPOSIT DATE BEFORE SENDING]* for Taylor Example’s winter camp.',20000);
+ };
+ const env={COOKIE_KEY:'fixture-only',LEDGER_DATA_PROVIDER:'native',AIRTABLE_CONFIG:JSON.stringify({baseId:base}),CAMP_AUTO_PLACE_SINCE:since};
+ cloud=createCloudMail(storage,env,{fetchFn,clock:()=>now,nativeLedger:f.native.ledger,nativeEvent:f.native.mailboxEvent});
+ const login=await cloud.handle('start',{labelFiling:true});
+ await cloud.handle('finish',{state:new URL(login.url).searchParams.get('state'),browser:login.browser,code:'fixture'});
+ const input=command({action:'deposit',bookingId:bid,messageId:noticeId,reference:'CAFAKE01',amountCents:12000,depositDate:day,sentId});
+ const {preview}=await f.native.call('camp-change',{actor:ownerActor,input});
+ const confirm=()=>f.native.call('camp-change',{actor:ownerActor,input:{...input,preview}});
+ enabled=false;await assert.rejects(confirm(),/DEPOSIT_NOT_VERIFIED/);
+ enabled=true;recipient='someone-else@example.test';await assert.rejects(confirm(),/DEPOSIT_NOT_VERIFIED/);
+ assert.equal(f.count('Payments'),0);recipient='synthetic@example.test';
+ assert.ok((await confirm()).saved);assert.ok((await confirm()).duplicate);
+ assert.equal(reads,4);assert.equal(f.count('Payment Allocations'),1);assert.equal(f.count('Payments'),1);
+});
+
+
+test('the bank date action rechecks the same labelled transfer and only fills an absent date once',async t=>{
+ let proof=transfer();
+ const f=fixture(t,{readDeposit:async()=>proof});
+ await registerCamp(f);await f.native.mailboxEvent(proof,{});
+ const request=input=>f.native.call('camp-change',{actor:ownerActor,input});
+ const {undated}=await request({action:'options'});
+ assert.equal(undated.length,1);
+ const cmd=command({action:'date',paymentId:undated[0].id,depositDate:day});
+ proof={...proof,verified:false};await assert.rejects(request(cmd),/NOT_VERIFIED/);
+ proof=transfer();await apply(f,cmd);
+ assert.equal((await request({action:'options'})).undated.length,0);
+ await assert.rejects(request({...cmd,id:crypto.randomUUID()}),/DATE_CONFLICT/);
+ const [receipt]=await f.rows('payments',['Payment date','Amount CAD']);
+ assert.equal(receipt.fields['Payment date'],day);assert.equal(receipt.fields['Amount CAD'],120);
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
 });

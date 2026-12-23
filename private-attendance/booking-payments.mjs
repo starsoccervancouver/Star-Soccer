@@ -52,7 +52,7 @@ function availableCents(row,item,credit=false){
   if(!['session','booking'].includes(row.scope)||!['upcoming','package','due'].includes(row.status))return null;
   return row.amountUpcoming>0?cents(row.amountOutstanding):cents(row.advanceAvailable);
  }
- if(collectibleBooking(row)&&row.status==='due'||credit&&row.scope==='booking'&&row.status==='package')return cents(row.amountDue);
+ if(collectibleBooking(row)&&row.status==='due'||(credit||row.bookingType==='Camp package')&&row.scope==='booking'&&row.status==='package')return cents(row.amountDue);
  return null;
 }
 function matchesBalance(fields,item,posted){

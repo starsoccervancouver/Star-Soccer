@@ -3012,6 +3012,13 @@ div.book-review-actions { margin:.3rem 0 .7rem 1.55rem; gap:.35rem; }
 .record-history-links a,.record-history summary,#automation-history summary {display:flex;align-items:center;min-height:44px;font-weight:600;cursor:pointer}
 :is(.record-history,#automation-history) summary::after {content:'+';margin-inline-start:.6rem}
 :is(.record-history,#automation-history) details[open]>summary::after,.record-history[open]>summary::after,#automation-history[open]>summary::after {content:'−'}
+.ledger-corrections {padding:1rem;border:1px solid #b6c9db;border-radius:.75rem;min-width:0}
+.ledger-corrections summary {font-weight:700;cursor:pointer}
+.ledger-corrections :is(form,form div,label) {display:grid;gap:.6rem;min-width:0;grid-template-columns:minmax(0,1fr)}
+.ledger-corrections form {margin-top:1rem}
+.ledger-corrections :is(select,input) {width:100%;min-width:0;min-height:44px;padding:.5rem;box-sizing:border-box}
+.ledger-corrections select[multiple] {height:12rem}
+.ledger-corrections [role=status] {font-weight:600}
 #ledger-output button {min-height:44px;text-align:start;white-space:normal}
 
 /* Keep the existing summary tiles. Expose the records behind each count. */

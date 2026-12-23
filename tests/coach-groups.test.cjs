@@ -17,7 +17,7 @@ test('upcoming group order follows the requested timezone on successive renders'
 
 test('winter camps have two browsing groups across days and slots, without merging records',()=>{
  const sessions=[row(1,'2026-12-21',{label:'Christmas AM'}),row(2,'2026-12-22',{label:'Christmas PM',time:'12:30–3:30 PM'}),row(3,'2026-12-28',{label:'Boxing Week AM'}),row(4,'2027-01-01',{label:'Winter Camp Week 2'})];
- const result=groups.groups(sessions);assert.equal(result.length,2);assert.deepEqual(result.map(g=>g.label),['Winter Camp — Week 1','Winter Camp — Week 2']);
+ const result=groups.groups(sessions,{now:new Date('2026-12-20T12:00:00Z')});assert.equal(result.length,2);assert.deepEqual(result.map(g=>g.label),['Winter Camp — Week 1','Winter Camp — Week 2']);
  assert.deepEqual(result.map(g=>g.sessionIds),[[rid(1),rid(2)],[rid(3),rid(4)]]);assert.equal(groups.sameGroup(sessions[0],sessions[1]),false);
  assert.equal(groups.groups([row(5,'2026-12-23',{label:'Wednesday training'})])[0].kind,undefined);
  assert.equal(groups.groups([row(6,'2027-12-21',{label:'Winter Camp'})])[0].kind,undefined);

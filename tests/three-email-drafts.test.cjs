@@ -333,3 +333,37 @@ test('Gmail history reconciles a consumed owner test draft once, including a ren
  assert.equal(await observeDraftSend(opt),true);assert.equal(fields['Sent Gmail ID'],'sent-42');
  assert.equal(await observeDraftSend(opt),false);assert.equal(writes,1);
 });
+
+test('native receipts require a real date, verified lines and the saved sender signature, then survive a rejected create',async()=>{
+ const {receipt}=require('../private-attendance/draft-rules.mjs');
+ const {draftMailbox,mime}=require('../private-attendance/draft-mailbox.mjs');
+ const s=await setup(),d=s.d,owner='coach@example.test';
+ d.templates[0].fields.HTML=template.replace('<img src="signature">','<td><div class="gmail_signature"><img src="old"></div></td>');
+ const row=d.payments[0],strict=()=>receipt(d,row,today,{allocatedOnly:true});
+ const paid=row.fields['Payment date'];row.fields['Payment date']='2026-02-30';
+ assert.match(strict().review,/actual payment date/);row.fields['Payment date']=paid;
+ const line=d.allocations.pop();assert.match(strict().review,/complete allocation/);d.allocations.push(line);
+ const signature='<div><img src="alias-logo">Saved signoff</div>';
+ let alias=owner,reads=0;
+ const client=()=>draftMailbox({owner,read:async path=>{
+  reads++;assert.equal(path,'settings/sendAs/coach%40example.test');
+  return {sendAsEmail:alias,signature,verificationStatus:'accepted'};
+ }});
+ alias='other@example.test';await assert.rejects(client().withSignature(strict()),/SIGNATURE/);alias=owner;
+ const signed=await client().withSignature(strict());
+ assert.match(signed.html,/Saved signoff/);assert.doesNotMatch(signed.html,/src="old"/);
+ assert.match(signed.html,/60\.00/);assert.match(signed.html,/20\.00/);
+ assert.match(Buffer.from(mime(signed),'base64url').toString(),/^From: coach@example.test\r\nTo: owner@example.test/);
+ const {processDraft}=require('../private-attendance/draft-job.mjs');
+ const storage={get:async k=>s.map.get(k),put:async(k,v)=>s.map.set(k,v),transaction:f=>f(storage)};
+ const old={},db={nativeCampPlacement:true,save:async(table,patch)=>{assert.equal(table,'draftLog');Object.assign(old,patch);}};
+ const create=s.mail.create;let attempts=0;
+ const mail={...s.mail,withSignature:client().withSignature,create:async candidate=>{
+  assert.equal(candidate.from,owner);
+  if(!attempts++)throw Error('GMAIL_401');
+  return create(candidate);
+ }};
+ const run=()=>processDraft({c:strict(),old,storage,db,mail});
+ await assert.rejects(run(),/GMAIL_401/);assert.equal(old.Status,'Review');assert.equal(s.count,0);
+ await run();await run();assert.equal(old.Status,'Draft');assert.equal(s.count,1);assert.ok(old['Gmail draft ID']);
+});

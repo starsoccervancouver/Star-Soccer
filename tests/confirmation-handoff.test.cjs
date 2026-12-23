@@ -8,7 +8,8 @@ const ref='SS-CAMP-EXAMPLE-001',sourceId='1000000000000abc',key='Confirmation:b'
 const received='2026-12-17T16:00:00.000Z',version='SS-CAMP-DROPIN-V1';
 const subject='Star Soccer camp registration confirmed';
 const pending='Player placed on the verified dated roster. Owner confirmation draft pending.';
-const footer='<p>Thanks,<br>Romeo</p><img src="signature"><a href="https://starsoccer.ca">Star Soccer</a>';
+const signature='<div class="gmail_signature"><img src="signature"><a href="https://starsoccer.ca">Star Soccer</a></div>';
+const footer='<p>Thanks,<br>Romeo</p><td>'+signature+'</td>';
 const template='<img src="logo"><h1>Registration confirmed</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p>'+footer;
 const headers=values=>Object.entries(values).map(([name,value])=>({name,value}));
 const body=html=>({data:Buffer.from(html).toString('base64url')});
@@ -54,6 +55,7 @@ async function setup(){
    Object.assign(data.draftLog[0].fields,patch);
   }};
  const mail={...draftMailbox({owner,read:async path=>{
+  if(path==='settings/sendAs/'+encodeURIComponent(owner))return {sendAsEmail:owner,verificationStatus:'accepted',signature};
   if(path==='messages/'+sourceId)return original;
   if(path==='messages')return {};
   assert.fail('Unexpected mailbox read '+path);
@@ -77,7 +79,7 @@ test('authentic camp waits for both exact Coach Desk seats, retries once and rec
  const {c}=s.drafts[0],raw=Buffer.from(mime(c),'base64url').toString();
  assert.equal(Buffer.from(raw.match(/^Subject: =\?UTF-8\?B\?(.+)\?=$/m)[1],'base64').toString(),subject);
  assert.ok(raw.includes('Message-ID: <'+marker(key)+'@starsoccer.ca>'));
- assert.ok(c.html.includes(footer));assert.match(c.html,/2026-12-23.*2026-12-24.*CAD \$120\.00/);
+ assert.equal(c.from,owner);assert.ok(c.html.includes(footer));assert.match(c.html,/2026-12-23.*2026-12-24.*CAD \$120\.00/);
  assert.equal(s.registration['Processing notes'],pending);
  const sent=message(c.html);s.drafts.pop();s.mail.sent=async(id,recipient)=>recipient===to&&id===sent.id?id:null;
  assert.equal(await s.observe(sent),true);assert.equal(await s.observe(sent),false);

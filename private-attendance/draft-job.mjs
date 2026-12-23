@@ -23,6 +23,13 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
  const baseline=first||{at:new Date(now).toISOString(),bookings:data.bookings.filter(x=>accepted(x.fields)).map(x=>x.id),payments:data.payments.filter(x=>previouslyVerified(x.fields)).map(x=>x.id)};
  if(!first)await storage.put(sourceKey,baseline);
  const logs=new Map(data.draftLog.map(r=>[r.fields['Email key'],r]));
+ const conflicted=new Set();
+ if(logs.size!==data.draftLog.length){
+  const seen=new Set();
+  for(const {fields:f} of data.draftLog){
+   const k=f['Email key'];if(seen.has(k))conflicted.add(k);seen.add(k);
+  }
+ }
  const candidates=[];
  // Start with the last successful scan so registrations arriving between
  // deployment and the first scan can qualify without replaying old bookings.
@@ -45,6 +52,7 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
  }
  const open=(kind,id)=>{const r=logs.get(kind+':'+id);return r&&actionable.has(r.fields.Status);};
  for(const r of data.bookings){
+  if(db.nativeCampPlacement&&/^owner-camp:/.test(r.fields['Source booking ID']||'')&&!open('Confirmation',r.id))continue;
   if(open('Confirmation',r.id)||(accepted(r.fields)||automatic.has(r.id))&&!baseline.bookings.includes(r.id)&&!logs.has('Confirmation:'+r.id))candidates.push(['Confirmation',r]);
  }
  for(const r of data.payments){
@@ -81,15 +89,15 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
    if(!data[name]&&!(bookingMailOnly&&['enrollments','programs','suppression'].includes(name)))data[name]=await db.list(name,draftFields[name]);
   }
   if(!preflight)await storage.put('mail-drafts:source-check',new Date(now).toISOString());
-  let firstError;
+  let firstError=conflicted.size?Error('GMAIL_DUPLICATE_LOG'):null;
   for(const [kind,r,expiry] of candidates){
    let c;
    if(kind==='Confirmation')c=confirmation(data,r,today,{automaticForm:automatic.has(r.id)});
-   if(kind==='Receipt')c=receipt(data,r,today);
+   if(kind==='Receipt')c=receipt(data,r,today,{allocatedOnly:!!db.nativeCampPlacement});
    if(kind==='Renewal')c=renewal(data,r,expiry,today);
    if(kind==='Renewal'&&expiry==='unknown'&&!coverageDay(r.fields['Approved coverage expiry'])){c.review='Confirm the approved coverage expiry.';delete c.obsolete;}
    const old=logs.get(c.key)?.fields||{};
-   if(old.Status==='Sent'||old.Status==='Obsolete')continue;
+   if(conflicted.has(c.key)||old.Status==='Sent'||old.Status==='Obsolete'||old['Sent Gmail ID'])continue;
    try{await processDraft({c,old,db,storage,mail,activatedAt:baseline.at});}catch(error){firstError??=error;}
   }
   if(firstError)throw firstError;
@@ -137,7 +145,7 @@ export async function observeDraftSend({message,db,storage,mail,owner}){
  return !!await processDraft({c,old,db,storage,mail,observedSentId:message.id,observedSentAt:gmailInstant(message.internalDate)});
 }
 export async function processDraft({c,old,db,storage,mail,observedSentId,observedSentAt,activatedAt,clock=Date.now}){
- if(old.Status==='Sent')return;
+ if(old.Status==='Sent'||old['Sent Gmail ID'])return;
  const lock=mailKey(c.key),state=await storage.get(lock);
  async function save(status,detail='',extra={},activity){
   const values={'Email key':c.key,'Email kind':c.kind,'Source record':c.source,Status:status,'Review detail':detail||'—',...extra};
@@ -241,6 +249,17 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
    registration:c.sourceRegistration,bookingSource:c.bookingSource,intake});
   if(placement)return save('Review',placement);
  }
+ // Resolve the actual Gmail sender before reserving a create request. A failed
+ // settings read must never be mistaken for an uncertain draft POST.
+ let outgoing=c;
+ if(db.nativeCampPlacement&&['Confirmation','Receipt'].includes(c.kind)&&mail.withSignature){
+  try{outgoing=await mail.withSignature(c);}
+  catch(error){
+   await save('Review','Check the verified Gmail sender and its saved signature. No draft was created.');
+   if(/^GMAIL_(?:429|5\d\d|401)$/.test(error.message))throw error;
+   return;
+  }
+ }
  const intent={to:c.to,signature:snapshot(c),phase:'prepared'};
  const acquired=resume || await storage.transaction(async tx=>{if(await tx.get(lock))return false;await tx.put(lock,intent);return true;});
  if(!acquired)return;
@@ -252,9 +271,12 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  });
  if(!claimed)return;
  let d;
- try{d=await mail.create(c);}
+ try{d=await mail.create(outgoing);}
  catch(error){
-  if(error.message==='GMAIL_429')await storage.put(lock,intent);
+  if(/^GMAIL_(401|403|429)$/.test(error.message)){
+   await storage.put(lock,intent);
+   await save('Review','Gmail declined the draft request. Check authorization or quota. Safe retry pending.',{Recipient:c.to});
+  }
   throw error;
  }
  if(!d?.id)throw Error('GMAIL_DRAFT_UNCERTAIN');

@@ -13,7 +13,7 @@ import {draftParentReportEmail,findParentReportEmail} from './parent-report-emai
 import {outcomeFiling} from './gmail-outcome-labels.mjs';
 import {reportCompletions} from './report-completions.mjs';
 import {coachInquiryPage,attentionPage,filterReportItems,matchAnalysisSource,attachCompletedInquiryNotes} from './attention-inbox.mjs';
-import {classifyMessage,depositLabel} from './gmail-message.mjs';
+import {classifyMessage,depositLabel,messageText,normalize} from './gmail-message.mjs';
 import {acceptedInquiry} from './inquiry-acceptance.mjs';
 import {airtableClient,syncLedgerEvent} from './gmail-ledger.mjs';
 import {campRetryTarget,searchAutomationHistory} from './automation-history.mjs';
@@ -81,7 +81,11 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
     ? env.CAMP_AUTO_PLACE_SINCE?.trim() : undefined;
   const draftStart=Date.parse('2026-11-22T07:30:00Z');
   const placementOptions=confirmedDraftFlow=>({campPlacementSince,confirmedDraftFlow,readPublished,now:new Date(clock()),
-    onCampPlaced,queueConfirmation:()=>storage.put(pendingConfirmationKey,true)});
+    onCampPlaced,queueConfirmation:async()=>{
+      await storage.put(pendingConfirmationKey,true);
+      const alarm=await storage.getAlarm?.();
+      if(storage.setAlarm&&(alarm==null||alarm>clock()+3000))await storage.setAlarm(clock()+3000);
+    }});
   async function token(grant){
     const res=await fetchFn(googleToken,{method:'POST',redirect:'manual',headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:AbortSignal.timeout(15000),body:new URLSearchParams({...grant,client_id:env.GOOGLE_CLIENT_ID,client_secret:env.GOOGLE_CLIENT_SECRET}).toString()});
     const data=await res.json().catch(()=>({}));
@@ -237,13 +241,21 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
                 try{return classifyMessage(await gmail(access,'messages/'+id,[['format','full']]),labels,STAR_SOCCER_OWNER,mailbox);}
                 catch(error){if(error.message==='GMAIL_404')return null;throw error;}
               }};
-            if(nativeEvent)await nativeEvent(event,options);
+            if(nativeEvent){
+              const result=await nativeEvent(event,options);
+              if(result?.retryable&&(previous?.attempts||0)<3)throw Error('PLACEMENT_READ_RETRY');
+              if(event?.type==='payment'&&event.verified){
+                // Persist the wake-up before acknowledging the Gmail queue entry.
+                await storage.put(pendingConfirmationKey,true);
+                await onCampPlaced?.();
+              }
+            }
             else await writeScannedLedgerEvent(writer,event,options,nativeRegistration);
             processedDeposit=event?.type==='payment'&&event.verified;
         }
         }catch(err){
           const attempts=(previous?.attempts||0)+1,at=clock();
-          const error=/^(?:AIRTABLE|GMAIL)_\d{3}$/.test(err.message)?err.message:'MESSAGE_RETRY';
+          const error=/^(?:(?:AIRTABLE|GMAIL)_\d{3}|PLACEMENT_READ_RETRY)$/.test(err.message)?err.message:'MESSAGE_RETRY';
           await storage.transaction(async tx=>{
             await tx.put('retry:'+id,{attempts,firstFailure:previous?.firstFailure||at,lastFailure:at,error,
               after:at+Math.min(86400000,retryDelay*2**Math.min(attempts-1,9))});
@@ -253,7 +265,7 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
         }
         await storage.transaction(async tx=>{
           if(previous)await tx.put('recovered:'+id,{attempts:(previous.attempts||0)+1,firstFailure:previous.firstFailure||null,completed:clock()});
-          await tx.delete(key);await tx.delete('retry:'+id);
+          await tx.delete(key);if(previous)await tx.delete('retry:'+id);
         });
       }
       const state=await storage.get('scan');
@@ -606,5 +618,26 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
     ctx.noteLabels??=await readLabels(ctx.access);
     return replyWorker(ctx.access,ctx.noteLabels,await storage.get('ownerAddress')||STAR_SOCCER_OWNER).run(input);
   }
-  return {cycle,handle,parentNotes,studioReplies,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
+  async function readDeposit({messageId,sentId,family,person}){
+    if(!native)throw Error('WRONG_LEDGER');
+    const {access}=await reportContext(),owner=await storage.get('ownerAddress')||STAR_SOCCER_OWNER;
+    const read=id=>gmail(access,'messages/'+id,[['format','full']]);
+    const event=classifyMessage(await read(messageId),await readLabels(access),STAR_SOCCER_OWNER,owner);
+    if(!event?.verified||event.type!=='payment'||event.id!==messageId)return null;
+    if(!sentId)return event;
+    const sent=await read(sentId),headers=sent.payload?.headers||[];
+    const values=name=>headers.filter(h=>h.name.toLowerCase()===name).map(h=>h.value);
+    const address=name=>values(name).length===1&&!/[,;]/.test(values(name)[0])&&values(name)[0].split('@').length===2?
+     values(name)[0].trim().toLowerCase().replace(/^.*<([^>]+)>$/,'$1'):'';
+    const recipient=address('to'),body=messageText(sent.payload);
+    const amounts=[...body.matchAll(/\$([\d,]+\.\d\d)\b/g)].map(m=>Number(m[1].replaceAll(',','')));
+    if(sent.id!==sentId||!sent.labelIds?.includes('SENT')||sent.labelIds.some(x=>['DRAFT','SPAM','TRASH'].includes(x))||
+       ![owner.toLowerCase(),STAR_SOCCER_OWNER,'romeo@starsoccer.ca'].includes(address('from'))||
+       !recipient||![family.Email,family['Secondary guardian email']].some(x=>x?.toLowerCase()===recipient)||
+       values('cc').length||values('bcc').length||!/^Star Soccer payment receipt\b/i.test(values('subject')[0]||'')||
+       !amounts.includes(event.amount)||!(' '+normalize(body)+' ').includes(' '+normalize(person.Player)+' ')||
+       !(Number(sent.internalDate)>=Date.parse(event.received)))return null;
+    return {...event,sentId,recipient};
+  }
+  return {cycle,handle,parentNotes,studioReplies,readDeposit,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
 }

@@ -114,11 +114,11 @@ export function confirmation(d,row,today,{automaticForm=false}={}){
     child:name,acceptedDate:b['Start date'],registeredAt:r['Received at']};
  });
 }
-export function receipt(d,row,today){
+export function receipt(d,row,today,{allocatedOnly=false}={}){
  return item('Receipt',row,({key})=>{
   const p=row.fields;if(!verified(p))return {obsolete:'Payment is no longer verified as incoming cash or Interac.'};
   const fid=single(p.Family),to=guardian(d,fid),date=p['Payment date'],amount=cents(p['Amount CAD']);
-  if(!dayPattern.test(date)||date>today||!(amount>0))fail('Confirm the actual payment date and positive CAD amount.');
+  if(!dayPattern.test(date)||!Number.isFinite(Date.parse(date))||!new Date(date).toISOString().startsWith(date)||date>today||!(amount>0))fail('Confirm the actual payment date and positive CAD amount.');
   const entries=d.allocations.filter(a=>a.fields.Payment?.includes(row.id)).map(a=>allocation(d,a,row.id,fid));
   const target=cents(p['Training portion CAD']??p['Amount CAD']);
   const complete=entries.length&&target>0&&target<=amount&&entries.every(x=>x)&&entries.reduce((n,x)=>n+x.amount,0)===target;
@@ -129,6 +129,8 @@ export function receipt(d,row,today){
    const booking=pick(d.sessions,single(b['First session']))?.Session||b['Booking reference'];
    lines.push(esc(name.Player)+' · '+esc(booking)+(dates?' · '+esc(dates):'')+' · '+money(part));
   }
+  if(allocatedOnly&&(!complete||lines.length!==entries.length||entries.some(({b})=>!['Accepted','Completed'].includes(b['Booking status'])||b['Charge review']!=='Agreed')))
+    fail('Verify the complete allocation to accepted bookings before drafting a receipt.');
   const booking=entries.length===1&&complete&&lines.length===1&&target===amount?entries[0].b:null;
   const unique=(d.payments||[]).filter(({fields:f})=>f.Family?.includes(fid)&&f['Payment date']===date&&cents(f['Amount CAD'])===amount);
   const manual=booking&&booking['Booking type']==='Drop-in'&&dayPattern.test(booking['Start date'])&&unique.length===1&&unique[0].id===row.id&&p.Method==='E-transfer'

@@ -65,6 +65,8 @@ function inspect(claim,matches,parts,bookings,sends){
   }
   const logs=sends.get(id)||[];
   const sentIds=new Set(logs.map(log=>gmailId(log['Sent Gmail ID'])));
+  if(logs.some(log=>log.Status==='Review'&&gmailId(log['Sent Gmail ID'])))
+    return {...pending('Fully allocated. Review the date on the existing sent receipt. Do not redraft.'),sentId:sentIds.size===1?[...sentIds][0]:undefined};
   if(!logs.length)
     return pending('Fully allocated. Check receipt history for a verified send.');
   if(sentIds.has(undefined)||sentIds.size!==1)
@@ -96,7 +98,7 @@ export function claimStates({intake=[],payments=[],bookings=[],allocations=[],dr
     for(const {id,fields} of bookings)if(bookingIds.has(id))destinations.set(id,fields);
     for(const {fields:f} of draftLog){
       const pid=/^Receipt:(.+)$/.exec(f['Email key'])?.[1];
-      if(paymentIds.has(pid)&&f.Status==='Sent')add(sends,pid,f);
+      if(paymentIds.has(pid)&&(f.Status==='Sent'||f.Status==='Review'&&gmailId(f['Sent Gmail ID'])))add(sends,pid,f);
     }
   }
   for(const [id,rows] of claims){

@@ -82,11 +82,23 @@ function exactReference(message,reference){
 }
 export function mime(c,to=c.to){
  const body=Buffer.from(c.html).toString('base64').match(/.{1,76}/g).join('\r\n');
- return Buffer.from(['To: '+to,'Subject: '+encoded(c.subject),'Message-ID: <'+marker(c.key)+'@starsoccer.ca>',
+ return Buffer.from([...(c.from?['From: '+c.from]:[]),'To: '+to,'Subject: '+encoded(c.subject),'Message-ID: <'+marker(c.key)+'@starsoccer.ca>',
   'MIME-Version: 1.0','Content-Type: text/html; charset=UTF-8','Content-Transfer-Encoding: base64','',body].join('\r\n')).toString('base64url');
 }
 export function draftMailbox({read,fetchFn,access,owner}){
  const verifiedTimes=new Map();
+ let sender;
+ async function withSignature(c){
+  if(!/^[\w.%+'-]+@[\w.-]+\.[a-z]{2,}$/i.test(owner))throw Error('GMAIL_SENDER');
+  const alias=owner.toLowerCase();
+  sender??=await read('settings/sendAs/'+encodeURIComponent(alias),[['fields','sendAsEmail,verificationStatus,signature']]);
+  if(sender?.verificationStatus!=='accepted'||sender.sendAsEmail?.toLowerCase()!==alias||
+     typeof sender.signature!=='string'||!sender.signature.trim()||/<(?:script|form|iframe)\b|\bSSMAIL-/i.test(sender.signature))throw Error('GMAIL_SIGNATURE');
+  const start=c.html.search(/<div\b[^>]*\bclass=["']gmail_signature["']/i);
+  const end=c.html.indexOf('</td>',start);
+  if(start<0||end<0||c.html.indexOf('class="gmail_signature"',start+50)>=0)throw Error('GMAIL_SIGNATURE_LAYOUT');
+  return {...c,from:alias,html:c.html.slice(0,start)+sender.signature+c.html.slice(end)};
+ }
  function verifiedMessage(m){
   const at=gmailInstant(m.internalDate);
   if(at)verifiedTimes.set(m.id,at);
@@ -161,7 +173,7 @@ export function draftMailbox({read,fetchFn,access,owner}){
   return message?{id,message}:null;
  }
  return {
-  getDraft,
+  getDraft,withSignature,
   async registrationSource(id){
    if(!/^[a-f0-9]{10,32}$/i.test(id))return null;
    let message;

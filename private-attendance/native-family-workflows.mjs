@@ -1,3 +1,4 @@
+import {ownerCampChange} from './camp-corrections.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {CoachError,deny} from './coach-store.mjs';
 import {classifyMessage,normalize} from './gmail-message.mjs';
@@ -80,7 +81,7 @@ function matches(filter){
  return row=>terms.some(term=>term(row));
 }
 
-export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clock=()=>Date.now(),preferenceFields,baseId,verifiedContacts={}}={}){
+export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clock=()=>Date.now(),readDeposit,preferenceFields,baseId,verifiedContacts={}}={}){
  const source=db.get('SELECT base,schema_json FROM ol_import');
  const schema=JSON.parse(source.schema_json),byName=new Map(schema.map(t=>[t.name,t])),byId=new Map(schema.map(t=>[t.id,t]));
  const revision=()=>db.get('SELECT coalesce(max(rowid),0) AS n FROM ol_event').n;
@@ -171,6 +172,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    return {id,createdTime:created.get(id),fields:structuredClone(row)};
   }
   const adapter={
+   recordId:(name,id)=>nativeIds.get(tables[name])?.get(id),
    list(name,fields,filter){
     if(changedSinceRead){
      projectCurrentBooks(records,today());
@@ -210,6 +212,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     if(!Object.keys(patch).length&&before&&same(before,row))continue;
     const status=statusField[kind];
     if(status&&Object.hasOwn(patch,status))db.run('UPDATE ol_record SET status=? WHERE id=?',patch[status],native);
+    if(kind==='Payments'&&patch['Payment date'])db.run('UPDATE ol_record SET day=? WHERE id=?',patch['Payment date'],native);
     const timing=activityForWrite({kind,patch,before,activity,mailEvent,time});
     db.run('INSERT INTO ol_event VALUES(?,?,?,?,?,?)','directory:'+randomUUID(),actor,'directory-record-updated',time,native,JSON.stringify({operation,fields:patch,activity:timing}));
    }
@@ -233,17 +236,18 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
   if(!result?.placed||!verified)return result;
   // capture has committed every inverse link and event. A failed read must
   // remain retryable even when the transaction itself succeeded.
-  let checked;
+  let checked,transient=false;
   try{
    checked=await verifyCampPlacement({...campReader,list:listCurrent},{event,...result});
   }catch{
+   transient=true;
    checked={placed:false,message:'Coach Desk could not read the saved camp roster. Retry this registration.'};
   }
   if(!checked.placed){
    await capture(actor,'camp-readback',adapter=>adapter.save('intake',{
     Review:'Needs clarification','Next action':checked.message
    },{id:result.intakeId}));
-   return {status:'review'};
+   return {status:'review',...(transient?{retryable:true}:{})};
   }
   await options.onCampPlaced?.();
   if(options.confirmedDraftFlow)await options.queueConfirmation?.();
@@ -398,6 +402,10 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     }
     return {delivered:true};
    });
+  },
+  campChange(actor,input){
+   checkSource();
+   return ownerCampChange({actor,input,db,projection:getCurrentProjection,capture,today,clock,readDeposit});
   },
   currentRecords:()=>getCurrentProjection().records,
   nativeHistory:getCurrentProjection,

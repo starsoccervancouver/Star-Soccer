@@ -30,6 +30,7 @@ export function createNativeWorkerRouting(db,today,options){
   'record-booking-payment':({actor,input})=>flows.payment(actor,input),
   'pending-booking-payments':()=>flows.pendingPayments(),
   'receipt-allocation-options':({actor,input})=>flows.paymentOptions(actor,input),
+  'camp-change':({actor,input})=>flows.campChange(actor,input),
   'books-outcome':({actor,input})=>flows.outcome(actor,input),
   'pass-visit':({actor,action,input})=>flows.pass(actor,action,input),
   'family-transfer-active':()=>({active:false}),

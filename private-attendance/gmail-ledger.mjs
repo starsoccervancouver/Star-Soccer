@@ -1,3 +1,4 @@
+import {memoTarget,noticeMatches} from './deposit-match.mjs';
 import {identifyCreditOwner} from './credit-owner.mjs';
 import {recordPrivateEvent} from './private-booking.mjs';
 import {recordPrivateSessionReply} from './private-session-reply.mjs';
@@ -105,7 +106,8 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
       if(!row)row=await db.save('intake',fields,{key:'Message ID'});
       else if(row.fields.Review!==review||review==='Needs clarification'&&row.fields['Next action']!==next)
         await db.save('intake',{Review:review,'Next action':next,Family:extras.Family},{id:row.id});
-      return placement?.placed?{...placement,intakeId:row.id,status:'placed'}:{status:'review'};
+      return placement?.placed?{...placement,intakeId:row.id,status:'placed'}:
+        {status:'review',...(/^Check the missing or duplicated session/.test(next)?{retryable:true}:{})};
     }
     if(existingIntake){
       if(e.type!=='payment'||existingIntake.fields.Review==='Matched')return;
@@ -116,6 +118,7 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
     }
     return db.save('intake',fields,{key:'Message ID'});
   }
+  if(e.type==='payment'&&entries.length>1)throw Error('PAYMENT_INTAKE_CONFLICT');
   if(e.type==='payment' && ['Ignore','Duplicate'].includes(existingIntake?.fields.Review))return;
   if(e.type==='payment'){
     // These migration holds predate live intake and require individual reconciliation.
@@ -169,8 +172,14 @@ export async function syncLedgerEvent(db,event,{campPlacementSince,confirmedDraf
       return intake('Registration candidate','Needs clarification','Check the original submission for this reference before retrying placement.',summary);
     }
     if(r['Confirmation Gmail ID']||r.Status==='Confirmed')return {status:'already-placed'};
-    if(r.Status==='Expected'&&r.Booking?.length===1&&existingIntake?.fields.Review==='Matched')
-      return {status:'already-placed',placed:true,intakeId:existingIntake.id,registrationId:registration.id,bookingId:r.Booking[0]};
+    if(r.Status==='Expected'&&r.Booking?.length===1&&existingIntake?.fields.Review==='Matched'){
+      const seats=await db.list('attendance',['Booking','Coverage state']);
+      // Only an incomplete, unconfirmed placement can re-enter the normal
+      // planner. It revalidates each original key, capacity and any voids.
+      const linked=seats.filter(a=>a.fields.Booking?.includes(r.Booking[0]));
+      if(linked.length>=request.slots.length||linked.some(a=>a.fields['Coverage state']!=='Active'))
+        return {status:'already-placed',placed:true,intakeId:existingIntake.id,registrationId:registration.id,bookingId:r.Booking[0]};
+    }
     if(!['Expected','Needs review','Processing'].includes(r.Status))
       return intake('Registration candidate','Needs clarification','Check the existing registration decision. No placement was changed.',summary);
   }
@@ -312,15 +321,12 @@ const unmatchedPayer='Deposit confirmed by owner label. Match payer and transfer
 const unresolvedMatch='Deposit confirmed by owner label. The existing family or booking match still needs review.';
 async function payment(db,e,intake,existingIntake) {
   const review = (reason,family) => intake('Payment claim','Needs clarification',reason,{'Candidate amount CAD':e.amount,...(family?{Family:[family.id]}:{})});
-  if(!e.verified)return review('Deposited label present. Verify notification source, transfer reference and CAD amount.');
+  const missingProof='Deposited label present. Verify notification source, transfer reference and CAD amount.';
+  if(!e.verified)return review(missingProof);
   const ref=e.ref.toUpperCase(),source='INTERAC-'+ref, amount=cents(e.amount);
   const holds=existingIntake?.fields;
   const receipts=await db.list('payments',['Family','Family reference','Amount CAD','Payment reference','Direction','Method','Verification','Source payment ID','Evidence reference','Allocation requested CAD','Verified signed CAD','Payment context','Payment Allocations','Credit owner']);
-  const sourceKeys=new Set([source,ref,e.id.toUpperCase(),'GMAIL:'+e.id.toUpperCase()]);
-  const identified=receipts.filter(({fields:f})=>{
-    const evidence=String(f['Evidence reference']||'').toUpperCase().match(/[A-Z0-9]+/g)||[];
-    return [f['Source payment ID'],f['Payment reference']].some(k=>sourceKeys.has(String(k||'').trim().toUpperCase()))||evidence.includes(ref)||evidence.includes(e.id.toUpperCase());
-  });
+  const identified=receipts.filter(({fields:f})=>noticeMatches(f,e));
   if(identified.length>1 || identified.some(p=>cents(p.fields['Amount CAD'])!==amount||p.fields.Direction&&p.fields.Direction!=='Incoming'))return review('Conflicting receipt evidence. Review the existing payment records.');
   let receipt=identified[0];
   const closed=holds?.Kind==='Payment claim' && holds.Review==='Matched';
@@ -341,20 +347,41 @@ async function payment(db,e,intake,existingIntake) {
   }
   if(closed)return;
   if(receipt && receipt.fields.Verification==='Verified' && !(receipt.fields['Payment context']||'').startsWith('Cloud Gmail intake.')){
+    if(db.nativeCampPlacement&&!receipt.fields['Payment Allocations']?.length)return review('Existing verified receipt. Review its booking allocation.');
     return intake('Payment claim','Matched','Deposited label reconciled with the existing verified receipt. Existing allocations retained.');
   }
   const fams=await db.list('families',['Family','Guardian name','Players']);
   const players=await db.list('players',['Player','Family']);
   const namedChildren=players.filter(p=>words(e.memo,p.fields.Player));
   let candidates=fams.filter(f=>matchesInteracGuardian(e.payer,f.fields['Guardian name']));
+  const native=db.nativeCampPlacement===true;
+  let middleNameOnly=false;
+  if(native&&!candidates.length&&normalize(e.payer).split(' ').length>=3){
+    const tokens=normalize(e.payer).split(' ');
+    // Allow a bank middle name to identify candidates, never a first name alone.
+    const possible=fams.filter(f=>normalize(f.fields['Guardian name'])===tokens[0]+' '+tokens.at(-1));
+    if(possible.length===1){candidates=possible;middleNameOnly=true;}
+  }
+  const target=native&&!receipt?.fields['Payment Allocations']?.length?await memoTarget(db,e,players,candidates):null;
+  if(middleNameOnly&&!target&&!receipt)return review('Deposit verified. Confirm the payer and booking before allocating.');
+  if(target?.review)return review('Deposit verified. Check the memo, agreed rate and exact booking before allocation.');
+  if(target)candidates=fams.filter(f=>f.id===target.familyId);
+  else if(native&&receipt?.fields.Verification==='Verified'&&receipt.fields.Family?.length===1)
+    candidates=fams.filter(f=>one(receipt.fields.Family,f.id));
   if(namedChildren.length)candidates=candidates.filter(f=>namedChildren.some(p=>p.fields.Family?.length===1&&p.fields.Family[0]===f.id));
   if(receipt?.fields.Family?.length===1)candidates=candidates.filter(f=>f.id===receipt.fields.Family[0]);
   const priorActions=String(holds?.['Next action']||'').split('\n');
-  const automaticHold=priorActions.every(line=>line===unmatchedPayer||line===unresolvedMatch);
+  const automaticHold=priorActions.every(line=>line===unmatchedPayer||line===unresolvedMatch||native&&(line===missingProof||line.startsWith('Deposit verified. ')));
+  if(native&&holds?.Review==='Needs clarification'&&!holds.Family?.length&&!automaticHold)return review(unresolvedMatch);
   if(holds?.Review==='Needs clarification' && !holds.Family?.length && !namedChildren.length && !automaticHold)return review(unresolvedMatch);
   if(candidates.length!==1 || (holds?.Family?.length&&!one(holds.Family,candidates[0].id)))return review(unmatchedPayer);
   const family=candidates[0];
   if(!receipt && receipts.some(p=>p.fields.Family?.includes(family.id)&&cents(p.fields['Amount CAD'])===amount&&!/^INTERAC-/i.test(p.fields['Source payment ID']||'')))return review('Possible earlier receipt of the same amount. Reconcile it before adding another payment.',family);
+  if(native&&!receipt&&!target){
+    const open=(await db.list('bookings',['Booking status','Family','Charge review','Charge CAD','Verified applied CAD']))
+     .filter(({fields:b})=>one(b.Family,family.id)&&b['Booking status']==='Accepted'&&b['Charge review']==='Agreed'&&b['Charge CAD']>b['Verified applied CAD']);
+    if(!open.length)return review('Deposit verified. No accepted, unpaid booking for this family. Confirm the dates before allocating.',family);
+  }
   if(receipt && receipt.fields.Verification!=='Verified'){
     if(receipt.fields.Family?.length!==1||receipt.fields.Family[0]!==family.id||receipt.fields['Payment Allocations']?.length)return review('Existing receipt needs family and allocation review before verification.',family);
     receipt=await db.save('payments',{Verification:'Verified',Method:'E-transfer','Verified by':depositedBy,
@@ -362,7 +389,7 @@ async function payment(db,e,intake,existingIntake) {
   }
   const receivedDay=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(e.received));
   if(!receipt)receipt=await db.save('payments',{'Payment reference':source,'Source payment ID':source,'Amount CAD':e.amount,Direction:'Incoming',Method:'E-transfer',Verification:'Verified',
-    Family:[family.id],'Verified by':depositedBy,'Evidence reference':'Gmail '+e.id+'; Interac '+e.ref,'Payment date':receivedDay,
+    Family:[family.id],'Verified by':depositedBy,'Evidence reference':'Gmail '+e.id+'; Interac '+e.ref,...(native?{}:{'Payment date':receivedDay}),
     'Payment context':'Cloud Gmail intake. Sender: '+e.payer+'. Notice dated '+e.received.slice(0,10)+'. '+(e.memo||'')},{key:'Source payment ID'});
   const matched = () => intake('Payment claim','Matched','Verified receipt reconciled with its booking allocation.',{Family:[family.id],'Candidate amount CAD':e.amount});
   const existing=await db.list('allocations',['Payment','Booking','Applied CAD','Review status','Notes']);
@@ -398,9 +425,10 @@ async function payment(db,e,intake,existingIntake) {
   const relevant=named?outstanding.filter(({fields})=>one(fields.Player,named)):outstanding;
   const only=relevant.length===1?relevant[0]:null;
   const uniqueExact=(!e.memo||named)&&only&&only.fields['Accepted date']&&only.fields['Accepted date']<=e.received.slice(0,10)&&cents(only.fields['Balance CAD'])>0&&cents(only.fields['Balance CAD'])<=amount;
-  const b=tomorrow?(prepaid&&(!explicit.length||explicit.length===1&&explicit[0].id===next.id)?next:null):explicit.length===1?explicit[0]:!explicit.length&&uniqueExact?only:null;
+  const b=target?own.find(row=>row.id===target.bookingId):tomorrow?(prepaid&&(!explicit.length||explicit.length===1&&explicit[0].id===next.id)?next:null):explicit.length===1?explicit[0]:!explicit.length&&uniqueExact?only:null;
   if(!b)return review('Verified family receipt. Select the booking or sibling split to apply the payment.',family);
-  const balance=cents(b.fields['Balance CAD']);
+  const balance=target?.remaining??cents(b.fields['Balance CAD']);
+  if(native&&/\b(tip|gratuity|gift|donation)\b/i.test(e.memo||''))return review('Separate the gift from the verified training amount before allocating.',family);
   const appliedAmount=prepaid?amount:Math.min(amount,balance??0);
   if(appliedAmount<=0)return review('Review the booking balance before allocating this payment.',family);
   const excess=amount-appliedAmount;
@@ -414,7 +442,7 @@ async function payment(db,e,intake,existingIntake) {
   const allocationId=source+'-'+b.id;
   const allocations=await db.list('allocations',['Payment','Booking','Amount CAD','Applied CAD','Allocation ID'],exact('Allocation ID',allocationId));
   if(allocations.length===1&&allocations[0].fields.Payment?.[0]===receipt.id&&allocations[0].fields.Booking?.[0]===b.id&&cents(allocations[0].fields['Applied CAD'])===amount)return matched();
-  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||(!prepaid&&cents(b.fields['Balance CAD'])<appliedAmount))return review('Verified receipt. Review the charge, balance and existing allocations.',family);
+  if(allocations.length||receipt.fields['Payment Allocations']?.length||b.fields['Booking status']!=='Accepted'||b.fields['Charge review']!=='Agreed'||(!prepaid&&balance<appliedAmount))return review('Verified receipt. Review the charge, balance and existing allocations.',family);
   // The Applied CAD formula compares the text references as well as using the linked records.
   const paymentFamily=receipt.fields['Family reference'];
   const bookingFamily=b.fields['Family reference'];

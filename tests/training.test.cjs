@@ -122,3 +122,14 @@ test('saved booking details keep dates, total and payment destination together w
  assert(!text.includes('cash'));
  assert(!text.includes(receipt.email));assert(!text.includes(receipt.playerName));
 });
+
+test('Sunday holiday cancellation rejects Dec 27 and preserves four-session pass coverage',()=>{
+ const before=new Date('2026-12-24T16:00:00Z'),s=T.getSession('sunday');
+ assert.equal(T.nextDate(s,before),'2027-01-03');
+ assert.equal(T.eligibleDate(s,'2026-12-27',before),false);
+ assert.throws(()=>T.booking('sunday','dropin','2026-12-27',7,before));
+ assert.deepEqual(T.booking('sunday','dropin','2027-01-03',7,before).dates,['2027-01-03']);
+ assert.deepEqual(T.booking('sunday','pass4','2027-01-03',7,before).dates,['2027-01-03','2027-01-10','2027-01-17','2027-01-24']);
+ const earlier=new Date('2026-12-19T16:00:00Z');
+ assert.deepEqual(T.booking('sunday','pass4','2026-12-20',7,earlier).dates,['2026-12-20','2027-01-03','2027-01-10','2027-01-17']);
+});

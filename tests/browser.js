@@ -118,7 +118,7 @@
           const camps=doc.querySelector('.hero-action-camps');
           const lessons=doc.querySelector('.hero-action-panel .hero-action[href="programs.html?age=youth#sessions"]');
           check(lessons?.querySelector('.hero-action-title').textContent==='Soccer Lessons Vancouver' && lessons.getClientRects().length, `Homepage at ${width}px shows the weekly soccer lessons action`);
-          check(camps && camps.getAttribute('href')==='camps.html' && /Dec 21–25 and Dec 28–Jan 1/.test(camps.textContent) && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px promotes both December weeks and omits the expired Pro-D signup`);
+          check(camps && camps.getAttribute('href')==='camps.html' && /Week 2 · Dec 28–Jan 1/.test(camps.textContent) && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px leads with the second December week and omits the expired Pro-D signup`);
           check(camps && camps.getClientRects().length && camps.getBoundingClientRect().height>=48,`Homepage at ${width}px shows a large camp action`);
           check(camps && camps.querySelector('.hero-action-title').textContent.trim()==='Soccer Camps Vancouver →' && !camps.textContent.includes('$250'),`Homepage at ${width}px leads with a descriptive winter soccer camp action`);
           check(doc.querySelector('h1').textContent === 'Soccer Lessons in Vancouver' && doc.querySelector('h1 + p')?.textContent === 'Weekly groups for ages 6–14 in Kitsilano.',`Homepage at ${width}px describes the weekly service, ages and location`);
@@ -619,8 +619,9 @@
     doc=await load('camps.html',320);
     check(!doc.querySelector('form') && !doc.body.textContent.includes('Request free Friday') && doc.querySelectorAll('a[href$="?kind=dropin"]').length===2,'Each camp offers a direct drop-in registration link');
     check(doc.querySelector('#winter-week-1 a[href="christmas-camp-registration.html"]').textContent==='Choose Week 1' && doc.querySelector('#winter-week-2 a[href="boxing-camp-registration.html"]').textContent==='Choose Week 2','Each numbered winter camp links directly to its own registration page');
-    check(JSON.stringify([...doc.querySelectorAll('.camp-week-prices dd')].map(el=>el.textContent))===JSON.stringify(['$200','$340','$60','$185','$315','$60']),'Both camp cards show the confirmed half-day, full-day, and drop-in prices');
-    check(doc.querySelector('.camp-card-highlight').textContent==='Christmas Day is included with a Week 1 package.','Week 1 clearly states that Christmas Day is included');
+    check(JSON.stringify([...doc.querySelectorAll('.camp-week-prices dd')].map(el=>el.textContent))===JSON.stringify(['$185','$315','$60','$200','$340','$60']),'Both camp cards show the confirmed half-day, full-day, and drop-in prices');
+    check(doc.querySelector('.camp-week-grid article').id==='winter-week-2','Week 2 leads the camp comparison');
+    check(doc.querySelector('#winter-week-1 .camp-card-highlight').textContent==='Christmas Day is included with a Week 1 package.','Week 1 clearly states that Christmas Day is included');
     await load('camps.html?utm_source=instagram&utm_medium=paid_social&utm_campaign=120253419683900380_120253419683920380&utm_content=instagram_winter_camp');
     doc=await load('christmas-camp-registration.html',320);
     const camp=doc.querySelector('#camp-registration'),campWin=frame.contentWindow;

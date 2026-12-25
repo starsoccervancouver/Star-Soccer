@@ -123,6 +123,21 @@ test('saved booking details keep dates, total and payment destination together w
  assert(!text.includes(receipt.email));assert(!text.includes(receipt.playerName));
 });
 
+test('Thursday and Friday holiday closures reject the dates and move pass coverage to the next sessions',()=>{
+ const before=new Date('2026-12-15T20:00:00Z'),christmas=new Date('2026-12-25T18:00:00Z');
+ const friday=T.getSession('friday'),thursday=T.getSession('thursday');
+ for(const [id,date] of [['friday','2026-12-25'],['thursday','2026-12-31'],['friday','2027-01-01']]) {
+  assert.equal(T.eligibleDate(T.getSession(id),date,before),false,date);
+  assert.throws(()=>T.booking(id,'dropin',date,8,before),/cancelled dates cannot be booked/);
+ }
+ assert.equal(T.nextDate(friday,christmas),'2027-01-08');
+ assert.equal(T.nextDate(thursday,christmas),'2027-01-07');
+ assert.deepEqual(T.booking('friday','pass4','2026-12-18',8,before).dates,['2026-12-18','2027-01-08','2027-01-15','2027-01-22']);
+ assert.deepEqual(T.booking('thursday','pass4','2026-12-24',8,before).dates,['2026-12-24','2027-01-07','2027-01-14','2027-01-21']);
+ // Neighbouring sessions still run.
+ assert.equal(T.nextDate(T.getSession('tuesday'),christmas),'2026-12-29');
+ assert.equal(T.nextDate(T.getSession('wednesday'),christmas),'2026-12-30');
+});
 test('Sunday holiday cancellation rejects Dec 27 and preserves four-session pass coverage',()=>{
  const before=new Date('2026-12-24T16:00:00Z'),s=T.getSession('sunday');
  assert.equal(T.nextDate(s,before),'2027-01-03');

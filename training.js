@@ -89,7 +89,7 @@
       "dropin": 25,
       "pass4": 80,
       "active": true,
-      "excludedDates": [],
+      "excludedDates": ["2026-12-31"],
       "program": "Thursday weekly training",
       "endMinutes": 1050,
       "capacity": 20
@@ -109,7 +109,7 @@
       "dropin": 25,
       "pass4": 80,
       "active": true,
-      "excludedDates": [],
+      "excludedDates": ["2026-12-25", "2027-01-01"],
       "program": "Friday weekly training",
       "endMinutes": 1020,
       "capacity": 20
@@ -227,7 +227,7 @@
       "120": 60
     }
   },
-  "version": "b7e4c959ced4df17e418ea8152b3a4f2c54b85a1dc0da3fb3574012cae8f5cc4"
+  "version": "f28801351f2f1c627c5db04f3365684e887552a86ffcef5d577a48e924170ea8"
 };
   function freeze(value) { Object.values(value).forEach(v => { if (v && typeof v === 'object') freeze(v); }); return Object.freeze(value); }
   freeze(catalog);

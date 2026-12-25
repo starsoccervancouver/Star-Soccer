@@ -25,7 +25,8 @@ test('pass defaults to upcoming training and ends on the fourth occurrence, acro
   const now=new Date('2026-10-27T03:00:00Z');
   assert.deepEqual(W.passPlan('wednesday',null,now),{sessionId:'wednesday',price:95,start:'2026-10-28',end:'2026-11-18',dates:['2026-10-28','2026-11-04','2026-11-11','2026-11-18'],upcoming:true});
   const later=W.passPlan('friday','2026-12-18',now);
-  assert.equal(later.end,'2027-01-08');assert.equal(later.price,80);assert.equal(later.upcoming,false);
+  // Dec 25 and Jan 1 are closed, so the pass runs two weeks later.
+  assert.deepEqual(later.dates,['2026-12-18','2027-01-08','2027-01-15','2027-01-22']);assert.equal(later.end,'2027-01-22');assert.equal(later.price,80);assert.equal(later.upcoming,false);
   assert.throws(()=>W.passPlan('friday','2026-12-17',now));
   assert.throws(()=>W.passPlan('friday','2026-10-23',now));
 });

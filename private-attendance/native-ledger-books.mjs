@@ -66,7 +66,22 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[],h
   // Only an owner correction event can authorize two households on one receipt.
   for(const {payload} of db.all("SELECT payload FROM ol_event WHERE action='camp-correction'")){
     for(const change of JSON.parse(payload).changes||[]){
-      if(change.restore)deriveRestoredBooking(records.get('Bookings').get(change.bookingId));
+      if(change.restore){
+        const booking=records.get('Bookings').get(change.bookingId);
+        deriveRestoredBooking(booking);
+        // A void seat imported before cutover retains its old preparation formula.
+        // Discard that stale exclusion only for this exact restored seat in the read model.
+        if(booking?.['Booking type']==='Drop-in'&&accepted(booking)){
+          for(const {aid,sid} of change.restore){
+            const a=records.get('Attendance').get(aid);
+            if(a?.['Session preparation status']==='Excluded'&&a['Coverage state']==='Active'&&a['Coverage approved']===true&&
+               one(a.Session)===sid&&one(a.Booking)===change.bookingId&&one(a.Player)&&one(a.Player)===one(booking.Player)&&
+               booking.Attendance?.includes(aid)&&dates(booking).includes(a['Session date'])){
+              delete a['Session preparation status'];
+            }
+          }
+        }
+      }
       const payment=records.get('Payments').get(change.receiptId);
       if(payment&&change.shared===true)payment.campSplit=change.parts;
     }

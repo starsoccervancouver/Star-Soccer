@@ -51,7 +51,7 @@ function snapshot(second={}){
   'Player history at registration','Requested option','Weekday','Next session date','Processing notes','Camp session keys','Confirmation Gmail ID']);
  table('Bookings',['Billing basis','Original landing page','Original traffic source','Original visit ID','Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
   'Agreed per-visit CAD','Start date','Covered dates','Accepted date','Fixed-price package','Notes','Family reference']);
- table('Attendance',['Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status','Coach notes']);
+ table('Attendance',['Session preparation status','Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status','Coach notes']);
  table(sessions,['Session','Source session ID','Session status','Date','Venue','Time','Capacity','Expected headcount (owner reported)','Session rate CAD'],
   dates.map((date,i)=>({id:sessionIds[i],createdTime:day,cellValuesByFieldId:{Session:'Winter Camp',
    'Source session ID':keys[i],'Session status':'Confirmed',Date:date,Venue:'Kitsilano Turf',Time:'12:30–3:30 PM',
@@ -670,7 +670,7 @@ async function campAccount(f,name,cancelled){
   'Fixed-price package':cancelled,'Charge CAD':cancelled?200:120,'Agreed per-visit CAD':60,'Charge review':'Agreed',
   'Start date':dates[0],'Covered dates':dates.join(', '),'First session':[sessionIds[0]]},{key:'Source booking ID'});
  for(const [i,sid] of sessionIds.entries())await l.save('attendance',{'Source coverage key':name+i,Player:[player.id],Session:[sid],
-  Booking:[booking.id],'Coverage state':cancelled?'Void':'Active','Session date':dates[i],
+  Booking:[booking.id],...(cancelled?{'Session preparation status':'Excluded'}:{}),'Coverage state':cancelled?'Void':'Active','Session date':dates[i],
   'Attendance status':cancelled?'Not marked':i?'Absent':'Present'},{key:'Source coverage key'});
  return booking.id;
 }
@@ -725,6 +725,14 @@ test('restore only paid cancelled seats, reject duplicate evidence and leave rem
  assert.deepEqual((await rows('attendance',['Coverage state'])).map(r=>r.fields['Coverage state']).sort(),['Active','Void']);
  assert.equal((await rows('bookings',['Balance CAD']))[0].fields['Balance CAD'],0);
  assert.equal((await rows('bookings',['Billing basis']))[0].fields['Billing basis'],'Attendance');
+ const restarted=createNativeWorkerRouting(f.db,()=>dates[1],{baseId:base});
+ const roster=await restarted.call('ledger-roster',{baseId:base});
+ assert.deepEqual(sessionIds.map(id=>roster.sessions.find(s=>s.id===id).players.length),[1,0]);
+ const [restored]=roster.sessions.find(s=>s.id===sessionIds[0]).players;
+ assert.equal(restored.playerId,(await rows('bookings',['Player']))[0].fields.Player[0]);
+ assert.equal(restored.actualAttendance,'Present');
+ const untouched=(await rows('attendance',['Coverage state','Session preparation status'])).find(a=>a.fields['Coverage state']==='Void');
+ assert.equal(untouched.fields['Session preparation status'],'Excluded');
  assert.equal(f.count('Payments'),1);
 });
 test('independent daily deposits can share a bank date',async t=>{

@@ -243,6 +243,8 @@
     wrapper.append(x);parent.append(wrapper);return x;
    }
    const action=add('action','Action',[{id:'package',label:'Create or combine a camp package'},
+    {id:'restore',label:'Restore paid camp drop-ins from a cancelled package'},
+    {id:'shared',label:'Split one transfer between two camp families'},
     {id:'price',label:'Correct a package price'},{id:'deposit',label:'Match a deposited transfer'},
     {id:'date',label:'Confirm a missing bank deposit date'},{id:'move',label:'Move a verified allocation'}],true,form);
    submit.type='submit';form.append(fields,status,submit);
@@ -250,7 +252,7 @@
    if(record?.kind==='Payment Allocations')action.value='move';
    if(record?.kind==='Payments'&&data.undated.some(p=>p.id===record.source_id))action.value='date';
    let command,busy=false;
-   const reset=()=>{command=null;submit.textContent='Preview change';status.textContent='No email will be sent. Attendance marks stay unchanged.';};
+   const reset=()=>{command=null;submit.textContent='Preview change';status.textContent=action.value==='restore'?'Preview before saving. The listed visits will be marked present. No email will be sent.':'No email will be sent. Attendance marks stay unchanged.';};
    function render(){
     fields.replaceChildren();reset();
     const act=action.value;
@@ -259,6 +261,14 @@
      if(record?.kind==='Payments')payment.value=record.source_id;
      add('depositDate','Deposit date shown by the bank','date');
      status.textContent=data.undated.length?'A fully allocated payment can qualify for a receipt draft. Nothing will be sent.':'No allocated transfers are awaiting a bank date.';
+    }else if(act==='shared'||act==='restore'){
+     const shared=act==='shared';
+     add('bookingId',shared?'Paying family’s drop-in':'Cancelled camp package',shared?data.owing:data.cancelled);
+     if(shared)add('secondId','Other family’s drop-in',data.owing);
+     const entry=el('textarea'),label=el('label','Owner-confirmed deposits · session date, deposit date, CAD, Interac reference, Gmail message ID. '+(shared?'Enter one transfer covering both outstanding visits.':'Enter one line per attended visit. Only those dates will be marked present.'));
+     entry.name='lines';entry.required=true;entry.rows=shared?2:5;entry.maxLength=1500;
+     entry.placeholder='YYYY-MM-DD, YYYY-MM-DD, 60, reference, message ID';
+     label.append(entry);fields.append(label);
     }else if(act==='package'){
      const p=add('playerId','Player',data.players);
      if(record?.kind==='Players')p.value=record.source_id;

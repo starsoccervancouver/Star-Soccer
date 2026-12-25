@@ -660,3 +660,63 @@ test('the bank date action rechecks the same labelled transfer and only fills an
  assert.equal(receipt.fields['Payment date'],day);assert.equal(receipt.fields['Amount CAD'],120);
  assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
 });
+
+async function campAccount(f,name,cancelled){
+ const l=f.native.ledger;
+ const family=await l.save('families',{Family:name+' family'},{key:'Family'});
+ const player=await l.save('players',{Family:[family.id],Player:name,'Player status':'Active','Source player ID':name},{key:'Source player ID'});
+ const booking=await l.save('bookings',{'Booking reference':name,'Source booking ID':name,Player:[player.id],Family:[family.id],
+  'Booking type':cancelled?'Camp package':'Drop-in','Booking status':cancelled?'Cancelled':'Accepted',
+  'Fixed-price package':cancelled,'Charge CAD':cancelled?200:120,'Agreed per-visit CAD':60,'Charge review':'Agreed',
+  'Start date':dates[0],'Covered dates':dates.join(', '),'First session':[sessionIds[0]]},{key:'Source booking ID'});
+ for(const [i,sid] of sessionIds.entries())await l.save('attendance',{'Source coverage key':name+i,Player:[player.id],Session:[sid],
+  Booking:[booking.id],'Coverage state':cancelled?'Void':'Active','Session date':dates[i],
+  'Attendance status':cancelled?'Not marked':i?'Absent':'Present'},{key:'Source coverage key'});
+ return booking.id;
+}
+const lateFixture=t=>{
+ const f=fixture(t);
+ f.native=createNativeWorkerRouting(f.db,()=>dates[1],{baseId:base,clock:()=>Date.parse(dates[1]+'T23:00:00Z')});
+ return f;
+};
+test('one owner-authorized transfer pays two attended visits and survives a fresh ledger read',async t=>{
+ const f=lateFixture(t),bookingId=await campAccount(f,'Synthetic One',false),secondId=await campAccount(f,'Synthetic Two',false);
+ const input=command({action:'shared',bookingId,secondId,lines:dates[0]+', 2026-12-19, 120, CAMOCK01, aaaa111122223333'});
+ await assert.rejects(apply(f,{...input,secondId:bookingId}),/FAMILIES/);
+ await assert.rejects(apply(f,{...input,lines:input.lines.replace('120','100')}),/SPLIT_AMOUNT/);
+ await assert.rejects(f.native.call('camp-change',{actor:{...ownerActor,role:'coach'},input}),/OWNER_ONLY/);
+ await apply(f,input);
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),2);
+ const worker=createNativeWorkerRouting(f.db,()=>dates[1],{baseId:base});
+ const rows=(table,fields)=>worker.call('ledger-rows',{table,fields});
+ for(const b of await rows('bookings',['Balance CAD','Verified applied CAD']))assert.deepEqual(b.fields,{'Balance CAD':0,'Verified applied CAD':60});
+ for(const a of await rows('families',['Verified family receipts CAD']))assert.equal(a.fields['Verified family receipts CAD'],60);
+ const {currentLedgerBooks}=require('../private-attendance/native-ledger-books.mjs');
+ const {buildSessionBooks}=require('../private-attendance/session-books.mjs');
+ const current=currentLedgerBooks(f.db,snapshot().tables,dates[1],{});
+ const report=buildSessionBooks(current.tables,dates[1]);
+ assert.equal(report.receipts.length,1);assert.equal(report.receipts[0].amount,120);assert.equal(report.receipts[0].unapplied,0);
+ await assert.rejects(apply(f,{...input,id:crypto.randomUUID()}),/CONFLICT/);
+ const allocation=(await rows('allocations',[]))[0];
+ await f.native.ledger.save('allocations',{'Amount CAD':59},{id:allocation.id});
+ for(const a of await rows('allocations',['Applied CAD']))assert.equal(a.fields['Applied CAD'],0);
+});
+test('restore only paid cancelled seats, reject duplicate evidence and leave remaining dates void',async t=>{
+ const f=lateFixture(t),bookingId=await campAccount(f,'Synthetic Three',true);
+ const lines=dates[0]+', '+dates[1]+', 60, CAMOCK02, aaaa111122223334';
+ const input=command({action:'restore',bookingId,lines});
+ await assert.rejects(apply(f,{...input,lines:lines+';'+lines}),/DUPLICATE/);
+ await assert.rejects(apply(f,{...input,lines:lines.replace('60','70')}),/RATE/);
+ await apply(f,input);
+ const rows=(table,fields)=>f.native.call('ledger-rows',{table,fields});
+ assert.equal(f.count('Attendance'),2);
+ assert.deepEqual((await rows('attendance',['Coverage state'])).map(r=>r.fields['Coverage state']).sort(),['Active','Void']);
+ assert.equal((await rows('bookings',['Balance CAD']))[0].fields['Balance CAD'],0);
+ assert.equal(f.count('Payments'),1);
+});
+test('independent daily deposits can share a bank date',async t=>{
+ const f=lateFixture(t),bookingId=await campAccount(f,'Synthetic Four',true);
+ const lines=dates.map((d,i)=>d+', '+dates[1]+', 60, CAMOCK0'+i+', aaaa11112222333'+i).join('\n');
+ await apply(f,command({action:'restore',bookingId,lines}));
+ assert.equal(f.count('Payments'),2);assert.equal(f.count('Payment Allocations'),2);
+});

@@ -344,7 +344,7 @@ export function createCoachHandler({coaches,auth,cookieKey,overview,familyLedger
   if(path==='/workspace/api/v1/ledger/camp-change'){
    coaches.owner(actor);if(!campChange)deny('NOT_FOUND',404);
    if(request.method!=='POST')deny('METHOD_NOT_ALLOWED',405);
-   const input=await body(request,['action','reason','id','preview','bookingId','playerId','sessions','feeCents','messageId','amountCents','reference','depositDate','sentId','allocationId','paymentId']);
+   const input=await body(request,['action','reason','id','preview','bookingId','playerId','sessions','feeCents','messageId','amountCents','reference','depositDate','sentId','allocationId','paymentId','secondId','lines']);
    const current=currentSession(raw,signed).actor;
    coaches.owner(current);
    const result=await campChange(current,input);

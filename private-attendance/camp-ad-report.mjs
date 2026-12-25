@@ -55,12 +55,13 @@ export function campAdReport(data) {
       (b['Original visit ID'] && b['Original visit ID']!==r['Visit ID']))continue;
     row.booking=bid;
     row.family=family;
-    const fee=cents(b['Charge CAD']),verified=cents(b['Verified applied CAD']);
+    const fee=cents(row.kind==='Drop-in'&&b['Attendance-adjusted charge CAD']>0?b['Attendance-adjusted charge CAD']:b['Charge CAD']),verified=cents(b['Verified applied CAD']);
     if(b['Charge review']!=='Agreed'||fee===null||fee<=0||verified===null)continue;
     let net=0,valid=true,refunded=false;
     for(const {pid,amount} of receipts.get(bid)||[]){
       const p=payments.get(pid);
-      if(!p||amount===null||one(p.Family)!==family||p.Verification!=='Verified'||
+      if(!p||amount===null||(one(p.Family)!==family&&
+        !p.campSplit?.some(part=>part.fid===family&&part.bid===bid&&part.pid===one(b.Player)&&part.amount===amount))||p.Verification!=='Verified'||
         !['E-transfer','Cash'].includes(p.Method)||p.Direction!==(amount>0?'Incoming':'Refund')||
         totals.get(pid)>(cents(p['Amount CAD'])??0)){
         valid=false;break;

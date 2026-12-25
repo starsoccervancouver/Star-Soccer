@@ -172,6 +172,9 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
    return {id,createdTime:created.get(id),fields:structuredClone(row)};
   }
   const adapter={
+   ...(operation==='camp-shared'?{authorizeCampSplit(id,parts){
+    records.get('Payments').get(id).campSplit=parts;
+   }}:{}),
    recordId:(name,id)=>nativeIds.get(tables[name])?.get(id),
    list(name,fields,filter){
     if(changedSinceRead){

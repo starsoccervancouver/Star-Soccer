@@ -2764,15 +2764,15 @@
    if(!details.open||details.children.length>1)return;
    const body=node('div','','receipt-breakdown'),lines=node('ul','','receipt-allocations');
    for(const allocation of receipt.allocations||[]){
-    const row=bookings.get(allocation.bookingId)||allocation.booking;
-    const session=row?bookSessionDescription(row):{name:'Session details unavailable'};
+    const row=allocation.otherHousehold?null:bookings.get(allocation.bookingId)||allocation.booking;
+    const session=allocation.otherHousehold?{name:'Shared camp payment · other family'}:row?bookSessionDescription(row):{name:'Session details unavailable'};
     const when=row?.coveredDates?.length>2?row.coveredDates.map(familyDate).join(', '):session.when;
     const entry=node('li','','statement-line'),description=node('span','','book-label');
     description.append(node('strong',session.name));
     const subtitle=[row?.playerName,when].filter(Boolean).join(' · ');
     if(subtitle)description.append(node('small',subtitle));
     const amount=node('span',familyMoney(allocation.amount),'book-amount');
-    if(owner&&allocation.bookingId&&allocation.amount>0){
+    if(owner&&!receipt.sharedCamp&&allocation.bookingId&&allocation.amount>0){
      const toggle=node('button','','receipt-session-action secondary');toggle.type='button';
      description.append(node('small','Move amount','receipt-move-label'));toggle.append(description,amount);
      attachReceiptAllocation(entry,receipt,payerName,allocation,toggle);

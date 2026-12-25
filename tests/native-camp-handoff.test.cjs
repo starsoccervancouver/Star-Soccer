@@ -696,6 +696,12 @@ test('one owner-authorized transfer pays two attended visits and survives a fres
  const current=currentLedgerBooks(f.db,snapshot().tables,dates[1],{});
  const report=buildSessionBooks(current.tables,dates[1]);
  assert.equal(report.receipts.length,1);assert.equal(report.receipts[0].amount,120);assert.equal(report.receipts[0].unapplied,0);
+ const [shared]=report.receipts;
+ assert.equal(shared.sharedCamp,true);
+ assert.deepEqual(shared.allocations.filter(a=>a.otherHousehold),[{bookingId:secondId,amount:60,otherHousehold:true}]);
+ assert.equal(buildSessionBooks(current.tables,dates[1],{receiptId:shared.id,familyId:shared.familyId,fromBookingId:bookingId}).allocationEligible,false);
+ const options=await worker.call('camp-change',{actor:ownerActor,input:{action:'options'}});
+ assert.equal(options.allocations.length,0);
  await assert.rejects(apply(f,{...input,id:crypto.randomUUID()}),/CONFLICT/);
  const {fields,ownerWorkflows}=require('../private-attendance/owner-workflows.mjs');
  const data=Object.fromEntries(Object.keys(fields).map(key=>[key,[]]));

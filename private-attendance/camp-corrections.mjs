@@ -39,7 +39,7 @@ export async function ownerCampChange({actor,input,db,projection,capture,today,c
    cancelled:options(bookings,b=>b['Booking status']==='Cancelled'&&b['Booking type']==='Camp package',label),
    owing:options(bookings,b=>active(b)&&b['Booking type']==='Drop-in'&&b['Due now CAD']>0,b=>label(b)+' · due '+cash(cents(b['Due now CAD']))),
    undated:options(payments,undated,p=>[p['Source payment ID'],cash(cents(p['Amount CAD'])),families.get(one(p.Family))?.Family].filter(Boolean).join(' · ')),
-   allocations:options(allocations,a=>a['Review status']==='Verified allocation'&&active(bookings.get(one(a.Booking)))&&a['Applied CAD']>0,
+   allocations:options(allocations,a=>!payments.get(one(a.Payment))?.campSplit&&a['Review status']==='Verified allocation'&&active(bookings.get(one(a.Booking)))&&a['Applied CAD']>0,
     a=>[payments.get(one(a.Payment))?.['Payment reference'],cash(cents(a['Applied CAD'])),label(bookings.get(one(a.Booking)))].join(' · '))
   };
  }
@@ -179,7 +179,7 @@ export async function ownerCampChange({actor,input,db,projection,capture,today,c
   if(action==='move'){
    const a=allocations.get(allocationId),oldId=one(a?.Booking),old=bookings.get(oldId),payment=payments.get(one(a?.Payment));
    const value=cents(a?.['Applied CAD']);
-   if(!validId(allocationId)||oldId===bookingId||!active(old)||one(old.Family)!==fid||one(payment?.Family)!==fid||
+   if(payment?.campSplit||!validId(allocationId)||oldId===bookingId||!active(old)||one(old.Family)!==fid||one(payment?.Family)!==fid||
       payment.Verification!=='Verified'||payment.Direction!=='Incoming'||a['Review status']!=='Verified allocation'||!value||value<0||
       cents(a['Amount CAD'])!==value||value>remaining||payment['Credit owner']?.length||
       [...allocations.values()].some(x=>x.Booking?.includes(bookingId)&&x.Payment?.includes(one(a.Payment))))reject('CAMP_ALLOCATION_CONFLICT');

@@ -146,7 +146,7 @@
         }
         if(page==='camps.html') {
           const links=[...doc.querySelectorAll('.camp-chooser .camp-week-card .winter-camp-cta')];
-          const bookingPages=['christmas-camp-registration.html','boxing-camp-registration.html'];
+          const bookingPages=['boxing-camp-registration.html','christmas-camp-registration.html'];
           check(links.length===2 && links.every((el,i)=>el.getAttribute('href')===bookingPages[i] && el.getBoundingClientRect().height>=48),`Camps at ${width}px has two usable registration links within the week cards`);
           const openingLinks=width>700 ? links : links.slice(0,1);
           check(openingLinks.length>0 && openingLinks.every(el=>el.getBoundingClientRect().bottom<=755),`Camps at ${width}px shows a registration choice in the opening screen`);

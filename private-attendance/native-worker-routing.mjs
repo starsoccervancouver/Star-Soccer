@@ -60,9 +60,7 @@ export function createNativeWorkerRouting(db,today,options){
       ids!=null&&(!Array.isArray(ids)||ids.length>100||ids.some(id=>!/^rec[A-Za-z0-9]{14}$/.test(id))))throw new CoachError('INVALID_REQUEST',400);
    if(ids?.length===0)return [];
    const terms=ids?.map(id=>"RECORD_ID()='"+id+"'");
-   // Native Books and owner reports need proof for a cross-household allocation.
-   const requested=table==='payments'&&['Family','Verification','Direction','Amount CAD'].every(k=>fields.includes(k))?[...fields,'campSplit']:fields;
-   return flows.mailboxLedger.list(table,requested,terms?.length?(terms.length===1?terms[0]:'OR('+terms.join(',')+')'):filter);
+   return flows.mailboxLedger.list(table,fields,terms?.length?(terms.length===1?terms[0]:'OR('+terms.join(',')+')'):filter);
   }
  };
  return {studio:flows.studio,ledger:flows.mailboxLedger,mailboxEvent:flows.mailboxEvent,

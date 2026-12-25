@@ -39,7 +39,9 @@ export function ownerWorkflows(data,{now,notices,desk,calendar,calendarReason,dr
  for(const {fields:a} of data.allocations){
   const pid=single(a.Payment),bid=single(a.Booking),p=payments.get(pid),b=books.get(bid);
   if(!p||!b||p.Verification!=='Verified'||!['Incoming','Refund'].includes(p.Direction)||a['Review status']!=='Verified allocation')continue;
-  const familyMatch=single(p.Family)&&single(p.Family)===single(b.Family);
+  const familyMatch=single(p.Family)&&(single(p.Family)===single(b.Family)||
+    p.campSplit?.some(part=>part.fid===single(b.Family)&&part.bid===bid&&part.pid===single(b.Player)&&
+      part.amount===Math.round(a['Applied CAD']*100)));
   const playerCashMatch=p.Method==='Cash'&&!p.Family?.length&&!b.Family?.length&&single(b.Player)&&single(p['Players associated (not allocation)'])===single(b.Player);
   if(!['E-transfer','Cash'].includes(p.Method)||!(familyMatch||playerCashMatch)||!Number.isFinite(a['Applied CAD'])){unknown.add(bid);continue;}
   if(p.Direction==='Refund'){

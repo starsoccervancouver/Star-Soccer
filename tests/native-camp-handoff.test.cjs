@@ -697,6 +697,12 @@ test('one owner-authorized transfer pays two attended visits and survives a fres
  const report=buildSessionBooks(current.tables,dates[1]);
  assert.equal(report.receipts.length,1);assert.equal(report.receipts[0].amount,120);assert.equal(report.receipts[0].unapplied,0);
  await assert.rejects(apply(f,{...input,id:crypto.randomUUID()}),/CONFLICT/);
+ const {fields,ownerWorkflows}=require('../private-attendance/owner-workflows.mjs');
+ const data=Object.fromEntries(Object.keys(fields).map(key=>[key,[]]));
+ for(const key of ['payments','allocations','bookings','attendance','sessions'])data[key]=await worker.ledger.list(key,fields[key]);
+ const summary=ownerWorkflows(data,{now,notices:[],calendar:[],desk:{sessions:[]}});
+ assert.ok(summary.lines.some(l=>l.text.includes('$120.00 collected and allocated')));
+ assert.ok(summary.lines.some(l=>l.text.includes('$0.00 unallocated')));
  const allocation=(await rows('allocations',[]))[0];
  await f.native.ledger.save('allocations',{'Amount CAD':59},{id:allocation.id});
  for(const a of await rows('allocations',['Applied CAD']))assert.equal(a.fields['Applied CAD'],0);

@@ -7,7 +7,7 @@ import {verifyCampPlacement} from './camp-placement.mjs';
 import {nativeRosterOverview} from './owner-overview.mjs';
 import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
-import {currentLedgerBooks,projectCurrentBooks} from './native-ledger-books.mjs';
+import {currentLedgerBooks,projectCurrentBooks,deriveRestoredBooking} from './native-ledger-books.mjs';
 import {timelineIndex,activityForWrite} from './correspondence-timing.mjs';
 import {nativeId,statusField} from './native-ledger.mjs';
 import {nativeFamilyContacts} from './native-family-contact.mjs';
@@ -169,6 +169,7 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     }
     row[name]=structuredClone(value);
    }
+   if(operation==='camp-restore'&&name==='bookings')deriveRestoredBooking(row);
    const change=changed.get(nativeIds.get(kind).get(id));
    if(activity && change && ['draftLog','registrations','intake'].includes(name))change.activity=activity;
    return {id,createdTime:created.get(id),fields:structuredClone(row)};

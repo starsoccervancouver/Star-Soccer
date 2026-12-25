@@ -49,7 +49,7 @@ function snapshot(second={}){
  table('Players',['Player','Player status','Source player ID','Age']);
  table(regs,['utm_campaign','utm_source','utm_medium','Visit ID','Landing page path','Reference','Source Gmail ID','Received at','Parent email','Child','Registration kind','Status','Age',
   'Player history at registration','Requested option','Weekday','Next session date','Processing notes','Camp session keys','Confirmation Gmail ID']);
- table('Bookings',['Original landing page','Original traffic source','Original visit ID','Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
+ table('Bookings',['Billing basis','Original landing page','Original traffic source','Original visit ID','Booking reference','Source booking ID','Booking type','Booking status','Charge review','Charge CAD',
   'Agreed per-visit CAD','Start date','Covered dates','Accepted date','Fixed-price package','Notes','Family reference']);
  table('Attendance',['Attendance entry','Source coverage key','Coverage state','Coverage approved','Session date','Attendance status','Coach notes']);
  table(sessions,['Session','Source session ID','Session status','Date','Venue','Time','Capacity','Expected headcount (owner reported)','Session rate CAD'],
@@ -666,7 +666,7 @@ async function campAccount(f,name,cancelled){
  const family=await l.save('families',{Family:name+' family'},{key:'Family'});
  const player=await l.save('players',{Family:[family.id],Player:name,'Player status':'Active','Source player ID':name},{key:'Source player ID'});
  const booking=await l.save('bookings',{'Booking reference':name,'Source booking ID':name,Player:[player.id],Family:[family.id],
-  'Booking type':cancelled?'Camp package':'Drop-in','Booking status':cancelled?'Cancelled':'Accepted',
+  ...(cancelled?{'Billing basis':'Pass or package'}:{}),'Booking type':cancelled?'Camp package':'Drop-in','Booking status':cancelled?'Cancelled':'Accepted',
   'Fixed-price package':cancelled,'Charge CAD':cancelled?200:120,'Agreed per-visit CAD':60,'Charge review':'Agreed',
   'Start date':dates[0],'Covered dates':dates.join(', '),'First session':[sessionIds[0]]},{key:'Source booking ID'});
  for(const [i,sid] of sessionIds.entries())await l.save('attendance',{'Source coverage key':name+i,Player:[player.id],Session:[sid],
@@ -718,6 +718,7 @@ test('restore only paid cancelled seats, reject duplicate evidence and leave rem
  assert.equal(f.count('Attendance'),2);
  assert.deepEqual((await rows('attendance',['Coverage state'])).map(r=>r.fields['Coverage state']).sort(),['Active','Void']);
  assert.equal((await rows('bookings',['Balance CAD']))[0].fields['Balance CAD'],0);
+ assert.equal((await rows('bookings',['Billing basis']))[0].fields['Billing basis'],'Attendance');
  assert.equal(f.count('Payments'),1);
 });
 test('independent daily deposits can share a bank date',async t=>{

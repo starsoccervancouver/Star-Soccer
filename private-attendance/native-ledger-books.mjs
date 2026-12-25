@@ -3,6 +3,11 @@ import {buildSessionBooks,unpaidSessionRows} from './session-books.mjs';
 const names={sessions:'Dated Attendance (internal)',attendance:'Attendance',bookings:'Bookings',players:'Players',families:'Families',payments:'Payments',allocations:'Payment Allocations'};
 export const hasBookFields=kind=>Object.values(names).includes(kind);
 const derivedBookings=new WeakSet();
+// An imported package can carry a frozen formula from before the native cutover.
+// Only an audited conversion opts that row into recomputing its billing basis.
+export function deriveRestoredBooking(row){
+  if(row?.['Booking type']==='Drop-in')derivedBookings.add(row);
+}
 const one=ids=>ids?.length===1?ids[0]:null;
 const amount=value=>Number.isFinite(value)?Math.round(value*100):null;
 const dollars=cents=>cents==null?null:cents/100;
@@ -61,6 +66,7 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[],h
   // Only an owner correction event can authorize two households on one receipt.
   for(const {payload} of db.all("SELECT payload FROM ol_event WHERE action='camp-correction'")){
     for(const change of JSON.parse(payload).changes||[]){
+      if(change.restore)deriveRestoredBooking(records.get('Bookings').get(change.bookingId));
       const payment=records.get('Payments').get(change.receiptId);
       if(payment&&change.shared===true)payment.campSplit=change.parts;
     }

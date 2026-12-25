@@ -111,8 +111,8 @@ export function planReconciliation({records,actor,input,day,camp,changes}){
     'Review detail':'Manual camp reconciliation. Check prior receipts and privacy before any correspondence.'},{key:'Email key'});
   }
   for(const p of parties){
-   const b=ledger.list('bookings',['Verified applied CAD','Attendance-adjusted charge CAD','Balance CAD'],"RECORD_ID()='"+p.id+"'")[0]?.fields;
-   requireFact(b?.['Balance CAD']===0&&cents(b['Verified applied CAD'])===(p.share??total)&&b['Attendance-adjusted charge CAD']===b['Verified applied CAD'],'CAMP_ALLOCATION_FAILED');
+   const b=ledger.list('bookings',['Verified applied CAD','Attendance-adjusted charge CAD','Balance CAD','Billing basis','Attended visits'],"RECORD_ID()='"+p.id+"'")[0]?.fields;
+   requireFact(b?.['Billing basis']==='Attendance'&&b['Attended visits']===(split?1:deposits.length)&&b['Balance CAD']===0&&cents(b['Verified applied CAD'])===(p.share??total)&&b['Attendance-adjusted charge CAD']===b['Verified applied CAD'],'CAMP_ALLOCATION_FAILED');
   }
   return {bookingId};
  };

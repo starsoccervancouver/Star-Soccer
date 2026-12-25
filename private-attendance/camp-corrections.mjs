@@ -1,3 +1,4 @@
+import {planReconciliation} from './camp-reconciliation.mjs';
 import {deny} from './coach-store.mjs';
 import {canonical,digest} from './native-ledger-schema.mjs';
 import {claimPaymentIds} from './payment-claim.mjs';
@@ -16,6 +17,7 @@ const camp=s=>s&&paymentDay(s.Date)&&s.Time&&s.Venue&&['Planned','Confirmed'].in
  /^SS-\d{8}-.+-PROD$/.test(s['Source session ID'])&&/\bcamp\b/i.test(s.Session));
 const options=(map,test,label)=>[...map].filter(([,r])=>test(r)).map(([id,r])=>({id,label:label(r)}));
 const allowed={
+ restore:['bookingId','lines'],shared:['bookingId','secondId','lines'],
  package:['playerId','sessions','feeCents'],price:['bookingId','feeCents'],
  deposit:['bookingId','messageId','reference','amountCents','depositDate','sentId'],
  date:['paymentId','depositDate'],move:['bookingId','allocationId']
@@ -34,6 +36,8 @@ export async function ownerCampChange({actor,input,db,projection,capture,today,c
    players:options(players,p=>p['Player status']==='Active',p=>[p.Player,families.get(one(p.Family))?.Family].filter(Boolean).join(' · ')),
    sessions:options(sessions,camp,s=>[s.Date,s.Time,s.Venue,s.Session].join(' · ')).sort((a,b)=>a.label.localeCompare(b.label)),
    bookings:options(bookings,active,label),
+   cancelled:options(bookings,b=>b['Booking status']==='Cancelled'&&b['Booking type']==='Camp package',label),
+   owing:options(bookings,b=>active(b)&&b['Booking type']==='Drop-in'&&b['Due now CAD']>0,b=>label(b)+' · due '+cash(cents(b['Due now CAD']))),
    undated:options(payments,undated,p=>[p['Source payment ID'],cash(cents(p['Amount CAD'])),families.get(one(p.Family))?.Family].filter(Boolean).join(' · ')),
    allocations:options(allocations,a=>a['Review status']==='Verified allocation'&&active(bookings.get(one(a.Booking)))&&a['Applied CAD']>0,
     a=>[payments.get(one(a.Payment))?.['Payment reference'],cash(cents(a['Applied CAD'])),label(bookings.get(one(a.Booking)))].join(' · '))
@@ -81,7 +85,7 @@ export async function ownerCampChange({actor,input,db,projection,capture,today,c
   });
  }
  const b=bookings.get(bookingId);
- if(action!=='package'&&(!validId(bookingId)||!active(b)))reject('CAMP_BOOKING_REQUIRED');
+ if(action!=='package'&&(!validId(bookingId)||!b||action!=='restore'&&!active(b)))reject('CAMP_BOOKING_REQUIRED');
  const pid=action==='package'?playerId:one(b.Player),person=players.get(pid),fid=one(person?.Family),family=families.get(fid);
  if(!validId(pid)||!person||person['Player status']!=='Active'||(person.Family?.length&&!family)||
     b&&(one(b.Family)!==fid||b.Family?.length>1))reject('CAMP_FAMILY_CONFLICT');
@@ -96,9 +100,11 @@ export async function ownerCampChange({actor,input,db,projection,capture,today,c
        sessions.get(one(a.Session)).Date!==a['Session date'])||
      !coverage.some(([,a])=>one(a.Session)===one(book['First session'])))reject('CAMP_COVERAGE_CONFLICT');
  }
- if(b)checkCoverage(bookingId);
+ if(b&&action!=='restore')checkCoverage(bookingId);
  let summary,operation;
- if(action==='package'){
+ if(action==='restore'||action==='shared'){
+  ({summary,operation}=planReconciliation({records,actor,input,day:today(),camp,changes}));
+ }else if(action==='package'){
   if(!Array.isArray(args.sessions)||!args.sessions.length||args.sessions.length>14||!args.sessions.every(validId))deny('INVALID_REQUEST',400);
   const slots=args.sessions.map(sid=>[sid,sessions.get(sid)]);
   if(slots.some(([,s])=>!camp(s)))reject('CAMP_COVERAGE_CONFLICT');

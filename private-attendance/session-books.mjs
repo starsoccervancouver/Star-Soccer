@@ -104,8 +104,12 @@ function receiptReviews(tables, families, bookings, players) {
       entries.every(a=>reverse.includes(a.id)&&!a.family&&cents(a.fields['Amount CAD'])===a.amount);
     const playerReceipt=!links(p.Family).length && player && p['Family reference']===playerPaymentReference(player) &&
       entries.every(a=>a.player===player && a.amount>0) && (entries.length&&assigned===training||traceableCredit);
+    const shared=linked&&p.campSplit?.length===2&&p.campSplit[0].fid===linked&&entries.length===2&&
+      assigned===training&&training===gross&&!unresolvedLinks.has(id)&&reverse.length===2&&
+      entries.every(a=>a.amount>0&&reverse.includes(a.id)&&p.campSplit.some(part=>part.aid===a.id&&part.fid===a.family&&
+        part.bid===single(a.fields.Booking)&&part.amount===a.amount&&part.pid===a.player));
     if ((!linked && !playerReceipt) || !['E-transfer','Cash'].includes(p.Method) || training === null || training < 0 ||
-      gross !== null && training > gross || entries.some(a => (!playerReceipt && a.family !== linked) || a.amount === null)) {
+      gross !== null && training > gross || entries.some(a => (!playerReceipt && !shared && a.family !== linked) || a.amount === null)) {
       item(linked,id).check = true;
       if(!links(p.Family).length && player){playerIssues.add(player);invalidPlayers.add(player);}
       // A one-sided receipt link can affect collection without identifying a parent for display.

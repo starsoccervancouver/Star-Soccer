@@ -7,7 +7,7 @@ import {verifyCampPlacement} from './camp-placement.mjs';
 import {nativeRosterOverview} from './owner-overview.mjs';
 import {addParentForUnlinkedPlayer,linkPlayerToExistingFamily,readPlayerFamilyLink,validatePlayerFamilyLink} from './unlinked-player-parent.mjs';
 import {createDirectoryRecord} from './directory-create.mjs';
-import {currentLedgerBooks,projectCurrentBooks} from './native-ledger-books.mjs';
+import {currentLedgerBooks,projectCurrentBooks,deriveRestoredBooking} from './native-ledger-books.mjs';
 import {timelineIndex,activityForWrite} from './correspondence-timing.mjs';
 import {nativeId,statusField} from './native-ledger.mjs';
 import {nativeFamilyContacts} from './native-family-contact.mjs';
@@ -104,7 +104,9 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
  }
  function listCurrent(name,fields,filter){
   const snapshot=getCurrentProjection();
-  return listRows(snapshot.records,snapshot.created,name,fields,filter);
+  // The mailbox report and Books use different readers. Carry owner split evidence to both.
+  const requested=name==='payments'&&['Family','Verification','Direction','Amount CAD'].every(k=>fields.includes(k))?[...fields,'campSplit']:fields;
+  return listRows(snapshot.records,snapshot.created,name,requested,filter);
  }
  function checkSource(){
   if(!source.base||baseId!==undefined&&baseId!==source.base||db.get('SELECT base FROM ol_import')?.base!==source.base)
@@ -167,11 +169,15 @@ export function nativeFamilyWorkflows(db,today,{placementSince,readPublished,clo
     }
     row[name]=structuredClone(value);
    }
+   if(operation==='camp-restore'&&name==='bookings')deriveRestoredBooking(row);
    const change=changed.get(nativeIds.get(kind).get(id));
    if(activity && change && ['draftLog','registrations','intake'].includes(name))change.activity=activity;
    return {id,createdTime:created.get(id),fields:structuredClone(row)};
   }
   const adapter={
+   ...(operation==='camp-shared'?{authorizeCampSplit(id,parts){
+    records.get('Payments').get(id).campSplit=parts;
+   }}:{}),
    recordId:(name,id)=>nativeIds.get(tables[name])?.get(id),
    list(name,fields,filter){
     if(changedSinceRead){

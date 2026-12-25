@@ -3,6 +3,11 @@ import {buildSessionBooks,unpaidSessionRows} from './session-books.mjs';
 const names={sessions:'Dated Attendance (internal)',attendance:'Attendance',bookings:'Bookings',players:'Players',families:'Families',payments:'Payments',allocations:'Payment Allocations'};
 export const hasBookFields=kind=>Object.values(names).includes(kind);
 const derivedBookings=new WeakSet();
+// An imported package can carry a frozen formula from before the native cutover.
+// Only an audited conversion opts that row into recomputing its billing basis.
+export function deriveRestoredBooking(row){
+  if(row?.['Booking type']==='Drop-in')derivedBookings.add(row);
+}
 const one=ids=>ids?.length===1?ids[0]:null;
 const amount=value=>Number.isFinite(value)?Math.round(value*100):null;
 const dollars=cents=>cents==null?null:cents/100;
@@ -57,6 +62,14 @@ export function currentLedgerBooks(db,schema,today,statusFields,extraTables=[],h
     const fields=records.get(e.kind).get(e.source_id);
     (fields[e.field]??=[]).push(e.target);
     history?.link(e);
+  }
+  // Only an owner correction event can authorize two households on one receipt.
+  for(const {payload} of db.all("SELECT payload FROM ol_event WHERE action='camp-correction'")){
+    for(const change of JSON.parse(payload).changes||[]){
+      if(change.restore)deriveRestoredBooking(records.get('Bookings').get(change.bookingId));
+      const payment=records.get('Payments').get(change.receiptId);
+      if(payment&&change.shared===true)payment.campSplit=change.parts;
+    }
   }
   return {records,tables:projectCurrentBooks(records,today),nativeIds};
 }
@@ -118,6 +131,7 @@ function countBillableVisits(attendance,bookings,sessions,today){
 
 function verifiedAllocations(tables,bookings){
   const applied=new Map(),allocations=index(tables.allocations,'Payment');
+  const byId=new Map(tables.allocations.map(({id,fields})=>[id,fields]));
   for(const {fields:a} of tables.allocations)a['Applied CAD']=0;
   for(const {id,fields:p} of tables.payments){
     const requests=allocations.get(id)||[];
@@ -128,9 +142,20 @@ function verifiedAllocations(tables,bookings){
       received==null||received<=0||signed!==(p.Direction==='Refund'?-received:received)||
       !['Incoming','Refund'].includes(p.Direction)||requests.some(a=>one(a.Payment)!==id||!Number.isFinite(a['Amount CAD'])||a['Amount CAD']<0)||
       sum(requests,'Amount CAD')>Math.abs(signed))continue;
+    if(p.campSplit){
+      const pair=p.campSplit;
+      if(p.Direction!=='Incoming'||p.Method!=='E-transfer'||p['Thank-you gift CAD']||p['Credit owner']?.length||
+         pair.length!==2||parts.length!==2||requests.length!==2||pair[0].fid!==one(p.Family)||
+         pair[0].fid===pair[1].fid||pair[0].aid===pair[1].aid||pair[0].bid===pair[1].bid||
+         pair[0].amount+pair[1].amount!==signed||!pair.every(({aid,bid,fid,pid,amount:value})=>{
+           const a=byId.get(aid),b=bookings.get(bid);
+           return fid&&pid&&value>0&&parts.includes(a)&&one(a.Booking)===bid&&amount(a['Amount CAD'])===value&&
+             accepted(b)&&one(b.Family)===fid&&one(b.Player)===pid&&b['Booking type']==='Drop-in';
+         }))continue;
+    }
     for(const a of parts){
       const bid=one(a.Booking),b=bookings.get(bid),family=one(p.Family);
-      if(!b||!(family?family===one(b.Family):!p.Family?.length&&!b.Family?.length&&one(b.Player)&&p['Family reference']==='player:'+one(b.Player)))continue;
+      if(!b||!p.campSplit&&!(family?family===one(b.Family):!p.Family?.length&&!b.Family?.length&&one(b.Player)&&p['Family reference']==='player:'+one(b.Player)))continue;
       const value=amount(a['Amount CAD']);
       if(value==null||value<0)continue;
       const net=Math.sign(signed)*value;
@@ -174,9 +199,17 @@ function projectHouseholds(tables,families){
   const playerBookings=index(tables.bookings,'Player'),familyBookings=index(tables.bookings,'Family');
   const marks=index(tables.attendance,'Player'),children=index(tables.players,'Family');
   const receipts=index(tables.payments,'Family');
+  const offsets=new Map();
+  for(const {fields:p} of tables.payments){
+    if(!p.campSplit)continue;
+    const [payer,guest]=p.campSplit;
+    if(!guest||!tables.allocations.some(a=>a.id===guest.aid&&a.fields['Applied CAD']>0))continue;
+    offsets.set(payer.fid,(offsets.get(payer.fid)||0)-guest.amount);
+    offsets.set(guest.fid,(offsets.get(guest.fid)||0)+guest.amount);
+  }
   for(const {id,fields:f} of tables.families){
     const payments=receipts.get(id)||[];
-    f['Verified family receipts CAD']=dollars(sum(payments,'Verified signed CAD'));
+    f['Verified family receipts CAD']=dollars(sum(payments,'Verified signed CAD')+(offsets.get(id)||0));
     f['Unverified payment claims CAD']=dollars(sum(payments,'Unverified receipt claim CAD'));
   }
   for(const {id,fields:p} of tables.players){

@@ -118,7 +118,7 @@
           const camps=doc.querySelector('.hero-action-camps');
           const lessons=doc.querySelector('.hero-action-panel .hero-action[href="programs.html?age=youth#sessions"]');
           check(lessons?.querySelector('.hero-action-title').textContent==='Soccer Lessons Vancouver' && lessons.getClientRects().length, `Homepage at ${width}px shows the weekly soccer lessons action`);
-          check(camps && camps.getAttribute('href')==='camps.html' && /Week 2 · Dec 28–Jan 1/.test(camps.textContent) && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px leads with the second December week and omits the expired Pro-D signup`);
+          check(camps && camps.getAttribute('href')==='camps.html' && /Week 2 · Dec 28–Jan 1/.test(camps.textContent) && camps.textContent.includes('$185 half-day week') && camps.textContent.includes('$315 full-day week') && camps.textContent.includes('$60 per 3-hour drop-in') && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px leads with the second December week and omits the expired Pro-D signup`);
           check(camps && camps.getClientRects().length && camps.getBoundingClientRect().height>=48,`Homepage at ${width}px shows a large camp action`);
           check(camps && camps.querySelector('.hero-action-title').textContent.trim()==='Soccer Camps Vancouver →' && !camps.textContent.includes('$250'),`Homepage at ${width}px leads with a descriptive winter soccer camp action`);
           check(doc.querySelector('h1').textContent === 'Soccer Lessons in Vancouver' && doc.querySelector('h1 + p')?.textContent === 'Weekly groups for ages 6–14 in Kitsilano.',`Homepage at ${width}px describes the weekly service, ages and location`);

@@ -157,7 +157,9 @@ function receiptReviews(tables, families, bookings, players) {
       const recordedAt=Date.parse(createdTime);
       history.push({id,familyId:linked, playerId:linked?null:player,...(accountName?{accountName}:{}),date:validDate(p['Payment date'])?p['Payment date']:null,
         ...(Number.isFinite(recordedAt)?{recordedAt}:{}),method:p.Method, amount:training/100, unapplied:remainder/100,...(ownedCredit?{creditPlayerId:creditPlayer}:{}),
-        allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100}))});
+        ...(shared?{sharedCamp:true}:{}),
+        allocations:[...perBooking].map(([bookingId,amount])=>({bookingId,amount:amount/100,
+          ...(shared&&single(bookings.get(bookingId)?.Family)!==linked?{otherHousehold:true}:{})}))});
     }
     if(remainder>=0 && gross!==null && (linked||playerReceipt)){
       for(const a of entries)verifiedAllocations.set(a.id,a.fields);
@@ -566,7 +568,7 @@ export function buildSessionBooks(tables, today, source = {}) {
     line.booking={scope:'booking',bookingType:booking['Booking type']||null,sessionLabel:session?.Session||null,
       playerName:player.Player||null,date,coveredDates:dates,time:dates.length<=1?session?.Time||null:null};
   }
-  return {asOf:today,...(source.receiptId?{allocationEligible:!!(receipts.allocationFamily||allocateForPlayer)}:{}),receipts:receipts.history,receiptSearchNames:receipts.searchNames,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
+  return {asOf:today,...(source.receiptId?{allocationEligible:!selectedReceipt?.sharedCamp&&!!(receipts.allocationFamily||allocateForPlayer)}:{}),receipts:receipts.history,receiptSearchNames:receipts.searchNames,rows: rows.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) ||
     String(a.sessionLabel || '').localeCompare(String(b.sessionLabel || '')) || String(a.playerName || '').localeCompare(String(b.playerName || '')))};
 }
 

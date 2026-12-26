@@ -67,6 +67,14 @@ test('a venue move updates the card, home and locations while an unpublished pri
   assert.deepEqual(files,artifacts(candidate));
 });
 
+test('the locations page lists each weekly session exactly once, as the released catalog describes it',()=>{
+  const {artifacts}=require('../scripts/publish-weekly-catalog.cjs');
+  const page=fs.readFileSync('locations.html','utf8');
+  const times=[...page.matchAll(/<ul class="venue-sessions">[\s\S]*?<\/ul>/g)].map(match=>match[0]);
+  assert.equal(times.join('').match(/<li>/g).length,training.catalog.sessions.length);
+  assert.equal(artifacts(offers.feed(training.catalog))['locations.html'],page);
+});
+
 test('the Tuesday card and booking information publish catalog capacity without a carried-forward headcount',()=>{
   const {artifacts}=require('../scripts/publish-weekly-catalog.cjs');
   const rows=structuredClone(published.sessions);

@@ -139,6 +139,8 @@ body.winter-camps-page .camp-chooser .camp-week-grid {
   font-variant-numeric: tabular-nums;
 }
 body.winter-camps-page .camp-week-card .camp-card-highlight { flex: 1; }
+body.winter-camps-page .camp-week-card:only-child { grid-column: 1 / -1; }
+body.winter-camps-page .camp-week-card:only-child h3 { min-height: auto; }
 .winter-camps-page .camp-confirmation { margin: 3px 0 6px; font-size: .9rem; }
 @media (max-width: 700px) {
   body.winter-camps-page .camp-chooser .camp-week-grid { grid-template-columns: minmax(0, 1fr); }

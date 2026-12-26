@@ -37,7 +37,7 @@ test('family retries preserve original requests and never resend accepted or unc
   assert.deepEqual(await page.evaluate(()=>fixtureRequests.map(entries=>new Map(entries).get('Previously attended Star Soccer'))),['No','Yes']);
   return page;
  }
- for(const url of ['/registration.html?sessionId=thursday&type=dropin','/registration.html?sessionId=thursday&type=pass4','/christmas-camp-registration.html','/boxing-camp-registration.html?kind=dropin'])await t.test(url+' retries only remaining original snapshots',async()=>{
+ for(const url of ['/registration.html?sessionId=thursday&type=dropin','/registration.html?sessionId=thursday&type=pass4','/boxing-camp-registration.html','/boxing-camp-registration.html?kind=dropin'])await t.test(url+' retries only remaining original snapshots',async()=>{
   const page=await fixture(url,429);try{
    assert(await page.locator('.registration-retry').isVisible());assert(await page.locator('form [type=submit]').isDisabled());assert(await page.locator('input[name=email]').isDisabled());assert(await page.locator('.family-add-player').isDisabled());
    await page.locator('.registration-retry').click();assert.equal(await page.evaluate(()=>fixtureRequests.length),2);
@@ -52,7 +52,7 @@ test('family retries preserve original requests and never resend accepted or unc
    for(const [sentIndex,originalIndex]of [[0,0],[1,1],[2,1],[3,2]]){const sent=Object.fromEntries(result.sent[sentIndex]),original=Object.fromEntries(result.original[originalIndex]);assert.equal(sent.subject,original._subject);assert.equal(sent['Submission page'],original._url);assert.equal(sent._gotcha,'');}
   }finally{await page.close();}
  });
- for(const url of ['/registration.html?sessionId=thursday&type=dropin','/christmas-camp-registration.html'])for(const failure of ['network','malformed',408,503])await t.test(url+' stops on '+failure,async()=>{
+ for(const url of ['/registration.html?sessionId=thursday&type=dropin','/boxing-camp-registration.html'])for(const failure of ['network','malformed',408,503])await t.test(url+' stops on '+failure,async()=>{
   const page=await fixture(url,failure);try{assert.equal(await page.locator('.registration-retry').count(),0);assert(await page.locator('form [type=submit]').isDisabled());await page.evaluate(()=>document.querySelector('form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(await page.evaluate(()=>fixtureRequests.length),2);}finally{await page.close();}
  });
 });

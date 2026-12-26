@@ -65,7 +65,7 @@
   try {
     const inquiryRoutes={private:'private-coaching-inquiry.html',smallgroup:'small-group-training-inquiry.html',goalkeeping:'goalkeeping-inquiry.html'};
     const inquiryPages=Object.values(inquiryRoutes);
-    const pages=['pro-d-camp-registration.html','index.html','programs.html','program-private-small-group.html',...inquiryPages,'match-analysis.html','methodology.html','privacy.html','locations.html','contact.html','camps.html','christmas-camp-registration.html','boxing-camp-registration.html','christmas-camp-registration.html?kind=dropin','boxing-camp-registration.html?kind=dropin','selectivo.html','registration.html?sessionId=wednesday&type=pass4','registration.html?sessionId=wednesday&type=dropin','registration.html?sessionId=tuesday&type=dropin','registration-thank-you.html'];
+    const pages=['pro-d-camp-registration.html','index.html','programs.html','program-private-small-group.html',...inquiryPages,'match-analysis.html','methodology.html','privacy.html','locations.html','contact.html','camps.html','christmas-camp-registration.html','boxing-camp-registration.html','boxing-camp-registration.html?kind=dropin','selectivo.html','registration.html?sessionId=wednesday&type=pass4','registration.html?sessionId=wednesday&type=dropin','registration.html?sessionId=tuesday&type=dropin','registration-thank-you.html'];
     const paths=['programs.html','camps.html','program-private-small-group.html','methodology.html','selectivo.html','locations.html','contact.html'];
     for(const width of [320,375,430,900,1024,1440]) {
       let sharedMenu;
@@ -146,12 +146,11 @@
         }
         if(page==='camps.html') {
           const links=[...doc.querySelectorAll('.camp-chooser .camp-week-card .winter-camp-cta')];
-          const bookingPages=['boxing-camp-registration.html','christmas-camp-registration.html'];
-          check(links.length===2 && links.every((el,i)=>el.getAttribute('href')===bookingPages[i] && el.getBoundingClientRect().height>=48),`Camps at ${width}px has two usable registration links within the week cards`);
-          const openingLinks=width>700 ? links : links.slice(0,1);
-          check(openingLinks.length>0 && openingLinks.every(el=>el.getBoundingClientRect().bottom<=755),`Camps at ${width}px shows a registration choice in the opening screen`);
+          const bookingPages=['boxing-camp-registration.html'];
+          check(links.length===1 && links.every((el,i)=>el.getAttribute('href')===bookingPages[i] && el.getBoundingClientRect().height>=48),`Camps at ${width}px has one usable registration link within the open week card`);
+          check(links.every(el=>el.getBoundingClientRect().bottom<=755),`Camps at ${width}px shows a registration choice in the opening screen`);
           const details=[...doc.querySelectorAll('.camp-card-details')];
-          check(!doc.querySelector('.camp-overview') && details.length===2 && details.every(el=>el.textContent.includes('20 players') && el.textContent.includes('noon–12:30')),`Camp cards at ${width}px include capacity and supervised lunch details`);
+          check(!doc.querySelector('.camp-overview') && details.length===1 && details.every(el=>el.textContent.includes('20 players') && el.textContent.includes('noon–12:30')),`Camp cards at ${width}px include capacity and supervised lunch details`);
           check([...doc.querySelectorAll('.camp-week-card,.seasonal-feature')].every(el=>!frame.contentWindow.getComputedStyle(el,'::before').backgroundImage.includes('url(') && frame.contentWindow.getComputedStyle(el).backgroundImage==='none'),`Camp cards at ${width}px have solid surfaces without photography`);
         }
         if(page==='programs.html') {
@@ -181,6 +180,9 @@
         if(page==='pro-d-camp-registration.html' && !doc.getElementById('day-camp-closed').hidden){
           const currentCamps=doc.querySelector('#day-camp-closed a[href="camps.html"]').getBoundingClientRect();
           check(doc.querySelector('form').hidden && currentCamps.height>=44 && currentCamps.bottom<=740,`Archived Pro-D camp at ${width}px has a prominent link to current options and hides the expired form`);
+        }else if(page==='christmas-camp-registration.html'){
+          const nextCamp=doc.querySelector('#camp-closed a[href="boxing-camp-registration.html"]').getBoundingClientRect();
+          check(!doc.querySelector('form') && nextCamp.height>=44 && nextCamp.bottom<=740,`Finished Week 1 camp at ${width}px has no booking form and a prominent link to Week 2`);
         }else if(doc.body.classList.contains('quick-flow') && width<=430){
           const form=doc.querySelector('form'),submit=form.querySelector('[type="submit"]');
           const privateForm=doc.body.classList.contains('private-registration');
@@ -545,7 +547,7 @@
     partialForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,50));
     check(partialCalls===2 && partialForm.querySelector('[type="submit"]').disabled && partialForm.elements.namedItem('email').disabled && doc.querySelector('#receipt').hidden,'Partial family acceptance freezes the form and prevents resending the received child');
     check(doc.querySelector('.registration-recovery').textContent.includes('Alex Example — request received') && doc.querySelector('.registration-recovery').textContent.includes('Sam Example — receipt not confirmed'),'Partial family submission reports each child’s actual submission state');
-    for(const page of ['registration.html?sessionId=friday&type=dropin','christmas-camp-registration.html']) {
+    for(const page of ['registration.html?sessionId=friday&type=dropin','boxing-camp-registration.html']) {
       doc=await load(page,320);
       const familyForm=doc.querySelector('#training-registration,#camp-registration'),familyWindow=frame.contentWindow;
       for(const [name,value] of [['email','family@example.invalid'],['Player name','Alex Example'],['Player age','8'],['Experience','new']])if(familyForm.elements.namedItem(name))familyForm.elements.namedItem(name).value=value;
@@ -617,13 +619,12 @@
     soloForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(soloData?.get('Player ages')==='7 years' && soloData.get('Players')==='1' && soloData.get('Estimate CAD')==='65 per player; 65 group total','Solo inquiry submits one age without requiring or using an oldest age');
     doc=await load('camps.html',320);
-    check(!doc.querySelector('form') && !doc.body.textContent.includes('Request free Friday') && doc.querySelectorAll('a[href$="?kind=dropin"]').length===2,'Each camp offers a direct drop-in registration link');
-    check(doc.querySelector('#winter-week-1 a[href="christmas-camp-registration.html"]').textContent==='Choose Week 1' && doc.querySelector('#winter-week-2 a[href="boxing-camp-registration.html"]').textContent==='Choose Week 2','Each numbered winter camp links directly to its own registration page');
-    check(JSON.stringify([...doc.querySelectorAll('.camp-week-prices dd')].map(el=>el.textContent))===JSON.stringify(['$185','$315','$60','$200','$340','$60']),'Both camp cards show the confirmed half-day, full-day, and drop-in prices');
-    check(doc.querySelector('.camp-week-grid article').id==='winter-week-2','Week 2 leads the camp comparison');
-    check(doc.querySelector('#winter-week-1 .camp-card-highlight').textContent==='Christmas Day is included with a Week 1 package.','Week 1 clearly states that Christmas Day is included');
+    check(!doc.querySelector('form') && !doc.body.textContent.includes('Request free Friday') && doc.querySelectorAll('a[href$="?kind=dropin"]').length===1,'The open camp offers a direct drop-in registration link');
+    check(doc.querySelector('#winter-week-2 a[href="boxing-camp-registration.html"]').textContent==='Choose Week 2','The open winter camp links directly to its own registration page');
+    check(JSON.stringify([...doc.querySelectorAll('.camp-week-prices dd')].map(el=>el.textContent))===JSON.stringify(['$185','$315','$60']),'The open camp card shows the confirmed half-day, full-day, and drop-in prices');
+    check(doc.querySelectorAll('.camp-week-grid article').length===1 && !doc.querySelector('#winter-week-1,a[href*="christmas-camp-registration"]') && !/Week 1|Christmas|Dec 21/.test(doc.querySelector('main').textContent),'The finished Week 1 camp is no longer offered');
     await load('camps.html?utm_source=instagram&utm_medium=paid_social&utm_campaign=120253419683900380_120253419683920380&utm_content=instagram_winter_camp');
-    doc=await load('christmas-camp-registration.html',320);
+    doc=await load('boxing-camp-registration.html',320);
     const camp=doc.querySelector('#camp-registration'),campWin=frame.contentWindow;
     const age=camp.elements.namedItem('Player age'),ageStepper=age.closest('.ss-number-stepper');
     check(age.value==='' && !age.checkValidity(),'Camp age stays blank and required until the family chooses it');
@@ -634,13 +635,13 @@
     age.value='15';age.dispatchEvent(new campWin.Event('input',{bubbles:true}));
     check(!age.checkValidity(),'Direct age entry still enforces the native maximum');
     age.value='';age.dispatchEvent(new campWin.Event('input',{bubbles:true}));
-    check(doc.querySelector('[data-camp-price]').textContent==='$200 CAD' && doc.querySelectorAll('#camp-dates li').length===5,'Christmas package is $200 and includes all five dates');
-    check(doc.querySelector('#camp-booking-title').textContent==='Winter Camp — Week 1' && doc.querySelector('[data-camp-standard]').textContent==='$250' && doc.querySelector('[data-camp-saving]').textContent==='$50','Week 1 registration has the numbered camp name and $50 savings');
+    check(doc.querySelector('[data-camp-price]').textContent==='$185 CAD' && doc.querySelectorAll('#camp-dates li').length===5,'Week 2 package is $185 and includes all five dates');
+    check(doc.querySelector('#camp-booking-title').textContent==='Winter Camp — Week 2' && doc.querySelector('[data-camp-standard]').textContent==='$250' && doc.querySelector('[data-camp-saving]').textContent==='$65','Week 2 registration has the numbered camp name and $65 savings');
     const setCamp=(name,value)=>{const el=camp.elements.namedItem(name);el.value=value;el.dispatchEvent(new campWin.Event('change',{bubbles:true}));};
     setCamp('Daily session','both');
-    check(doc.querySelector('[data-camp-price]').textContent==='$340 CAD' && doc.querySelector('[data-camp-total]').textContent==='$340 CAD' && camp.querySelector('[name="Booking option"]:checked').value==='week','Christmas registration defaults to the weekly package, with both sessions at $340');
-    check(doc.querySelector('[data-camp-standard]').textContent==='$400' && doc.querySelector('[data-camp-saving]').textContent==='$60','Week 1 full-day bundle saves $60 against two $200 half-day weeks');
-    check(doc.querySelector('[data-camp-info-price]').textContent==='$340 CAD' && doc.querySelector('[data-camp-info-savings]').textContent==='Morning + afternoon separately: $400 · Save $60' && doc.querySelector('[data-camp-info-time]').textContent.includes('12:30–3:30 PM') && doc.querySelector('[data-camp-info-lunch]').textContent.includes('noon–12:30'),'Week 1 information card stays synchronized with both-session price, savings, times and lunch');
+    check(doc.querySelector('[data-camp-price]').textContent==='$315 CAD' && doc.querySelector('[data-camp-total]').textContent==='$315 CAD' && camp.querySelector('[name="Booking option"]:checked').value==='week','Camp registration defaults to the weekly package, with both sessions at $315');
+    check(doc.querySelector('[data-camp-standard]').textContent==='$370' && doc.querySelector('[data-camp-saving]').textContent==='$55','Camp full-day bundle saves $55 against two $185 half-day weeks');
+    check(doc.querySelector('[data-camp-info-price]').textContent==='$315 CAD' && doc.querySelector('[data-camp-info-savings]').textContent==='Morning + afternoon separately: $370 · Save $55' && doc.querySelector('[data-camp-info-time]').textContent.includes('12:30–3:30 PM') && doc.querySelector('[data-camp-info-lunch]').textContent.includes('noon–12:30'),'Camp information card stays synchronized with both-session price, savings, times and lunch');
     check(doc.querySelector('[data-quick-camp-time]').textContent.includes('12:30–3:30 PM') && doc.querySelector('[data-quick-camp-time]').textContent.includes('Supervised lunch included'),'Both-session choice shows the full times and lunch supervision outside the dropdown');
     check(camp.elements.namedItem('Player age').min==='5' && camp.elements.namedItem('Player age').max==='14','Camp form uses the approved ages 5–14');
     for(const [name,value] of [['email','test@example.invalid'],['Player name','Test Player'],['Player age','5'],['Referral source','referral']])camp.elements.namedItem(name).value=value;
@@ -648,28 +649,28 @@
     campWin.fetch=async(url,options)=>{campCalls++;campData=options.body;campReference=campData.get('Client reference');return {ok:true,json:async()=>({errors:[{message:'Fixture rejection'}]})};};
     camp.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(campCalls===1 && !camp.hidden && doc.querySelector('#camp-receipt').hidden && camp.elements.namedItem('Player name').value==='Test Player','Rejected camp submission retains parent entries and cannot show a receipt');
-    check(campData.get('Price CAD')==='340' && campData.get('Covered dates').split(', ').length===5 && campData.get('Camp session keys').split('; ').length===10 && campData.get('Referral source')==='Family / friend' && campData.get('Registration version')==='SS-CAMP-V2' && campData.get('Camp week ID')==='christmas' && campData.get('Camp slot')==='both','Camp registration carries validated package keys, intake version, price and optional attribution');
+    check(campData.get('Price CAD')==='315' && campData.get('Covered dates').split(', ').length===5 && campData.get('Camp session keys').split('; ').length===10 && campData.get('Referral source')==='Family / friend' && campData.get('Registration version')==='SS-CAMP-V2' && campData.get('Camp week ID')==='boxing' && campData.get('Camp slot')==='both','Camp registration carries validated package keys, intake version, price and optional attribution');
     check(campData.get('Campaign name (URL tag)')==='120253419683900380_120253419683920380' && campData.get('Original traffic source')==='Paid' && campData.get('Visit ID') && campData.get('Referral source')==='Family / friend','Camp registration carries the campaign without overwriting the parent-reported referral');
     campWin.fetch=async(url,options)=>{campCalls++;campData=options.body;return {ok:true,json:async()=>({next:'https://formspree.io/thanks'})};};
     camp.requestSubmit();camp.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(campCalls===2 && camp.hidden && !doc.querySelector('#camp-receipt').hidden && campData.get('Client reference')===campReference,'Accepted camp request shows a receipt and blocks duplicate submissions with one reference');
-    check(doc.querySelector('#camp-receipt').textContent.includes('$340 CAD') && doc.querySelector('#camp-receipt').textContent.includes('noon–12:30 included') && doc.documentElement.scrollWidth<=321,'Package receipt keeps the correct charge and lunch details readable at 320px');
+    check(doc.querySelector('#camp-receipt').textContent.includes('$315 CAD') && doc.querySelector('#camp-receipt').textContent.includes('noon–12:30 included') && doc.documentElement.scrollWidth<=321,'Package receipt keeps the correct charge and lunch details readable at 320px');
     await load('camps.html?utm_source=facebook&utm_medium=paid_social&utm_campaign=120253402540120380_120253402540130380&utm_content=facebook_winter_camp');
-    doc=await load('christmas-camp-registration.html?kind=dropin',390);
+    doc=await load('boxing-camp-registration.html?kind=dropin',390);
     const dropForm=doc.querySelector('#camp-registration'),dropWin=frame.contentWindow;
     check(!doc.querySelector('[data-camp-day-picker]').hidden && doc.querySelector('[data-camp-total]').textContent==='Choose days' && dropForm.querySelector('[type=submit]').disabled,'Drop-in link opens the day picker and requires an explicit day');
-    check([...dropForm.querySelectorAll('.camp-day')].every(el=>el.getBoundingClientRect().height>=44 && el.getBoundingClientRect().width>=44) && [...dropForm.querySelectorAll('[name="Camp days"]')].every(el=>el.getAttribute('aria-label').includes('2026')),'Compact day choices retain full dated accessible names and large touch targets');
-    for(const date of ['2026-12-21','2026-12-23','2026-12-25'])dropForm.querySelector('[name="Camp days"][value="'+date+'"]').click();
-    check(doc.querySelector('[data-camp-total]').textContent==='$180 CAD' && doc.querySelectorAll('#camp-dates li').length===3 && doc.querySelector('[data-camp-discount]').hidden,'Three drop-in days including Christmas Day total $180');
+    check([...dropForm.querySelectorAll('.camp-day')].every(el=>el.getBoundingClientRect().height>=44 && el.getBoundingClientRect().width>=44) && [...dropForm.querySelectorAll('[name="Camp days"]')].every(el=>el.getAttribute('aria-label').includes(el.value.slice(0,4))),'Compact day choices retain full dated accessible names and large touch targets');
+    for(const date of ['2026-12-28','2026-12-30','2027-01-01'])dropForm.querySelector('[name="Camp days"][value="'+date+'"]').click();
+    check(doc.querySelector('[data-camp-total]').textContent==='$180 CAD' && doc.querySelectorAll('#camp-dates li').length===3 && doc.querySelector('[data-camp-discount]').hidden,'Three drop-in days including New Year’s Day total $180');
     dropForm.elements.namedItem('Daily session').value='both';dropForm.elements.namedItem('Daily session').dispatchEvent(new dropWin.Event('change',{bubbles:true}));
     check(doc.querySelector('[data-camp-total]').textContent==='$360 CAD' && doc.querySelector('[data-camp-lunch]').textContent.includes('Supervised lunch included') && doc.documentElement.scrollWidth<=391,'Both-session drop-ins double the paid total and stay readable on mobile');
-    check([...dropForm.querySelectorAll('.camp-day')].every(el=>el.querySelector('small').textContent==='$120'),'Day labels show the full-day price including Christmas Day');
+    check([...dropForm.querySelectorAll('.camp-day')].every(el=>el.querySelector('small').textContent==='$120'),'Day labels show the full-day price including New Year’s Day');
     for(const [name,value] of [['email','test@example.invalid'],['Player name','Test Player'],['Player age','8']])dropForm.elements.namedItem(name).value=value;
     let dropCalls=0,dropData;dropWin.fetch=async(url,options)=>{dropCalls++;dropData=options.body;return {ok:true,json:async()=>({next:'https://formspree.io/thanks'})};};
     dropForm.requestSubmit();dropForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(dropData.get('Original traffic source')==='Paid' && dropData.get('Campaign name (URL tag)')==='120253402540120380_120253402540130380' && dropData.get('Visit ID') && dropData.get('Visit ID')!==campData.get('Visit ID'),'A new Facebook click starts its own paid drop-in visit');
-    check(dropCalls===1 && dropData.get('Registration version')==='SS-CAMP-DROPIN-V2' && dropData.get('Camp booking kind')==='dropin' && dropData.get('Price CAD')==='360' && dropData.get('Covered dates')==='2026-12-21, 2026-12-23, 2026-12-25' && dropData.get('Camp session keys').split('; ').length===6,'Drop-in intake sends only the chosen dates, exact slots and canonical price once');
-    check(doc.querySelector('#camp-receipt').textContent.includes('$360 CAD') && !doc.querySelector('#camp-receipt').textContent.includes('Dec 22'),'Drop-in receipt lists selected dates and total');
+    check(dropCalls===1 && dropData.get('Registration version')==='SS-CAMP-DROPIN-V1' && dropData.get('Camp booking kind')==='dropin' && dropData.get('Price CAD')==='360' && dropData.get('Covered dates')==='2026-12-28, 2026-12-30, 2027-01-01' && dropData.get('Camp session keys').split('; ').length===6,'Drop-in intake sends only the chosen dates, exact slots and canonical price once');
+    check(doc.querySelector('#camp-receipt').textContent.includes('$360 CAD') && !doc.querySelector('#camp-receipt').textContent.includes('Dec 29'),'Drop-in receipt lists selected dates and total');
     doc=await load('boxing-camp-registration.html?week=christmas&kind=week&slot=pm&price=1#camp-booking',320);
     check(doc.querySelector('[data-camp-price]').textContent==='$185 CAD' && doc.querySelector('#camp-dates').textContent.includes('Jan 1, 2027'),'Boxing registration keeps its own $185 package despite untrusted week, kind and price parameters');
     check(doc.querySelector('#camp-booking-title').textContent==='Winter Camp — Week 2' && doc.querySelector('[data-camp-standard]').textContent==='$250' && doc.querySelector('[data-camp-saving]').textContent==='$65','Week 2 registration shows the numbered name and $65 savings');

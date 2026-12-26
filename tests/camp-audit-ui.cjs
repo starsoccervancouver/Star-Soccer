@@ -33,9 +33,9 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
         return new Response(JSON.stringify(outcome==='reject'?{errors:[{message:'Fixture rejected'}]}:{next:'https://formspree.io/thanks'}),{status:outcome==='reject'?422:200,headers:{'content-type':'application/json'}});
       };
     });
-    async function pageFor(query='',week='christmas'){
+    async function pageFor(query=''){
       const page=await context.newPage();page.on('pageerror',error=>{throw error;});
-      await page.goto(origin+'/'+(week==='boxing'?'boxing':'christmas')+'-camp-registration.html'+query);
+      await page.goto(origin+'/boxing-camp-registration.html'+query);
       await page.locator('.family-add-player').waitFor();await page.evaluate(()=>{document.querySelector('form').action='https://formspree.io/f/testform';});return page;
     }
     async function fill(page,siblings=false){
@@ -57,20 +57,16 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       const chooser=page.locator('.camp-chooser');
       assert.equal(await page.getByRole('heading',{level:1}).textContent(),'Youth Soccer Camps in Vancouver');
       assert.equal(await page.getByRole('link',{name:/Pro-D Day camp/i}).count(),0);
-      const weeks=['christmas','boxing'].map(camps.getWeek);
-      for(const [index,week] of weeks.entries()){
-        const number=index+1;
-        const card=chooser.locator('#winter-week-'+number);
-        const route=index===0?'christmas-camp-registration.html':'boxing-camp-registration.html';
-        assert.match(await card.textContent(),/Kitsilano Turf · Ages 5–14/);
-        assert.deepEqual(await card.locator('dd').allTextContents(),['$'+week.price,'$'+week.fullDayPrice,'$60']);
-        assert.equal(await card.getByRole('link',{name:'Choose Week '+number}).getAttribute('href'),route);
-        assert.equal(await card.getByRole('link',{name:/Book a drop-in/}).getAttribute('href'),route+'?kind=dropin');
-        assert.match(await card.locator('.camp-confirmation').textContent(),/confirm your place by email before payment/);
-      }
-      assert.match(await chooser.locator('#winter-week-1-title').textContent(),/Dec 21–25, 2026/);
+      const week=camps.getWeek('boxing'),route='boxing-camp-registration.html';
+      const card=chooser.locator('#winter-week-2');
+      assert.match(await card.textContent(),/Kitsilano Turf · Ages 5–14/);
+      assert.deepEqual(await card.locator('dd').allTextContents(),['$'+week.price,'$'+week.fullDayPrice,'$60']);
+      assert.equal(await card.getByRole('link',{name:'Choose Week 2'}).getAttribute('href'),route);
+      assert.equal(await card.getByRole('link',{name:/Book a drop-in/}).getAttribute('href'),route+'?kind=dropin');
+      assert.match(await card.locator('.camp-confirmation').textContent(),/confirm your place by email before payment/);
       assert.match(await chooser.locator('#winter-week-2-title').textContent(),/Dec 28, 2026–Jan 1, 2027/);
-      assert.match(await chooser.locator('#winter-week-1 .camp-card-highlight').textContent(),/Christmas Day is included/);
+      assert.equal(await page.locator('.camp-week-card').count(),1);
+      assert.equal(await page.locator('a[href*="christmas-camp-registration"]').count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
       assert.equal(await page.locator('.camp-chooser + .camp-learning').count(),1);
       await chooser.getByRole('link',{name:/Book a drop-in.*Week 2/}).click();
@@ -79,9 +75,24 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       await page.close();
     });
 
+    await check('the finished Week 1 page takes no bookings and leads to Week 2',async()=>{
+      for(const query of ['','?kind=dropin&slot=both'])for(const width of [320,1280]){
+        const page=await context.newPage();page.on('pageerror',error=>{throw error;});
+        await page.setViewportSize({width,height:844});
+        await page.goto(origin+'/christmas-camp-registration.html'+query);
+        assert.match(await page.getByRole('heading',{level:1}).textContent(),/^Winter Camp Week\s1 has finished$/);
+        assert.equal(await page.locator('form,input,select,textarea,[type="submit"]').count(),0);
+        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        await page.getByRole('link',{name:'Choose Week 2'}).click();
+        await page.locator('#camp-registration').waitFor();
+        assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
+        await page.close();
+      }
+    });
+
     await check('drop-in time, daily price and lunch follow the selected session before choosing dates',async()=>{
-      for(const [week,width] of [['christmas',375],['boxing',1280]]){
-        const page=await pageFor('?kind=dropin&slot=pm',week);
+      for(const width of [375,1280]){
+        const page=await pageFor('?kind=dropin&slot=pm');
         await page.setViewportSize({width,height:844});
         const session=page.locator('[name="Daily session"]');
         const quickTime=page.locator('[data-quick-camp-time]');
@@ -105,36 +116,35 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       }
     });
 
-    await check('full-day incentives reach family totals, requests and receipts for both weeks',async()=>{
-      for(const [week,price,separate,saving] of [['christmas',340,400,60],['boxing',315,370,55]]){
-        const page=await pageFor('?slot=both',week);await fill(page,true);
-        assert.equal(await page.locator('[data-camp-total]').textContent(),'$'+price*2+' CAD');
-        assert.equal(await page.locator('[data-camp-standard]').textContent(),'$'+separate*2);
-        assert.equal(await page.locator('[data-camp-saving]').textContent(),'$'+saving*2);
-        assert.match(await page.locator('[data-camp-info-savings]').textContent(),/Morning \+ afternoon separately/);
-        assert.match(await page.locator('[data-camp-info-lunch]').textContent(),/Supervised lunch included/);
-        assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-        await submit(page);await page.locator('#camp-receipt').waitFor({state:'visible'});
-        const requests=await requestData(page);assert.equal(requests.length,2);
-        assert(requests.every(r=>r['Price CAD']===String(price)&&r['Camp slot']==='both'&&r['Camp session keys'].split('; ').length===10));
-        assert((await page.locator('.camp-receipt-details').textContent()).includes('Total for all players: $'+price*2+' CAD'));
-        await page.close();
-      }
+    await check('full-day incentives reach family totals, requests and receipts',async()=>{
+      const price=315,separate=370,saving=55;
+      const page=await pageFor('?slot=both');await fill(page,true);
+      assert.equal(await page.locator('[data-camp-total]').textContent(),'$'+price*2+' CAD');
+      assert.equal(await page.locator('[data-camp-standard]').textContent(),'$'+separate*2);
+      assert.equal(await page.locator('[data-camp-saving]').textContent(),'$'+saving*2);
+      assert.match(await page.locator('[data-camp-info-savings]').textContent(),/Morning \+ afternoon separately/);
+      assert.match(await page.locator('[data-camp-info-lunch]').textContent(),/Supervised lunch included/);
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await submit(page);await page.locator('#camp-receipt').waitFor({state:'visible'});
+      const requests=await requestData(page);assert.equal(requests.length,2);
+      assert(requests.every(r=>r['Price CAD']===String(price)&&r['Camp slot']==='both'&&r['Camp session keys'].split('; ').length===10));
+      assert((await page.locator('.camp-receipt-details').textContent()).includes('Total for all players: $'+price*2+' CAD'));
+      await page.close();
     });
 
     await check('two siblings retain one family reference and separate canonical per-player requests',async()=>{
       const page=await pageFor();await fill(page,true);
-      assert.equal(await page.locator('[data-camp-total]').textContent(),'$400 CAD');
+      assert.equal(await page.locator('[data-camp-total]').textContent(),'$370 CAD');
       await submit(page);await page.locator('#camp-receipt').waitFor({state:'visible'});
       const requests=await requestData(page);assert.equal(requests.length,2);
       assert.deepEqual(requests.map(r=>r['Player name']),['Fixture Player One','Fixture Player Two']);
       assert.deepEqual(requests.map(r=>r['Player age']),['7','10']);
       assert.equal(requests[1].Notes,'Second player fixture note');
-      assert(requests.every(r=>r.email==='fixture@example.invalid'&&r['Price CAD']==='200'&&r['Family players']==='2'&&r['Registration version']==='SS-CAMP-V2'&&r['Camp slot']==='am'));
+      assert(requests.every(r=>r.email==='fixture@example.invalid'&&r['Price CAD']==='185'&&r['Family players']==='2'&&r['Registration version']==='SS-CAMP-V2'&&r['Camp slot']==='am'));
       assert.equal(requests[0]['Family reference'],requests[1]['Family reference']);
       assert.notEqual(requests[0]['Client reference'],requests[1]['Client reference']);
       assert(requests.every(r=>/^SS-CAMP-[A-Z0-9-]{6,40}$/.test(r['Client reference'])));
-      assert.match(await page.locator('.camp-receipt-details').textContent(),/Total for all players: \$400 CAD/);
+      assert.match(await page.locator('.camp-receipt-details').textContent(),/Total for all players: \$370 CAD/);
       await page.evaluate(()=>document.querySelector('#camp-registration').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
       assert.equal((await requestData(page)).length,2);await page.close();
     });
@@ -181,17 +191,17 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       await submit(page);await failStatus(page,/not accepted/);await submit(page);await failStatus(page,/delivery uncertain/);
       assert.equal(await page.locator('#camp-registration [type="submit"]').isDisabled(),true);assert.equal(await page.locator('#camp-receipt').isVisible(),false);await page.close();
     });
-    await check('Christmas paid-day selection offers the cheaper full week for one or both daily slots',async()=>{
+    await check('Paid-day selection offers the cheaper full week for one or both daily slots',async()=>{
       for(const slot of ['am','both']){
         const page=await pageFor('?kind=dropin&slot='+slot);
-        for(const date of ['2026-12-21','2026-12-22','2026-12-23','2026-12-24'])await page.locator('[name="Camp days"][value="'+date+'"]').check();
+        for(const date of ['2026-12-28','2026-12-29','2026-12-30','2026-12-31'])await page.locator('[name="Camp days"][value="'+date+'"]').check();
         assert.equal(await page.locator('[data-camp-total]').textContent(),slot==='am'?'$240 CAD':'$480 CAD');
         assert.equal(await page.locator('.camp-package-saving').isVisible(),true);
-        assert.match(await page.locator('.camp-package-saving').textContent(),slot==='am'?/Save \$40 per player/:/Save \$140 per player/);
+        assert.match(await page.locator('.camp-package-saving').textContent(),slot==='am'?/Save \$55 per player/:/Save \$165 per player/);
         await page.locator('.camp-package-saving button').click();
         assert.equal(await page.locator('[name="Booking option"][value="week"]').isChecked(),true);
-        assert.equal(await page.locator('[data-camp-total]').textContent(),slot==='am'?'$200 CAD':'$340 CAD');
-        assert.equal(await page.locator('#camp-dates li').count(),5);assert.match(await page.locator('#camp-dates').textContent(),/Dec 25/);
+        assert.equal(await page.locator('[data-camp-total]').textContent(),slot==='am'?'$185 CAD':'$315 CAD');
+        assert.equal(await page.locator('#camp-dates li').count(),5);assert.match(await page.locator('#camp-dates').textContent(),/Jan 1/);
         await fill(page);await submit(page);await page.locator('#camp-receipt').waitFor({state:'visible'});
         const [request]=await requestData(page);assert.equal(request['Camp slot'],slot);assert.equal(request['Camp booking kind'],'week');assert.equal(request['Covered dates'].split(', ').length,5);
         assert.equal(request['Camp session keys'].split('; ').length,slot==='am'?5:10);await page.close();

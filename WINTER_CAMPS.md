@@ -4,6 +4,8 @@ Keep `/camps.html` as the canonical soccer camps landing page year-round. Update
 
 Owner confirmed Kitsilano Turf, ages 5–14 and supervised noon–12:30 lunch for players attending both sessions on October 26, 2026.
 
+Week 1 finished on December 25, 2026. Its card and booking form are off the public site, and `christmas-camp-registration.html` now points families to Week 2. Keep Week 1 in `winter-camps.js` so past registrations still read correctly in Coach Desk.
+
 - December 21–25: $200 per morning or afternoon package. Monday–Thursday allocate $50 per date and slot; December 25 is included at no extra charge with the weekly package. Both daily blocks total $400.
 - December 28–January 1: $185 per morning or afternoon package, 15 training hours. Both daily blocks total $370. Per-date package allocation is $37 per slot.
 - Drop-ins: $60 per three-hour slot on every camp date, including December 25. Both slots are $120 per drop-in day.

@@ -1,4 +1,5 @@
 import {nativeBackupCron,nativeBackupRoute,storeLedgerBackup} from '../ledger-backup.mjs';
+import {watchStatus} from '../backup-watch.mjs';
 import {correctAttendance,stageIntake} from '../native-ledger-commands.mjs';
 import {initializeLedger,ledgerQuery} from '../native-ledger.mjs';
 import {checkCheckpoint,exportCheckpoint,importedCoachingNotes,restoreCheckpoint,validCheckpoint} from '../ledger-checkpoint.mjs';
@@ -655,6 +656,7 @@ export class AttendanceCoordinator{
       if(op==='status'||op==='owner-workflows'){
        const summary=await this.ctx.storage.get('weekly-rsvp-summary')||null;
        if(op==='status')value.weeklyRsvp=summary;
+       if(op==='status'&&native&&this.liveRole()==='coach')value.restoreCheck=await watchStatus(env);
        if(op==='owner-workflows')value.coachRevision=coachRevision;
        if(op==='owner-workflows'&&(summary?.error||summary?.needsReview))value.items.push({group:'Sessions',title:'Weekly RSVP reminders need review',action:summary.error||('Review the dated roster: '+(summary.issues||[]).map(i=>i.code).join(', ')),link:'https://starsoccer.ca/coachdesk#view=sessions'});
       }

@@ -2,7 +2,11 @@ import {WorkerEntrypoint} from 'cloudflare:workers';
 import {validCheckpoint} from '../ledger-checkpoint.mjs';
 import {matchingMailboxHistory} from '../mailbox-cutover.mjs';
 import {randomBytes} from 'node:crypto';
-export {default,AttendanceCoordinator} from './production-worker.mjs';
+import {AttendanceCoordinator as LiveCoordinator} from './production-worker.mjs';
+import {inMemoryRestore} from './restore-wasm.mjs';
+import {withRecoveryCheck} from '../backup-watch.mjs';
+export {default} from './production-worker.mjs';
+export class AttendanceCoordinator extends withRecoveryCheck(LiveCoordinator,inMemoryRestore){}
 
 // Named entrypoint for a Cloudflare account operator's service binding only.
 // The default public Worker never dispatches these methods.

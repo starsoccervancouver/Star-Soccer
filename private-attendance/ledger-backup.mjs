@@ -51,7 +51,7 @@ async function openLedgerBackup(bytes,secret){
 }
 
 export async function restoreLedgerBackup({db,bytes,secret}){
- // This function is used only by the offline verifier. Production exposes no restore route.
+ // The CLI and private recovery check supply empty, isolated databases.
  if(db.get("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ol_import','ledger_queue')"))throw backupError();
  const snapshot=await openLedgerBackup(bytes,secret);
  const actual=restoreCheckpoint(db,snapshot.checkpoint,{liveDay:snapshot.day});

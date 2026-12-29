@@ -23,6 +23,9 @@ importers:
       pdf-lib:
         specifier: 1.17.1
         version: 1.17.1
+      sql.js:
+        specifier: 1.17.0
+        version: 1.17.0
     devDependencies:
       esbuild:
         specifier: 0.25.11
@@ -490,6 +493,9 @@ packages:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
     engines: {node: '>=0.10.0'}
 
+  sql.js@1.17.0:
+    resolution: {integrity: sha512-HNdo5+2eSTEm7iLcfXUd2mjZX3Oe+5mJ0uDgIpirS7gSLHhZIw9kWDWxNcDVeFGEIBxJlkgo525g0CZJoH8GgA==}
+
   to-regex-range@5.0.1:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
@@ -933,6 +939,8 @@ snapshots:
       queue-microtask: 1.2.3
 
   source-map-js@1.2.2: {}
+
+  sql.js@1.17.0: {}
 
   to-regex-range@5.0.1:
     dependencies:

@@ -6,6 +6,12 @@ import {dirname,join} from 'node:path';
 import {build} from 'esbuild';
 import {buildCoachFrontend,digest} from './build-coach-frontend.mjs';
 import {validateClubConfig,clubConfigScript} from '../club-config.mjs';
+// sql.js probes WorkerLocation even with an explicitly supplied WASM module.
+// Workers have no location. Scope this replacement to the SQLite loader only.
+await build({entryPoints:[createRequire(import.meta.url).resolve('sql.js/dist/sql-wasm-browser.js')],
+ bundle:true,platform:'browser',format:'esm',minify:true,
+ define:{'self.location.href':JSON.stringify('https://restore.invalid/')},
+ outfile:fileURLToPath(new URL('sqlite.generated.mjs',import.meta.url))});
 const files={assessmentsJS:'workspace-assessments.js',assessmentsCSS:'workspace-assessments.css',teamJS:'workspace-team.js',teamCSS:'workspace-team.css',navigationJS:'workspace-navigation.js',goalsJS:'workspace-goals.js',presetsJS:'workspace-presets.js',presetsCSS:'workspace-presets.css',startersJS:'workspace-starters.js',startersCSS:'workspace-starters.css',blocksJS:'workspace-blocks.js',blocksCSS:'workspace-blocks.css',statusJS:'workspace-status.js',statusCSS:'workspace-status.css',html:'respond.html',landing:'landing.html',css:'app.css',parentJS:'parent.js',logo:'logo.svg',coachDeskMark:'coach-desk-mark.svg',overview:'overview.html',overviewCSS:'overview.css',overviewJS:'overview.js',emailPreview:'email-preview.html',emailPreviewJS:'email-preview.js',workspace:'workspace.html',workspaceCSS:'workspace.css',workspaceJS:'workspace.js',groupsJS:'workspace-groups.js',viewsJS:'workspace-views.js',viewsCSS:'workspace-views.css',resourcesJS:'workspace-resources.js',resourcesCSS:'workspace-resources.css',profilesJS:'workspace-profiles.js',profilesCSS:'workspace-profiles.css',foldersJS:'workspace-folders.js',foldersCSS:'workspace-folders.css',dictationJS:'workspace-dictation.js',coachingJS:'workspace-coaching.js',coachingCSS:'workspace-coaching.css',sessionJS:'workspace-session.js',sessionCSS:'workspace-session.css',libraryJS:'workspace-library.js',libraryCSS:'workspace-library.css',plannerJS:'workspace-planner.js',tacticsJS:'workspace-tactics.js',tacticsCSS:'workspace-tactics.css'};
 const values={coachRevision:null};
 try{

@@ -1,4 +1,5 @@
 import {coachReply} from './coach-reply.mjs';
+import {backupOwnerAlert} from './backup-watch.mjs';
 import {randomBytes,createHash,createCipheriv,createDecipheriv} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 import {createFollowupJob} from './registration-followup-job.mjs';
@@ -651,5 +652,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
        !(Number(sent.internalDate)>=Date.parse(event.received)))return null;
     return {...event,sentId,recipient};
   }
-  return {cycle,handle,parentNotes,studioReplies,readDeposit,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
+  // Internal alarm only. There is no public mail operation for this.
+  async function backupFailure(code){
+    if(!native||env.COACH_MAIN_ORIGIN!=='https://starsoccer.ca'||env.LIVE_EMAIL_SENDS!=='false')return {delivered:false};
+    const {access}=await reportContext();
+    return backupOwnerAlert({storage,code,now:clock(),
+      profile:()=>gmail(access,'profile'),
+      sent:id=>gmail(access,'messages',[['q','in:sent rfc822msgid:'+id],['maxResults','1']]),
+      post:raw=>fetchFn(new URL('messages/send',root),{method:'POST',redirect:'manual',signal:AbortSignal.timeout(15000),
+        headers:{Authorization:'Bearer '+access,'Content-Type':'application/json'},body:JSON.stringify({raw})})});
+  }
+  return {cycle,handle,parentNotes,studioReplies,readDeposit,backupFailure,studioDrafts:operation=>studioDraftControl(storage,operation,clock())};
 }

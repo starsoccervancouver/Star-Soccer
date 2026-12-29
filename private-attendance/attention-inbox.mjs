@@ -311,7 +311,9 @@ export async function attentionPage({handledNotices=new Set(),reopenedNotices=ne
         disposition=inquiryDisposition(full,previousSent);
         if(disposition.paymentPassword&&await paymentReplyHandled(paymentLedger,full,msgs))disposition={automaticCompletion:'Payment reply matched to a verified, fully allocated transfer'};
       }
-      add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion|| (latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
+      const draftStatus=id===sourceId(f)&&(f['Reply workflow']==='Awaiting approval'&&f['Gmail draft ID']?'Review the Gmail draft':
+        f['Reply workflow']==='Needs review'&&/Inquiry reply draft:/.test(f['Next action']||'')?'No draft confirmed. Check Gmail and Studio Activity.':null);
+      add(key,header(latest,'subject')||f.Subject||'Parent inquiry',disposition.category==='advertising'?'Advertising pitch':disposition.automaticCompletion||draftStatus||(latest?'Awaiting reply':'Check reply in Gmail'),id,latest?day(Number(latest.internalDate)):f['Received date']);
       Object.assign(result.items[result.items.length-1],disposition.category?{category:disposition.category}:disposition.automaticCompletion?{automaticCompletion:disposition.automaticCompletion}:{});
       if(allowStudioInquiryNotes&&!disposition.category&&!disposition.automaticCompletion){
         const note=notesFromRow(f[parentNoteField]).find(n=>n.message===id)?.text||(id===sourceId(f)&&studioInquiryNote(f['Next action']));

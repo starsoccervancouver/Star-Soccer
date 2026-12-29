@@ -18,6 +18,7 @@ export function activityForWrite({kind,patch,before,activity,mailEvent,time}){
  if(['Email Draft Log','Email Intake'].includes(kind) && patch['Gmail draft ID'] && !before?.['Gmail draft ID']){
   result.firstDraftAt=instant(activity?.firstDraftAt);
   result.draftObservedAt=instant(activity?.draftObservedAt);
+  if(/^[a-f0-9]{10,32}$/i.test(activity?.draftThread||''))result.draftThread=activity.draftThread;
  }
  const sent=kind==='Email Draft Log'?patch['Sent Gmail ID']:kind==='Website Registrations'?patch['Confirmation Gmail ID']:
   kind==='Email Intake'&&patch['Reply workflow']==='Sent - confirmed'?activity?.sentId:null;
@@ -44,8 +45,14 @@ export function timelineIndex(){
    const existing=times.get(id)||{};
    if(fields['Booking status']==='Accepted')existing.acceptedAt=instant(time);
    if(fields.Verification==='Verified')existing.verifiedAt=instant(time);
+   // A later human draft or sent message can replace the current hold.
+   // Preserve the original sender failure in owner history without a new write.
+   if(!existing.senderFailure&&fields.Status==='Review'&&
+      /^(?:Check the verified Gmail sender|Gmail |The configured Gmail sender|The Review 05 template).*No draft was created\.$/.test(fields['Review detail']||'')){
+    existing.senderFailure={at:instant(time),detail:fields['Review detail']};
+   }
    if(activity){
-    for(const key of ['recognizedAt','arrivalAt','firstDraftAt','draftObservedAt']){
+    for(const key of ['recognizedAt','arrivalAt','firstDraftAt','draftObservedAt','draftThread']){
      if(activity[key]&&!existing[key])existing[key]=instant(activity[key]);
     }
     if(activity.sentId && existing.sentId!==activity.sentId){

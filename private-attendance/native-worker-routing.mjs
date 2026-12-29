@@ -53,7 +53,7 @@ export function createNativeWorkerRouting(db,today,options){
    if(actor?.role!=='owner')throw new CoachError('OWNER_ONLY',403);
    if((options?.baseId||baseId)&&(options?.baseId!==base||baseId!==base))throw new CoachError('HISTORY_SOURCE_MISMATCH',403);
    const decisions=record?.kind==='bookings'?undefined:await options?.readPaymentReviews?.();
-   return searchAutomationHistory(flows.mailboxLedger,query,'Ledger',{projection:flows.nativeHistory(),record,decisions});
+   return searchAutomationHistory(flows.mailboxLedger,query,'Ledger',{projection:flows.nativeHistory(),record,decisions,readDeposit:options?.readDeposit});
   },
   'ledger-rows':({table,fields,ids,filter})=>{
    if(!Array.isArray(fields)||fields.length>300||fields.some(f=>typeof f!=='string')||

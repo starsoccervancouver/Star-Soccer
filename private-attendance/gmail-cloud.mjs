@@ -6,7 +6,7 @@ import {reviewWorkspace,recordDecision,reviewPrefix,rememberTestLinks,attachRece
 import {ownerWorkflows,fields as reportFields} from './owner-workflows.mjs';
 import {syncSessionCalendar,readSessionCalendarLinks} from './session-calendar.mjs';
 import {auditFinancialWrites} from './financial-journal.mjs';
-import {runDraftJob,observeDraftSend} from './draft-job.mjs';
+import {runDraftJob,observeDraftSend,senderIssue} from './draft-job.mjs';
 import {draftRunDue,studioDraftControl,studioDraftKey,studioDraftStatus} from './studio-draft-check.mjs';
 import {draftMailbox} from './draft-mailbox.mjs';
 import {draftParentReportEmail,findParentReportEmail} from './parent-report-email.mjs';
@@ -31,6 +31,9 @@ const calendarWriteScope='https://www.googleapis.com/auth/calendar.events.owned'
 const labelScope='https://www.googleapis.com/auth/gmail.modify';
 const root='https://gmail.googleapis.com/gmail/v1/users/me/';
 const pendingConfirmationKey='mail-drafts:confirmation-pending';
+// Romeo approved a labelled issue date for newly recorded native transfers.
+// Older receipts (including sent placeholders) retain their prior holds.
+const receiptPolicySince='2026-12-29T05:17:41Z';
 const pollInterval=120000, retryDelay=300000, googleToken='https://oauth2.googleapis.com/token';
 const random=()=>randomBytes(32).toString('base64url');
 const hash=s=>createHash('sha256').update(s).digest('base64url');
@@ -164,7 +167,8 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
   const replyWorker=(access,labels,owner)=>{
     const read=(path,params)=>gmail(access,path,params);
     const mail=draftMailbox({read,fetchFn,access,owner});
-    return studioInquiryReplies({storage,db:ledger,read,create:mail.createInquiryReply,labels,owner,clock});
+    return studioInquiryReplies({storage,db:ledger,read,create:mail.createInquiryReply,labels,owner,clock,
+      verifiedSender:native?mail.verifiedSender:undefined,ensureIntake:native?event=>nativeEvent(event,{}):undefined});
   };
   async function checkFollowups(access,force=false){
     return createFollowupJob({storage,ledger,read:(path,params)=>gmail(access,path,params),config,clock}).step({force});
@@ -285,7 +289,15 @@ export function createCloudMail(storage,env,{fetchFn=fetch,clock=Date.now,native
           let completedAt=last;
           if(run!=='current'){
             const partial=run==='booking-mail'&&!draftError;
-            const report=await runDraftJob({db:ledger,storage,mail,now:clock(),bookingMailOnly:partial});
+            const report=await runDraftJob({db:ledger,storage,mail,now:clock(),bookingMailOnly:partial,
+              receiptIssueFrom:native?(env.RECEIPT_ISSUE_DATE_FROM??(config.baseId==='appnaG94HQpEaRios'?receiptPolicySince:undefined)):undefined,nativeLink});
+            // One cached read per scheduled check, even when all candidates
+            // have since been handled manually. Never report an alias as
+            // healthy merely because the scanner completed.
+            if(native){
+              try{await mail.verifiedSender();report.senderIssue=null;}
+              catch(error){report.senderIssue=senderIssue(error.message);}
+            }
             await storage.put('mail-drafts:report',partial?{...previousDraftCheck,...report}:report);
             if(previousSend&&await storage.get('mail-drafts:recent-send')===previousSend)await storage.delete('mail-drafts:recent-send');
             completedAt=clock();

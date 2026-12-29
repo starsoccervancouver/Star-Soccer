@@ -15,10 +15,36 @@ const formspreeSinceKey='mail-drafts:auto-formspree-since:v1';
 const mailKey=k=>'mail-drafts:lock:'+k;
 const actionable=new Set(['Draft','Creating','Review']);
 const trashReview='The Gmail draft was moved to Trash. No sent copy was verified. Review the original before taking action.';
-export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
+export function senderIssue(code){
+ switch(code){
+  case 'GMAIL_SENDER':return 'Gmail did not verify the configured sender. Check the primary address or alias.';
+  case 'GMAIL_SIGNATURE':return 'The configured Gmail sender has no usable saved signature.';
+  case 'GMAIL_SIGNATURE_LAYOUT':return 'The Review 05 template is missing its signature slot.';
+  case 'GMAIL_403':case 'GMAIL_401':return 'Gmail denied access to sender settings. Check authorization.';
+  case 'GMAIL_404':return 'Gmail could not find the configured sender address.';
+  default:return 'Gmail sender settings could not be read. Retry pending.';
+ }
+}
+// Owner policy for future deposits only. The bank date is never
+// inferred from receipt creation, notice delivery, or a Gmail label.
+async function receiptIssueDay(row,storage,today,since){
+ const p=row.fields;
+ if(p.Method!=='E-transfer'||p['Verified by']!=='Star Soccer owner via Gmail Deposited label')return;
+ const source=/^Gmail ([a-f0-9]{10,32}); Interac ([a-z0-9]{6,24})$/i.exec(p['Evidence reference']||'');
+ if(!source||p['Source payment ID']!=='INTERAC-'+source[2].toUpperCase()||p['Payment reference']!==p['Source payment ID'])return;
+ const state=await storage.get(mailKey('Receipt:'+row.id));
+ if(state?.issueDay&&state.phase!=='prepared')return state.issueDay;
+ if(p['Payment date']!=null&&p['Payment date']!==''||!since||!Number.isFinite(Date.parse(since))||
+    !(Date.parse(row.createdTime)>=Date.parse(since))||localDay(row.createdTime)>today)return;
+ return today;
+}
+export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false,receiptIssueFrom,nativeLink}){
  const data={};
  // Airtable transport rate limits calls; read just trigger tables until there is work.
- for(const name of bookingMailOnly?['bookings','payments','draftLog']:['bookings','payments','enrollments','draftLog'])data[name]=await db.list(name,draftFields[name]);
+ for(const name of bookingMailOnly?['bookings','payments','draftLog']:['bookings','payments','enrollments','draftLog']){
+  const fields=db.nativeCampPlacement&&name==='payments'?[...draftFields.payments,'Verified by','Source payment ID','Evidence reference','Payment context']:draftFields[name];
+  data[name]=await db.list(name,fields);
+ }
  const today=localDay(now),first=await storage.get(sourceKey);
  const baseline=first||{at:new Date(now).toISOString(),bookings:data.bookings.filter(x=>accepted(x.fields)).map(x=>x.id),payments:data.payments.filter(x=>previouslyVerified(x.fields)).map(x=>x.id)};
  if(!first)await storage.put(sourceKey,baseline);
@@ -93,11 +119,13 @@ export async function runDraftJob({db,storage,mail,now,bookingMailOnly=false}){
   for(const [kind,r,expiry] of candidates){
    let c;
    if(kind==='Confirmation')c=confirmation(data,r,today,{automaticForm:automatic.has(r.id)});
-   if(kind==='Receipt')c=receipt(data,r,today,{allocatedOnly:!!db.nativeCampPlacement});
+   if(kind==='Receipt')c=receipt(data,r,today,{allocatedOnly:!!db.nativeCampPlacement,
+    issueDay:db.nativeCampPlacement?await receiptIssueDay(r,storage,today,receiptIssueFrom):undefined});
    if(kind==='Renewal')c=renewal(data,r,expiry,today);
    if(kind==='Renewal'&&expiry==='unknown'&&!coverageDay(r.fields['Approved coverage expiry'])){c.review='Confirm the approved coverage expiry.';delete c.obsolete;}
    const old=logs.get(c.key)?.fields||{};
    if(conflicted.has(c.key)||old.Status==='Sent'||old.Status==='Obsolete'||old['Sent Gmail ID'])continue;
+   if(db.nativeCampPlacement&&nativeLink)c.source=old['Source record']||nativeLink(c.source);
    try{await processDraft({c,old,db,storage,mail,activatedAt:baseline.at});}catch(error){firstError??=error;}
   }
   if(firstError)throw firstError;
@@ -211,7 +239,12 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  }
  if(c.obsolete){if(old.Status||c.kind==='Renewal')return save('Obsolete',c.obsolete);return;}
  if(c.sourceReview||c.review)return save('Review',c.sourceReview||c.review);
- const resume=state?.phase==='prepared' && state.to===c.to && sameSnapshot(state.signature,c);
+ // A rejected create can cross midnight. The issue day is the only
+ // permitted difference before retrying that same prepared receipt.
+ const priorDay=state?.issueDay;
+ const sameReceipt=priorDay&&c.issueDay&&priorDay!==c.issueDay&&/^\d{4}-\d{2}-\d{2}$/.test(priorDay)&&
+  snapshot({...c,subject:c.subject.replace(c.issueDay,priorDay),html:c.html.replace('Receipt issued '+c.issueDay,'Receipt issued '+priorDay)})===state.signature;
+ const resume=state?.phase==='prepared'&&state.to===c.to&&(sameSnapshot(state.signature,c)||sameReceipt);
  if(!resume && (state||old.Status==='Creating')){
   const found=await mail.findSent(c.key,{...old,Recipient:old.Recipient||c.to});
   if(found)return sent(found);
@@ -255,18 +288,18 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  if(db.nativeCampPlacement&&['Confirmation','Receipt'].includes(c.kind)&&mail.withSignature){
   try{outgoing=await mail.withSignature(c);}
   catch(error){
-   await save('Review','Check the verified Gmail sender and its saved signature. No draft was created.');
+   await save('Review',senderIssue(error.message)+' No draft was created.');
    if(/^GMAIL_(?:429|5\d\d|401)$/.test(error.message))throw error;
    return;
   }
  }
- const intent={to:c.to,signature:snapshot(c),phase:'prepared'};
+ const intent={to:c.to,signature:snapshot(c),phase:'prepared',...(c.issueDay?{issueDay:c.issueDay}:{})};
  const acquired=resume || await storage.transaction(async tx=>{if(await tx.get(lock))return false;await tx.put(lock,intent);return true;});
  if(!acquired)return;
  await save('Creating','Checking Gmail for the new draft.',{Recipient:c.to});
  const claimed=await storage.transaction(async tx=>{
   const saved=await tx.get(lock);
-  if(saved?.phase!=='prepared'||saved.to!==c.to||!sameSnapshot(saved.signature,c))return false;
+  if(saved?.phase!=='prepared'||saved.to!==c.to||!(sameSnapshot(saved.signature,c)||sameReceipt&&saved.signature===state.signature))return false;
   await tx.put(lock,{...intent,phase:'requested'});return true;
  });
  if(!claimed)return;
@@ -283,7 +316,7 @@ export async function processDraft({c,old,db,storage,mail,observedSentId,observe
  // The original creation response is authoritative. Never date a first draft
  // from a subsequent edit, discovery of a historical draft, or a sent message.
  const activity={firstDraftAt:gmailInstant(d.message?.internalDate),draftObservedAt:new Date(clock()).toISOString()};
- await storage.put(lock,{to:c.to,draftId:d.id,thread:d.message?.threadId,signature:snapshot(c),activity,
+ await storage.put(lock,{to:c.to,draftId:d.id,thread:d.message?.threadId,signature:snapshot(c),activity,...(c.issueDay?{issueDay:c.issueDay}:{}),
   ...(c.kind==='Receipt'?{allocationHtml:c.allocationHtml,receiptFamily:c.receiptFamily}:{})});
  await save('Draft',c.detail,{Recipient:c.to,'Gmail draft ID':d.id,...(d.message?.threadId?{'Gmail thread ID':d.message.threadId}:{})},activity);
 }

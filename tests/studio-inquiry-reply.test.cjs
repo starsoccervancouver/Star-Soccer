@@ -10,7 +10,7 @@ function message({id=messageId,thread=threadId,tags=['INBOX'],headers={},text=bo
  return {id,threadId:thread,labelIds:tags,internalDate:String(received),payload:{mimeType:'text/plain',
   headers:Object.entries(all).map(([name,value])=>({name,value})),body:{data:Buffer.from(text).toString('base64url')}}};
 }
-async function fixture(src=message()){
+async function fixture(src=message(),{form=false,native=false}={}){
  const {studioInquiryReplies,observeInquiryReplySent}=await modulePromise;
  const rows=[{id:'rec00000000000001',fields:{'Message ID':messageId,'Gmail thread ID':threadId,
   'Parent email':parent,Kind:'Question',Review:'New',Source:'Star Soccer Gmail'}}];
@@ -32,16 +32,22 @@ async function fixture(src=message()){
   assert.ok(msg,'Unexpected Gmail operation '+path);return msg;
  };
  const create=async m=>{
-  assert.equal(m.threadId,threadId);
+  assert.equal(m.threadId,form?undefined:threadId);
   const raw=Buffer.from(m.raw,'base64url').toString(), headers=Object.fromEntries(raw.split('\r\n\r\n')[0].split('\r\n').map(line=>{
    const n=line.indexOf(':');return [line.slice(0,n),line.slice(n+2)];}));
-  assert.equal(headers.To,parent);assert.equal(headers['In-Reply-To'],original);assert.equal(headers.References,original);
+  assert.equal(headers.To,parent);assert.equal(headers['In-Reply-To'],form?undefined:original);assert.equal(headers.References,form?undefined:original);
+  if(native){
+   assert.equal(headers.From,owner);assert.match(Buffer.from(raw.split('\r\n\r\n')[1],'base64').toString(),/Saved footer/);
+  }
   assert.equal(headers['Message-ID'],'<ss-inquiry-'+messageId+'@starsoccer.ca>');assert.equal(headers.Cc,undefined);assert.equal(headers.Bcc,undefined);
-  const draft={id:'r-987654321',message:message({id:'1a23000000000002',tags:['DRAFT'],headers:{...headers,From:owner}})};
-  drafts.push(draft);thread.push(draft.message);
+  const draft={id:'r-987654321',message:message({id:'1a23000000000002',thread:form?'1a23000000000002':threadId,tags:['DRAFT'],headers:{...headers,From:owner}})};
+  drafts.push(draft);if(!form)thread.push(draft.message);
   if(control.loseResponse)throw Error('GMAIL_503');return draft;
  };
- const worker=studioInquiryReplies({db,storage,read,create,labels:{},owner,clock:()=>control.now});
+ db.nativeCampPlacement=native;
+ const worker=studioInquiryReplies({db,storage,read,create,labels:{},owner,clock:()=>control.now,
+  verifiedSender:native?async()=>({alias:owner,signature:'Saved footer'}):undefined,
+  ensureIntake:native?async event=>{assert.equal(event.id,messageId);rows.push(control.missingRow);}:undefined});
  return {...worker,rows,drafts,elsewhere,thread,writes,control,entries,
   sent:m=>observeInquiryReplySent({message:m,storage,db})};
 }
@@ -78,6 +84,42 @@ test('authenticated form selects the guardian and detects a private coach answer
  assert.equal((await f.run(reply)).status,'handled');assert.equal(f.drafts.length,0);
  form.payload.headers.find(h=>h.name==='Reply-To').value='different@example.test';
  assert.equal(inquiryReplySource(form,{},owner),null);
+});
+test('native form beats intake, uses standalone Gmail draft with saved sender and recovers after a timeout',async()=>{
+ const form=message({headers:{From:'noreply@formspree.io','Reply-To':parent,Subject:'Star Soccer inquiry',
+  'Authentication-Results':'mx.google.com; dmarc=pass header.from=formspree.io'},text:
+  'Client reference: SS-INQUIRY-20261206-ABC123\nParent email: '+parent+'\nTopic: Soccer training for a new player.'});
+ const f=await fixture(form,{form:true,native:true});f.control.missingRow=f.rows.pop();
+ assert.equal((await f.run({operation:'reply-check',messageId})).status,'eligible');assert.equal(f.rows.length,1);
+ f.control.loseResponse=true;await assert.rejects(f.run(reply),/503/);
+ f.control.now+=61000;await f.replay();
+ assert.equal((await f.run(reply)).status,'existing');assert.equal(f.drafts.length,1);
+ assert.equal(f.rows[0].fields['Gmail thread ID'],threadId);assert.equal(f.rows[0].fields['Gmail draft ID'],f.drafts[0].id);
+ const headers={From:owner,To:parent};
+ await f.sent(message({id:'1a23000000000005',headers,tags:['SENT']}));
+ assert.equal(f.rows[0].fields['Reply workflow'],'Awaiting approval');
+ await f.sent(message({id:'1a23000000000006',thread:f.drafts[0].message.threadId,headers,tags:['SENT']}));
+ assert.equal(f.rows[0].fields['Reply workflow'],'Sent - confirmed');
+});
+test('Studio eligible without save flags exactly once, never writes a draft from the watchdog',async()=>{
+ const f=await fixture(message(),{native:true});
+ assert.equal((await f.run({operation:'reply-check',messageId})).status,'eligible');
+ await f.replay();assert.equal(f.writes.length,0);f.control.now+=601000;
+ await f.replay();await f.replay();assert.equal(f.writes.length,1);assert.equal(f.drafts.length,0);
+ assert.match(f.rows[0].fields['Next action'],/no draft was saved/);
+ assert.equal((await f.run(reply)).status,'drafted');assert.equal((await f.run(reply)).status,'existing');
+ assert.equal(f.drafts.length,1);
+});
+test('a first parent question to the club can ask for a trial without saying soccer',async()=>{
+ const headers={Subject:'Friday trial'},text='Can my daughter try the Friday session?';
+ const f=await fixture(message({headers,text}),{native:true});
+ assert.equal((await f.run({operation:'reply-check',messageId})).status,'eligible');
+ assert.equal((await f.run(reply)).status,'drafted');
+ assert.equal((await f.run(reply)).status,'existing');assert.equal(f.drafts.length,1);
+ for(const extra of [{To:'unrelated@example.test'},{Subject:'[Test] Friday trial'},{'Auto-Submitted':'auto-generated'}]){
+  const skip=await fixture(message({headers:{...headers,...extra},text}));
+  assert.equal((await skip.run({operation:'reply-check',messageId})).status,'skip');
+ }
 });
 test('wrong sources, reply chains, registration notices and untrusted contacts are excluded',async()=>{
  const {inquiryReplySource}=await modulePromise;

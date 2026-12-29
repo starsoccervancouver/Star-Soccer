@@ -142,6 +142,83 @@ function fixture(t,{second,baseId=base,readDeposit}={}){
  return {db,connect,native,rows,count,queued,receive,assertPlaced,drafts,draftJob,mail};
 }
 
+test('native mailbox cycle handles form, label, duplicate history and sender health without Airtable or send',async t=>{
+ const {createCloudMail}=require('../private-attendance/gmail-cloud.mjs');
+ const {STAR_SOCCER_OWNER:owner}=require('../private-attendance/deployment-config.mjs');
+ const f=fixture(t),writes=[],unknown=[],messages=new Map(),drafts=new Map();
+ await f.native.ledger.save('templates',{HTML:'<img src="logo"><h1>Registration confirmed {{CAMP_TITLE}}</h1><img src="field"><p>Thanks for registering! {{PLAYER_NAMES}}</p><p>The fee is {{PRICE_PER_PLAYER}}</p><p>Thanks,<br>Romeo</p><td><div class="gmail_signature"><img src="signature"></div></td>'},{id:'template'});
+ const form=formMessage();
+ form.payload.body.data=Buffer.from(Buffer.from(form.payload.body.data,'base64url').toString().replace('Synthetic','Taylor Example')).toString('base64url');
+ messages.set(form.id,form);
+ const payment={id:noticeId,threadId:noticeId,labelIds:['incoming'],internalDate:String(now+10000),payload:{mimeType:'text/plain',headers:[
+  {name:'From',value:'notify@payments.interac.ca'},{name:'Subject',value:'Interac e-Transfer: Different Sender sent you $120.00. Claim your deposit!'},
+  {name:'Authentication-Results',value:'mx.google.com; dmarc=pass header.from=payments.interac.ca'}],
+  body:{data:Buffer.from('Message: Pymt for Taylor Example Transfer Details Reference Number: CAFAKE01 Amount: $120.00 (CAD)').toString('base64url')}}};
+ messages.set(payment.id,payment);
+ let delta={},signature='<div>Saved signoff</div>';
+ const fetchFn=async(url,options)=>{
+  const {hostname,pathname}=new URL(url),method=options.method||'GET',id=pathname.split('/').pop();
+  if(hostname==='oauth2.googleapis.com')return Response.json({access_token:'fixture',refresh_token:'fixture',scope:'https://www.googleapis.com/auth/gmail.modify'});
+  if(hostname!=='gmail.googleapis.com'){unknown.push(hostname);throw Error('Unexpected provider');}
+  if(method==='POST'&&id==='drafts'){
+   const raw=Buffer.from(JSON.parse(options.body).message.raw,'base64url').toString();
+   writes.push(raw);
+   const mid='0000aaaabbbb000'+writes.length,d={id:'r-100000'+writes.length,message:{id:mid,threadId:mid,labelIds:['DRAFT'],internalDate:String(now),raw:JSON.parse(options.body).message.raw}};
+   drafts.set(d.id,d);messages.set(mid,d.message);return Response.json(d);
+  }
+  if(method==='PUT'&&id==='r-1000001'){
+   // Payment arrived before owner approval. The stale unpaid draft
+   // must be withdrawn, not sent or replaced with a second confirmation.
+   const raw=JSON.parse(options.body).message.raw;
+   if(Buffer.from(raw,'base64url').toString().startsWith('To: '+owner+'\r\n')){
+    drafts.get(id).message.raw=raw;return Response.json(drafts.get(id));
+   }
+  }
+  if(method==='GET'){
+   if(id==='profile')return Response.json({emailAddress:owner,historyId:'1'});
+   if(id==='labels')return Response.json({labels:[{id:'incoming',name:'Payments - Incoming'},{id:'deposited',name:'Payments - Incoming/Deposited'}]});
+   if(id==='history')return Response.json({historyId:'2',history:[delta]});
+   if(id==='messages')return Response.json({});
+   if(messages.has(id))return Response.json(messages.get(id));
+   if(drafts.has(id))return Response.json(drafts.get(id));
+   if(pathname.includes('/settings/sendAs/'))return Response.json({sendAsEmail:owner,isPrimary:true,signature});
+  }
+  unknown.push(method+' '+pathname);throw Error('Unexpected API call');
+ };
+ const memory=new Map(),storage={get:k=>memory.get(k),put:(k,v)=>memory.set(k,v),delete:k=>memory.delete(k),
+  transaction:fn=>fn(storage),setAlarm:()=>{},list:({prefix,limit})=>new Map([...memory].filter(([k])=>k.startsWith(prefix)).slice(0,limit))};
+ const env={COOKIE_KEY:'fixture-only',LEDGER_DATA_PROVIDER:'native',LIVE_EMAIL_SENDS:'false',AIRTABLE_CONFIG:JSON.stringify({baseId:base}),
+  CAMP_AUTO_PLACE_SINCE:since,RECEIPT_ISSUE_DATE_FROM:since};
+ const open=()=>createCloudMail(storage,env,{clock:()=>now+20000,fetchFn,nativeLedger:f.connect().ledger,nativeEvent:f.connect().mailboxEvent});
+ const cloud=open(),login=await cloud.handle('start',{labelFiling:true});
+ await cloud.handle('finish',{state:new URL(login.url).searchParams.get('state'),browser:login.browser,code:'fixture'});
+ memory.set('scan',{phase:'history',history:'1'});memory.set('filing:progress',{checkedAt:now});
+ memory.set('mail-drafts:interac-name-replay:v1','done');memory.set('mail-drafts:auto-formspree-since:v1',Date.parse(since));
+ memory.set('mail-drafts:baseline:v1',{at:since,bookings:[],payments:[]});
+ const run=async(change)=>{
+  delta=change;const worker=open();await worker.cycle();const status=await worker.handle('status');
+  assert.deepEqual(unknown,[]);assert.equal(status.error,null);assert.equal(status.draftAutomationError,null);
+  return status;
+ };
+ const arrival=id=>({messagesAdded:[{message:{id}}]});
+ await run(arrival(originalId));assert.equal(writes.length,1);
+ await run(arrival(originalId));await run(arrival(noticeId));
+ assert.equal(f.count('Bookings'),1);assert.equal(f.count('Payments'),0);assert.equal(writes.length,1);
+ payment.labelIds.push('deposited');
+ const label={labelsAdded:[{message:{id:noticeId},labelIds:['deposited']}]};
+ await run(label);await run(label);assert.equal(writes.length,2);
+ assert.ok(Buffer.from(drafts.get('r-1000001').message.raw,'base64url').toString().startsWith('To: '+owner+'\r\n'));
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),1);
+ assert.equal((await f.rows('bookings',['Verified applied CAD']))[0].fields['Verified applied CAD'],120);
+ for(const [i,raw] of writes.entries()){
+  assert.ok(raw.startsWith('From: '+owner+'\r\nTo: synthetic@example.test\r\n'));
+  const html=Buffer.from(raw.split('\r\n\r\n')[1],'base64').toString();
+  assert.match(html,/Saved signoff/);assert.match(html,i?/Receipt issued 2026-12-19/:/Thanks for registering/);
+ }
+ assert.equal(new Set((await f.rows('draftLog',['Gmail draft ID'])).map(r=>r.fields['Gmail draft ID'])).size,2);
+ signature='';assert.match((await run(label)).draftAutomations.senderIssue,/signature/);assert.equal(writes.length,2);
+});
+
 test('owner retry reads one original from Gmail and authenticates it again, even after the seat reopens',async t=>{
  const {createCloudMail}=require('../private-attendance/gmail-cloud.mjs');
  const {STAR_SOCCER_OWNER}=require('../private-attendance/deployment-config.mjs');
@@ -458,6 +535,37 @@ const apply=async(f,input)=>{
  assert.equal((await request({...input,preview})).duplicate,true);
  return result;
 };
+test('a name-only memo needs one recent verified registration and exact coverage, even with another first-name profile',async t=>{
+ for(const variant of ['Pymt for Taylor Example','Taylor Example','Taylor','Taylor Example and another','Taylor Example donation','wrong price','old','duplicate']){
+  const f=fixture(t),{fid}=await registerCamp(f);
+  await f.native.ledger.save('players',{Player:variant==='duplicate'?'Taylor Example':'Taylor','Player status':'Active','Source player ID':'similar',Family:[fid]},{key:'Source player ID'});
+  const e=transfer({memo:['duplicate','wrong price','old'].includes(variant)?'Taylor Example':variant,amount:variant==='wrong price'?125:120});
+  if(variant==='old')e.received=new Date(now+9*86400000).toISOString();
+  for(let i=0;i<2;i++)await f.connect().mailboxEvent(e,{});
+  const count=['Pymt for Taylor Example','Taylor Example'].includes(variant)?1:0;
+  assert.equal(f.count('Payments'),count,variant);assert.equal(f.count('Payment Allocations'),count,variant);
+ }
+});
+
+test('owner history verifies an exact Interac source on demand, without posting or matching by price',async t=>{
+ let proof=transfer(),reads=0;
+ const f=fixture(t,{readDeposit:async({messageId})=>{reads++;assert.equal(messageId,noticeId);return proof;}});
+ const {fid}=await registerCamp(f);
+ await f.native.mailboxEvent({...transfer(),verified:false},{});
+ const db=f.native.ledger;
+ const pay=await db.save('payments',{'Source payment ID':'INTERAC-CAFAKE01','Amount CAD':120,Family:[fid],Direction:'Incoming',Method:'E-transfer',Verification:'Verified'},{key:'Source payment ID'});
+ const history=async(query=noticeId)=>f.native.call('ledger-automation-history',{actor:ownerActor,baseId:base,query});
+ await history('INTERAC-CAFAKE01');assert.equal(reads,0);
+ for(let i=0;i<2;i++){
+  const h=await history();assert.equal(h.total,1);assert.match(h.results[0].lines.join(' '),/Matched by verified Interac reference/);
+  assert.match(h.results[0].lines.join(' '),/Allocate the remaining/);
+ }
+ for(const e of [{verified:false},{ref:'CAOTHER2'},{amount:121},{id:originalId}]){
+  proof={...transfer(),...e};assert.doesNotMatch(JSON.stringify(await history()),/Matched by verified/);
+ }
+ assert.equal(f.count('Payments'),1);assert.equal(f.count('Payment Allocations'),0);
+ assert.equal((await f.rows('payments',['Evidence reference'])).find(r=>r.id===pay.id).fields['Evidence reference'],undefined);
+});
 test('an incoming claim gets a later Deposited label, retries by Gmail ID and provider reference, and waits for the actual date',async t=>{
  const f=fixture(t),{bid}=await registerCamp(f);
  const claim=transfer({deposited:false});assert.equal(claim,null);

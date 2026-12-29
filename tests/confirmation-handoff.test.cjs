@@ -17,7 +17,7 @@ function message(html,title=subject){
  return {id:'sent1',labelIds:['SENT'],payload:{headers:headers({From:owner,To:to,Subject:title}),mimeType:'text/html',body:body(html)}};
 }
 
-async function setup(){
+async function setup(sender={sendAsEmail:owner,verificationStatus:'accepted',signature}){
  const {runDraftJob,observeDraftSend}=await import('../private-attendance/draft-job.mjs');
  const {draftMailbox}=await import('../private-attendance/draft-mailbox.mjs');
  const camp=quote({week:'christmas',kind:'dropin',slot:'pm',age:'10',dates:['2026-12-23','2026-12-24']},new Date(received));
@@ -54,8 +54,11 @@ async function setup(){
    if(!data.draftLog.length)data.draftLog.push({id:'log',fields:{}});
    Object.assign(data.draftLog[0].fields,patch);
   }};
- const mail={...draftMailbox({owner,read:async path=>{
-  if(path==='settings/sendAs/'+encodeURIComponent(owner))return {sendAsEmail:owner,verificationStatus:'accepted',signature};
+ const mail={...draftMailbox({owner,read:async (path,params)=>{
+  if(path==='settings/sendAs/'+encodeURIComponent(owner)){
+   assert.match(Object.fromEntries(params).fields,/\bisPrimary\b/);
+   return sender;
+  }
   if(path==='messages/'+sourceId)return original;
   if(path==='messages')return {};
   assert.fail('Unexpected mailbox read '+path);
@@ -66,6 +69,19 @@ async function setup(){
  return {db,mail,drafts,map,original,events,roster,registration,intake,changes,run,log:()=>data.draftLog[0].fields,
   observe:message=>observeDraftSend({message,db,storage,mail,owner})};
 }
+
+test('Gmail primary has no alias verification status, exact sender with a saved signature drafts once',async()=>{
+ const s=await setup({sendAsEmail:owner.toUpperCase(),isPrimary:true,signature});
+ await s.run();await s.run();
+ assert.equal(s.drafts.length,1);assert.equal(s.log().Status,'Draft');assert.equal(s.log()['Gmail draft ID'],'d');
+ assert.equal(s.drafts[0].c.from,owner);assert.ok(s.drafts[0].c.html.includes(signature));
+ for(const invalid of [{isPrimary:false},{isPrimary:true,verificationStatus:'pending'},{isPrimary:true,signature:''},
+  {isPrimary:true,sendAsEmail:to},{isPrimary:'true'},{verificationStatus:'pending'}]){
+  const bad=await setup({sendAsEmail:owner,signature,...invalid});
+  await bad.run();await bad.run();
+  assert.equal(bad.drafts.length,0);assert.match(bad.log()['Review detail'],/No draft was created/);
+ }
+});
 
 test('authentic camp waits for both exact Coach Desk seats, retries once and reconciles the clean subject from Sent',async()=>{
  const {mime}=await import('../private-attendance/draft-mailbox.mjs');

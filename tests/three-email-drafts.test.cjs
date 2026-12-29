@@ -37,8 +37,40 @@ async function setup(){
  const context={db,storage,mail,now:Date.parse(today+'T20:00:00Z')};
  const initial={...d,bookings:[],payments:[],enrollments:[]};
  await runDraftJob({...context,now:context.now-86400000,db:{...db,list:async n=>initial[n]}});
- return {d,map,drafts,delivered,messages,mail,run:(options={})=>runDraftJob({...context,...options}),get count(){return count;}};
+ return {d,map,drafts,delivered,messages,mail,db,run:(options={})=>runDraftJob({...context,...options}),get count(){return count;}};
 }
+test('optional issue-date policy is prospective, allocation-gated and preserves unknown bank dates across midnight',async()=>{
+ for(const mode of ['off','older','missing allocation','unverified','manual','new','real date','existing','rejected']){
+  const s=await setup(),p=s.d.payments[0];s.db.nativeCampPlacement=true;
+  s.d.payments=[p];s.d.enrollments=[];s.d.bookings.forEach(b=>{b.fields['Source booking ID']='owner-camp:synthetic';});
+  p.createdTime=today+'T09:00:00Z';
+  Object.assign(p.fields,{'Verified by':'Star Soccer owner via Gmail Deposited label','Source payment ID':'INTERAC-CA123456',
+   'Payment reference':'INTERAC-CA123456','Evidence reference':'Gmail 1a23000000000001; Interac ca123456',
+   'Payment context':'Cloud Gmail intake. Sender: Example. Notice dated 2027-01-04.'});
+  if(mode!=='real date')delete p.fields['Payment date'];
+  if(mode==='manual')delete p.fields['Verified by'];
+  if(mode==='unverified')p.fields.Verification='Pending';
+  if(mode==='missing allocation')s.d.allocations.pop();
+  s.mail.prior=async()=>mode==='existing';
+  const options={receiptIssueFrom:mode==='off'?undefined:today+(mode==='older'?'T11:00:00Z':'T08:00:00Z'),
+   nativeLink:()=> 'https://starsoccer.ca/coachdesk#view=ledger&record=fixture',bookingMailOnly:true};
+  if(mode==='rejected'){
+   const create=s.mail.create;
+   s.mail.create=async()=>{throw Error('GMAIL_429');};
+   await assert.rejects(s.run(options),/GMAIL_429/);s.mail.create=create;
+  }else await s.run(options);
+  const next={...options,now:Date.parse(today+'T20:00:00Z')+86400000};
+  await s.run(next);await s.run(next);
+  if(!['new','real date','rejected'].includes(mode)){assert.equal(s.count,0,mode);continue;}
+  assert.equal(s.count,1);const c=[...s.drafts.values()][0].c;
+  assert.match(c.source,/coachdesk/);assert.match(c.html,/60\.00/);assert.match(c.html,/20\.00/);
+  if(mode==='new'){
+   assert.equal(p.fields['Payment date'],undefined);assert.match(c.html,/Receipt issued 2027-01-06/);
+   assert.doesNotMatch(c.html,/e-transfer on/);assert.equal(c.searchSince,'2027-01-04');
+  }else if(mode==='rejected')assert.match(c.html,/Receipt issued 2027-01-07/);
+  else assert.match(c.html,/e-transfer on 2027-01-06/);
+ }
+});
 test('Studio and the regular worker share one Gmail draft per receipt or registration',async()=>{
  const s=await setup(),day=s.map.get('mail-drafts:renewal-day');
  const check=()=>s.run({bookingMailOnly:true});
@@ -349,7 +381,7 @@ test('native receipts require a real date, verified lines and the saved sender s
   reads++;assert.equal(path,'settings/sendAs/coach%40example.test');
   return {sendAsEmail:alias,signature,verificationStatus:'accepted'};
  }});
- alias='other@example.test';await assert.rejects(client().withSignature(strict()),/SIGNATURE/);alias=owner;
+ alias='other@example.test';await assert.rejects(client().withSignature(strict()),/SENDER/);alias=owner;
  const signed=await client().withSignature(strict());
  assert.match(signed.html,/Saved signoff/);assert.doesNotMatch(signed.html,/src="old"/);
  assert.match(signed.html,/60\.00/);assert.match(signed.html,/20\.00/);

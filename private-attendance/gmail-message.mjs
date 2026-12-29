@@ -130,7 +130,13 @@ export function classifyMessage(message, labels, ownerEmail, confirmationMailbox
   const isForm = provider && /star\s?soccer|starsoccer\.ca/i.test(subject+' '+flat.slice(0,500));
   const known = /^SS-(?:WEEKLY-V2|PASS-V1|CAMP-V2|CAMP-DROPIN-V[12]|DAY-CAMP-V1)$/.test(version);
   const registration = has('Registrations') || (isForm && (/registration|camp request/i.test(subject) || known));
-  if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to')) && !/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(subject+' '+flat.slice(0,300)) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
+  // Parents writing directly to the club often ask about a trial without
+  // repeating "soccer". Require both family and participation context.
+  const context=subject+' '+flat.slice(0,300);
+  const trialQuestion=['romeo@starsoccer.ca','starsoccervancouver@gmail.com'].some(to=>addressedToCoach(header('to'),to))&&
+    /\b(?:my|our)\s+(?:son|daughter|child|kids?|children|player)\b/i.test(context)&&
+    /\b(?:join|try|trial|training|sessions?|classes|lessons?|drop[ -]?in|sign up)\b/i.test(context);
+  if (sender===ownerEmail || ((!registration&&!has('Leads')&&!isForm) && (header('list-unsubscribe') || /^(?:auto-generated|auto-replied)/i.test(header('auto-submitted')) || !addressedToCoach(header('to'))&&!trialQuestion&&!/\b(soccer|private (?:coaching|lesson|training)|camp|register|registration|soccer lessons?)\b/i.test(context) || /no-?reply|notifications?@/i.test(sender||'')))) return null;
   if (!sender) return null;
   const contact = isForm ? emailOf(fields['parent email'] || fields['guardian email'] || fields.email || header('reply-to')) : sender;
   const websiteInquiry=isForm&&!registration&&sender==='noreply@formspree.io'&&subject.toLowerCase()==='star soccer inquiry'&&

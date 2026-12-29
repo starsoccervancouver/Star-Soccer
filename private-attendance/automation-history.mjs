@@ -1,6 +1,7 @@
 import {notesFromRow,parentNoteField} from './parent-email-notes.mjs';
 import {claimStates,claimPaymentIds} from './payment-claim.mjs';
 import {instant} from './correspondence-timing.mjs';
+import {noticeMatches} from './deposit-match.mjs';
 
 const kinds={intake:'Email Intake',registrations:'Website Registrations',bookings:'Bookings',
  payments:'Payments',allocations:'Payment Allocations',draftLog:'Email Draft Log'};
@@ -121,7 +122,34 @@ function timeline(row,kind,origins,log,registration){
  };
 }
 
-export async function searchAutomationHistory(ledger,query,source='Airtable',{projection,record,decisions=new Map()}={}){
+// A manual Coach Desk receipt can predate a link by Gmail ID. For an
+// exact owner lookup only, re-authenticate the notice and project the link
+// without writing a receipt, a decision or even an intake annotation.
+async function resolveNotice(id,data,readDeposit,links){
+ const intake=one(data.intake.filter(r=>lower(r.fields['Message ID'])===id));
+ if(intake?.fields.Kind!=='Payment claim'||['Ignore','Duplicate'].includes(intake.fields.Review)||
+    data.payments.some(r=>claimPaymentIds(r.fields).includes(id)))return;
+ let event;
+ try{event=await readDeposit({messageId:id});}
+ catch{return 'Gmail verification unavailable. Retry the exact message ID before recording a payment.';}
+ if(!event?.verified||event.type!=='payment'||event.id!==id||!/^[a-z0-9]{6,24}$/i.test(event.ref||''))return;
+ const matches=data.payments.filter(r=>noticeMatches(r.fields,event));
+ if(!matches.length)return;
+ const row=one(matches),p=row?.fields;
+ const key='INTERAC-'+event.ref.toUpperCase();
+ if(!row||p.Verification!=='Verified'||p.Direction!=='Incoming'||p.Method!=='E-transfer'||
+    ![p['Payment reference'],p['Source payment ID']].some(v=>String(v||'').trim().toUpperCase()===key)||
+    [p['Payment reference'],p['Source payment ID']].some(v=>/^INTERAC-/i.test(v||'')&&String(v).trim().toUpperCase()!==key)||
+    !(event.amount>0)||p['Amount CAD']!==event.amount||intake.fields['Candidate amount CAD']!==event.amount||
+    claimPaymentIds(p).length||[...links.values()].includes(row.id)||
+    intake.fields.Family?.length&&one(intake.fields.Family)!==one(p.Family||[])){
+   return 'Interac reference has conflicting receipt evidence. Check the existing payment before recording another.';
+ }
+ links.set(id,row.id);
+ return 'Matched by verified Interac reference. Read-only lookup.';
+}
+
+export async function searchAutomationHistory(ledger,query,source='Airtable',{projection,record,decisions=new Map(),readDeposit}={}){
  const term=lower(query).trim();
  if(!record&&(term.length<3||term.length>200))throw Error('Invalid history search');
  if(record&&(!projection||!['bookings','payments'].includes(record.kind)))throw Error('Invalid history record');
@@ -136,6 +164,8 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
  const data=projection?nativeData(projection,record,paymentLinks):{};
  if(!projection)for(const [table,fields] of Object.entries(columns))data[table]=await ledger.list(table,fields);
  if(record&&!data.target)return {total:0,results:[]};
+ const lookup=projection&&!record&&mailId(term)&&readDeposit&&!accounted.has(term)&&!reopened.has(term)&&!paymentLinks.has(term)
+  ?await resolveNotice(term,data,readDeposit,paymentLinks):null;
  const claims=claimStates({...data,paymentLinks});
  const messages=new Map(),registrations=new Map(),drafts=new Map(),allocated=new Map(),linkedClaims=new Map();
  for(const r of data.intake)add(messages,lower(r.fields['Message ID']),r);
@@ -163,9 +193,11 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
      if(m.Review==='Needs clarification'&&m['Next action'])lines.push('Next action · '+m['Next action']);
     }
     if(claim){
+     if(lookup&&term===id)lines.push(lookup);
      if(accounted.has(id))lines.push('Owner decision · Accounted for');
      else if(reopened.has(id))lines.push('Owner reopened review · '+claim.status);
-     else lines.push((claim.resolved?'Resolved · ':'Current status · ')+claim.status);
+     else if(!lookup||term!==id||paymentLinks.has(id))lines.push((claim.resolved?'Resolved · ':'Current status · ')+claim.status);
+     if(!claim.paymentId&&m['Next action'])lines.push('Next action · '+m['Next action']);
     }
     if(!['Ignore','Duplicate'].includes(m.Review))for(const note of notesFromRow(m[parentNoteField])){
      lines.push('Parent note · '+note.text);
@@ -179,6 +211,11 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
    const f=log.fields;
    records.push(f.Recipient,f['Email key'],f['Gmail draft ID'],f['Gmail thread ID']);
    lines.push([f['Email kind'],f.Status,f.Recipient,f['Review detail']==='—'?'':f['Review detail']].filter(Boolean).join(' · '));
+   const failure=log.timing?.senderFailure;
+   if(failure?.at&&failure.detail!==f['Review detail']){
+    const at=new Intl.DateTimeFormat('en-CA',{dateStyle:'medium',timeStyle:'medium',timeZone:'America/Vancouver'}).format(new Date(failure.at));
+    lines.push('Earlier hold · '+at+' Vancouver · '+failure.detail);
+   }
    if(f['Gmail draft ID'])lines.push('Recorded Gmail draft ID · '+f['Gmail draft ID']);
    if(f['Gmail thread ID']&&f.Status==='Draft')links.push({id:f['Gmail thread ID'],label:'Draft thread'});
    if(f['Sent Gmail ID'])links.push({id:f['Sent Gmail ID'],label:'Sent email'});
@@ -190,7 +227,11 @@ export async function searchAutomationHistory(ledger,query,source='Airtable',{pr
   if(replyDraft){
    lines.push([reply.fields['Reply workflow'],'Recorded Gmail draft ID · '+replyDraft].filter(Boolean).join(' · '));
    if(reply.timing?.sentId)links.push({label:'Sent email',id:reply.timing.sentId});
-   else if(reply.fields['Reply workflow']==='Awaiting approval')links.push({label:'Draft thread',id:reply.fields['Gmail thread ID']});
+   else if(reply.fields['Reply workflow']==='Awaiting approval')links.push({label:'Draft thread',id:reply.timing?.draftThread||reply.fields['Gmail thread ID']});
+  }
+  if(!replyDraft&&reply?.fields?.Kind==='Question'&&reply.fields['Reply workflow']==='Needs review'){
+   const reason=String(reply.fields['Next action']||'').split('\n').find(s=>s.startsWith('Inquiry reply draft:'));
+   if(reason)lines.push(reason);
   }
   if(!logs.length&&!confirmation&&!replyDraft)lines.push('No linked draft or send record found.');
   if(!record&&![title,...records,...lines,...links.map(l=>l.id)].some(v=>lower(v).includes(term)))return;

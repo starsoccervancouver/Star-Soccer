@@ -1327,10 +1327,34 @@
  $('task-search-clear').addEventListener('click',()=>{$('task-search').value='';renderTasks();$('task-search').focus();});
  const mailErrors={WRONG_MAILBOX:'Choose the Gmail account connected to this workspace.',GMAIL_API_DISABLED:'Enable the Gmail API in the Google Cloud project for this OAuth application, then reconnect.',GOOGLE_RECONNECT:'Reconnect Gmail to renew read access.',CONSENT_EXPIRED:'The approval expired. Start the connection again.',PAYMENT_LABELS_MISSING:'Restore the Payments - Incoming/Deposited Gmail label, then retry.',cancelled:'Google authorization was cancelled.'};
  let mailChecked=false;
+ // Recheck on return from Gmail without a background timer or resetting
+ // an open profile, payment editor, attendance mark or report selection.
+ let lastMailboxReturn=0;
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden||!data?.gmailSyncAvailable||data.independentAcademy||profile?.role!=='owner'||
+     Date.now()-lastMailboxReturn<30000||!['settings','families','books','attention'].includes(tab)||
+     paymentSaves.size||attendancePending.size||pendingReports.size||document.querySelector('dialog[open]')||
+     document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))return;
+  lastMailboxReturn=Date.now();
+  if(tab==='settings')mailStatus();
+  if(tab==='attention'&&!reportItem&&!attentionRunning&&reportView==='open'&&!$('automation-history').open)loadAttention(true);
+  if(tab==='books'&&!bookTarget&&!openingView&&!$('panel-books').querySelector('details[open]'))loadBooks();
+  if(tab==='families'&&!activeFamilyId&&familyDirectoryLoaded&&!$('panel-families').querySelector('details[open]')){
+   familyDirectoryReads.clear();familyDirectoryLoaded=false;familyLinksLoaded=false;showFamilyView(null);
+  }
+ });
  async function mailStatus(){
   if(!data?.gmailSyncAvailable||profile?.role!=='owner')return;
+  const flow=generation,alert=$('mail-delivery-alert');
   try{
    const state=await api('gmail-sync/status');
+   if(flow!==generation||profile?.role!=='owner')return;
+   const held=state.draftAutomationError||state.draftAutomations?.senderIssue;
+   const stale=state.lastCheck&&Date.now()-Date.parse(state.lastCheck)>600000;
+   const problem=!state.connected?'Reconnect Gmail in Settings.':!state.labelFiling?'Gmail label filing and drafts are paused.':
+    held?'Drafts need attention. '+held:state.error?'Gmail sync needs attention. Check Settings.':
+    stale?'Gmail sync has not checked in for ten minutes. Check Settings.':'';
+   alert.hidden=!problem;alert.textContent=problem;
    const issue=state.error||(!state.connected&&fragment.get('gmail'));
    $('gmail-sync-status').textContent=(state.connected?'Connected. '+(state.lastCheck?'Last checked '+when(state.lastCheck)+'.':'First sync pending.'):'Awaiting Google authorization.')+(issue?' '+(mailErrors[issue]||'Sync needs attention: '+issue):'');
    $('gmail-sync-status').textContent+=state.labelFiling?' Verified Gmail labels enabled.'+(state.labelError?' Filing needs attention: '+state.labelError:state.labelCheckedAt?' Last checked '+when(state.labelCheckedAt)+'.':' First check pending.'):'';
@@ -1338,10 +1362,16 @@
     const check=state.studioDraftCheck;
     $('gmail-sync-status').textContent+=(check.status==='queued'?' Studio draft check queued.':'')+(check.completedAt?' Studio last checked receipts and confirmations '+when(check.completedAt)+'.':'');
    }
+   if(state.draftAutomationError)$('gmail-sync-status').textContent+=' Draft check failed. '+state.draftAutomationError;
+   if(state.draftAutomations?.senderIssue)$('gmail-sync-status').textContent+=' Drafts blocked. '+state.draftAutomations.senderIssue;
    $('gmail-sync-labels').dataset.on=String(!!state.labelFiling);$('gmail-sync-labels').textContent=state.labelFiling?'Pause verified Gmail labels':'Enable verified Gmail labels';
    $('gmail-sync-connect').textContent=state.connected?'Reconnect Gmail':'Connect Gmail';
    $('gmail-sync-disconnect').hidden=!state.connected;
-  }catch(e){if(profile)$('gmail-sync-status').textContent=e.message;}
+  }catch(e){
+   if(flow!==generation||profile?.role!=='owner')return;
+   $('gmail-sync-status').textContent=e.message;
+   alert.hidden=false;alert.textContent='Could not verify Gmail sync. Check Settings.';
+  }
  }
  $('gmail-sync-check').addEventListener('click',mailStatus);
  async function connectMail(action){
@@ -1365,6 +1395,7 @@
  });
  let familyDirectory=[], familyMode='grid', activeFamilyId=null, familyDirectoryLoaded=false, familyLinksLoaded=false, lastFamilyLink=null;
  const familyDirectoryReads=new Map();
+ let familyReadAt=0;
  function showReadStatus(element,message='',loading=false){
   element.hidden=!message;
   element.dataset.loading=String(loading);
@@ -1624,6 +1655,7 @@
   return data?.personalInquiryInbox&&/^[a-f0-9]{10,32}$/.test(item.key)?item.key:'';
  }
  function clearAttention(keepView=false){
+  $('mail-delivery-alert').hidden=true;$('mail-delivery-alert').textContent='';
   if(!keepView)closeMatchIntake();
   $('roster-visit-payments').replaceChildren();
   followupRequest++;$('owner-family-followups').hidden=true;$('family-followup-state').textContent='';$('family-followup-items').replaceChildren();
@@ -1947,6 +1979,7 @@
  $('owner-workflow-panel').addEventListener('toggle',renderOwnerWorkflow);
  async function loadAttention(force=false){
   if(data?.independentAcademy)return;
+  if(tab==='attention'&&profile?.role==='owner'&&!attentionRunning)mailStatus();
   $('owner-workflow-panel').hidden=profile?.role!=='owner';if(force)renderOwnerWorkflow();
   if(!profile?.familyAccess&&!data?.personalInquiryInbox)return;
   if(attentionRunning||pendingReports.size||!force&&Date.now()-attentionTime<90000){
@@ -4297,6 +4330,9 @@
  }
  function showFamilyView(id) {
   if(!profile?.familyAccess||tab!=='families')return;
+  if(!id&&familyDirectoryLoaded&&Date.now()-familyReadAt>=90000){
+   familyDirectoryReads.clear();familyDirectoryLoaded=false;familyLinksLoaded=false;
+  }
   const previous=activeFamilyId;activeFamilyId=id||null;
   $('family-browse').hidden=!!id;$('family-back').hidden=!id;
   $('family-results').replaceChildren();showReadStatus($('family-status'));
@@ -4328,7 +4364,7 @@
    showReadStatus(status);
    if(id)renderFamilyRecord(records.family,records.historyDeferred);
    else{
-    familyDirectory=records.families;familyDirectoryLoaded=true;
+    familyDirectory=records.families;familyDirectoryLoaded=true;familyReadAt=Date.now();
     // Older servers include player links in their first response.
     familyLinksLoaded=view==='linked'||familyDirectory.every(family=>Array.isArray(family.playerIds));
     renderFamilyDirectory();

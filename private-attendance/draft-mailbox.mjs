@@ -88,16 +88,24 @@ export function mime(c,to=c.to){
 export function draftMailbox({read,fetchFn,access,owner}){
  const verifiedTimes=new Map();
  let sender;
- async function withSignature(c){
+ async function verifiedSender(){
   if(!/^[\w.%+'-]+@[\w.-]+\.[a-z]{2,}$/i.test(owner))throw Error('GMAIL_SENDER');
   const alias=owner.toLowerCase();
-  sender??=await read('settings/sendAs/'+encodeURIComponent(alias),[['fields','sendAsEmail,verificationStatus,signature']]);
-  if(sender?.verificationStatus!=='accepted'||sender.sendAsEmail?.toLowerCase()!==alias||
-     typeof sender.signature!=='string'||!sender.signature.trim()||/<(?:script|form|iframe)\b|\bSSMAIL-/i.test(sender.signature))throw Error('GMAIL_SIGNATURE');
+  sender??=await read('settings/sendAs/'+encodeURIComponent(alias),[['fields','sendAsEmail,isPrimary,verificationStatus,signature']]);
+  // Gmail documents verificationStatus for custom aliases only. Never
+  // substitute a different default address or relax a pending alias.
+  if(sender?.sendAsEmail?.toLowerCase()!==alias||
+     !(sender.verificationStatus==='accepted'||sender.isPrimary===true&&
+       (sender.verificationStatus==null||sender.verificationStatus==='verificationStatusUnspecified')))throw Error('GMAIL_SENDER');
+  if(typeof sender.signature!=='string'||!sender.signature.trim()||/<(?:script|form|iframe)\b|\bSSMAIL-/i.test(sender.signature))throw Error('GMAIL_SIGNATURE');
+  return {alias,signature:sender.signature};
+ }
+ async function withSignature(c){
+  const {alias,signature}=await verifiedSender();
   const start=c.html.search(/<div\b[^>]*\bclass=["']gmail_signature["']/i);
   const end=c.html.indexOf('</td>',start);
   if(start<0||end<0||c.html.indexOf('class="gmail_signature"',start+50)>=0)throw Error('GMAIL_SIGNATURE_LAYOUT');
-  return {...c,from:alias,html:c.html.slice(0,start)+sender.signature+c.html.slice(end)};
+  return {...c,from:alias,html:c.html.slice(0,start)+signature+c.html.slice(end)};
  }
  function verifiedMessage(m){
   const at=gmailInstant(m.internalDate);
@@ -173,7 +181,7 @@ export function draftMailbox({read,fetchFn,access,owner}){
   return message?{id,message}:null;
  }
  return {
-  getDraft,withSignature,
+  getDraft,withSignature,verifiedSender,
   async registrationSource(id){
    if(!/^[a-f0-9]{10,32}$/i.test(id))return null;
    let message;
@@ -204,7 +212,15 @@ export function draftMailbox({read,fetchFn,access,owner}){
    if(await search(q+quote(marker(c.key))).then(x=>x.length))return true;
    const queries=[];
    if(c.lookup)queries.push(quote(c.lookup));
-   if(c.kind==='Receipt')queries.push('subject:receipt '+quote(c.paymentAmount)+' after:'+String(Math.floor(Date.parse(c.paymentDate)/1000)-86400));
+   if(c.kind==='Receipt'){
+    // If the posting day is unknown, guard against a manual receipt that
+    // predates the verified allocation or uses a differently formatted amount.
+    if(c.issueDay){
+     const start=Date.parse(c.searchSince);
+     queries.push('{subject:receipt subject:"payment received"}'+(Number.isFinite(start)?' after:'+(Math.floor(start/1000)-86400):''));
+    }
+    else queries.push('subject:receipt '+quote(c.paymentAmount)+' after:'+String(Math.floor(Date.parse(c.paymentDate)/1000)-86400));
+   }
    if(c.kind==='Renewal')queries.push('subject:renew '+quote(c.child)+' after:'+Math.floor(Date.parse(c.expiry)/1000-21*86400));
    for(const extra of queries){
     for(const hit of await search(q+extra)){

@@ -114,10 +114,11 @@ export function confirmation(d,row,today,{automaticForm=false}={}){
     child:name,acceptedDate:b['Start date'],registeredAt:r['Received at']};
  });
 }
-export function receipt(d,row,today,{allocatedOnly=false}={}){
+export function receipt(d,row,today,{allocatedOnly=false,issueDay}={}){
  return item('Receipt',row,({key})=>{
   const p=row.fields;if(!verified(p))return {obsolete:'Payment is no longer verified as incoming cash or Interac.'};
-  const fid=single(p.Family),to=guardian(d,fid),date=p['Payment date'],amount=cents(p['Amount CAD']);
+  const issued=allocatedOnly&&p.Method==='E-transfer'&&issueDay;
+  const fid=single(p.Family),to=guardian(d,fid),date=issued||p['Payment date'],amount=cents(p['Amount CAD']);
   if(!dayPattern.test(date)||!Number.isFinite(Date.parse(date))||!new Date(date).toISOString().startsWith(date)||date>today||!(amount>0))fail('Confirm the actual payment date and positive CAD amount.');
   const entries=d.allocations.filter(a=>a.fields.Payment?.includes(row.id)).map(a=>allocation(d,a,row.id,fid));
   const target=cents(p['Training portion CAD']??p['Amount CAD']);
@@ -133,13 +134,15 @@ export function receipt(d,row,today,{allocatedOnly=false}={}){
     fail('Verify the complete allocation to accepted bookings before drafting a receipt.');
   const booking=entries.length===1&&complete&&lines.length===1&&target===amount?entries[0].b:null;
   const unique=(d.payments||[]).filter(({fields:f})=>f.Family?.includes(fid)&&f['Payment date']===date&&cents(f['Amount CAD'])===amount);
-  const manual=booking&&booking['Booking type']==='Drop-in'&&dayPattern.test(booking['Start date'])&&unique.length===1&&unique[0].id===row.id&&p.Method==='E-transfer'
+  const manual=!issued&&booking&&booking['Booking type']==='Drop-in'&&dayPattern.test(booking['Start date'])&&unique.length===1&&unique[0].id===row.id&&p.Method==='E-transfer'
     ?{child:player(d,single(booking.Player),fid),session:booking['Start date']}:null;
   const method=p.Method==='Cash'?'cash':'Interac e-transfer';
-  const receiptAnchor='Thank you. Star Soccer received '+money(amount)+' by '+method+' on '+date+'.</p>';
+  const receiptAnchor='Thank you. Star Soccer received '+money(amount)+' by '+method+(issued?'. Receipt issued ':' on ')+date+'.</p>';
   const allocationHtml=lines.length?'<ul>'+lines.sort().map(l=>'<li>'+l+'</li>').join('')+'</ul>':'';
   const html='<p>'+receiptAnchor+allocationHtml;
-  return {...content(key,to,'Star Soccer payment receipt | '+date,brandUpdate(approvedLayout(d),'Receipt',html)),receiptAnchor,allocationHtml,manual,receiptFamily:fid,lookup:p['Payment reference'],paymentDate:date,paymentAmount:(amount/100).toFixed(2),detail:lines.length?'':'Amount-only receipt. Review the booking allocation.'};
+  return {...content(key,to,'Star Soccer payment receipt | '+date,brandUpdate(approvedLayout(d),'Receipt',html)),receiptAnchor,allocationHtml,manual,receiptFamily:fid,lookup:p['Payment reference'],
+    ...(issued?{issueDay:issued,searchSince:/\bNotice dated (\d{4}-\d{2}-\d{2})\./.exec(p['Payment context']||'')?.[1]}:{paymentDate:date}),
+    paymentAmount:(amount/100).toFixed(2),detail:issued?'Receipt issue date only. Bank date not used.':lines.length?'':'Amount-only receipt. Review the booking allocation.'};
  });
 }
 export function renewal(d,row,expiry,today){

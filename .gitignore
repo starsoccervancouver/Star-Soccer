@@ -12,6 +12,7 @@ private-attendance/**/*.sqlite
 private-attendance/**/*.sqlite-*
 private-attendance/**/*.db
 private-attendance/cloudflare/assets.generated.mjs
+private-attendance/cloudflare/sqlite.generated.mjs
 private-attendance/cloudflare/.wrangler/
 private-attendance/cloudflare/.dev.vars*
 private-attendance/cloudflare/wrangler.live.toml

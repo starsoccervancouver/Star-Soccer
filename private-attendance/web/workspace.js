@@ -1364,6 +1364,13 @@
    }
    if(state.draftAutomationError)$('gmail-sync-status').textContent+=' Draft check failed. '+state.draftAutomationError;
    if(state.draftAutomations?.senderIssue)$('gmail-sync-status').textContent+=' Drafts blocked. '+state.draftAutomations.senderIssue;
+   if(state.restoreCheck?.status==='armed'&&state.restoreCheck.at){
+    const checkTime=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Vancouver',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(state.restoreCheck.at));
+    $('gmail-sync-status').textContent+=' Native backup restore check scheduled for '+checkTime+' Vancouver time.';
+   }
+   if(state.restoreCheck?.status==='failed'){
+    alert.hidden=false;alert.textContent+=' The December 29 native backup could not be verified. Check the private backup before relying on it.';
+   }
    $('gmail-sync-labels').dataset.on=String(!!state.labelFiling);$('gmail-sync-labels').textContent=state.labelFiling?'Pause verified Gmail labels':'Enable verified Gmail labels';
    $('gmail-sync-connect').textContent=state.connected?'Reconnect Gmail':'Connect Gmail';
    $('gmail-sync-disconnect').hidden=!state.connected;

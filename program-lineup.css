@@ -146,3 +146,24 @@ body.winter-camps-page .camp-week-card:only-child h3 { min-height: auto; }
   body.winter-camps-page .camp-chooser .camp-week-grid { grid-template-columns: minmax(0, 1fr); }
   .winter-camps-page .camp-week-card h3 { min-height: auto; }
 }
+
+
+/* Winter training — original camp photograph, cropped to the ball and the player's back. */
+body.training-compact .fall-program-hero {
+  min-height: 154px;
+  background-color: #10253a;
+  background-image: linear-gradient(90deg, #081523 0%, #081523f2 42%, #08152380 68%, #08152328 100%), image-set(url("site-photos/winter-2026/training-wide-1080-winter.avif") type("image/avif"), url("site-photos/winter-2026/training-wide-1080-winter.webp") type("image/webp"));
+  background-repeat: no-repeat;
+  background-size: 100% 100%, 62% auto;
+  background-position: center, right 72%;
+}
+body.training-compact .fall-hero-copy { max-width: 62%; }
+@media (max-width: 700px) {
+  body.training-compact .fall-program-hero {
+    min-height: 130px;
+    background-image: linear-gradient(90deg, #081523 0%, #081523ec 51%, #0815239c 100%), image-set(url("site-photos/winter-2026/training-wide-640-winter.avif") type("image/avif"), url("site-photos/winter-2026/training-wide-640-winter.webp") type("image/webp"));
+    background-size: 100% 100%, cover;
+    background-position: center, center 72%;
+  }
+  body.training-compact .fall-hero-copy { max-width: 100%; }
+}

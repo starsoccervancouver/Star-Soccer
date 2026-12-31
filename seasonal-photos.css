@@ -134,3 +134,8 @@ body.home-landing .hero-action-panel a:focus-visible { outline: 3px solid #97d2f
   color: #081523;
   font: 750 .82rem/1.4 Manrope, system-ui, sans-serif;
 }
+
+
+/* Winter 2026 — owner-supplied camp shot; keep the ball anchored in the photo frame. */
+body.home-landing .home-training-photo img { object-position: right 66%; }
+@media (max-width: 700px) { body.home-landing .home-training-photo img { object-position: right 75%; } }

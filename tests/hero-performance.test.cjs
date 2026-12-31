@@ -26,8 +26,21 @@ test('homepage discovers one responsive hero eagerly and keeps both crop familie
     assert(selected.file.includes(width<=700?'home-mobile-':'home-wide-'),'Use the device-specific crop');
     assert(selected.width<=(width<=700?800:1920),'Limit source resolution');
     assert(fs.statSync(selected.file).size<(width<=700?70000:180000),'Keep hero bytes bounded even on high-density screens');
-    assert(credits.find(c=>c.file===selected.file)?.source.includes('DSC03269.jpg'),'Keep the owner-approved photograph');
+    assert(credits.find(c=>c.file===selected.file)?.source.includes('DSC03427.jpg'),'Keep the owner-approved winter camp photograph');
   }
   assert(sources.some(s=>s.type==='image/webp'),'Keep a WebP fallback');
   assert(fs.existsSync(img.src));
+});
+
+
+test('weekly training uses the approved winter crop with responsive preload and fallback',()=>{
+  const html=read('programs.html'), css=read('program-lineup.css');
+  const credits=JSON.parse(read('site-photos/credits.json')).assets;
+  for(const width of [640,1080])for(const ext of ['avif','webp']){
+    const file='site-photos/winter-2026/training-wide-'+width+'-winter.'+ext;
+    assert(css.includes(file)); assert(fs.statSync(file).size<100000);
+    assert(credits.find(c=>c.file===file)?.source.includes('DSC03405.jpg'));
+    if(ext==='avif')assert(html.includes(file));
+  }
+  assert(!html.includes('href="autumn-field-800.avif"'));
 });

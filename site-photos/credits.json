@@ -1394,6 +1394,102 @@
       "source": "Owner-edited Star Soccer photo DSC03269.jpg, approved conventional enhancement November 16, 2026",
       "sourceSha256": "a6dafb30b166ced9477f7bfd0bb43c037266ba7d62a3821fd55cf2795302b160",
       "edits": "Approved non-AI preview: brighter lower-half shadows, gentle local contrast, light denoising and restrained sharpening. Original people and scene preserved. Responsive crops and compression only after approval."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-480-winter.avif",
+      "bytes": 8902,
+      "width": 480,
+      "height": 300,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-480-winter.webp",
+      "bytes": 18410,
+      "width": 480,
+      "height": 300,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-800-winter.avif",
+      "bytes": 18865,
+      "width": 800,
+      "height": 500,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-800-winter.webp",
+      "bytes": 39114,
+      "width": 800,
+      "height": 500,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-1200-winter.avif",
+      "bytes": 31941,
+      "width": 1200,
+      "height": 800,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-1200-winter.webp",
+      "bytes": 67958,
+      "width": 1200,
+      "height": 800,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-960-winter.avif",
+      "bytes": 24408,
+      "width": 960,
+      "height": 640,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-960-winter.webp",
+      "bytes": 51152,
+      "width": 960,
+      "height": 640,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03427.jpg",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/training-wide-1080-winter.avif",
+      "bytes": 23564,
+      "width": 1080,
+      "height": 540,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03405.jpg — previously approved Cold Pitch carousel",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/training-wide-1080-winter.webp",
+      "bytes": 65480,
+      "width": 1080,
+      "height": 540,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03405.jpg — previously approved Cold Pitch carousel",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/training-wide-640-winter.avif",
+      "bytes": 10658,
+      "width": 640,
+      "height": 320,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03405.jpg — previously approved Cold Pitch carousel",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/training-wide-640-winter.webp",
+      "bytes": 24224,
+      "width": 640,
+      "height": 320,
+      "source": "Owner-supplied Star Soccer winter camp photo DSC03405.jpg — previously approved Cold Pitch carousel",
+      "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
     }
   ]
 }

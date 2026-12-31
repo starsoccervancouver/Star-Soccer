@@ -167,3 +167,20 @@ body.training-compact .fall-hero-copy { max-width: 62%; }
   }
   body.training-compact .fall-hero-copy { max-width: 100%; }
 }
+
+
+/* Actual Star Soccer winter camp photography, with the existing dark foreground surfaces. */
+body.winter-camps-page {
+  --seasonal-art: image-set(url("site-photos/winter-2026/home-wide-1200-winter.avif") type("image/avif"),url("site-photos/winter-2026/home-wide-1200-winter.webp") type("image/webp"));
+}
+@media (max-width:700px) {
+  body.winter-camps-page {
+    --seasonal-art: image-set(url("site-photos/winter-2026/home-mobile-800-winter.avif") type("image/avif"),url("site-photos/winter-2026/home-mobile-800-winter.webp") type("image/webp"));
+  }
+}
+.school-day-off-prices {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0}
+.school-day-off-prices > div {min-width:0;padding:14px;border:1px solid var(--lineup-border);border-radius:12px;background:var(--lineup-surface)}
+.school-day-off-prices dt {font-weight:700;color:var(--lineup-text)}
+.school-day-off-prices dd {margin:6px 0;color:var(--lineup-accent);font-size:1.4rem;font-weight:800}
+.school-day-off-prices p {margin:0;color:var(--lineup-text);font-size:.9rem}
+@media (max-width:700px) {.school-day-off-prices {grid-template-columns:1fr}}

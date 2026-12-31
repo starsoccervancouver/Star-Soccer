@@ -4,7 +4,7 @@ const T=require('../training.js');
 const now=new Date('2026-10-16T09:00:00Z');
 test('approved catalog and prices',()=>{
  assert.equal(T.catalog.sessions.length,5);
- assert.deepEqual(T.catalog.sessions.filter(s=>s.id!=='tuesday').map(s=>[s.id,s.minAge,s.maxAge,s.dropin,s.pass4]),[['wednesday',9,14,30,95],['thursday',6,9,25,80],['friday',6,12,25,80],['sunday',6,9,30,95]]);
+ assert.deepEqual(T.catalog.sessions.filter(s=>s.id!=='tuesday').map(s=>[s.id,s.minAge,s.maxAge,s.dropin,s.pass4]),[['wednesday',11,16,30,95],['thursday',6,9,25,80],['friday',6,12,25,80],['sunday',6,9,30,95]]);
  const tuesday=T.getSession('tuesday');
  assert.deepEqual([tuesday.audience,tuesday.minAge,tuesday.maxAge,tuesday.dropin,tuesday.pass4],['women',null,null,20,null]);
  assert.equal(tuesday.weekday,2);assert.equal(tuesday.startMinutes,570);assert.equal(tuesday.time,'9:30–11:00 AM');
@@ -147,4 +147,11 @@ test('Sunday holiday cancellation rejects Dec 27 and preserves four-session pass
  assert.deepEqual(T.booking('sunday','pass4','2027-01-03',7,before).dates,['2027-01-03','2027-01-10','2027-01-17','2027-01-24']);
  const earlier=new Date('2026-12-19T16:00:00Z');
  assert.deepEqual(T.booking('sunday','pass4','2026-12-20',7,earlier).dates,['2026-12-20','2027-01-03','2027-01-10','2027-01-17']);
+});
+
+test('Wednesday January age eligibility changes to 11–16 without rewriting December bookings',()=>{
+ const jan=new Date('2026-12-31T18:00:00Z');
+ for(const age of [11,12,15,16])assert.equal(T.booking('wednesday','dropin','2027-01-06',age,jan).price,30);
+ for(const age of [9,10,17])assert.throws(()=>T.booking('wednesday','dropin','2027-01-06',age,jan));
+ assert.equal(T.booking('wednesday','dropin','2026-12-30',9,new Date('2026-12-27T18:00:00Z')).price,30);
 });

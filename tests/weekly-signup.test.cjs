@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const W=require('../weekly-signup.js');
-const values={name:' Test Player ',email:'parent@example.invalid',age:'10',experience:'new'};
+const values={name:' Test Player ',email:'parent@example.invalid',age:'12',experience:'new'};
 test('weekly sign-up needs only four essentials and has no chosen date or payment',()=>{
   const r=W.request('wednesday','dropin',values);
   assert.equal(r.name,'Test Player');assert.equal(r.experience,'New to soccer');

@@ -59,8 +59,8 @@
       "weekday": 3,
       "time": "4:00–5:15 PM",
       "startMinutes": 960,
-      "minAge": 9,
-      "maxAge": 14,
+      "minAge": 11,
+      "maxAge": 16,
       "location": "kits",
       "coaches": [
         "valentinos",
@@ -227,7 +227,7 @@
       "120": 60
     }
   },
-  "version": "f28801351f2f1c627c5db04f3365684e887552a86ffcef5d577a48e924170ea8"
+  "version": "411a1f5431d0a6657ace65ce46c7623756d02676f04c0956b2770158f9ef95eb"
 };
   function freeze(value) { Object.values(value).forEach(v => { if (v && typeof v === 'object') freeze(v); }); return Object.freeze(value); }
   freeze(catalog);
@@ -277,8 +277,9 @@
   }
   function bookChoice(result,date,age,now) {
     const {session:s,type}=result;
+    const ageTerms=s.id==='wednesday' && date<'2027-01-01' ? {...s,minAge:9,maxAge:14} : s;
     if(!eligibleDate(s,date,now)) throw new Error(`Choose an upcoming ${s.day} before the session starts; cancelled dates cannot be booked.`);
-    if (!validAge(s,age)) throw new Error(s.minAge===null?'Enter the player’s age as a whole number.':`This session is for ages ${s.minAge}–${s.maxAge}. Please enter a whole-number age in that range.`);
+    if (!validAge(ageTerms,age)) throw new Error(ageTerms.minAge===null?'Enter the player’s age as a whole number.':`This session is for ages ${ageTerms.minAge}–${ageTerms.maxAge}. Please enter a whole-number age in that range.`);
     const dates=[date];
     if(type==='pass4') {
       let candidate=date;

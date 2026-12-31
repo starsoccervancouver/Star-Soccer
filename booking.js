@@ -280,6 +280,13 @@
     const topic=document.querySelector('[name="Topic"]');
     if(topic && params.get('program')==='selectivo') topic.value='Selectivo updates';
     if(topic && params.get('program')==='camps') topic.value='Winter camps';
+    if(topic && ['school-day-off','spring-camps'].includes(params.get('program'))) {
+      const school=params.get('program')==='school-day-off';
+      topic.value=school?'School Day Off Camps':'Spring break camps';
+      const extras=topic.closest('details');if(extras) extras.open=true;
+      const message=document.querySelector('[name="Message"]');
+      if(message && school)message.placeholder='Player age, Feb 11 or Feb 12 (or both), morning, afternoon or full day';
+    }
     if(topic && params.get('topic')==='adult-women') {
       topic.value="Tuesday women's soccer";
       const extras=topic.closest('details');

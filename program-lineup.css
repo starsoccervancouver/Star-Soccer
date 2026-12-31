@@ -149,6 +149,17 @@ body.winter-camps-page .camp-week-card:only-child h3 { min-height: auto; }
 
 
 /* Winter training — original camp photograph, cropped to the ball and the player's back. */
+/* Use the very same responsive photo behind the page and in the hero.
+   This replaces the retained autumn backdrop and avoids a second asset request. */
+body.training-compact {
+  --seasonal-art: image-set(url("site-photos/winter-2026/training-wide-1080-winter.avif") type("image/avif"),url("site-photos/winter-2026/training-wide-1080-winter.webp") type("image/webp"));
+}
+@media (max-width: 700px) {
+  body.training-compact {
+    --seasonal-art: image-set(url("site-photos/winter-2026/training-wide-640-winter.avif") type("image/avif"),url("site-photos/winter-2026/training-wide-640-winter.webp") type("image/webp"));
+  }
+}
+
 body.training-compact .fall-program-hero {
   min-height: 154px;
   background-color: #10253a;

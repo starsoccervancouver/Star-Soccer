@@ -68,7 +68,12 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       assert.equal(await page.locator('.camp-week-card').count(),1);
       assert.equal(await page.locator('a[href*="christmas-camp-registration"]').count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
-      assert.equal(await page.locator('.camp-chooser + .camp-learning').count(),1);
+      const school=page.locator('.camp-chooser + #school-day-off-camps');
+      assert.equal(await school.count(),1);
+      assert.deepEqual(await school.locator('dd').allTextContents(),['$100 CAD','$170 CAD','$60 CAD']);
+      assert.match(await school.textContent(),/February 11–12, 2027/);
+      assert.equal(await school.getByRole('link',{name:'Request a place'}).getAttribute('href'),'contact.html?program=school-day-off#contact-inquiry');
+      assert.equal(await page.locator('#school-day-off-camps + .camp-learning').count(),1);
       await chooser.getByRole('link',{name:/Book a drop-in.*Week 2/}).click();
       assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
       await page.locator('[name="Booking option"][value="dropin"]:checked').waitFor();

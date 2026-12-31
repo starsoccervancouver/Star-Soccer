@@ -25,7 +25,7 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       await form.locator('[name=email]').fill('parent-entered@example.invalid');
       await page.evaluate(()=>{
         const form=document.querySelector('form');form.action='https://formspree.io/f/testform';
-        for(const [name,value] of [['Message','Which group suits my child?'],['Player name','Alex <Fixture>'],['Player age','10'],['Youngest age','10'],['Oldest age','11'],['Experience','new']]){const field=form.elements.namedItem(name);if(field)field.value=value;}
+        for(const [name,value] of [['Message','Which group suits my child?'],['Player name','Alex <Fixture>'],['Player age','12'],['Youngest age','10'],['Oldest age','11'],['Experience','new']]){const field=form.elements.namedItem(name);if(field)field.value=value;}
         form.requestSubmit();
       });
       const section=page.locator('.form-recovery-actions');

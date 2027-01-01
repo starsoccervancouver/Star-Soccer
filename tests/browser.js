@@ -6,6 +6,15 @@
     const li=document.createElement('li');li.textContent=(condition?'PASS: ':'FAIL: ')+message;
     if(condition)passed++;else{failed++;li.className='fail';}results.append(li);
   }
+  // Chromium can deliver resource timing entries after the iframe load event,
+  // especially for CSS backgrounds. Wait for the first matching transfer,
+  // then check the complete list for duplicates and wrong breakpoints.
+  async function photoResources(pattern) {
+    const entries=()=>frame.contentWindow.performance.getEntriesByType('resource').filter(r=>pattern.test(r.name));
+    for(let n=0;n<60&&!entries().length;n++)await new Promise(resolve=>setTimeout(resolve,25));
+    await new Promise(resolve=>frame.contentWindow.requestAnimationFrame(resolve));
+    return entries();
+  }
   async function load(url,width=375) {
     frame.style.width=width+'px';
     await new Promise((resolve,reject)=>{
@@ -114,7 +123,7 @@
         if(page==='index.html') {
           const heroImage=doc.querySelector('.home-training-photo img');
           await heroImage.decode();
-          const heroPhotos=frame.contentWindow.performance.getEntriesByType('resource').filter(r=>/\/site-photos\/(?:[^/]+\/)?home-/.test(r.name));
+          const heroPhotos=await photoResources(/\/site-photos\/(?:[^/]+\/)?home-/);
           check(heroPhotos.length===1 && heroPhotos[0].name===heroImage.currentSrc && heroImage.currentSrc.includes(width<=700?'home-mobile-':'home-wide-') && heroImage.currentSrc.endsWith('.avif'),`Homepage at ${width}px downloads one responsive winter camp hero`);
           const camps=doc.querySelector('.hero-action-camps');
           const lessons=doc.querySelector('.hero-action-panel .hero-action[href="programs.html?age=youth#sessions"]');
@@ -274,9 +283,9 @@
           const bg=frame.contentWindow.getComputedStyle(doc.body,'::before');
           const newPhoto=page==='programs.html'||page==='camps.html';
           check(bg.position==='fixed' && bg.backgroundImage.includes(newPhoto?'winter-2026/':'-field-') && !doc.querySelector('.fall-hero-art,.winter-hero-art'),`${page} at ${width}px uses one continuous seasonal page background`);
-          const loaded=frame.contentWindow.performance.getEntriesByType('resource').filter(r=>/(autumn|winter)-field-\d+\.(avif|webp)|winter-2026\/(?:training-wide|home-(?:mobile|wide))-\d+-winter\.(avif|webp)/.test(r.name));
+          const loaded=await photoResources(/(autumn|winter)-field-\d+\.(avif|webp)|winter-2026\/(?:training-wide|home-(?:mobile|wide))-\d+-winter\.(avif|webp)/);
           const expected=page==='programs.html'?'-'+(width<=700?'640':'1080')+'-winter.avif':page==='camps.html'?'-'+(width<=700?'800':'1200')+'-winter.avif':'-'+(width<=700?'800':'1600')+'.avif';
-          check(loaded.length===1 && loaded[0].name.includes(expected),`${page} at ${width}px downloads one correctly sized seasonal photo without a duplicate preload`);
+          check(loaded.length===1 && loaded[0].name.includes(expected),`${page} at ${width}px downloads one correctly sized seasonal photo without a duplicate preload (${loaded.map(r=>r.name).join(", ")})`);
         }
         if(page==='contact.html'){
           const more=doc.querySelector('[data-optional-fields]');

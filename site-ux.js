@@ -84,3 +84,56 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', loadNumberControls, {once: true});
   else loadNumberControls();
 })();
+
+// Fetch later camp frames only when selected. Keep the first photo usable without JS.
+document.addEventListener('DOMContentLoaded',()=>{
+  const hero=document.querySelector('.camp-highlights');
+  if(!hero)return;
+  const controls=hero.querySelector('.photo-controls');
+  const [prev,toggle,next]=controls.querySelectorAll('button');
+  const caption=hero.querySelector('h2'),counter=controls.querySelector('span');
+  const frames=[hero.querySelector('picture')];
+  const shots=[
+    null,
+    ['camp-dribble.webp','A player in red dribbling across the turf.'],
+    ['weekly-group-1140.webp','Coach Val and the players between drills.'],
+    ['camp-game.webp','Players contesting the ball in front of a small goal.']
+  ];
+  let current=0,target=0,timer,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function schedule(){
+    clearTimeout(timer);
+    toggle.textContent=playing?'Ⅱ':'▶';
+    toggle.setAttribute('aria-label',playing?'Pause slideshow':'Play slideshow');
+    if(playing&&!document.hidden)timer=setTimeout(()=>step(1),5000);
+  }
+  async function step(delta){
+    clearTimeout(timer);
+    const index=target=(target+delta+shots.length)%shots.length;
+    if(!frames[index]){
+      const img=new Image();
+      img.className='camp-frame';
+      img.alt=shots[index][1];
+      img.src='site-photos/winter-2026/'+shots[index][0];
+      try{await img.decode()}catch{
+        if(target===index){target=current;schedule()}
+        return;
+      }
+      if(target!==index)return;
+      img.hidden=true;
+      hero.insertBefore(img,caption);
+      frames[index]=img;
+    }
+    frames[current].hidden=true;
+    frames[index].hidden=false;
+    caption.hidden=index!==0;
+    current=index;
+    counter.textContent=(index+1)+' / '+shots.length;
+    schedule();
+  }
+  prev.onclick=()=>step(-1);
+  next.onclick=()=>step(1);
+  toggle.onclick=()=>{playing=!playing;schedule()};
+  document.addEventListener('visibilitychange',schedule);
+  controls.hidden=false;
+  schedule();
+});

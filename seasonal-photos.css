@@ -136,6 +136,28 @@ body.home-landing .hero-action-panel a:focus-visible { outline: 3px solid #97d2f
 }
 
 
-/* Winter 2026 — owner-supplied camp shot; keep the ball anchored in the photo frame. */
-body.home-landing .home-training-photo img { object-position: right 66%; }
-@media (max-width: 700px) { body.home-landing .home-training-photo img { object-position: right 75%; } }
+
+.home-landing .camp-highlights {
+  grid-area:1/2; position:relative; isolation:isolate; overflow:hidden; border-radius:16px;
+  background:#10253a; min-height:clamp(264px,28vw,408px);
+}
+body.home-landing .camp-highlights .home-training-photo,
+.camp-highlights .camp-frame {position:absolute; inset:0; width:100%;height:100%;min-height:0;aspect-ratio:auto}
+body.home-landing .camp-highlights img {object-fit:cover;object-position:50% 62%}
+.camp-highlights .camp-photo-title {
+  position:absolute;top:0;left:0;right:0;margin:0;padding:18px 20px 46px;
+  color:white;font:800 clamp(1.15rem,2vw,1.65rem)/1.2 Manrope,sans-serif;letter-spacing:-.04em;
+  background:linear-gradient(#041324db,transparent);
+}
+.camp-highlights .photo-controls:not([hidden]){
+  position:absolute;bottom:10px;right:10px;display:flex;align-items:center;
+  background:#061525e8;color:white;border-radius:24px;font:700 .8rem Manrope,sans-serif;
+}
+.photo-controls span{padding:0 5px;font-variant-numeric:tabular-nums}
+.photo-controls button{width:44px;height:44px;cursor:pointer;border:0;background:none;color:white;border-radius:50%;font-size:1.2rem}
+.photo-controls button:hover,.photo-controls button:focus-visible {background:#23496a;outline:2px solid white;outline-offset:-3px}
+@media(max-width:700px){
+  .home-landing .camp-highlights{grid-area:1/1;min-height:0;height:clamp(208px,65vw,365px)}
+  .camp-highlights .camp-photo-title{padding:12px 14px 36px}
+  .camp-highlights .photo-controls:not([hidden]){bottom:6px;right:6px}
+}

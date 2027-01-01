@@ -1522,6 +1522,86 @@
       "height": 700,
       "source": "Owner-supplied Star Soccer training photograph",
       "edits": "Crop, tone, white balance and WebP export."
+    },
+    {
+      "file": "site-photos/winter-2026/camp-dribble.webp",
+      "bytes": 62128,
+      "width": 1080,
+      "height": 766,
+      "source": "Star Soccer winter camp DSC03405.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/camp-game.webp",
+      "bytes": 101370,
+      "width": 1120,
+      "height": 700,
+      "source": "Star Soccer winter camp DSC03419.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-480-race.avif",
+      "bytes": 14223,
+      "width": 480,
+      "height": 300,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-480-race.webp",
+      "bytes": 24656,
+      "width": 480,
+      "height": 300,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-800-race.avif",
+      "bytes": 31698,
+      "width": 800,
+      "height": 500,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-mobile-800-race.webp",
+      "bytes": 59972,
+      "width": 800,
+      "height": 500,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-1200-race.avif",
+      "bytes": 57668,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-1200-race.webp",
+      "bytes": 113832,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-960-race.avif",
+      "bytes": 42161,
+      "width": 960,
+      "height": 600,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/home-wide-960-race.webp",
+      "bytes": 80716,
+      "width": 960,
+      "height": 600,
+      "source": "Star Soccer winter camp DSC03421.ARW",
+      "edits": "Crop, colour and exposure correction, compression."
     }
   ]
 }

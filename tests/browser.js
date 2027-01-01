@@ -112,9 +112,10 @@
           check(numeric.every(el=>[...el.closest('.ss-number-stepper').querySelectorAll('button')].length===2 && [...el.closest('.ss-number-stepper').querySelectorAll('button')].every(button=>button.type==='button' && button.getAttribute('aria-controls')===el.id && button.getAttribute('aria-label') && (!el.getClientRects().length || button.getBoundingClientRect().width>=44 && button.getBoundingClientRect().height>=44))),`${page} at ${width}px has labelled 44px visible minus and plus controls that cannot submit the form`);
         }
         if(page==='index.html') {
-          const heroPhotos=frame.contentWindow.performance.getEntriesByType('resource').filter(r=>/\/site-photos\/(?:[^/]+\/)?home-/.test(r.name));
           const heroImage=doc.querySelector('.home-training-photo img');
-          check(heroPhotos.length===1 && heroPhotos[0].name===heroImage.currentSrc && heroImage.currentSrc.includes(width<=700?'home-mobile-':'home-wide-') && heroImage.currentSrc.endsWith('.avif'),`Homepage at ${width}px downloads one responsive autumn hero`);
+          await heroImage.decode();
+          const heroPhotos=frame.contentWindow.performance.getEntriesByType('resource').filter(r=>/\/site-photos\/(?:[^/]+\/)?home-/.test(r.name));
+          check(heroPhotos.length===1 && heroPhotos[0].name===heroImage.currentSrc && heroImage.currentSrc.includes(width<=700?'home-mobile-':'home-wide-') && heroImage.currentSrc.endsWith('.avif'),`Homepage at ${width}px downloads one responsive winter camp hero`);
           const camps=doc.querySelector('.hero-action-camps');
           const lessons=doc.querySelector('.hero-action-panel .hero-action[href="programs.html?age=youth#sessions"]');
           check(lessons?.querySelector('.hero-action-title').textContent==='Soccer Lessons Vancouver' && lessons.getClientRects().length, `Homepage at ${width}px shows the weekly soccer lessons action`);

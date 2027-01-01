@@ -38,7 +38,10 @@
         }
         return;
       }
-      if(session.last && T.addDays(date,21)>session.last)row.querySelector('a[href*="type=pass4"]')?.remove();
+      if(session.last && T.addDays(date,21)>session.last){
+        row.querySelector('a[href*="type=pass4"]')?.remove();
+        row.querySelectorAll('.schedule-price span').forEach(el=>el.remove());
+      }
       const price=row.querySelector('.schedule-price'),dropin=price?.querySelector('strong'),pass=price?.querySelector('span:not([data-pass-value])'),value=price?.querySelector('[data-pass-value]');
       if(dropin)dropin.textContent=T.money(session.dropin)+' drop-in';
       const hasPass=Number.isFinite(session.pass4)&&session.pass4>0;

@@ -149,6 +149,19 @@ body.winter-camps-page .camp-week-card:only-child h3 { min-height: auto; }
 
 
 
+body.training-compact {
+  --seasonal-art: image-set(url("site-photos/winter-2026/training-wide-1080-winter.avif") type("image/avif"),url("site-photos/winter-2026/training-wide-1080-winter.webp") type("image/webp"));
+}
+@media (max-width: 700px) {
+  body.training-compact {
+    --seasonal-art: image-set(url("site-photos/winter-2026/training-wide-640-winter.avif") type("image/avif"),url("site-photos/winter-2026/training-wide-640-winter.webp") type("image/webp"));
+  }
+}
+
+
+.weekly-coach {display:flex;align-items:center;gap:16px;margin-top:18px;line-height:1.5;color:#ccd6dc}
+.weekly-coach strong {color:white}
+.weekly-coach img {flex:none;border-radius:50%;object-fit:cover}
 /* Keep the group visible beside the schedule introduction. */
 body.training-compact .fall-program-hero {
   display:grid;
@@ -191,3 +204,10 @@ body.winter-camps-page {
 .school-day-off-prices dd {margin:6px 0;color:var(--lineup-accent);font-size:1.4rem;font-weight:800}
 .school-day-off-prices p {margin:0;color:var(--lineup-text);font-size:.9rem}
 @media (max-width:700px) {.school-day-off-prices {grid-template-columns:1fr}}
+
+@media(max-width:360px){
+  body.training-compact .fall-program-hero {margin-block:8px}
+  body.training-compact .fall-hero-copy {padding:8px 12px}
+  body.training-compact .weekly-group-photo {height:115px;object-position:center 15%}
+  body.training-compact .training-intro {font-size:.84rem;line-height:1.36;margin-top:4px}
+}

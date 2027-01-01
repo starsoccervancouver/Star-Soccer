@@ -1,5 +1,4 @@
-/* January 2027 review build. Run after stage-site.cjs. Never rewrite the source
-   catalog, historic Wednesday records, or the deployment workflow. */
+/* Vancouver January 2027 only. Leave the underlying historical catalog intact. */
 const fs = require('node:fs');
 const path = require('node:path');
 const {createHash}=require('node:crypto');
@@ -32,6 +31,7 @@ function build(date=T.localClock().date) {
   write('program-catalog.json',JSON.stringify(feed(catalog),null,2));
   for(const file of ['index.html','locations.html','programs.html','registration.html']){
     let html=read(file).replaceAll('6–16','6–14').replaceAll('11–16','10–14').replaceAll('6–12','8–12')
+      .replace('Weekly · Wed, Thu, Fri','Weekly · Mon, Thu, Fri')
       .replaceAll('wednesday','monday').replaceAll('Wednesday','Monday')
       .replaceAll('4:00–5:15 PM','3:45–5:15 PM').replaceAll('3:45–5:00 PM','3:45–5:15 PM')
       .replace('data-max-age="16" data-min-age="11"','data-max-age="14" data-min-age="10"')

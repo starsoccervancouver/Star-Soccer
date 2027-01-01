@@ -67,3 +67,6 @@ for(const directory of ['fonts','site-photos'])fs.cpSync(directory,path.join('_s
 for(const season of ['autumn','winter'])for(const width of [800,1600]){
   const name=`${season}-field-${width}.avif`;fs.copyFileSync(name,path.join('_site',name));
 }
+
+// Apply the approved January schedule only to public, staged files.
+require('./january-youth.cjs')();

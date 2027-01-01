@@ -1490,6 +1490,38 @@
       "height": 320,
       "source": "Owner-supplied Star Soccer winter camp photo DSC03405.jpg — previously approved Cold Pitch carousel",
       "edits": "Responsive crop and compression only; camera metadata removed. No generated imagery."
+    },
+    {
+      "file": "site-photos/winter-2026/weekly-group-480.webp",
+      "bytes": 31660,
+      "width": 480,
+      "height": 341,
+      "source": "Owner-supplied Star Soccer training photograph",
+      "edits": "Crop, tone, white balance and WebP export."
+    },
+    {
+      "file": "site-photos/winter-2026/weekly-group-1140.webp",
+      "bytes": 136290,
+      "width": 1140,
+      "height": 810,
+      "source": "Owner-supplied Star Soccer training photograph",
+      "edits": "Crop, tone, white balance and WebP export."
+    },
+    {
+      "file": "site-photos/winter-2026/coach-setup-480.webp",
+      "bytes": 45816,
+      "width": 480,
+      "height": 480,
+      "source": "Owner-supplied Star Soccer training photograph",
+      "edits": "Crop, tone, white balance and WebP export."
+    },
+    {
+      "file": "site-photos/winter-2026/coach-setup-700.webp",
+      "bytes": 99516,
+      "width": 700,
+      "height": 700,
+      "source": "Owner-supplied Star Soccer training photograph",
+      "edits": "Crop, tone, white balance and WebP export."
     }
   ]
 }

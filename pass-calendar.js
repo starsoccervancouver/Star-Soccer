@@ -8,7 +8,7 @@
     const button=(cls,text,label)=>{const el=make('button',cls,text);el.type='button';if(label)el.setAttribute('aria-label',label);return el;};
     const firstOf=date=>date.slice(0,7)+'-01';
     const offsetMonth=(date,amount)=>{const d=T.isoDate(firstOf(date));d.setUTCMonth(d.getUTCMonth()+amount);return d.toISOString().slice(0,10);};
-    const eligible=date=>{try{W.passPlan(session.id,date);return true;}catch{return false;}};
+    const eligible=date=>{if(input.max&&date>input.max)return false;try{W.passPlan(session.id,date);return true;}catch{return false;}};
     const fullDate=date=>new Intl.DateTimeFormat('en-CA',{weekday:'long',month:'long',day:'numeric',year:'numeric',timeZone:'UTC'}).format(T.isoDate(date));
     const trigger=button('pass-calendar-trigger','','Change pass start date');
     trigger.id='pass-calendar-trigger';trigger.setAttribute('aria-haspopup','dialog');trigger.setAttribute('aria-controls','pass-calendar');trigger.setAttribute('aria-expanded','false');
@@ -27,7 +27,7 @@
     const sync=()=>{label.textContent=T.prettyDate(input.value);trigger.setAttribute('aria-label','Change pass start date: '+label.textContent);};
     function render(focus=false){
       monthTitle.textContent=new Intl.DateTimeFormat('en-CA',{month:'long',year:'numeric',timeZone:'UTC'}).format(T.isoDate(month));
-      prev.disabled=month<=firstOf(T.nextDate(session));grid.replaceChildren();
+      next.disabled=!!input.max&&month>=firstOf(input.max);prev.disabled=month<=firstOf(T.nextDate(session));grid.replaceChildren();
       const heading=make('div','pass-calendar-week');heading.setAttribute('role','row');
       ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].forEach(day=>{const el=make('span',null,day);el.setAttribute('role','columnheader');heading.append(el);});grid.append(heading);
       const start=T.addDays(month,-T.isoDate(month).getUTCDay()),today=T.localClock().date;
@@ -68,7 +68,7 @@
       }else if(event.key==='Home'||event.key==='End'){
         event.preventDefault();const dates=[...grid.querySelectorAll('button:not(:disabled)')];const target=event.key==='Home'?dates[0]:dates.at(-1);if(target){focusDate=target.dataset.date;render(true);}
       }else if(event.key==='PageUp'||event.key==='PageDown'){
-        event.preventDefault();if(event.key==='PageUp'&&prev.disabled)return;moveMonth(event.key==='PageUp'?-1:1);
+        event.preventDefault();if(event.key==='PageUp'?prev.disabled:next.disabled)return;moveMonth(event.key==='PageUp'?-1:1);
       }
     });
     input.addEventListener('change',sync);sync();return {sync};

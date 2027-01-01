@@ -246,7 +246,13 @@
   // cards and newly offered dates continue to follow the current catalog.
   const weeklyTurfMoveDate='2026-11-27';
   function getSessionOn(id,date) {
-    const session=getSession(id);
+    let session=getSession(id);
+    if (catalog.january2027 && isoDate(date)) {
+      // Keep Wednesday records readable and use ordinary Friday terms outside January.
+      if (id==='wednesday' || (id==='friday' && !date.startsWith('2027-01-')))
+        session=catalog.january2027.original.find(row=>row.id===id);
+      if (id==='monday' && !date.startsWith('2027-01-')) return null;
+    }
     if (!session || !isoDate(date) || date>=weeklyTurfMoveDate) return session;
     if (id==='wednesday') return {...session,time:'3:45–5:15 PM',startMinutes:945,location:'connaught'};
     if (id==='friday') return {...session,location:'connaught'};
@@ -259,7 +265,7 @@
   }
   function eligibleDate(session, date, now = new Date()) {
     const d=isoDate(date), clock=localClock(now);
-    return Boolean(session && session.active && d && d.getUTCDay()===session.weekday && !session.excludedDates.includes(date) && (date>clock.date || (date===clock.date && clock.minutes<session.startMinutes)));
+    return Boolean(session && session.active && d && (!session.first || date>=session.first) && (!session.last || date<=session.last) && d.getUTCDay()===session.weekday && !session.excludedDates.includes(date) && (date>clock.date || (date===clock.date && clock.minutes<session.startMinutes)));
   }
   function nextDate(session, now = new Date()) {
     let date=localClock(now).date;
@@ -283,7 +289,7 @@
     const dates=[date];
     if(type==='pass4') {
       let candidate=date;
-      for(let i=0;dates.length<4 && i<104;i++) {candidate=addDays(candidate,7);if(!s.excludedDates.includes(candidate))dates.push(candidate);}
+      for(let i=0;dates.length<4 && i<104;i++) {candidate=addDays(candidate,7);if(s.last && candidate>s.last)break; if(!s.excludedDates.includes(candidate))dates.push(candidate);}
       if(dates.length!==4) throw new Error('Four scheduled sessions are not available. Please contact the coaching team.');
     }
     return {...result,dates,location:catalog.locations[s.location].name,coaches:s.coaches.map(c=>catalog.coaches[c]).join(' & ')||'Star Soccer coaching team'};

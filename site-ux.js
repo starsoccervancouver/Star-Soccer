@@ -32,7 +32,13 @@
     if(T) rows.forEach(row=>{
       const session=T.getSession(row.dataset.sessionDay);
       const date=session && T.nextDate(session);
-      if(!date)return;
+      if(!date || (T.catalog.january2027 && ['monday','friday','sunday'].includes(session.id) && !date.startsWith('2027-01-'))){
+        if(T.catalog.january2027 && ['monday','friday','sunday'].includes(session?.id)){
+          row.querySelector('.schedule-direct-actions').textContent='January sessions have ended.';
+        }
+        return;
+      }
+      if(session.last && T.addDays(date,21)>session.last)row.querySelector('a[href*="type=pass4"]')?.remove();
       const price=row.querySelector('.schedule-price'),dropin=price?.querySelector('strong'),pass=price?.querySelector('span:not([data-pass-value])'),value=price?.querySelector('[data-pass-value]');
       if(dropin)dropin.textContent=T.money(session.dropin)+' drop-in';
       const hasPass=Number.isFinite(session.pass4)&&session.pass4>0;
@@ -45,7 +51,7 @@
     // Keep older day/audience/location links useful without hiding any groups.
     const focusLinkedSession=()=>{
       const params=new URLSearchParams(window.location.search);
-      const day=params.get('day'),audience=params.get('age'),venue=params.get('location');
+      const day=T?.catalog.january2027&&params.get('day')==='wednesday'?'monday':params.get('day'),audience=params.get('age'),venue=params.get('location');
       const target=rows.find(r=>r.dataset.sessionDay===day)
         || (audience==='adult'?rows.find(r=>r.dataset.audience==='adult'):null)
         || rows.find(r=>r.dataset.sessionLocation===venue)

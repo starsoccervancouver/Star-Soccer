@@ -50,3 +50,21 @@ test('cheaper full-week recommendation is optional and only offered before the w
  assert.equal(C.packageAlternative({...input,kind:'week'},now),null);
  assert.equal(C.packageAlternative({...input,week:'boxing',dates:['2026-12-29','2026-12-30','2026-12-31','2027-01-01']},new Date('2026-12-29T15:00:00Z')),null);
 });
+
+test('the archived Week 2 route defaults closed and removes the historic intake at the Vancouver rollover',()=>{
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ const html=fs.readFileSync(path.join(__dirname,'../boxing-camp-registration.html'),'utf8');
+ assert.match(html,/<section[^>]*id="camp-closed"[^>]*>/);
+ assert.match(html,/<section[^>]*hidden id="camp-booking"/);
+ assert.match(html,/<aside hidden id="camp-quote"/);
+ assert.match(html,/href="contact.html\?program=spring-camps#contact-inquiry"/);
+ const removed=[];
+ const nodes={'#camp-registration':{},'#camp-closed':{},'#camp-booking':{remove(){removed.push('form panel')}},'#camp-quote':{remove(){removed.push('quote')}}};
+ const instant=Date.parse('2027-01-01T22:30:00Z');
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../camp-booking.js'),'utf8'),{
+   window:{StarTraining:{},StarWinterCamps:C},document:{querySelector(selector){return nodes[selector]}},
+   Date:class extends Date{static now(){return instant}}
+ });
+ assert.deepEqual(removed,['form panel','quote']);
+ assert.throws(()=>C.quoteRegistration({week:'boxing',kind:'dropin',slot:'pm',date:'2027-01-01',age:8},new Date(instant)),/started/);
+});

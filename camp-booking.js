@@ -2,6 +2,16 @@
 (()=>{
   'use strict';
   const T=window.StarTraining,C=window.StarWinterCamps,form=document.querySelector('#camp-registration');if(!T||!C||!form)return;
+  // Week 2 ended at 3:30 PM Vancouver time, January 1, 2027 (UTC−07).
+  // The archived page is closed even without JavaScript; historical fixtures
+  // still exercise the original intake before its end, with no live submissions.
+  const closed=document.querySelector('#camp-closed'),panel=document.querySelector('#camp-booking'),quotePanel=document.querySelector('#camp-quote');
+  if(closed){
+    if(Date.now()>=Date.parse('2027-01-01T22:30:00Z')){
+      panel.remove();quotePanel.remove();return;
+    }
+    closed.remove();panel.hidden=false;quotePanel.hidden=false;
+  }
   const week=form.dataset.campWeek,slot=form.elements.namedItem('Daily session'),age=form.elements.namedItem('Player age');
   const submit=form.querySelector('[type="submit"]'),feedback=document.querySelector('#camp-status'),receipt=document.querySelector('#camp-receipt'),summary=document.querySelector('#camp-quote'),datesList=document.querySelector('#camp-dates');
   const params=new URLSearchParams(location.search);let busy=false,reference='',family=null,retryAllowedAt=0;

@@ -102,8 +102,8 @@ function serviceFor(page, organization, places) {
   }
   if (page.file === 'camps.html') {
     const key = Object.keys(training.locations).find(key => training.locations[key].name === winter.location);
-    return {...base, '@id':page.canonical + '#winter-camps', name:'Winter soccer camps in Vancouver',
-      serviceType:'Youth winter soccer camps', audience:{'@type':'PeopleAudience', suggestedMinAge:winter.minAge, suggestedMaxAge:winter.maxAge},
+    return {...base, '@id':page.canonical + '#school-day-off-camps', name:'School Day Off soccer camps in Vancouver',
+      serviceType:'Youth school-day-off soccer camps', audience:{'@type':'PeopleAudience', suggestedMinAge:winter.minAge, suggestedMaxAge:winter.maxAge},
       availableChannel:[channel(key)]};
   }
   return null;

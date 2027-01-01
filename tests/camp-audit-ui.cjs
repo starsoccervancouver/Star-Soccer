@@ -18,7 +18,7 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       return route.fulfill({status:200,contentType:types[path.extname(file)]||'application/octet-stream',body:fs.readFileSync(file)});
     });
     await context.addInitScript(()=>{
-      const BaseDate=Date,ms=BaseDate.parse('2026-10-29T19:00:00Z');
+      const BaseDate=Date,ms=BaseDate.parse(new URLSearchParams(location.search).has('closedFixture')?'2027-01-01T22:30:00Z':'2026-10-29T19:00:00Z');
       window.Date=class extends BaseDate{constructor(...args){super(...(args.length?args:[ms]));}static now(){return ms;}};
       const realFetch=window.fetch.bind(window),realTimeout=window.setTimeout.bind(window);
       window.setTimeout=(fn,delay,...args)=>realTimeout(fn,delay===20000?15:delay,...args);
@@ -49,24 +49,18 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
     const requestData=page=>page.evaluate(()=>window.fixtureRequests);
     async function failStatus(page,pattern){await page.locator('#camp-status').filter({hasText:pattern}).waitFor();}
     async function check(label,fn){await fn();checks++;console.log('PASS '+label);}
-    await check('the opening camp chooser fits a phone and preserves both booking paths',async()=>{
-      const camps=require('../winter-camps.js');
+    await check('the opening camp chooser fits a phone and offers inquiry-only spring information',async()=>{
       const page=await context.newPage();
       await page.setViewportSize({width:320,height:844});
       await page.goto(origin+'/camps.html');
       const chooser=page.locator('.camp-chooser');
       assert.equal(await page.getByRole('heading',{level:1}).textContent(),'Youth Soccer Camps in Vancouver');
-      assert.equal(await page.getByRole('link',{name:/Pro-D Day camp/i}).count(),0);
-      const week=camps.getWeek('boxing'),route='boxing-camp-registration.html';
-      const card=chooser.locator('#winter-week-2');
-      assert.match(await card.textContent(),/Kitsilano Turf · Ages 5–14/);
-      assert.deepEqual(await card.locator('dd').allTextContents(),['$'+week.price,'$'+week.fullDayPrice,'$60']);
-      assert.equal(await card.getByRole('link',{name:'Choose Week 2'}).getAttribute('href'),route);
-      assert.equal(await card.getByRole('link',{name:/Book a drop-in/}).getAttribute('href'),route+'?kind=dropin');
-      assert.match(await card.locator('.camp-confirmation').textContent(),/confirm your place by email before payment/);
-      assert.match(await chooser.locator('#winter-week-2-title').textContent(),/Dec 28, 2026–Jan 1, 2027/);
-      assert.equal(await page.locator('.camp-week-card').count(),1);
-      assert.equal(await page.locator('a[href*="christmas-camp-registration"]').count(),0);
+      const card=chooser.locator('#spring-break-camps');
+      assert.match(await card.textContent(),/dates, venue, prices and booking options are not yet confirmed/);
+      assert.match(await card.textContent(),/Registration is not open.*not a booking or reservation/);
+      assert.equal(await card.getByRole('link',{name:'Inquire about Spring Break'}).getAttribute('href'),'contact.html?program=spring-camps#contact-inquiry');
+      assert.equal(await card.locator('dd').count(),0);
+      assert.equal(await page.locator('a[href*="christmas-camp-registration"],a[href*="boxing-camp-registration"]').count(),0);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),320);
       const school=page.locator('.camp-chooser + #school-day-off-camps');
       assert.equal(await school.count(),1);
@@ -74,23 +68,22 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       assert.match(await school.textContent(),/February 11–12, 2027/);
       assert.equal(await school.getByRole('link',{name:'Request a place'}).getAttribute('href'),'contact.html?program=school-day-off#contact-inquiry');
       assert.equal(await page.locator('#school-day-off-camps + .camp-learning').count(),1);
-      await chooser.getByRole('link',{name:/Book a drop-in.*Week 2/}).click();
-      assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
-      await page.locator('[name="Booking option"][value="dropin"]:checked').waitFor();
+      await chooser.getByRole('link',{name:'Inquire about Spring Break'}).click();
+      assert.equal(new URL(page.url()).pathname,'/contact.html');
+      assert.equal(await page.locator('[name="Topic"]').inputValue(),'Spring break camps');
       await page.close();
     });
 
-    await check('the finished Week 1 page takes no bookings and leads to Week 2',async()=>{
-      for(const query of ['','?kind=dropin&slot=both'])for(const width of [320,1280]){
+    await check('finished winter camp routes offer no bookings after the rollover',async()=>{
+      for(const route of ['christmas-camp-registration.html','boxing-camp-registration.html'])for(const query of ['','?kind=dropin&slot=both'])for(const width of [320,1280]){
         const page=await context.newPage();page.on('pageerror',error=>{throw error;});
         await page.setViewportSize({width,height:844});
-        await page.goto(origin+'/christmas-camp-registration.html'+query);
-        assert.match(await page.getByRole('heading',{level:1}).textContent(),/^Winter Camp Week\s1 has finished$/);
+        await page.goto(origin+'/'+route+query+(query?'&':'?')+'closedFixture=1');
+        assert.match(await page.getByRole('heading',{level:1}).textContent(),/^Winter Camp Week\s[12] has finished$/);
         assert.equal(await page.locator('form,input,select,textarea,[type="submit"]').count(),0);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-        await page.getByRole('link',{name:'Choose Week 2'}).click();
-        await page.locator('#camp-registration').waitFor();
-        assert.equal(new URL(page.url()).pathname,'/boxing-camp-registration.html');
+        await page.getByRole('link',{name:'Explore upcoming camps'}).click();
+        assert.equal(new URL(page.url()).pathname,'/camps.html');
         await page.close();
       }
     });

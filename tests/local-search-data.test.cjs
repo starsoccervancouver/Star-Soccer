@@ -48,7 +48,7 @@ test('every generated reference resolves within its page graph and shared identi
 });
 
 test('services appear only on current service landing pages with the actual provider and service area', () => {
-  const expected = new Map([['programs.html', '#weekly-training'], ['program-private-small-group.html', '#private-coaching'], ['camps.html', '#winter-camps']]);
+  const expected = new Map([['programs.html', '#weekly-training'], ['program-private-small-group.html', '#private-coaching'], ['camps.html', '#school-day-off-camps']]);
   for (const file of pages) {
     const services = graph(built[file]).filter(item => item['@type'] === 'Service');
     assert.equal(services.length, expected.has(file) ? 1 : 0, file + ': unrelated service scope');

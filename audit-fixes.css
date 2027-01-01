@@ -319,6 +319,7 @@ body .camp-card-details {border-top:1px solid #61788a;margin-top:8px;font-size:.
 body .camp-card-details summary,body .schedule-filter-panel summary {cursor:pointer;min-height:44px;align-content:center;font-weight:700;}
 body .camp-card-details p {font-size:.9rem;line-height:1.6;}
 body .camp-week-card .flow-actions {display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+body .camp-week-card .flow-actions .button:only-child {grid-column:1/-1;}
 body .camp-week-card .flow-actions .button {width:100%;min-width:0;min-height:48px;padding:10px 8px;white-space:normal;text-align:center;font-size:.82rem;}
 body .schedule-filter-panel {margin:12px 0;border-block:1px solid #61788a;}
 body .schedule-filter-panel .schedule-controls {margin:8px 0 16px;}

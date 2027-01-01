@@ -118,9 +118,9 @@
           const camps=doc.querySelector('.hero-action-camps');
           const lessons=doc.querySelector('.hero-action-panel .hero-action[href="programs.html?age=youth#sessions"]');
           check(lessons?.querySelector('.hero-action-title').textContent==='Soccer Lessons Vancouver' && lessons.getClientRects().length, `Homepage at ${width}px shows the weekly soccer lessons action`);
-          check(camps && camps.getAttribute('href')==='camps.html' && /Week 2 · Dec 28–Jan 1/.test(camps.textContent) && camps.textContent.includes('$185 half-day week') && camps.textContent.includes('$315 full-day week') && camps.textContent.includes('$60 per 3-hour drop-in') && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px leads with the second December week and omits the expired Pro-D signup`);
+          check(camps && camps.getAttribute('href')==='camps.html' && /School Day Off Camps · Feb 11–12/.test(camps.textContent) && camps.textContent.includes('$100 two half days') && camps.textContent.includes('$170 two full days') && camps.textContent.includes('$60 per 3-hour drop-in') && !doc.querySelector('a[href="pro-d-camp-registration.html"]'),`Homepage at ${width}px leads with School Day Off Camps and omits the expired Pro-D signup`);
           check(camps && camps.getClientRects().length && camps.getBoundingClientRect().height>=48,`Homepage at ${width}px shows a large camp action`);
-          check(camps && camps.querySelector('.hero-action-title').textContent.trim()==='Soccer Camps Vancouver →' && !camps.textContent.includes('$250'),`Homepage at ${width}px leads with a descriptive winter soccer camp action`);
+          check(camps && camps.querySelector('.hero-action-title').textContent.trim()==='Soccer Camps Vancouver →' && !camps.textContent.includes('$250'),`Homepage at ${width}px leads with a descriptive soccer camp action`);
           check(doc.querySelector('h1').textContent === 'Soccer Lessons in Vancouver' && doc.querySelector('h1 + p')?.textContent === 'Weekly groups for ages 6–16 in Kitsilano.',`Homepage at ${width}px describes the weekly service, ages and location`);
           const profiles=[...doc.querySelectorAll('#coaching-team .home-coach-card')];
           for(const [coach,preference] of [['Valentinos Dinglis','valentinos'],['Romeo Dinglis','romeo']]){
@@ -140,17 +140,15 @@
             const link=card.querySelector('.home-camps-cta-button');
             return link && link.getAttribute('href')===sidebarDestinations[i] && link.getClientRects().length && link.getBoundingClientRect().height>=44;
           }),`Homepage at ${width}px has three usable options beside the coaching cards`);
-          check(sidebarCards[2]?.textContent.includes('Winter') && sidebarCards[2]?.textContent.includes('Kitsilano Turf') && profiles.length===4,`Homepage at ${width}px keeps winter camps beside all four coaching profiles`);
+          check(sidebarCards[2]?.textContent.includes('Upcoming soccer camps') && sidebarCards[2]?.textContent.includes('Kitsilano Turf') && profiles.length===4,`Homepage at ${width}px keeps upcoming camps beside all four coaching profiles`);
           const lead=doc.querySelector('.immersive-hero-lead').getBoundingClientRect(),actions=doc.querySelector('.hero-action-panel').getBoundingClientRect(),heroPhoto=doc.querySelector('.home-training-photo').getBoundingClientRect();
           check(actions.top>=lead.bottom && (width>700?actions.top>=heroPhoto.bottom:heroPhoto.bottom<=lead.top),`Homepage at ${width}px keeps choices below the introduction and leads with the training photo on mobile`);
         }
         if(page==='camps.html') {
-          const links=[...doc.querySelectorAll('.camp-chooser .camp-week-card .winter-camp-cta')];
-          const bookingPages=['boxing-camp-registration.html'];
-          check(links.length===1 && links.every((el,i)=>el.getAttribute('href')===bookingPages[i] && el.getBoundingClientRect().height>=48),`Camps at ${width}px has one usable registration link within the open week card`);
-          check(links.every(el=>el.getBoundingClientRect().bottom<=755),`Camps at ${width}px shows a registration choice in the opening screen`);
-          const details=[...doc.querySelectorAll('.camp-card-details')];
-          check(!doc.querySelector('.camp-overview') && details.length===1 && details.every(el=>el.textContent.includes('20 players') && el.textContent.includes('noon–12:30')),`Camp cards at ${width}px include capacity and supervised lunch details`);
+          const links=[...doc.querySelectorAll('.camp-chooser .camp-week-card a')];
+          check(links.length===1 && links[0].getAttribute('href')==='contact.html?program=spring-camps#contact-inquiry' && links[0].getBoundingClientRect().height>=44,`Camps at ${width}px has one usable spring inquiry link`);
+          check(links.every(el=>el.getBoundingClientRect().bottom<=755),`Camps at ${width}px shows the spring inquiry in the opening screen`);
+          check(!doc.querySelector('.camp-overview,a[href*="boxing-camp-registration"],a[href*="christmas-camp-registration"]') && doc.querySelector('#spring-break-camps').textContent.includes('Registration is not open') && doc.querySelector('#school-day-off-camps').textContent.includes('supervised lunch break'),`Camps at ${width}px has no expired booking links and keeps school-day-off options`);
           check([...doc.querySelectorAll('.camp-week-card,.seasonal-feature')].every(el=>!frame.contentWindow.getComputedStyle(el,'::before').backgroundImage.includes('url(') && frame.contentWindow.getComputedStyle(el).backgroundImage==='none'),`Camp cards at ${width}px have solid surfaces without photography`);
         }
         if(page==='programs.html') {
@@ -181,8 +179,8 @@
           const currentCamps=doc.querySelector('#day-camp-closed a[href="camps.html"]').getBoundingClientRect();
           check(doc.querySelector('form').hidden && currentCamps.height>=44 && currentCamps.bottom<=740,`Archived Pro-D camp at ${width}px has a prominent link to current options and hides the expired form`);
         }else if(page==='christmas-camp-registration.html'){
-          const nextCamp=doc.querySelector('#camp-closed a[href="boxing-camp-registration.html"]').getBoundingClientRect();
-          check(!doc.querySelector('form') && nextCamp.height>=44 && nextCamp.bottom<=740,`Finished Week 1 camp at ${width}px has no booking form and a prominent link to Week 2`);
+          const nextCamp=doc.querySelector('#camp-closed a[href="camps.html#camp-weeks"]').getBoundingClientRect();
+          check(!doc.querySelector('form') && nextCamp.height>=44 && nextCamp.bottom<=740,`Finished Week 1 camp at ${width}px has no booking form and a prominent link to upcoming camps`);
         }else if(doc.body.classList.contains('quick-flow') && width<=430){
           const form=doc.querySelector('form'),submit=form.querySelector('[type="submit"]');
           const privateForm=doc.body.classList.contains('private-registration');
@@ -621,14 +619,15 @@
     soloForm.requestSubmit();await new Promise(resolve=>setTimeout(resolve,30));
     check(soloData?.get('Player ages')==='7 years' && soloData.get('Players')==='1' && soloData.get('Estimate CAD')==='65 per player; 65 group total','Solo inquiry submits one age without requiring or using an oldest age');
     doc=await load('camps.html',320);
-    check(!doc.querySelector('form') && !doc.body.textContent.includes('Request free Friday') && doc.querySelectorAll('a[href$="?kind=dropin"]').length===1,'The open camp offers a direct drop-in registration link');
-    check(doc.querySelector('#winter-week-2 a[href="boxing-camp-registration.html"]').textContent==='Choose Week 2','The open winter camp links directly to its own registration page');
-    check(JSON.stringify([...doc.querySelectorAll('.camp-week-prices dd')].map(el=>el.textContent))===JSON.stringify(['$185','$315','$60']),'The open camp card shows the confirmed half-day, full-day, and drop-in prices');
-    check(doc.querySelectorAll('.camp-week-grid article').length===1 && !doc.querySelector('#winter-week-1,a[href*="christmas-camp-registration"]') && !/Week 1|Christmas|Dec 21/.test(doc.querySelector('main').textContent),'The finished Week 1 camp is no longer offered');
+    const spring=doc.querySelector('#spring-break-camps');
+    check(!doc.querySelector('form,a[href*="boxing-camp-registration"],a[href*="christmas-camp-registration"]') && spring.querySelector('a[href="contact.html?program=spring-camps#contact-inquiry"]').textContent==='Inquire about Spring Break','Spring is inquiry-only and expired camps have no booking links');
+    check(spring.textContent.includes('Registration is not open') && spring.textContent.includes('not a booking or reservation') && !spring.querySelector('dl,.camp-week-prices'),'Spring inquiry does not promise a booking, date or price');
     const school=doc.querySelector('#school-day-off-camps');
     check(school && school.textContent.includes('February 11–12, 2027') && ['100 CAD','170 CAD','60 CAD'].every(price=>school.textContent.includes(price)) && school.querySelector('a[href="contact.html?program=school-day-off#contact-inquiry"]'),'School Day Off Camps show both confirmed dates, all three prices, and a request-only contact route');
     doc=await load('contact.html?program=school-day-off#contact-inquiry',375);
     check(doc.querySelector('[name="Topic"]').value==='School Day Off Camps' && doc.querySelector('[name="Message"]').placeholder.includes('Feb 11'),'School day off inquiry opens the correct topic and prompts for date/option');
+    doc=await load('contact.html?program=spring-camps#contact-inquiry',375);
+    check(doc.querySelector('[name="Topic"]').value==='Spring break camps' && !doc.querySelector('[name="Message"]').value,'Spring inquiry opens the correct contact topic without reserving a place');
     await load('camps.html?utm_source=instagram&utm_medium=paid_social&utm_campaign=120253419683900380_120253419683920380&utm_content=instagram_winter_camp');
     doc=await load('boxing-camp-registration.html',320);
     const camp=doc.querySelector('#camp-registration'),campWin=frame.contentWindow;

@@ -22,7 +22,7 @@ test('sitemap lists canonical, indexable landing pages and keeps registration ac
     assert(!/noindex/i.test(meta(source,'robots')||''),file+' should be indexable');
     assert(!source.includes('data-redirect='),file+' is a retired route');
   }
-  for(const file of ['registration.html','christmas-camp-registration.html','boxing-camp-registration.html','registration-thank-you.html','private-coaching-inquiry.html','small-group-training-inquiry.html','goalkeeping-inquiry.html']){
+  for(const file of ['registration.html','christmas-camp-registration.html','boxing-camp-registration.html','school-day-off-camp-registration.html','registration-thank-you.html','private-coaching-inquiry.html','small-group-training-inquiry.html','goalkeeping-inquiry.html']){
     assert.match(meta(read(file),'robots')||'',/\bnoindex\b/,file+' action must stay out of search');
     assert(!urls.includes(origin+'/'+file),file+' must not appear in sitemap');
   }
@@ -89,7 +89,7 @@ test('campaign context initializes once before any form handler on every maintai
     const campaign=positions[0];
     // Defer is a boolean HTML attribute and is inspected from the original start tag.
     assert.match(read(file),/<script\b[^>]*src="campaign-source\.js[^\"]*"[^>]*\bdefer\b/i,file);
-    for(let index=0;index<scripts.length;index++)if(/^(booking|weekly-signup-form|camp-booking)\.js(?:\?|$)/.test(scripts[index].src))assert(campaign<index,file+' must initialize attribution before handlers');
+    for(let index=0;index<scripts.length;index++)if(/^(booking|weekly-signup-form|camp-booking|school-day-off-camp)\.js(?:\?|$)/.test(scripts[index].src))assert(campaign<index,file+' must initialize attribution before handlers');
   }
 });
 

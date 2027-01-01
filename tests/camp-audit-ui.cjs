@@ -66,11 +66,33 @@ const types={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg
       assert.equal(await school.count(),1);
       assert.deepEqual(await school.locator('dd').allTextContents(),['$100 CAD','$170 CAD','$60 CAD']);
       assert.match(await school.textContent(),/February 11–12, 2027/);
-      assert.equal(await school.getByRole('link',{name:'Request a place'}).getAttribute('href'),'contact.html?program=school-day-off#contact-inquiry');
+      assert.equal(await school.getByRole('link',{name:'Register now'}).getAttribute('href'),'school-day-off-camp-registration.html');
       assert.equal(await page.locator('#school-day-off-camps + .camp-learning').count(),1);
       await chooser.getByRole('link',{name:'Inquire about Spring Break'}).click();
       assert.equal(new URL(page.url()).pathname,'/contact.html');
       assert.equal(await page.locator('[name="Topic"]').inputValue(),'Spring break camps');
+      await page.close();
+    });
+
+    await check('School Day Off registration prices packages and single drop-ins and sends one validated request per player',async()=>{
+      const page=await context.newPage();await page.setViewportSize({width:320,height:844});
+      await page.goto(origin+'/school-day-off-camp-registration.html');
+      const form=page.locator('#camp-registration'),option=form.locator('[name="Booking option"]');
+      await page.locator('.family-add-player').waitFor();
+      assert.equal(await form.locator('[type="submit"]').isDisabled(),true);
+      for(const [id,total] of [['package-am',100],['package-pm',100],['package-full',170],['dropin-11-am',60],['dropin-11-pm',60],['dropin-12-am',60],['dropin-12-pm',60]]){
+        await option.selectOption(id);assert.equal(await page.locator('[data-camp-total]').textContent(),'$'+total+' CAD');
+      }
+      await option.selectOption('package-full');await fill(page,true);
+      assert.equal(await page.locator('[data-camp-total]').textContent(),'$340 CAD');
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+      await page.evaluate(()=>{document.querySelector('form').action='https://formspree.io/f/testform';});
+      await submit(page);await page.locator('#camp-receipt').waitFor({state:'visible'});
+      const requests=await requestData(page);assert.equal(requests.length,2);
+      assert(requests.every(r=>r['Registration version']==='SS-SCHOOL-DAY-OFF-V1'&&r['Price CAD']==='170'&&r['Covered dates']==='2027-02-11, 2027-02-12'&&r['Camp session keys'].split('; ').length===4));
+      assert.equal(new Set(requests.map(r=>r['Client reference'])).size,2);
+      assert.equal(new Set(requests.map(r=>r['Family reference'])).size,1);
+      assert.match(await page.locator('#camp-receipt').textContent(),/\$340 CAD total/);
       await page.close();
     });
 

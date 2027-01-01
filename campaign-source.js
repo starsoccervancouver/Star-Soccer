@@ -9,7 +9,7 @@
     '/', '/index.html', '/programs.html', '/camps.html', '/coach.html',
     '/contact.html', '/locations.html', '/methodology.html', '/privacy.html',
     '/registration.html', '/pro-d-camp-registration.html', '/selectivo.html',
-    '/boxing-camp-registration.html', '/christmas-camp-registration.html',
+    '/boxing-camp-registration.html', '/christmas-camp-registration.html', '/school-day-off-camp-registration.html',
     '/program-private-small-group.html', '/private-coaching-inquiry.html',
     '/small-group-training-inquiry.html', '/goalkeeping-inquiry.html', '/match-analysis.html'
   ]);

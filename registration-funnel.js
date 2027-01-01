@@ -87,7 +87,7 @@
   }
   function setup(){
     const file=location.pathname.split('/').pop();
-    const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
+    const program=({'programs.html':'weekly','registration.html':'weekly','camps.html':'camp','christmas-camp-registration.html':'camp','boxing-camp-registration.html':'camp','school-day-off-camp-registration.html':'camp','program-private-small-group.html':'private','private-coaching-inquiry.html':'private','small-group-training-inquiry.html':'private','goalkeeping-inquiry.html':'private','contact.html':'contact'})[file];
     if(!program)return;
     isWinterRegistration = winterWeeks.has(file);
     if (file === 'camps.html' || isWinterRegistration) {

@@ -623,7 +623,7 @@
     check(!doc.querySelector('form,a[href*="boxing-camp-registration"],a[href*="christmas-camp-registration"]') && spring.querySelector('a[href="contact.html?program=spring-camps#contact-inquiry"]').textContent==='Inquire about Spring Break','Spring is inquiry-only and expired camps have no booking links');
     check(spring.textContent.includes('Registration is not open') && spring.textContent.includes('not a booking or reservation') && !spring.querySelector('dl,.camp-week-prices'),'Spring inquiry does not promise a booking, date or price');
     const school=doc.querySelector('#school-day-off-camps');
-    check(school && school.textContent.includes('February 11–12, 2027') && ['100 CAD','170 CAD','60 CAD'].every(price=>school.textContent.includes(price)) && school.querySelector('a[href="contact.html?program=school-day-off#contact-inquiry"]'),'School Day Off Camps show both confirmed dates, all three prices, and a request-only contact route');
+    check(school && school.textContent.includes('February 11–12, 2027') && ['100 CAD','170 CAD','60 CAD'].every(price=>school.textContent.includes(price)) && school.querySelector('a[href="school-day-off-camp-registration.html"]'),'School Day Off Camps show both confirmed dates, all three prices and a direct registration route');
     doc=await load('contact.html?program=school-day-off#contact-inquiry',375);
     check(doc.querySelector('[name="Topic"]').value==='School Day Off Camps' && doc.querySelector('[name="Message"]').placeholder.includes('Feb 11'),'School day off inquiry opens the correct topic and prompts for date/option');
     doc=await load('contact.html?program=spring-camps#contact-inquiry',375);

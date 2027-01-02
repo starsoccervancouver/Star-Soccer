@@ -144,20 +144,27 @@ body.home-landing .hero-action-panel a:focus-visible { outline: 3px solid #97d2f
 body.home-landing .camp-highlights .home-training-photo,
 .camp-highlights .camp-frame {position:absolute; inset:0; width:100%;height:100%;min-height:0;aspect-ratio:auto}
 body.home-landing .camp-highlights img {object-fit:cover;object-position:50% 62%}
-.camp-highlights .camp-photo-title {
-  position:absolute;top:0;left:0;right:0;margin:0;padding:18px 20px 46px;
-  color:white;font:800 clamp(1.15rem,2vw,1.65rem)/1.2 Manrope,sans-serif;letter-spacing:-.04em;
-  background:linear-gradient(#041324db,transparent);
-}
+
 .camp-highlights .photo-controls:not([hidden]){
-  position:absolute;bottom:10px;right:10px;display:flex;align-items:center;
-  background:#061525e8;color:white;border-radius:24px;font:700 .8rem Manrope,sans-serif;
+ position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;
 }
-.photo-controls span{padding:0 5px;font-variant-numeric:tabular-nums}
-.photo-controls button{width:44px;height:44px;cursor:pointer;border:0;background:none;color:white;border-radius:50%;font-size:1.2rem}
-.photo-controls button:hover,.photo-controls button:focus-visible {background:#23496a;outline:2px solid white;outline-offset:-3px}
+.camp-highlights .photo-controls button{
+ position:relative;z-index:2;width:48px;height:52px;cursor:pointer;border:0;padding:0;
+ background:transparent;color:rgba(255,255,255,.48);transition:color .2s;
+ font:300 34px/1 Arial,sans-serif;
+}
+.camp-highlights .photo-controls .photo-pause{
+ position:absolute;inset:0;width:100%;height:100%;z-index:1;
+}
+
+.camp-highlights .photo-controls button:not(.photo-pause)::before{
+ content:"";display:block;margin:auto;width:10px;height:10px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+ transform:rotate(135deg);filter:drop-shadow(0 1px 2px #071a3270)
+}
+.camp-highlights .photo-controls button:last-child::before{transform:rotate(-45deg)}
+.camp-highlights .photo-controls button:hover,.camp-highlights .photo-controls button:focus-visible{color:#ffffffe0}
+.camp-highlights .photo-controls button:focus-visible{outline:2px solid white;outline-offset:-5px}
+.camp-highlights .photo-pause:focus-visible::after{content:attr(aria-label);font:600 14px Manrope,sans-serif;background:#10253a;padding:6px 12px}
 @media(max-width:700px){
-  .home-landing .camp-highlights{grid-area:1/1;min-height:0;height:clamp(208px,65vw,365px)}
-  .camp-highlights .camp-photo-title{padding:12px 14px 36px}
-  .camp-highlights .photo-controls:not([hidden]){bottom:6px;right:6px}
+ .home-landing .camp-highlights{grid-area:1/1;min-height:0;height:clamp(208px,65vw,365px)}
 }

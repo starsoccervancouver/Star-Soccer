@@ -1602,6 +1602,38 @@
       "height": 600,
       "source": "Star Soccer winter camp DSC03421.ARW",
       "edits": "Crop, colour and exposure correction, compression."
+    },
+    {
+      "file": "site-photos/winter-2026/gallery-13.webp",
+      "bytes": 214042,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03413.jpg",
+      "edits": "Landscape crop and WebP compression."
+    },
+    {
+      "file": "site-photos/winter-2026/gallery-14.webp",
+      "bytes": 180310,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03414.jpg",
+      "edits": "Landscape crop and WebP compression."
+    },
+    {
+      "file": "site-photos/winter-2026/gallery-17.webp",
+      "bytes": 140978,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03417.jpg",
+      "edits": "Landscape crop and WebP compression."
+    },
+    {
+      "file": "site-photos/winter-2026/gallery-27.webp",
+      "bytes": 106460,
+      "width": 1200,
+      "height": 750,
+      "source": "Star Soccer winter camp DSC03427.jpg",
+      "edits": "Landscape crop and WebP compression."
     }
   ]
 }

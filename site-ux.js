@@ -96,13 +96,22 @@ document.addEventListener('DOMContentLoaded',()=>{
   const shots=[
     null,
     ['camp-dribble.webp','A player in red dribbling across the turf.'],
+    ['gallery-13.webp','A player tracking the ball beside a small goal.'],
     ['weekly-group-1140.webp','Coach Val and the players between drills.'],
-    ['camp-game.webp','Players contesting the ball in front of a small goal.']
+    ['gallery-14.webp','A player controlling the ball on the turf.'],
+    ['camp-game.webp','Players contesting the ball in front of a small goal.'],
+    ['gallery-17.webp','Players gathering for a drill with their coach.'],
+    ['gallery-27.webp','A ball on the frosty turf at Kitsilano.']
   ];
+  prev.textContent=next.textContent="";
+  toggle.className="photo-pause";
+  caption.className="camp-photo-title sr-only";
+  counter.className="sr-only";
+  counter.textContent="1 / "+shots.length;
   let current=0,target=0,timer,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
   function schedule(){
     clearTimeout(timer);
-    toggle.textContent=playing?'Ⅱ':'▶';
+    toggle.textContent='';
     toggle.setAttribute('aria-label',playing?'Pause slideshow':'Play slideshow');
     if(playing&&!document.hidden)timer=setTimeout(()=>step(1),5000);
   }

@@ -162,33 +162,34 @@ body.training-compact {
 .weekly-coach {display:flex;align-items:center;gap:16px;margin-top:18px;line-height:1.5;color:#ccd6dc}
 .weekly-coach strong {color:white}
 .weekly-coach img {flex:none;border-radius:50%;object-fit:cover}
-
-/* Use one photo request for the field backdrop and the introduction. */
+/* Keep the group visible beside the schedule introduction. */
 body.training-compact .fall-program-hero {
-  display:flex;
-  align-items:center;
+  display:grid;
+  grid-template-columns: 1fr 1fr;
+  gap:0;
   padding:0;
   overflow:hidden;
-  min-height:clamp(210px,24vw,300px);
-  background-image:linear-gradient(90deg,#081523 42%,#081523e6 51%,transparent 69%),var(--seasonal-art);
-  background-color:#081523;
-  background-position:center,right 65%;
-  background-size:100% 100%,max(58%,350px) auto;
-  background-repeat:no-repeat;
+  background:#10253a;
+  align-items:stretch;
 }
-body.training-compact .fall-hero-copy {width:53%;padding:20px 24px}
-body.training-compact .fall-hero-copy a {color:#97d2ff}
-@media(max-width:700px){
-  body.training-compact .fall-program-hero {
-    min-height:clamp(180px,54vw,280px);
-    background-image:linear-gradient(90deg,#081523 37%,#081523db 49%,transparent 67%),var(--seasonal-art);
-    background-position:center, right 62%;
-    background-size:100% 100%,max(64%,220px) auto;
-  }
-  body.training-compact .fall-hero-copy {width:61%;padding:14px}
-  body.training-compact .fall-hero-copy h1 {font-size:clamp(1.35rem,5vw,1.75rem)}
+body.training-compact .fall-hero-copy {grid-area:1/1;align-self:center;padding:22px 24px}
+body.training-compact .weekly-group-photo {
+  grid-area:1/2;
+  width:100%;
+  height:clamp(192px,21vw,246px);
+  min-height:100%;
+  object-fit:cover;
+  object-position:center 14%;
 }
-body.training-compact .weekly-group-photo {aspect-ratio:3/2;object-fit:cover}
+@media (max-width:700px){
+  body.training-compact .fall-program-hero {grid-template-columns:1fr}
+  body.training-compact .fall-hero-copy {padding:15px 18px}
+  body.training-compact .weekly-group-photo {grid-area:2/1;height:clamp(160px,48vw,245px)}
+}
+
+
+
+/* Actual Star Soccer winter camp photography, with the existing dark foreground surfaces. */
 body.winter-camps-page {
   --seasonal-art: image-set(url("site-photos/winter-2026/home-wide-1200-winter.avif") type("image/avif"),url("site-photos/winter-2026/home-wide-1200-winter.webp") type("image/webp"));
 }
@@ -207,6 +208,6 @@ body.winter-camps-page {
 @media(max-width:360px){
   body.training-compact .fall-program-hero {margin-block:8px}
   body.training-compact .fall-hero-copy {padding:8px 12px}
+  body.training-compact .weekly-group-photo {height:115px;object-position:center 15%}
   body.training-compact .training-intro {font-size:.84rem;line-height:1.36;margin-top:4px}
 }
-@media(max-width:380px){body.training-compact .fall-program-hero{background-position:center,right -32px top 62%}}

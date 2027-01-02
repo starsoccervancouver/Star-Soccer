@@ -50,8 +50,6 @@ function build(date=T.localClock().date) {
       .replaceAll('Kitsilano Turf and Connaught Park','Kitsilano Turf')
       .replace(' and <a href="locations.html#connaught">Connaught Park</a>;',';')
       .replace('pick a day and venue','pick a day')
-      .replace('Choose a January group by age and day, or join', 'January at Kitsilano Turf<br>Mon, Fri &amp; Sun<br>')
-      .replace('women’s soccer</a>. Choose your session below.', 'women’s soccer</a>')
       .replace('Connaught Park</strong><span>Youth training · Kitsilano','Connaught Park</strong><span>Park directions')
       .replace('Current weekly venue</p><h2 id="connaught-name"', 'Park directions</p><h2 id="connaught-name"')
       .replace(/<h3>Weekly sessions<\/h3><ul class="venue-sessions"><li><strong>Thursday[\s\S]*?See Connaught Park training times<\/a>/,

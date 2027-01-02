@@ -283,7 +283,7 @@
           const bg=frame.contentWindow.getComputedStyle(doc.body,'::before');
           const newPhoto=page==='programs.html'||page==='camps.html';
           check(bg.position==='fixed' && bg.backgroundImage.includes(newPhoto?'winter-2026/':'-field-') && !doc.querySelector('.fall-hero-art,.winter-hero-art'),`${page} at ${width}px uses one continuous seasonal page background`);
-          const loaded=await photoResources(/(autumn|winter)-field-\d+\.(avif|webp)|winter-2026\/(?:training-wide|home-(?:mobile|wide))-\d+-winter\.(avif|webp)/);
+          const loaded=await photoResources(/(autumn|winter)-field-\d+\.(avif|webp)|winter-2026\/(?:training-player|training-wide|home-(?:mobile|wide))-\d+-winter\.(avif|webp)/);
           const expected=page==='programs.html'?'-'+(width<=700?'640':'1080')+'-winter.avif':page==='camps.html'?'-'+(width<=700?'800':'1200')+'-winter.avif':'-'+(width<=700?'800':'1600')+'.avif';
           check(loaded.length===1 && loaded[0].name.includes(expected),`${page} at ${width}px downloads one correctly sized seasonal photo without a duplicate preload (${loaded.map(r=>r.name).join(", ")})`);
         }

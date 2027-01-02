@@ -249,7 +249,7 @@
     let session=getSession(id);
     if (catalog.january2027 && isoDate(date)) {
       // Keep Wednesday records readable and use ordinary Friday terms outside January.
-      if (id==='wednesday' || (id==='friday' && !date.startsWith('2027-01-')))
+      if (id==='wednesday' || id==='thursday' || (id==='friday' && !date.startsWith('2027-01-')))
         session=catalog.january2027.original.find(row=>row.id===id);
       if (id==='monday' && !date.startsWith('2027-01-')) return null;
     }

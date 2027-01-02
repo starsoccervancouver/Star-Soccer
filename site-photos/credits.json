@@ -1634,6 +1634,38 @@
       "height": 750,
       "source": "Star Soccer winter camp DSC03427.jpg",
       "edits": "Landscape crop and WebP compression."
+    },
+    {
+      "file": "site-photos/winter-2026/training-player-640-winter.webp",
+      "bytes": 35554,
+      "width": 640,
+      "height": 560,
+      "source": "Owner-supplied January player portrait",
+      "edits": "Crop, white balance, tone and compression."
+    },
+    {
+      "file": "site-photos/winter-2026/training-player-640-winter.avif",
+      "bytes": 19192,
+      "width": 640,
+      "height": 560,
+      "source": "Owner-supplied January player portrait",
+      "edits": "Crop, white balance, tone and compression."
+    },
+    {
+      "file": "site-photos/winter-2026/training-player-1080-winter.webp",
+      "bytes": 50140,
+      "width": 1080,
+      "height": 658,
+      "source": "Owner-supplied January player portrait",
+      "edits": "Crop, white balance, tone and compression."
+    },
+    {
+      "file": "site-photos/winter-2026/training-player-1080-winter.avif",
+      "bytes": 20167,
+      "width": 1080,
+      "height": 658,
+      "source": "Owner-supplied January player portrait",
+      "edits": "Crop, white balance, tone and compression."
     }
   ]
 }

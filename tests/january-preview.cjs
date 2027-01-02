@@ -8,8 +8,9 @@ for(const width of [390,1440]){
  await p.clock.setFixedTime(new Date('2027-01-01T19:00:00Z'));
  const visit=async u=>{await p.goto(host+u);await p.evaluate(()=>document.fonts.ready);assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,u+' overflow');};
  for(const u of ['index.html','locations.html','programs.html']){
- await visit(u);const body=await p.locator('body').innerText();assert(!/11–16|6–12|6–16|3:45–5:00/.test(body),u);assert(/Monday/i.test(body),u);assert(body.includes('8–12'),u);
+ await visit(u);const body=await p.locator('body').innerText();assert(!/11–16|6–12|6–16|3:45–5:00/.test(body),u);assert(/Monday/i.test(body),u);assert(!/Thursday|Wednesday|4:30–5:30 PM/i.test(body),u);assert(body.includes('8–12'),u);
  }
+ assert.deepEqual(await p.locator('.schedule-list [data-session-day]:not([data-audience="adult"])').evaluateAll(rows=>rows.map(row=>row.dataset.sessionDay)),['monday','friday','sunday']);
  await p.locator('.schedule-list').first().screenshot({path:out+width+'-schedule.png',style:'header{visibility:hidden!important}'});
  for(const [id,min,max,time,price,pass,start] of [['monday',10,14,'3:45–5:15 PM',30,95,'04'],['friday',8,12,'3:45–5:15 PM',25,80,'08'],['sunday',6,9,'9:00–10:30 AM',30,95,'03']]){
  for(const type of ['dropin','pass4']){
@@ -31,6 +32,11 @@ for(const width of [390,1440]){
  console.log(width,id,type,data['Covered dates']);
  }}
  await visit('registration.html?sessionId=wednesday&type=pass4');assert(await p.locator('#training-registration').isHidden());assert((await p.locator('#booking-title').innerText()).includes('Monday'));
+ for(const type of ['dropin','pass4']){
+   await visit('registration.html?sessionId=thursday&type='+type);
+   assert(await p.locator('#training-registration').isHidden());
+   assert.equal(await p.locator('.quick-back a').getAttribute('href'),'programs.html?day=sunday#session-sunday');
+ }
  assert.deepEqual(errors,[]);await p.close();
 }
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

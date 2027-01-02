@@ -9,6 +9,15 @@
   function waitingToRetry(){const seconds=Math.ceil((retryAllowedAt-Date.now())/1000);if(seconds<=0)return false;status('The form service asked us to wait. Try again in '+seconds+' seconds.',true);return true;}
   const january=T.catalog.january2027;
   const requested=params.get('sessionId');
+  if(january && requested==='thursday'){
+    form.hidden=true;
+    document.querySelector('#booking-title').textContent='January youth training';
+    status('For ages 6–9, see Sunday at Kitsilano Turf, 9:00–10:30 AM. Existing bookings and passes are unchanged.');
+    const back=document.querySelector('.quick-back a');
+    back.href='programs.html?day=sunday#session-sunday';
+    back.textContent='Review Sunday options';
+    return;
+  }
   if(january && requested==='wednesday'){
     form.hidden=true;
     document.querySelector('#booking-title').textContent='January training has moved to Monday';

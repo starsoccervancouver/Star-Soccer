@@ -37,12 +37,12 @@ test('weekly training uses the approved winter backdrop and a responsive group p
   const html=read('programs.html'), css=read('program-lineup.css');
   const credits=JSON.parse(read('site-photos/credits.json')).assets;
   for(const width of [640,1080])for(const ext of ['avif','webp']){
-    const file='site-photos/winter-2026/training-wide-'+width+'-winter.'+ext;
+    const file='site-photos/winter-2026/training-player-'+width+'-winter.'+ext;
     assert(css.includes(file)); assert(fs.statSync(file).size<100000);
-    assert(credits.find(c=>c.file===file)?.source.includes('DSC03405.jpg'));
-    assert(!html.includes(file),'Do not preload the backdrop instead of the group portrait');
+    assert(credits.find(c=>c.file===file)?.source.includes('January player portrait'));
+    assert(!html.includes(file),'CSS chooses the responsive backdrop');
   }
-  assert(html.includes('class="weekly-group-photo"') && html.includes('fetchpriority="high"'));
+  assert(html.includes('class="weekly-group-photo"') && html.includes('loading="lazy"'));
   for(const width of [480,1140]){
     const file='site-photos/winter-2026/weekly-group-'+width+'.webp';
     assert(html.includes(file) && fs.statSync(file).size<(width===480?50000:150000));

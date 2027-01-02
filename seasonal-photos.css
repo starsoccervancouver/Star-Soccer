@@ -146,11 +146,11 @@ body.home-landing .camp-highlights .home-training-photo,
 body.home-landing .camp-highlights img {object-fit:cover;object-position:50% 62%}
 
 .camp-highlights .photo-controls:not([hidden]){
- position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;
+ position:absolute;inset:0;display:flex;align-items:center;justify-content:space-between;z-index:3;background:none;box-shadow:none;
 }
 .camp-highlights .photo-controls button{
  position:relative;z-index:2;width:48px;height:52px;cursor:pointer;border:0;padding:0;
- background:transparent;color:rgba(255,255,255,.48);transition:color .2s;
+ background:transparent;color:rgba(255,255,255,.76);transition:color .2s;
  font:300 34px/1 Arial,sans-serif;
 }
 .camp-highlights .photo-controls .photo-pause{
@@ -158,7 +158,7 @@ body.home-landing .camp-highlights img {object-fit:cover;object-position:50% 62%
 }
 
 .camp-highlights .photo-controls button:not(.photo-pause)::before{
- content:"";display:block;margin:auto;width:10px;height:10px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+ content:"";display:block;margin:auto;width:14px;height:14px;border:solid currentColor;border-width:0 2px 2px 0;
  transform:rotate(135deg);filter:drop-shadow(0 1px 2px #071a3270)
 }
 .camp-highlights .photo-controls button:last-child::before{transform:rotate(-45deg)}
@@ -168,3 +168,11 @@ body.home-landing .camp-highlights img {object-fit:cover;object-position:50% 62%
 @media(max-width:700px){
  .home-landing .camp-highlights{grid-area:1/1;min-height:0;height:clamp(208px,65vw,365px)}
 }
+.camp-highlights .camp-photo-title {
+ position:absolute;z-index:2;top:0;left:0;right:0;margin:0;
+ padding:clamp(14px,1.5vw,22px) 5% 42px;
+ background:linear-gradient(#061525bb,transparent);
+ font:800 clamp(1.05rem,2vw,1.65rem)/1.2 Manrope,sans-serif;
+ letter-spacing:-.035em;color:white;pointer-events:none;
+}
+.camp-highlights [hidden] {display:none!important}

@@ -105,7 +105,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   ];
   prev.textContent=next.textContent="";
   toggle.className="photo-pause";
-  caption.className="camp-photo-title sr-only";
   counter.className="sr-only";
   counter.textContent="1 / "+shots.length;
   let current=0,target=0,timer,playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
